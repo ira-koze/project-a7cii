@@ -415,9 +415,9 @@ CUSTOM_PINS = {
     (19, "og1080_120p_file_c2_v1"):      "9f3d019fadffbd05c446080aa99c86d3551606a082ddd8f1bfeea85637ad3fc6",
     (20, "og1080_120p_file_c2_v1"):      "2363b3b3248d9c4797bba57e8e25f176b7f3f51bb5e25bcb0efb6b7ef86139db",
     # Wave 35 Track 2 (#255): RAW NR Stack v3 NEON + 3-Shot RAW HDR Merge + 4-Shot Pixel Shift True-RGB Merge + Strict 0-NAND libInfraFsys.so (G02 Tools #14, 0x043E)
-    (36, "raw_stack_c2_v1"):             "2672571683e2f477d7f669edbf8ee65a4d1dc153dd148fc8714fedc7ba1cc79f",
-    (37, "raw_stack_c2_v1"):             "ee7aa4d9ba6a153bd3e73f833978dc330918f83034393f2c645e60a22651a2f3",
-    (38, "raw_stack_c2_v1"):             "9d4d742fcecd2d65fb4c7928bcf55b11c476dd99bc4f3cea7c8b1be6687b11c5",
+    (36, "raw_stack_c2_v1"):             "8e5949d5ed7f5dd0e0ccd797ef506b5afa470befe4bb9a529dfc1f0739db75ee",
+    (37, "raw_stack_c2_v1"):             "7c359a8a3f46212af72746fc6991d0988f85a49b2834301c4cb9e3511f2e3c4f",
+    (38, "raw_stack_c2_v1"):             "1e510b89ec6b1ddde6eac18966653c80329b429ed6a4f201cafdfb7c32e14fbe",
     # Wave 30 Track 1: Unified All-FPS 3:2 Open Gate (--lab-allfps, 24p/25p 12-bit + 29.97p/50p/59.94p 11-bit 4K + 100p/119.88p A4 HD) + Universal Lab Suspend-to-RAM CP Wake-Heal
     (16, "og_allfps_cp_c2_v1"):          "88f827a06fbf0f28d784c5de02e5a49a956be28308ee5b5ffabe353ab3a2cbcd",
     (17, "og_allfps_cp_c2_v1"):          "c1b78241b42bb8a2b52a38887c64aa1a35be753daed81556f3bc3866baed2c2a",

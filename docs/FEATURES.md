@@ -97,7 +97,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | --- | --- |
 | [Pre-capture](https://ira-koze.github.io/project-a7cii/#feature-native-precapture-timeshift) | Camera tested |
 | [Custom crops and double exposure](https://ira-koze.github.io/project-a7cii/#feature-xpan-stills-double-exposure-dct-grain) | Camera tested |
-| [Pixel Shift](https://ira-koze.github.io/project-a7cii/#feature-zero-nvram-pixel-shift) | Software tested |
+| [Pixel Shift](https://ira-koze.github.io/project-a7cii/#feature-zero-nvram-pixel-shift) | Camera tested |
 | [RAW stacking and CinemaDNG](https://ira-koze.github.io/project-a7cii/#feature-raw-nr-stack-and-cinemadng-14b) | Software tested |
 | [Macro and night photography](https://ira-koze.github.io/project-a7cii/#feature-astro-and-macro-lab) | Software tested |
 | [Time-lapse and long exposures](https://ira-koze.github.io/project-a7cii/#feature-motion-and-time-lab) | Software tested |
@@ -130,7 +130,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | --- | --- |
 | [Cinema Lab menu](https://ira-koze.github.io/project-a7cii/#feature-cinema-lab-big6-main-ctrl-battery) | Camera tested |
 | [Studio Hub and remote control](https://ira-koze.github.io/project-a7cii/#feature-studio-hub-6-app-ecosystem) | Camera tested |
-| [Menu languages](https://ira-koze.github.io/project-a7cii/#feature-all-34-language-unlock-force-english) | Software tested |
+| [Menu languages](https://ira-koze.github.io/project-a7cii/#feature-all-34-language-unlock-force-english) | Camera tested |
 | [Session recovery](https://ira-koze.github.io/project-a7cii/#feature-suspend-to-ram-wake-heal-auto-restore) | Camera tested |
 | [Studio Hub diagnostics](https://ira-koze.github.io/project-a7cii/#feature-forensics-doctor-fresh-setup-ci) | Software tested |
 | [SD card speed checks](https://ira-koze.github.io/project-a7cii/#feature-sd-v60-v90-speed-unlock) | Software tested |
@@ -146,6 +146,6 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 ## Two important limits
 
 - **Full-frame 4K 50p/60p** · The on-camera result covers 16:9. Test a different crop independently before a shoot.
-- **Pixel Shift** · Capturing sets of 4 or 16 files is confirmed. Precise sensor movement between frames remains unverified.
+- **Pixel Shift** · 4-shot native `.ARW` capture with visible IBIS sensor stepping is confirmed on camera for PC merging. Test 16-shot sequences independently before a shoot.
 
 [Camera controls](FIELD_GUIDE.md) · [Technical reports](RESEARCH.md) · [Hardware limits](https://ira-koze.github.io/project-a7cii/#limits) · [Catalog data](site/capabilities.json)

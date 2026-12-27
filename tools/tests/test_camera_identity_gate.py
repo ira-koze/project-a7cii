@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import struct
 import sys
 import unittest
 from pathlib import Path
@@ -36,6 +37,10 @@ import camera_identity_gate as CIG  # noqa: E402
 
 
 class _FakeStopTest(Exception):
+    pass
+
+
+class GuardRefusal(_FakeStopTest):
     pass
 
 
@@ -386,6 +391,22 @@ class TestCameraIdentityGate(unittest.TestCase):
             self.assertIsNone(st_rm_ok)
             self.assertEqual(R.sent(s_rm_ok).count("FILE_DELETE2"), 1)
             self.assertNotIn("/tmp/jiritsu/libJit.so", sim_rm_ok.fs)
+
+            # 4. Binary fingerprint wire paths are allowlisted for read-only GET_FILE2 (0 SET_FILE2 / 0 FILE_DELETE2)
+            for bp in CIG.BINARY_FINGERPRINT_PROBES:
+                self.assertIn(bp.wire_path, R.PATHS)
+            s_pr, _sim_pr, st_pr = R.simulate(
+                lib,
+                lambda sess, cam, _l: CIG.verify_camera_identity(
+                    sess, cam, R.read, c.StopTest, tag="probe_live", collect_all=True,
+                ),
+                files={"/version.txt": b"32014_05.2025092301"},
+            )
+            self.assertIsNotNone(st_pr)
+            self.assertIn("32014_05.2025092301", st_pr)
+            self.assertEqual(R.sent(s_pr).count("SET_FILE2"), 0)
+            self.assertEqual(R.sent(s_pr).count("FILE_DELETE2"), 0)
+            self.assertEqual(len(s_pr.results.get("binary_fingerprints", [])), len(CIG.BINARY_FINGERPRINT_PROBES))
         finally:
             os.chdir(prev_cwd)
 
@@ -408,6 +429,189 @@ class TestCameraIdentityGate(unittest.TestCase):
         self.assertIn("[MATCH   ] LayoutMaster_Menu.uxc", joined)
         self.assertIn("[MATCH   ] DmmCfg.bin", joined)
         self.assertEqual(len(cam.reads), 5)
+
+    def test_binary_fingerprint_probes_collect_all_stamp_only_vs_code_diff_and_unavail(self) -> None:
+        probes, base_files = _make_synthetic_probes()
+
+        # Synthetic ELF64 with e_shoff=0x1234 and synthetic CP binary with two fixed-length stamps
+        elf_bytes = bytearray(b"\x7fELF\x02\x01\x01" + b"\x00" * 57 + b"SYNTH_LIBMPR_BODY_" * 256)
+        struct.pack_into("<Q", elf_bytes, 40, 0x1234)
+        elf_raw = bytes(elf_bytes)
+
+        cp_stock = bytearray(b"CP_CODE_BLOCK_" * 512)
+        off1, off2 = 128, 384
+        cp_stock[off1 : off1 + 20] = b"Oct 11 2025\x0004:29:17"
+        cp_stock[off2 : off2 + 19] = b"32014_05.2025101101"
+        cp_masked = bytearray(cp_stock)
+        cp_masked[off1 : off1 + 20] = b"\x00" * 20
+        cp_masked[off2 : off2 + 19] = b"\x00" * 19
+        cp_raw = bytes(cp_stock)
+        cp_masked_sha = hashlib.sha256(bytes(cp_masked)).hexdigest()
+
+        appfw_raw = b"\x7fELF\x02\x01\x01" + b"\x00" * 57 + b"SYNTH_APPFW_" * 400
+
+        bin_probes = (
+            CIG.BinaryFingerprintProbe(
+                name="libmpr.so",
+                wire_path=b"../../usr/lib/libmpr.so",
+                expected_len=len(elf_raw),
+                expected_sha256=hashlib.sha256(elf_raw).hexdigest(),
+                expected_head4k_sha256=hashlib.sha256(elf_raw[:4096]).hexdigest()[:16],
+                expected_tail4k_sha256=hashlib.sha256(elf_raw[-4096:]).hexdigest()[:16],
+                partition="nflasha15:/usr",
+                unpacked_rel="",
+                expected_elf_shoff=0x1234,
+            ),
+            CIG.BinaryFingerprintProbe(
+                name="cpapp-b.bin",
+                wire_path=b"../../cp/cpapp-b.bin",
+                expected_len=len(cp_raw),
+                expected_sha256=hashlib.sha256(cp_raw).hexdigest(),
+                expected_head4k_sha256=hashlib.sha256(cp_raw[:4096]).hexdigest()[:16],
+                expected_tail4k_sha256=hashlib.sha256(cp_raw[-4096:]).hexdigest()[:16],
+                partition="nflasha8:/cp",
+                unpacked_rel="",
+                stamp_windows=((off1, 20), (off2, 19)),
+                expected_masked_sha256=cp_masked_sha,
+            ),
+            CIG.BinaryFingerprintProbe(
+                name="appFw.so",
+                wire_path=b"../../usr/lib/appFw.so",
+                expected_len=len(appfw_raw),
+                expected_sha256=hashlib.sha256(appfw_raw).hexdigest(),
+                expected_head4k_sha256=hashlib.sha256(appfw_raw[:4096]).hexdigest()[:16],
+                expected_tail4k_sha256=hashlib.sha256(appfw_raw[-4096:]).hexdigest()[:16],
+                partition="nflasha15:/usr",
+                unpacked_rel="",
+                expected_elf_shoff=0,
+            ),
+        )
+
+        # Case 1: 2025092301 camera where libmpr matches, cpapp-b differs ONLY in compile stamps,
+        # and appFw returns StopTest 0x10000015 (no transfer buffer) -> prints all diagnostics & refuses!
+        cp_0923 = bytearray(cp_raw)
+        cp_0923[off1 : off1 + 20] = b"Sep 23 2025\x0011:22:33"
+        cp_0923[off2 : off2 + 19] = b"32014_05.2025092301"
+        files_0923 = dict(base_files)
+        files_0923[b"../../version.txt"] = b"32014_05.2025092301"
+        files_0923[b"../../usr/lib/libmpr.so"] = elf_raw
+        files_0923[b"../../cp/cpapp-b.bin"] = bytes(cp_0923)
+
+        def read_with_no_buf(_cam, path: bytes) -> tuple[bool, bytes]:
+            if path == b"../../usr/lib/appFw.so":
+                raise _FakeStopTest("reading ../../usr/lib/appFw.so: status 0x10000015 (no transfer buffer)")
+            return (True, files_0923[path]) if path in files_0923 else (False, b"")
+
+        sess1 = _FakeSession()
+        with self.assertRaises(_FakeStopTest) as ctx1:
+            CIG.verify_camera_identity(
+                sess1, object(), read_with_no_buf, _FakeStopTest,
+                probes=probes, binary_probes=bin_probes, tag="probe_live", collect_all=True,
+            )
+        self.assertIn("32014_05.2025092301", str(ctx1.exception))
+        out1 = "\n".join(sess1.messages)
+        self.assertIn("[MATCH   ] libmpr.so", out1)
+        self.assertIn("e_shoff=0x1234", out1)
+        self.assertIn("[MISMATCH] cpapp-b.bin", out1)
+        self.assertIn(f"masked=MATCH({cp_masked_sha[:16]})", out1)
+        self.assertIn("Sep 23 2025 11:22:33", out1)
+        self.assertIn("32014_05.2025092301", out1)
+        self.assertIn("[UNAVAIL ] appFw.so", out1)
+        self.assertIn("0x10000015", out1)
+        self.assertEqual(len(sess1.results["binary_fingerprints"]), 3)
+        self.assertTrue(sess1.results["binary_fingerprints"][1]["masked_match"])
+
+        # Case 2: cpapp-b.bin ALSO has 1 code byte mutated -> masked=DIFF!
+        cp_code_diff = bytearray(cp_0923)
+        cp_code_diff[0] ^= 0xFF
+        files_diff = dict(files_0923)
+        files_diff[b"../../cp/cpapp-b.bin"] = bytes(cp_code_diff)
+        cam_diff = _FakeCameraFS(files_diff)
+        sess2 = _FakeSession()
+        with self.assertRaises(_FakeStopTest):
+            CIG.verify_camera_identity(
+                sess2, cam_diff, cam_diff.read, _FakeStopTest,
+                probes=probes, binary_probes=bin_probes, tag="probe_live", collect_all=True,
+            )
+        out2 = "\n".join(sess2.messages)
+        self.assertIn("masked=DIFF(", out2)
+        self.assertFalse(sess2.results["binary_fingerprints"][1]["masked_match"])
+
+        # Case 3: Normal pre-stage (collect_all=False) NEVER reads binary_probes and stays strictly fail-closed!
+        cam_pre = _FakeCameraFS(files_0923)
+        with self.assertRaises(_FakeStopTest):
+            CIG.verify_camera_identity(
+                _FakeSession(), cam_pre, cam_pre.read, _FakeStopTest,
+                probes=probes, binary_probes=bin_probes, tag="pre_stage", collect_all=False,
+            )
+        self.assertNotIn(b"../../usr/lib/libmpr.so", cam_pre.reads)
+        self.assertNotIn(b"../../cp/cpapp-b.bin", cam_pre.reads)
+
+        # Case 4: GuardRefusal is NEVER swallowed even when collect_all=True!
+        def read_guard_refusal(_cam, path: bytes) -> tuple[bool, bytes]:
+            if path == b"../../usr/lib/libmpr.so":
+                raise GuardRefusal("simulated guard refusal")
+            return (True, base_files[path]) if path in base_files else (False, b"")
+
+        with self.assertRaises(GuardRefusal):
+            CIG.verify_camera_identity(
+                _FakeSession(), object(), read_guard_refusal, _FakeStopTest,
+                probes=probes, binary_probes=bin_probes, tag="probe_live", collect_all=True,
+            )
+
+        # Case 5: Matching 2025101101 core + matching fast/medium binaries + UNAVAIL on appFw.so still PASSES!
+        files_ok = dict(base_files)
+        files_ok[b"../../usr/lib/libmpr.so"] = elf_raw
+        files_ok[b"../../cp/cpapp-b.bin"] = cp_raw
+        sess_ok = _FakeSession()
+
+        def read_ok_with_no_buf(_cam, path: bytes) -> tuple[bool, bytes]:
+            if path == b"../../usr/lib/appFw.so":
+                raise _FakeStopTest("reading ../../usr/lib/appFw.so: status 0x10000015 (no transfer buffer)")
+            return (True, files_ok[path]) if path in files_ok else (False, b"")
+
+        res_ok = CIG.verify_camera_identity(
+            sess_ok, object(), read_ok_with_no_buf, _FakeStopTest,
+            probes=probes, binary_probes=bin_probes, tag="probe_live", collect_all=True,
+        )
+        self.assertTrue(res_ok["verified"])
+        self.assertEqual(len(res_ok["binary_fingerprints"]), 3)
+        self.assertTrue(res_ok["binary_fingerprints"][0]["ok"])
+        self.assertTrue(res_ok["binary_fingerprints"][1]["ok"])
+        self.assertEqual(res_ok["binary_fingerprints"][2]["status"], "unavail")
+
+        # Case 6: Transport error (e.g. OSError / USBTimeoutError) stops remaining binary reads cleanly
+        cam_timeout = _FakeCameraFS(files_ok, fail_paths={b"../../cp/cpapp-b.bin"})
+        sess_to = _FakeSession()
+        res_to = CIG.verify_camera_identity(
+            sess_to, cam_timeout, cam_timeout.read, _FakeStopTest,
+            probes=probes, binary_probes=bin_probes, tag="probe_live", collect_all=True,
+        )
+        self.assertTrue(res_to["verified"])
+        self.assertEqual(len(res_to["binary_fingerprints"]), 2)
+        self.assertEqual(res_to["binary_fingerprints"][1]["status"], "unavail")
+        self.assertNotIn(b"../../usr/lib/appFw.so", cam_timeout.reads)
+
+    def test_real_unpacked_201_binary_fingerprint_constants_match_firmware(self) -> None:
+        """If local unpacked_201 is present, verify every BINARY_FINGERPRINT_PROBES digest & stamp matches."""
+        root = CIG._find_unpacked_root()
+        if root is None:
+            self.skipTest("Local unpacked_201 not present (CI clean-room mode)")
+        for bp in CIG.BINARY_FINGERPRINT_PROBES:
+            with self.subTest(binary=bp.name):
+                fp = root / bp.unpacked_rel
+                self.assertTrue(fp.is_file(), f"missing {fp}")
+                raw = fp.read_bytes()
+                rec = CIG._fingerprint_binary(bp, raw)
+                self.assertTrue(rec["ok"], f"{bp.name} digest mismatch: {rec}")
+                self.assertEqual(rec["head4k_sha256"], bp.expected_head4k_sha256)
+                self.assertEqual(rec["tail4k_sha256"], bp.expected_tail4k_sha256)
+                if bp.expected_elf_shoff is not None:
+                    self.assertEqual(rec["elf_shoff"], bp.expected_elf_shoff)
+                if bp.expected_masked_sha256 is not None:
+                    self.assertTrue(rec["masked_match"])
+                    self.assertEqual(len(rec["stamps"]), len(bp.stamp_windows))
+                    self.assertIn("32014_05.2025101101", rec["stamps"])
 
 
 if __name__ == "__main__":

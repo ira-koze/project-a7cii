@@ -213,8 +213,8 @@
           </div>
           <div class="segmented" role="group" aria-label="Filter by testing status" id="cap-ver-group">
             <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (69)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (26)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (33)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (28)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (31)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="lab_rd"><span class="ver-dot ver-dot--lab"></span>Experimental (10)</button>
           </div>
           <a href="#faq-testing" class="test-link"><svg aria-hidden="true" class="icon icon--info"><use href="#info"></use></svg> Testing levels</a>
@@ -628,17 +628,17 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="stills" data-ver="emulator_verified">
+        <article class="cap-card" data-cat="stills" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Stills &amp; utilities</span>
-            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-zero-nvram-pixel-shift" data-alias="Zero-NVRAM Native Pixel Shift (Wave 40 M-Mode &amp; Sub-Row Fix)">Pixel Shift</h3>
-          <p class="cap-card__desc">Capture 4 or 16 RAW files. The sequence was tested on camera. Precise sensor movement remains unconfirmed.</p>
+          <p class="cap-card__desc">Capture 4 or 16 separate native .ARW files with sensor-shift stepping between frames to merge on a computer.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md">Camera test results</a> confirm the RAW sequence. File tags alone do not prove that the sensor moved one pixel between shots.</p>
+              <p>Confirmed on physical Sony ILCE-7CM2 Ver. 2.01 hardware: 4-shot native <code>.ARW</code> capture with visible IBIS sensor stepping between frames (see <a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md">earlier Pixel Shift audit notes</a> for MakerNote and CP context).</p>
               <p><strong>Wave 40 Ver. 2.01 Disassembly Proofs &amp; Fixes (<code>pixel_shift_c2_v1</code>):</strong> (1) Corrected <code>ExposureMode</code> (<code>SID 0xf8a</code>, <code>0x0287a4d0 → 0x07E825F0</code>: <code>0=AUTO, 1=P, 2=A, 3=S, 4=M</code>) from <code>em &gt; 3u</code> to <code>(em &lt; 1u || em &gt; 4u)</code> so Manual (<code>M == 4</code>) is accepted and AUTO is rejected; (2) gated flash check on <code>FlashStatus</code> (<code>0x0285e234 → 0x07E5BCD8</code>) so ILCE-7CM2's pop-up-less stock <code>FlashMode=2</code> never false-locks with no external flash attached; (3) hooked <code>Row 993 +0x80</code> (<code>0x059F0948 → 0x01C2BA6C</code>) &amp; <code>Row 994 +0x80</code> (<code>0x059F0A00 → 0x01C2BAAC</code>) so selecting any interval inside 4/16 Shots arms <code>SID 0x5db</code> (<code>0x07E6F070</code>) + <code>PID 0x40ee</code> with live RAM readback while preserving 10/10 Backup hash maps + 20/20 neutered RB-trees (0 NVRAM).</p>
             </div>
           </details>
@@ -650,7 +650,7 @@
             <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-raw-nr-stack-and-cinemadng-14b" data-alias="In-Camera 14-Bit RAW NR, 3-Shot RAW HDR Merge, 4-Shot Pixel Shift Merge &amp; CinemaDNG 1.4">RAW stacking and CinemaDNG</h3>
-          <p class="cap-card__desc">Merge shots for lower noise, HDR or a Pixel Shift image. Save the results as DNG files.</p>
+          <p class="cap-card__desc">Stack RAW bursts in camera into one .DNG for low-light and astro noise reduction, exposure-bracket HDR, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
@@ -818,17 +818,17 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="ergonomics" data-ver="emulator_verified">
+        <article class="cap-card" data-cat="ergonomics" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Focus &amp; controls</span>
-            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-all-34-language-unlock-force-english" data-alias="All-34 Language Unlock &amp; 1-Click Force-English (JP / KR / CN)">Menu languages</h3>
           <p class="cap-card__desc">Choose from 34 built-in menu languages on supported regional bodies, including English.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Opt-In Volatile RAM Language Modules (<code>--unlock-lang</code> → <code>lang_unlock_c2_v1</code> · <code>--force-english</code> → <code>lang_force_en_c2_v1</code>):</strong> Every Ver. 2.01 firmware image already includes all 34 Sony UI languages, gated only by regional masks. Overrides the regional language filter strictly in volatile LPDDR4 RAM (<code>0</code> NAND writes, <code>0</code> NVRAM / <code>Backup_write</code> touches, <code>0</code> paid licenses) so <strong>Setup → Area/Date → Language</strong> exposes all 34 languages — or <code>--force-english</code> activates English immediately on USB apply while still honoring manual menu switches.</p>
+              <p><strong>Confirmed on physical Sony ILCE-7CM2 Ver. 2.01 hardware (<code>--unlock-lang</code> → <code>lang_unlock_c2_v1</code> · <code>--force-english</code> → <code>lang_force_en_c2_v1</code>):</strong> Every Ver. 2.01 firmware image already includes all 34 Sony UI languages, gated only by regional masks. Overrides the regional language filter strictly in volatile LPDDR4 RAM (<code>0</code> NAND writes, <code>0</code> NVRAM / <code>Backup_write</code> touches, <code>0</code> paid licenses) so <strong>Setup → Area/Date → Language</strong> exposes all 34 languages — or <code>--force-english</code> activates English immediately on USB apply while still honoring manual menu switches.</p>
             </div>
           </details>
         </article>
@@ -1739,7 +1739,7 @@
               <label class="hub-mod-card" data-hub-mod-item="color_stills">
                 <span class="hub-mod-card__copy">
                   <span class="hub-mod-card__title">RAW stacking and CinemaDNG</span>
-                  <span class="hub-mod-card__desc">Reduce noise or save a sequence of DNG frames.</span>
+                  <span class="hub-mod-card__desc">Stack RAW bursts in camera into one .DNG (low-light NR, HDR, or Pixel Shift) or save CinemaDNG.</span>
                 </span>
                 <input type="checkbox" checked data-hub-mod-step="1">
               </label>
@@ -2217,7 +2217,7 @@
                 <label class="toggle-card">
                   <span class="toggle-card__text">
                     <span class="toggle-card__title">RAW stacking and CinemaDNG</span>
-                    <span class="toggle-card__sub">Reduce noise or save a sequence of RAW frames.</span>
+                    <span class="toggle-card__sub">Stack RAW bursts in camera into one .DNG (low-light NR, HDR, or Pixel Shift) or save CinemaDNG.</span>
                   </span>
                   <input type="checkbox" id="opt-raw-stack" checked>
                 </label>

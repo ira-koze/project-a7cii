@@ -38,6 +38,8 @@ from __future__ import annotations
 import hashlib
 import os
 import posixpath
+import re
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -120,8 +122,228 @@ IDENTITY_PROBES: tuple[IdentityProbe, ...] = (
 IDENTITY_WIRE_PATHS: tuple[bytes, ...] = tuple(p.wire_path for p in IDENTITY_PROBES)
 
 
+@dataclass(frozen=True)
+class BinaryFingerprintProbe:
+    """One read-only diagnostic GET_FILE2 binary fingerprint (used ONLY when collect_all=True).
+
+    Protocol note (verified from Ver. 2.01 libJiritsu.so adj_cmd_get_file2 @ 0xa1b8):
+      - GET_FILE2 (0x1001/0x4011, payload 00 ff 00) always reads the whole file via
+        CFileAccess::stat + DmmMgr::CheckUnitType(size+4) + CFileAccess::read (no offset/length).
+      - None of the Ver. 2.01 ELF binaries carry PT_NOTE / .note.gnu.build-id sections, and no
+        on-camera manifest/checksum file exists across nflasha7/8/15/3.
+      - cpapp-b.bin embeds three fixed-length ASCII compile/build stamps at 0x466910, 0x500d6c,
+        and 0xee113c (59 B total). Masking only those 59 B yields a code/table SHA-256 that
+        proves whether an earlier Ver. 2.01 build differs ONLY in compile stamps or in code/tables.
+    """
+
+    name: str
+    wire_path: bytes
+    expected_len: int
+    expected_sha256: str
+    expected_head4k_sha256: str
+    expected_tail4k_sha256: str
+    partition: str
+    unpacked_rel: str
+    expected_elf_shoff: int | None = None
+    stamp_windows: tuple[tuple[int, int], ...] = ()
+    expected_masked_sha256: str | None = None
+
+
+# Exact Ver. 2.01 (32014_05.2025101101) target binary fingerprints, ordered ascending by size so
+# fast DMM 0x304 (<=5 MB) and medium DMM 0x3c8/0x288 (<=15/50 MB) reads always finish first and
+# the 95.3 MB appFw.so (DMM 0x307 <=100 MB) runs last. Zero Sony binary payloads are bundled.
+BINARY_FINGERPRINT_PROBES: tuple[BinaryFingerprintProbe, ...] = (
+    BinaryFingerprintProbe(
+        name="im.elf",
+        wire_path=b"../../usr/bin/im.elf",
+        expected_len=40920,
+        expected_sha256="5171f576d8b76cfbf15581389183b390c445bd6ff9dd97fd6668c5f64e77dc91",
+        expected_head4k_sha256="b86773d656c7b709",
+        expected_tail4k_sha256="ab7b3b93df2b8bbc",
+        partition="nflasha15:/usr",
+        unpacked_rel="0700_part_image/dev/nflasha15_unpacked/bin/im.elf",
+        expected_elf_shoff=0x9898,
+    ),
+    BinaryFingerprintProbe(
+        name="libsencore.so",
+        wire_path=b"../../usr/lib/libsencore.so",
+        expected_len=385520,
+        expected_sha256="3362d4b6e03dc517b04f1eb04d4199ff16d33f6e8f1bfddce657a375778d79e7",
+        expected_head4k_sha256="9602c290f75be97f",
+        expected_tail4k_sha256="4fe6a459adb07c62",
+        partition="nflasha15:/usr",
+        unpacked_rel="0700_part_image/dev/nflasha15_unpacked/lib/libsencore.so",
+        expected_elf_shoff=0x5DB30,
+    ),
+    BinaryFingerprintProbe(
+        name="libObj.so",
+        wire_path=b"../../usr/lib/libObj.so",
+        expected_len=2997608,
+        expected_sha256="c0897d72a40bf0a161fa7f89e9a34eef4d19e0506c7817a5c11a6f53897cdbbc",
+        expected_head4k_sha256="d427dcf2d298fc4d",
+        expected_tail4k_sha256="37bb884dc9b7058b",
+        partition="nflasha15:/usr",
+        unpacked_rel="0700_part_image/dev/nflasha15_unpacked/lib/libObj.so",
+        expected_elf_shoff=0x2DB6A8,
+    ),
+    BinaryFingerprintProbe(
+        name="libmpr.so",
+        wire_path=b"../../usr/lib/libmpr.so",
+        expected_len=3528576,
+        expected_sha256="4fb6d886c1ac620399d09c9c2ffc074315968cf0ada764062913c4e0783fc7f9",
+        expected_head4k_sha256="13b0e17de1d4d0f3",
+        expected_tail4k_sha256="d92701bdb5fb2a8f",
+        partition="nflasha15:/usr",
+        unpacked_rel="0700_part_image/dev/nflasha15_unpacked/lib/libmpr.so",
+        expected_elf_shoff=0x35D140,
+    ),
+    BinaryFingerprintProbe(
+        name="av-cam.bin",
+        wire_path=b"../../system/av-cam.bin",
+        expected_len=13797088,
+        expected_sha256="90343f5f2edc0393ad8809d907cfe648dfd3a82ce0ef39cf06167929d8955096",
+        expected_head4k_sha256="2917f0864c6d630c",
+        expected_tail4k_sha256="38c327429339bb09",
+        partition="nflasha3:/system",
+        unpacked_rel="0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
+    ),
+    BinaryFingerprintProbe(
+        name="cpapp-b.bin",
+        wire_path=b"../../cp/cpapp-b.bin",
+        expected_len=18090880,
+        expected_sha256="f5a477588698ef965748903b8959a39ce4f59ffd4aee4d4234ef1670f56a1428",
+        expected_head4k_sha256="452c9e4e05fc1942",
+        expected_tail4k_sha256="ad7facb2586fc6e9",
+        partition="nflasha8:/cp",
+        unpacked_rel="0700_part_image/dev/nflasha8_unpacked/cpapp-b.bin",
+        stamp_windows=((0x466910, 20), (0x500D6C, 19), (0xEE113C, 20)),
+        expected_masked_sha256="aeaa7e8c6859df1954dd69b2ddb733cbb2b514b2493dc8794c1cde9a88f6e48e",
+    ),
+    BinaryFingerprintProbe(
+        name="appFw.so",
+        wire_path=b"../../usr/lib/appFw.so",
+        expected_len=99960744,
+        expected_sha256="2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b",
+        expected_head4k_sha256="74e5dfe25a91ae39",
+        expected_tail4k_sha256="281e5065c2e42674",
+        partition="nflasha15:/usr",
+        unpacked_rel="0700_part_image/dev/nflasha15_unpacked/lib/appFw.so",
+        expected_elf_shoff=0x5F540E8,
+    ),
+)
+
+BINARY_FINGERPRINT_WIRE_PATHS: tuple[bytes, ...] = tuple(p.wire_path for p in BINARY_FINGERPRINT_PROBES)
+
+_COMPILE_STAMP_RE = re.compile(
+    rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-3]\d 202\d(?:[ \x00]\d\d:\d\d:\d\d)?|32014_\d{2}\.\d{10}"
+)
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _parse_elf_shoff(data: bytes) -> int | None:
+    """Return ELF64/ELF32 e_shoff from the ELF header, or None for non-ELF binaries."""
+    if len(data) < 64 or data[:4] != b"\x7fELF":
+        return None
+    ei_class, ei_data = data[4], data[5]
+    end = "<" if ei_data == 1 else ">" if ei_data == 2 else ""
+    if not end:
+        return None
+    if ei_class == 2:
+        return int(struct.unpack_from(end + "Q", data, 40)[0])
+    if ei_class == 1:
+        return int(struct.unpack_from(end + "I", data, 32)[0])
+    return None
+
+
+def _sanitize_ascii_stamp(raw: bytes) -> str:
+    """Sanitize a firmware compile-date/build-ID slice to printable ASCII (zero PII)."""
+    chars = []
+    for b in raw:
+        if b == 0:
+            chars.append(" ")
+        elif 0x20 <= b <= 0x7E:
+            chars.append(chr(b))
+        else:
+            chars.append(".")
+    return " ".join("".join(chars).split())
+
+
+def _fingerprint_binary(bp: BinaryFingerprintProbe, raw: bytes) -> dict[str, Any]:
+    """Compute full, head4k/tail4k, ELF e_shoff, and optional timestamp-masked SHA-256."""
+    got_sha = _sha256(raw)
+    head4k = _sha256(raw[:4096])[:16]
+    tail4k = _sha256(raw[-4096:])[:16]
+    elf_shoff = _parse_elf_shoff(raw)
+    full_match = len(raw) == bp.expected_len and got_sha == bp.expected_sha256
+
+    masked_sha: str | None = None
+    masked_match: bool | None = None
+    stamps: list[str] = []
+    if bp.stamp_windows:
+        if len(raw) == bp.expected_len:
+            buf = bytearray(raw)
+            for off, ln in bp.stamp_windows:
+                if off + ln <= len(buf):
+                    stamps.append(_sanitize_ascii_stamp(raw[off : off + ln]))
+                    buf[off : off + ln] = b"\x00" * ln
+            masked_sha = _sha256(bytes(buf))
+            if bp.expected_masked_sha256 is not None:
+                masked_match = masked_sha == bp.expected_masked_sha256
+        else:
+            stamps = [
+                _sanitize_ascii_stamp(m.group(0))
+                for m in list(_COMPILE_STAMP_RE.finditer(raw))[:6]
+            ]
+            if bp.expected_masked_sha256 is not None:
+                masked_match = False
+
+    return {
+        "name": bp.name,
+        "partition": bp.partition,
+        "bytes": len(raw),
+        "expected_bytes": bp.expected_len,
+        "sha256": got_sha,
+        "head4k_sha256": head4k,
+        "tail4k_sha256": tail4k,
+        "elf_shoff": elf_shoff,
+        "masked_sha256": masked_sha,
+        "masked_match": masked_match,
+        "stamps": stamps,
+        "status": "match" if full_match else "mismatch",
+        "ok": full_match,
+    }
+
+
+def _format_binary_fingerprint_line(rec: dict[str, Any]) -> str:
+    st_map = {"match": "MATCH   ", "mismatch": "MISMATCH", "unavail": "UNAVAIL "}
+    st_s = st_map.get(rec.get("status", "unavail"), "UNAVAIL ")
+    if rec.get("status") == "unavail":
+        return (
+            f"  [{st_s}] {rec['name']:22s} ({rec['partition']:16s}) "
+            f"{rec['bytes']:10d} B detail={rec.get('detail', 'unavailable')}"
+        )
+    parts = [
+        f"sha256={rec['sha256'][:16]}...",
+        f"head4k={rec['head4k_sha256']}",
+        f"tail4k={rec['tail4k_sha256']}",
+    ]
+    if rec.get("elf_shoff") is not None:
+        parts.append(f"e_shoff=0x{int(rec['elf_shoff']):x}")
+    if rec.get("masked_match") is True:
+        parts.append(f"masked=MATCH({rec['masked_sha256'][:16]})")
+    elif rec.get("masked_match") is False:
+        m_s = rec["masked_sha256"][:16] if rec.get("masked_sha256") else "len_diff"
+        parts.append(f"masked=DIFF({m_s})")
+    if rec.get("stamps"):
+        parts.append(f"stamps={rec['stamps']!r}")
+    return f"  [{st_s}] {rec['name']:22s} ({rec['partition']:16s}) {rec['bytes']:10d} B " + " ".join(parts)
+
+
+def _is_guard_refusal(exc: BaseException) -> bool:
+    return type(exc).__name__ == "GuardRefusal"
 
 
 def verify_msc_device_id(vid: int | None, pid: int | None, stop_exc: type[Exception] = RuntimeError) -> None:
@@ -162,11 +384,17 @@ def verify_camera_identity(
     probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
     tag: str = "pre_stage",
     collect_all: bool = False,
+    binary_probes: Sequence[BinaryFingerprintProbe] | None = None,
 ) -> dict[str, Any]:
     """Read-only exact ILCE-7CM2 Ver. 2.01 build check across all firmware partitions.
 
     Raises `stop_exc` on ANY missing, unreadable, short/corrupt, or mismatched file
     BEFORE any SET_FILE2 staging or FILE_DELETE2 cleanup can execute.
+
+    When `collect_all=True` (used by `--probe-identity --go`), collects all 5 core partition
+    probes AND read-only `BINARY_FINGERPRINT_PROBES` (when `probes is IDENTITY_PROBES` and
+    `tag != "probe_sim"`, or when `binary_probes` is explicitly provided), printing live
+    zero-write, zero-PII diagnostics before failing closed on any mismatch.
     """
     if not probes:
         raise stop_exc("IDENTITY REFUSED (empty identity probe table): nothing was staged, written, or deleted.")
@@ -179,8 +407,16 @@ def verify_camera_identity(
     for probe in probes:
         try:
             there, data = read_fn(camera, probe.wire_path)
-        except stop_exc:
-            raise
+        except stop_exc as exc:
+            if not collect_all or _is_guard_refusal(exc):
+                raise
+            msg = (
+                f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
+                f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
+            )
+            failures.append(msg)
+            records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": str(exc)})
+            continue
         except Exception as exc:
             msg = (
                 f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
@@ -254,7 +490,14 @@ def verify_camera_identity(
             "text": preview,
         })
 
-    if failures:
+    active_binary_probes: Sequence[BinaryFingerprintProbe] = ()
+    if collect_all:
+        if binary_probes is not None:
+            active_binary_probes = binary_probes
+        elif probes is IDENTITY_PROBES and tag != "probe_sim":
+            active_binary_probes = BINARY_FINGERPRINT_PROBES
+
+    if collect_all and (failures or active_binary_probes):
         if session is not None and hasattr(session, "say"):
             session.say(f"Identity probe diagnostic summary ({tag}, 0 writes, 0 PII):")
             for rec in records:
@@ -262,6 +505,88 @@ def verify_camera_identity(
                 txt_s = f" text={rec['text']!r}" if rec.get("text") is not None else ""
                 sha_s = rec["sha256"][:16] + "..." if rec["sha256"] else rec.get("detail", "none")
                 session.say(f"  [{st_s}] {rec['name']:22s} ({rec['partition']:14s}) {rec['bytes']:6d} B sha256={sha_s}{txt_s}")
+
+    binary_records: list[dict[str, Any]] = []
+    if active_binary_probes:
+        if session is not None and hasattr(session, "say"):
+            session.say(f"Binary fingerprint summary ({tag}, read-only GET_FILE2, 0 writes, 0 PII):")
+        for bp in active_binary_probes:
+            try:
+                there, data = read_fn(camera, bp.wire_path)
+            except stop_exc as exc:
+                if _is_guard_refusal(exc):
+                    raise
+                rec = {
+                    "name": bp.name,
+                    "partition": bp.partition,
+                    "bytes": 0,
+                    "expected_bytes": bp.expected_len,
+                    "sha256": "",
+                    "status": "unavail",
+                    "ok": False,
+                    "detail": str(exc),
+                }
+                binary_records.append(rec)
+                if session is not None and hasattr(session, "say"):
+                    session.say(_format_binary_fingerprint_line(rec))
+                continue
+            except Exception as exc:
+                rec = {
+                    "name": bp.name,
+                    "partition": bp.partition,
+                    "bytes": 0,
+                    "expected_bytes": bp.expected_len,
+                    "sha256": "",
+                    "status": "unavail",
+                    "ok": False,
+                    "detail": f"error: {type(exc).__name__}: {exc}",
+                }
+                binary_records.append(rec)
+                if session is not None and hasattr(session, "say"):
+                    session.say(_format_binary_fingerprint_line(rec))
+                # Stop further reads after a raw transport/timeout exception to avoid USB desync.
+                break
+
+            if not there or not isinstance(data, (bytes, bytearray)) or len(data) == 0:
+                rec = {
+                    "name": bp.name,
+                    "partition": bp.partition,
+                    "bytes": 0,
+                    "expected_bytes": bp.expected_len,
+                    "sha256": "",
+                    "status": "unavail",
+                    "ok": False,
+                    "detail": "missing",
+                }
+                binary_records.append(rec)
+                if session is not None and hasattr(session, "say"):
+                    session.say(_format_binary_fingerprint_line(rec))
+                continue
+
+            rec = _fingerprint_binary(bp, bytes(data))
+            binary_records.append(rec)
+            if session is not None and hasattr(session, "say"):
+                session.say(_format_binary_fingerprint_line(rec))
+            if not rec["ok"]:
+                masked_note = ""
+                if rec.get("masked_match") is True:
+                    masked_note = " (timestamp-masked code/tables MATCH)"
+                elif rec.get("masked_match") is False:
+                    masked_note = " (timestamp-masked code/tables DIFFER)"
+                failures.append(
+                    f"IDENTITY REFUSED ({tag}: binary {bp.name} [{bp.partition}] mismatch — "
+                    f"got {rec['bytes']} B sha256={rec['sha256'][:16]}..., expected {bp.expected_len} B "
+                    f"sha256={bp.expected_sha256[:16]}...{masked_note}): "
+                    "nothing was staged, written, or deleted."
+                )
+
+    if session is not None and hasattr(session, "results") and isinstance(session.results, dict):
+        if collect_all:
+            session.results["identity_probe_records"] = records
+        if binary_records:
+            session.results["binary_fingerprints"] = binary_records
+
+    if failures:
         raise stop_exc(failures[0])
 
     summary = {
@@ -273,6 +598,8 @@ def verify_camera_identity(
         "chassis": seen_chassis or EXPECTED_CHASSIS,
         "probes": records,
     }
+    if binary_records:
+        summary["binary_fingerprints"] = binary_records
     if session is not None:
         if hasattr(session, "results") and isinstance(session.results, dict):
             session.results["identity_gate"] = summary
@@ -473,12 +800,14 @@ def install_identity_gate(
     service: Any | None = None,
     *,
     probes: Sequence[IdentityProbe] = IDENTITY_PROBES,
+    binary_probes: Sequence[BinaryFingerprintProbe] = BINARY_FINGERPRINT_PROBES,
 ) -> None:
     """Idempotently hook exact ILCE-7CM2 Ver. 2.01 pre-staging & pre-cleanup checks into CT6/CT1.
 
     Hooks:
-      1. R.PATHS: allowlists read-only GET_FILE2 on all IDENTITY_PROBES wire paths (SET_FILE2 /
-         FILE_DELETE2 remain strictly locked to LIB_PATH / checked RESULT_PATH in Guard.send).
+      1. R.PATHS: allowlists read-only GET_FILE2 on all IDENTITY_PROBES and BINARY_FINGERPRINT_PROBES
+         wire paths (SET_FILE2 / FILE_DELETE2 remain strictly locked to LIB_PATH / checked RESULT_PATH
+         in Guard.send).
       2. R.known_answer(session, camera): verifies ALL 5 partition fingerprints BEFORE
          body_run staging/leftover-removal, body_clear_result deletion, or body_remove_only deletion.
       3. R.make_sim(lib, files, fault): seeds the simulated camera with local unpacked Ver. 2.01
@@ -489,7 +818,7 @@ def install_identity_gate(
     # 1. Extend read-only SET_FILE_PATH allowlist on R (never modifies SET_FILE2/FILE_DELETE2 rules)
     cur_paths = tuple(getattr(R, "PATHS", ()))
     merged = list(cur_paths)
-    for wp in (p.wire_path for p in probes):
+    for wp in (*(p.wire_path for p in probes), *(bp.wire_path for bp in binary_probes)):
         if wp not in merged:
             merged.append(wp)
     R.PATHS = tuple(merged)

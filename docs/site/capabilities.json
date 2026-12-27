@@ -30,8 +30,8 @@
   },
   "verification_counts": {
     "total": 69,
-    "camera_tested": 26,
-    "emulator_verified": 33,
+    "camera_tested": 28,
+    "emulator_verified": 31,
     "lab_rd": 10
   },
   "capabilities": [
@@ -480,7 +480,7 @@
       "id": "zero-nvram-pixel-shift",
       "name": "Pixel Shift",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -489,9 +489,9 @@
         "tools/builders/build_pixel_shift_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Pixel Shift",
-      "summary": "Capture 4 or 16 RAW files. The sequence was tested on camera. Precise sensor movement remains unconfirmed."
+      "summary": "Capture 4 or 16 separate native .ARW files with sensor-shift stepping between frames to merge on a computer."
     },
     {
       "id": "raw-nr-stack-and-cinemadng-14b",
@@ -510,7 +510,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
       "badge": "Software tested",
       "title": "RAW stacking and CinemaDNG",
-      "summary": "Merge shots for lower noise, HDR or a Pixel Shift image. Save the results as DNG files."
+      "summary": "Stack RAW bursts in camera into one .DNG for low-light and astro noise reduction, exposure-bracket HDR, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging."
     },
     {
       "id": "suspend-to-ram-wake-heal-auto-restore",
@@ -692,7 +692,7 @@
       "id": "all-34-language-unlock-force-english",
       "name": "Menu languages",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 31",
@@ -702,7 +702,7 @@
         "tools/src/lang_unlock_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_LANGUAGE_UNLOCK.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Menu languages",
       "summary": "Choose from 34 built-in menu languages on supported regional bodies, including English."
     },

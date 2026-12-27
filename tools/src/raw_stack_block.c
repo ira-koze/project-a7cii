@@ -283,11 +283,12 @@ static u32 rs_read_sysmode(void) {
     return rs_read_u32_getter(APPFW_GETTER_SYSMODE, G_SYSMODE, APPFW_SYSMODE_OFF, RS_SYSMODE_STILLS);
 }
 
-/* 0 ms Playback preemption + shutdown/cancel check! */
+/* 0 ms Playback (4/5/6) & non-Stills mode-change preemption + shutdown/cancel check! */
 static int rs_should_preempt(volatile struct rs_data *d) {
     if (d->shutdown || d->cancel_req) return 1;
-    if (rs_read_sysmode() == 4u) {
-        d->playback_yields++;
+    u32 sm = rs_read_sysmode();
+    if (rs_should_preempt_mode(d->hud.phase, sm)) {
+        if (sm >= 4u) d->playback_yields++;
         __atomic_store_n(&d->cancel_req, 1u, __ATOMIC_RELEASE);
         return 1;
     }
@@ -361,19 +362,10 @@ static void rs_read_slate_peer(struct rs_slate_info *out) {
     out->present = 1u;
 }
 
-static void rs_sync_from_csnp_peer(volatile struct rs_data *d) {
-    (void)d;
-    if (H.base < 0x10000ULL) return;
-    u64 fn_avail = *(const volatile u64 *)(H.base + RS_CSNP_LEAF_VA + 0xA8ULL);
-    if (!rs_is_outside_appfw(fn_avail) || (fn_avail & 0xFFFULL) != 0x40ULL) return;
-}
-
 /* Decode Ver. 2.01 EXTERN_VAL_SHUTTER_TYPE (0x07E6F220: 1=AUTO, 2=MECHA, 3=ELEC)
  * -> Cetus PID 0x40CE wire enum (appFw:0x03527E78 strictly asserts 0=Auto, 1=Mech, 2=Elec when silent_mode=0!). */
 static u32 rs_decode_prm_shutter_type(u32 prm_val) {
-    if (prm_val == 3u) return 2u;
-    if (prm_val == 2u) return 1u;
-    return 0u;
+    return rs_decode_prm_shutter_type_core(prm_val);
 }
 
 static int rs_ipc_shutter_type(volatile struct rs_data *d, u32 stype) {
@@ -388,7 +380,7 @@ static int rs_ipc_shutter_type(volatile struct rs_data *d, u32 stype) {
 
 static int rs_ipc_s2_press(volatile struct rs_data *d) {
     if (!rs_cetus_ready() || !rs_prologue_ok(H.base, APPFW_PID_4038, G_PID_4038, 3u)) return 0;
-    struct rs_ipc_4038_in in = { 0u, 1u, 0u };
+    struct rs_ipc_4038_in in = { 0u, RS_PID_4038_TRIG_STILL, 0u };
     u32 err = 0u;
     APPFW_FN(rs_ipc_4038_fn_t, APPFW_PID_4038)(&in, &err);
     d->ipc_4038_calls++;
@@ -397,7 +389,7 @@ static int rs_ipc_s2_press(volatile struct rs_data *d) {
 
 static int rs_ipc_s2_release(volatile struct rs_data *d) {
     if (!rs_cetus_ready() || !rs_prologue_ok(H.base, APPFW_PID_4039, G_PID_4039, 3u)) return 0;
-    struct rs_ipc_4039_in in = { 0u, 1u, 0u };
+    struct rs_ipc_4039_in in = { 0u, RS_PID_4038_TRIG_STILL, 0u };
     u32 err = 0u;
     APPFW_FN(rs_ipc_4039_fn_t, APPFW_PID_4039)(&in, &err);
     d->ipc_4039_calls++;
@@ -410,7 +402,9 @@ static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *me
     *menu_cancelled_out = 0;
     u32 captured = 0u;
     if (n_frames == 0u) return 0u;
-    int hi_plus = ((d->v3_flags & RS_V3_FLAG_HI_PLUS_BURST) != 0u && n_frames >= 4u) ? 1 : 0;
+    /* Continuous Hi+ S2 hold ONLY for CinemaDNG roll (bounded <= 3 s); still stacks use exact per-frame S2 pulses! */
+    int hi_plus = ((d->v3_flags & RS_V3_FLAG_HI_PLUS_BURST) != 0u &&
+                   d->active_mode == RS_MODE_CINEMADNG_SEQ && n_frames >= 4u) ? 1 : 0;
 
     if (hi_plus) {
         u32 sid0 = rs_read_active_screen_id();
@@ -425,7 +419,7 @@ static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *me
         }
         if (rs_ipc_s2_press(d)) {
             u32 prev_st = 0u, hold_ticks = 0u, idle_ticks = 0u;
-            while (captured < n_frames && hold_ticks < 240u) {
+            while (captured < n_frames && hold_ticks < 60u) {
                 rs_sleep_ms(RS_TICK_MS);
                 hold_ticks++;
                 u32 sid = rs_read_active_screen_id();
@@ -456,7 +450,7 @@ static u32 rs_capture_burst_v3(volatile struct rs_data *d, u32 n_frames, int *me
             else if (tc >= RS_TEMP_ABORT_C) d->hud.last_err = RS_ERR_THERMAL_ABORT;
             break;
         }
-        (void)rs_ipc_s2_press(d);
+        if (!rs_ipc_s2_press(d)) { d->hud.last_err = RS_ERR_NO_FRAMES; break; }
         rs_sleep_ms(90u);
         (void)rs_ipc_s2_release(d);
         captured++;
@@ -568,44 +562,17 @@ struct rs_sd_file {
     u8    is_open;
 };
 
-static int rs_pfx(const char *s, const char *p) {
-    while (*p) { if (*s++ != *p++) return 0; }
-    return 1;
-}
-
-static int rs_is_forbidden_nand_dev_name(const char *s) {
-    return (s && rs_pfx(s, "/dev/nflash")) ? 1 : 0;
-}
-
-static int rs_is_removable_sd_dev_name(const char *s) {
-    if (!s || rs_is_forbidden_nand_dev_name(s)) return 0;
-    if (rs_pfx(s, "/nondev/rm") && s[10] >= '0' && s[10] <= '3' && s[11] == '\0') return 1;
-    if (!rs_pfx(s, "/dev/")) return 0;
-    s += 5;
-    if (rs_pfx(s, "mmc") && s[3] >= 'a' && s[3] <= 'e') return 1;
-    if (rs_pfx(s, "ms") && (s[2] == '\0' || rs_pfx(s + 2, "sdadp"))) return 1;
-    if (rs_pfx(s, "sd") && s[2] >= 'a' && s[2] <= 'd' && s[3] == '\0') return 1;
-    return (rs_pfx(s, "sxs_blk") || rs_pfx(s, "nvme") || rs_pfx(s, "usb_ext")) ? 1 : 0;
-}
-
-static char rs_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
-    char c = (char)(raw_letter & 0xFF);
-    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-    if (c < 'A' || c > 'Z') return 0;
-    if (have_mask && ((mount_mask >> (u32)(c - 'A')) & 1u) == 0u) return 0;
-    return c;
-}
-
-static void *rs_plt_fallback(u64 plt_off) {
-    if (!rs_cetus_ready() || plt_off == 0ULL) return (void *)0;
+static void *rs_plt_fallback(u64 plt_off, u64 got_off) {
+    if (!rs_cetus_ready() || plt_off == 0ULL || got_off == 0ULL) return (void *)0;
     const volatile u32 *p = (const volatile u32 *)(H.base + plt_off);
     if (p[3] != 0xD61F0220u) return (void *)0;
+    if (*(const volatile u64 *)(H.base + got_off) < 0x10000ULL) return (void *)0;
     return (void *)(H.base + plt_off);
 }
 
 __attribute__((noinline))
 static void rs_fsys_init(volatile struct rs_data *d) {
-    if (d->fsys_inited) return;
+    if (d->fsys_inited && d->fsys_avail) return;
     static const char syms_z[] =
         "Fsys_GetMountDrives\0" "Fsys_GetDriveLetter\0" "Fsys_FindFirst\0"
         "Fsys_FindNext\0"       "Fsys_Open\0"           "Fsys_Close\0"
@@ -628,86 +595,65 @@ static void rs_fsys_init(volatile struct rs_data *d) {
         (u32)APPFW_PLT_FSYS_RENAME,
         (u32)APPFW_PLT_FSYS_REMOVE,
     };
+    static const u32 got_offs[14] = {
+        0u,
+        (u32)APPFW_GOT_FSYS_GET_DRV,
+        (u32)APPFW_GOT_FSYS_FIND_FIRST,
+        (u32)APPFW_GOT_FSYS_FIND_NEXT,
+        (u32)APPFW_GOT_FSYS_OPEN,
+        (u32)APPFW_GOT_FSYS_CLOSE,
+        (u32)APPFW_GOT_FSYS_READ,
+        (u32)APPFW_GOT_FSYS_WRITE,
+        (u32)APPFW_GOT_FSYS_SEEK,
+        0u,
+        0u,
+        (u32)APPFW_GOT_FSYS_MKDIR,
+        (u32)APPFW_GOT_FSYS_RENAME,
+        (u32)APPFW_GOT_FSYS_REMOVE,
+    };
     for (u32 i = 0u; i < 14u; i++) {
         void *fn = rs_safe_dlsym(rs_zstr_nth(syms_z, i));
-        if (!fn && plt_offs[i] != 0u) fn = rs_plt_fallback((u64)plt_offs[i]);
+        if (!fn && plt_offs[i] != 0u) fn = rs_plt_fallback((u64)plt_offs[i], (u64)got_offs[i]);
         d->fsys_fn[i] = fn;
     }
-    /* Strict 0-NAND rule: require Fsys_GetDriveLetter (fn[1]) + complete Fsys_* core
-     * (Fsys_GetMountDrives fn[0], Fsys_Flush fn[9], Fsys_FlushVolume fn[10] are optional!) */
+    /* Strict 0-NAND rule: require Fsys_GetDriveLetter (fn[1]) + complete Fsys_* core incl. Mkdir (fn[11]).
+     * Never latch fsys_inited=1 if init fails, so a subsequent job retries cleanly! */
     d->fsys_avail = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
                      d->fsys_fn[4] && d->fsys_fn[5] && d->fsys_fn[6] && d->fsys_fn[7] &&
-                     d->fsys_fn[8] && d->fsys_fn[12]) ? 1u : 0u;
-    d->fsys_inited = 1u;
+                     d->fsys_fn[8] && d->fsys_fn[11] && d->fsys_fn[12]) ? 1u : 0u;
+    if (d->fsys_avail) d->fsys_inited = 1u;
+}
+
+static int rs_fsys_probe_dcim_cb(char drv, void *ctx) {
+    volatile struct rs_data *d = (volatile struct rs_data *)ctx;
+    int (*ff)(const char *, u8, void *) = (int (*)(const char *, u8, void *))d->fsys_fn[2];
+    if (!ff) return 0;
+    u8 *fctx = (u8 *)d->dir_io.fsys_find_ctx;
+    char p[12];
+    rs_copy(p, "A:/DCIM", 8u);
+    p[0] = drv;
+    if (ff(p, RS_FSYS_ATTR_ALL, fctx) == 0 && (fctx[0x26u] & 0x10u) != 0u) return 1;
+    p[7] = '/'; p[8] = '*'; p[9] = '\0';
+    return (ff(p, RS_FSYS_ATTR_ALL, fctx) == 0) ? 1 : 0;
 }
 
 __attribute__((noinline))
 static const char *rs_find_dcim_root(volatile struct rs_data *d) {
-    /* Verified Ver. 2.01 Sony-native media_slots (0x07E5D0F8, mtype 3=SD/MS or 9=CFexpress)
-     * + full 27-entry non-NAND libInfraFsys.so m_deviceFileInfo fallback (0 /dev/nflash* NAND!). */
-    static const char sd_sufs_z[] =
-        "mmcaa\0" "mmca\0" "mmcab\0" "mmcac\0" "mmcad\0"
-        "mmcba\0" "mmcb\0" "mmcbb\0" "mmcbc\0" "mmcbd\0"
-        "mmcca\0" "mmcc\0" "mmccb\0" "mmccc\0" "mmccd\0"
-        "ms\0"    "mssdadp0\0" "mssdadp1\0"
-        "sda\0"   "sdb\0"  "sdc\0"   "sdd\0"
-        "sxs_blk0\0" "sxs_blk1\0" "nvme0n1\0" "nvme1n1\0" "nvme2n1\0";
     rs_fsys_init(d);
     if (d->fsys_avail) {
-        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
-        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
-        int (*get_drv)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-        char drv = 0, cand_drv = 0;
-
-        /* Tier 1 + Tier 3 candidate in one compact 3-slot pass over Sony media_slots (0x07E5D0F8) */
-        if (rs_prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)) {
-            const volatile u8 *slots = (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF);
-            int slot_chk_mask = (have_mask && mask != 0u) ? 1 : 0;
-            for (u32 s = 0u; s < 3u; s++) {
-                const volatile u8 *ent = slots + s * 0x70u;
-                char sdev[24];
-                for (u32 j = 0u; j < 21u; j++) {
-                    sdev[j] = (char)ent[4u + j];
-                    if (sdev[j] == '\0') break;
-                }
-                sdev[21] = '\0';
-                if (rs_is_forbidden_nand_dev_name(sdev)) continue;
-                char sd = rs_norm_sd_drive((int)ent[0x19u], mask, slot_chk_mask);
-                if (sd == 0) continue;
-                u32 mtype = *(const volatile u32 *)(ent + 0x1cu);
-                u32 st28  = *(const volatile u32 *)(ent + 0x28u);
-                if (mtype == 3u || mtype == 9u || rs_is_removable_sd_dev_name(sdev)) {
-                    drv = sd;
-                    break;
-                } else if (cand_drv == 0 && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
-                    cand_drv = sd;
-                }
-            }
-        }
-        /* Tier 2: Ver. 2.01 /nondev/rm2..3 + 27-entry /dev/ non-NAND m_deviceFileInfo probe */
-        if (drv == 0 && get_drv) {
-            static const char rm_devs_z[] = "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0";
-            for (u32 i = 0u; i < 3u && drv == 0; i++) {
-                drv = rs_norm_sd_drive(get_drv(rs_zstr_nth(rm_devs_z, i)), mask, have_mask);
-            }
-            char devp[20];
-            devp[0] = '/'; devp[1] = 'd'; devp[2] = 'e'; devp[3] = 'v'; devp[4] = '/';
-            for (u32 i = 0u; i < 27u && drv == 0; i++) {
-                const char *suf = rs_zstr_nth(sd_sufs_z, i);
-                u32 k = 0u;
-                while (suf[k] && k < 14u) { devp[5u + k] = suf[k]; k++; }
-                devp[5u + k] = '\0';
-                drv = rs_norm_sd_drive(get_drv(devp), mask, have_mask);
-                if (drv != 0) break;
-            }
-        }
-        if (drv == 0) drv = cand_drv;
+        const volatile u8 *slots = rs_prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)
+                                 ? (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF)
+                                 : (const volatile u8 *)0;
+        char drv = rs_resolve_sd_drive_3tier((rs_fsys_getdrv_fn_t)d->fsys_fn[1],
+                                             (rs_fsys_getmnt_fn_t)d->fsys_fn[0],
+                                             slots, rs_fsys_probe_dcim_cb, (void *)d);
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) return (const char *)0; /* FAIL CLOSED: 0 NAND, NEVER fallback to /mnt/sd*! */
         rs_copy((void *)d->dcim_root_buf, "A:/DCIM", 8u);
         d->dcim_root_buf[0] = drv;
         return (const char *)d->dcim_root_buf;
     }
+    if (rs_cetus_ready()) return (const char *)0; /* Real camera without Fsys: fail closed! */
     /* POSIX fallback strictly ONLY when libInfraFsys.so absent (host/QEMU)! */
     static const char cands_z[] = "/mnt/sd/DCIM\0/mnt/sd0/DCIM\0/mnt/sd1/DCIM\0";
     for (u32 i = 0u; i < 3u; i++) {
@@ -834,6 +780,13 @@ static void rs_sd_mkdir(volatile struct rs_data *d, const char *dir_path) {
     }
 }
 
+__attribute__((noinline))
+static void rs_sd_mkdir_sub(volatile struct rs_data *d, const char *root, const char *sub, char *out, u32 cap) {
+    rs_sd_mkdir(d, root);
+    rs_join_path(out, cap, root, sub);
+    rs_sd_mkdir(d, out);
+}
+
 static void rs_sd_remove(volatile struct rs_data *d, const char *path) {
     if (d->fsys_avail) {
         if (d->fsys_fn[13]) (void)((int (*)(const char *))d->fsys_fn[13])(path);
@@ -842,11 +795,12 @@ static void rs_sd_remove(volatile struct rs_data *d, const char *path) {
     }
 }
 
-/* CRITICAL Ver. 2.01 contract: Fsys_Rename takes BASENAME ONLY as arg 2! */
+/* CRITICAL Ver. 2.01 contract: Fsys_Rename takes BASENAME ONLY as arg 2 & returns EEXIST if target exists! */
 static int rs_sd_rename_atomic(volatile struct rs_data *d, const char *tmp_full, const char *dst_full) {
     if (d->fsys_avail) {
         const char *base = rs_fsys_basename_only(dst_full);
         if (!base) return 0;
+        rs_sd_remove(d, dst_full);
         return (((int (*)(const char *, const char *))d->fsys_fn[12])(tmp_full, base) == 0) ? 1 : 0;
     }
     return (rs_sc(RS_NR_RENAMEAT, RS_AT_FDCWD, (i64)tmp_full, RS_AT_FDCWD, (i64)dst_full, 0, 0) == 0) ? 1 : 0;
@@ -909,7 +863,6 @@ static void rs_cb_scan_109(volatile struct rs_data *d, const char *nm, u8 is_dir
 
 static void rs_init_seq_from_sd(volatile struct rs_data *d, const char *dcim_root) {
     if (!dcim_root || d->seq_scanned != 0u) return;
-    rs_sync_from_csnp_peer(d);
     char dir_p[96];
     rs_join_path(dir_p, sizeof(dir_p), dcim_root, RS_OUT_DIR_NAME);
     rs_sd_foreach_dir(d, dir_p, rs_cb_scan_103, (void *)0);
@@ -1176,55 +1129,43 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
 
     for (u32 f = 0u; f < n_valid; f++) rs_zero((void *)&d->shifts[f], (u32)sizeof(d->shifts[f]));
 
-    if (do_align && n_valid > 1u && ref_w >= 48u && ref_h >= 48u && !rs_should_preempt(d)) {
+    if (do_align && n_valid > 1u && ref_w >= 768u && ref_h >= 768u && !rs_should_preempt(d)) {
         d->hud.phase = RS_PHASE_ALIGNING;
         d->align_runs++;
         u16 *ref_s2 = (u16 *)scratch;
         u16 *cur_s2 = ref_s2 + (RS_ALIGN_PATCH_MAX * RS_ALIGN_PATCH_MAX);
         u16 *ref_s4 = cur_s2 + (RS_ALIGN_PATCH_MAX * RS_ALIGN_PATCH_MAX);
         u16 *cur_s4 = ref_s4 + ((RS_ALIGN_PATCH_MAX / 2u) * (RS_ALIGN_PATCH_MAX / 2u));
-
-        if (ref_w >= 768u && ref_h >= 768u) {
-            const u32 pw = RS_ALIGN_PATCH_MAX, ph = RS_ALIGN_PATCH_MAX, tw = pw * 2u, th = ph * 2u;
-            i32 tile_dx[RS_MAX_FRAMES][9], tile_dy[RS_MAX_FRAMES][9];
-            for (u32 ty = 0u; ty < 3u && !rs_should_preempt(d); ty++) {
-                u32 cy = (ref_h * (ty + 1u)) / 4u;
-                u32 y0 = (cy > th / 2u) ? (cy - th / 2u) : 0u;
-                if (y0 + th > ref_h) y0 = ref_h - th;
-                y0 &= ~1u;
-                for (u32 tx = 0u; tx < 3u && !rs_should_preempt(d); tx++) {
-                    u32 cx = (ref_w * (tx + 1u)) / 4u;
-                    u32 x0 = (cx > tw / 2u) ? (cx - tw / 2u) : 0u;
-                    if (x0 + tw > ref_w) x0 = ref_w - tw;
-                    x0 &= ~1u;
-                    (void)rs_sd_pread_superpixel_tile(d, (const char *)d->scan_paths[d->valid_idx[0]],
-                                                      d->arw_infos[0].strip_offset, ref_w, x0, y0, pw, ph, cur_band, band_rows, ref_s2);
-                    u32 tidx = ty * 3u + tx;
-                    for (u32 f = 1u; f < n_valid && !rs_should_preempt(d); f++) {
-                        (void)rs_sd_pread_superpixel_tile(d, (const char *)d->scan_paths[d->valid_idx[f]],
-                                                          d->arw_infos[f].strip_offset, ref_w, x0, y0, pw, ph, cur_band, band_rows, cur_s2);
-                        struct rs_shift sh = rs_align_tile_c2f(ref_s2, cur_s2, pw, ph, ref_s4, cur_s4, RS_ALIGN_MAX_C4);
-                        tile_dx[f][tidx] = sh.dx; tile_dy[f][tidx] = sh.dy;
-                    }
+        const u32 pw = RS_ALIGN_PATCH_MAX, ph = RS_ALIGN_PATCH_MAX, tw = pw * 2u, th = ph * 2u;
+        i32 tile_dx[RS_MAX_FRAMES][9], tile_dy[RS_MAX_FRAMES][9];
+        rs_zero(tile_dx, (u32)sizeof(tile_dx));
+        rs_zero(tile_dy, (u32)sizeof(tile_dy));
+        for (u32 ty = 0u; ty < 3u && !rs_should_preempt(d); ty++) {
+            u32 cy = (ref_h * (ty + 1u)) / 4u;
+            u32 y0 = (cy > th / 2u) ? (cy - th / 2u) : 0u;
+            if (y0 + th > ref_h) y0 = ref_h - th;
+            y0 &= ~1u;
+            for (u32 tx = 0u; tx < 3u && !rs_should_preempt(d); tx++) {
+                u32 cx = (ref_w * (tx + 1u)) / 4u;
+                u32 x0 = (cx > tw / 2u) ? (cx - tw / 2u) : 0u;
+                if (x0 + tw > ref_w) x0 = ref_w - tw;
+                x0 &= ~1u;
+                (void)rs_sd_pread_superpixel_tile(d, (const char *)d->scan_paths[d->valid_idx[0]],
+                                                  d->arw_infos[0].strip_offset, ref_w, x0, y0, pw, ph, cur_band, band_rows, ref_s2);
+                u32 tidx = ty * 3u + tx;
+                for (u32 f = 1u; f < n_valid && !rs_should_preempt(d); f++) {
+                    (void)rs_sd_pread_superpixel_tile(d, (const char *)d->scan_paths[d->valid_idx[f]],
+                                                      d->arw_infos[f].strip_offset, ref_w, x0, y0, pw, ph, cur_band, band_rows, cur_s2);
+                    struct rs_shift sh = rs_align_tile_c2f(ref_s2, cur_s2, pw, ph, ref_s4, cur_s4, RS_ALIGN_MAX_C4);
+                    tile_dx[f][tidx] = sh.dx; tile_dy[f][tidx] = sh.dy;
                 }
             }
+        }
+        if (!rs_should_preempt(d)) {
             for (u32 f = 1u; f < n_valid; f++) {
                 i32 mdx = rs_median9_i32(tile_dx[f]) & ~1, mdy = rs_median9_i32(tile_dy[f]) & ~1;
                 d->shifts[f].dx = mdx; d->shifts[f].dy = mdy;
                 d->hud.last_dx = mdx; d->hud.last_dy = mdy; d->hud.done_frames = f + 1u;
-            }
-        } else {
-            u32 pw = (ref_w / 2u) & ~3u; if (pw > RS_ALIGN_PATCH_MAX) pw = RS_ALIGN_PATCH_MAX;
-            u32 ph = (ref_h / 2u) & ~3u; if (ph > RS_ALIGN_PATCH_MAX) ph = RS_ALIGN_PATCH_MAX;
-            u32 x0 = ((ref_w - pw * 2u) / 2u) & ~1u, y0 = ((ref_h - ph * 2u) / 2u) & ~1u;
-            (void)rs_sd_pread_superpixel_tile(d, (const char *)d->scan_paths[d->valid_idx[0]],
-                                              d->arw_infos[0].strip_offset, ref_w, x0, y0, pw, ph, cur_band, band_rows, ref_s2);
-            for (u32 f = 1u; f < n_valid && !rs_should_preempt(d); f++) {
-                (void)rs_sd_pread_superpixel_tile(d, (const char *)d->scan_paths[d->valid_idx[f]],
-                                                  d->arw_infos[f].strip_offset, ref_w, x0, y0, pw, ph, cur_band, band_rows, cur_s2);
-                struct rs_shift sh = rs_align_tile_c2f(ref_s2, cur_s2, pw, ph, ref_s4, cur_s4, 8);
-                d->shifts[f].dx = sh.dx; d->shifts[f].dy = sh.dy;
-                d->hud.last_dx = sh.dx; d->hud.last_dy = sh.dy; d->hud.done_frames = f + 1u;
             }
         }
     }
@@ -1243,8 +1184,7 @@ static u32 rs_stream_stack_arws_to_dng(volatile struct rs_data *d, const char *d
     u32 rc = rs_dng_build_header(&dp, (u8 *)d->dng_hdr, RS_DNG_HDR_MAX_BYTES, &hdr_len, &pix_off);
     if (rc == RS_OK && !rs_should_preempt(d)) {
         char out_dir[96], fname[16], tname[16], fpath[128], tpath[128];
-        rs_join_path(out_dir, 96u, dcim_root, RS_OUT_DIR_NAME);
-        rs_sd_mkdir(d, out_dir);
+        rs_sd_mkdir_sub(d, dcim_root, RS_OUT_DIR_NAME, out_dir, 96u);
         d->out_seq++;
         u32 seq = d->out_seq % 10000u; if (seq == 0u) seq = 1u;
         fname[0]='R'; fname[1]='A'; fname[2]='W'; fname[3]='N';
@@ -1328,6 +1268,7 @@ static u32 rs_stream_arws_to_hdr_dng(volatile struct rs_data *d, const char *dci
     }
 
     const u32 strip_rows = (ref_h < 32u) ? (ref_h & ~1u) : 32u;
+    if (strip_rows < 4u) return RS_ERR_BAD_DIMS;
     u64 one_b = ((u64)ref_w * (u64)strip_rows * 2ULL + 63ULL) & ~63ULL;
     u64 scratch_sz = one_b * 4ULL; /* 3 input strips + 1 output strip = 1.79 MiB on 33 MP! */
     u8 *scratch = (u8 *)rs_anon_mmap(d, scratch_sz);
@@ -1385,8 +1326,7 @@ static u32 rs_stream_arws_to_hdr_dng(volatile struct rs_data *d, const char *dci
     u32 rc = hdr_dng16_build_header(&hcfg, (u8 *)d->dng_hdr, RS_DNG_HDR_MAX_BYTES, &hdr_len, &pix_off);
     if (rc == HDR_OK && !rs_should_preempt(d)) {
         char out_dir[96], fname[16], tname[16], fpath[128], tpath[128];
-        rs_join_path(out_dir, 96u, dcim_root, RS_OUT_DIR_NAME);
-        rs_sd_mkdir(d, out_dir);
+        rs_sd_mkdir_sub(d, dcim_root, RS_OUT_DIR_NAME, out_dir, 96u);
         d->hdr_seq++;
         u32 seq = d->hdr_seq % 10000u; if (seq == 0u) seq = 1u;
         fname[0]='H'; fname[1]='D'; fname[2]='R'; fname[3]='0';
@@ -1403,8 +1343,9 @@ static u32 rs_stream_arws_to_hdr_dng(volatile struct rs_data *d, const char *dci
             int ok = rs_sd_write_exact(d, &of, (const void *)d->dng_hdr, hdr_len);
             struct hdr_merge_cfg bcfg; rs_copy(&bcfg, &hcfg, (u32)sizeof(bcfg));
             const u16 *src_ptrs[3] = { src_b[0], src_b[1], src_b[2] };
-            for (u32 y0 = 0u; y0 < ref_h && ok && !rs_should_preempt(d); y0 += strip_rows) {
+            for (u32 y0 = 0u; y0 < ref_h && ok && !rs_should_preempt(d); ) {
                 u32 bh = (y0 + strip_rows <= ref_h) ? strip_rows : (ref_h - y0);
+                if (ref_h - (y0 + bh) == 2u && bh >= 6u) bh -= 2u; /* keep tail >= HDR_MIN_DIM (4) */
                 for (u32 k = 0u; k < n_valid && ok && !rs_should_preempt(d); k++) {
                     u32 idx = order[k];
                     ok = rs_sd_pread_band_shifted_path(d, (const char *)d->scan_paths[d->valid_idx[idx]],
@@ -1417,6 +1358,7 @@ static u32 rs_stream_arws_to_hdr_dng(volatile struct rs_data *d, const char *dci
                     }
                     ok = rs_sd_write_exact(d, &of, out_b, (u64)bh * (u64)ref_w * 2ULL);
                 }
+                y0 += bh;
             }
             if (ok && !rs_should_preempt(d)) {
                 rs_sd_flush(d, &of); rs_sd_close(d, &of);
@@ -1480,8 +1422,7 @@ static u32 rs_stream_arws_to_ps4_dng(volatile struct rs_data *d, const char *dci
     u32 rc = rs_ps4_dng16_build_header(&pcfg, (u8 *)d->dng_hdr, RS_DNG_HDR_MAX_BYTES, &hdr_len, &pix_off);
     if (rc == RS_OK && !rs_should_preempt(d)) {
         char out_dir[96], fname[16], tname[16], fpath[128], tpath[128];
-        rs_join_path(out_dir, 96u, dcim_root, RS_PXSH_DIR_NAME);
-        rs_sd_mkdir(d, out_dir);
+        rs_sd_mkdir_sub(d, dcim_root, RS_PXSH_DIR_NAME, out_dir, 96u);
         d->pxsh_seq++;
         u32 seq = d->pxsh_seq % 10000u; if (seq == 0u) seq = 1u;
         fname[0]='P'; fname[1]='X'; fname[2]='S'; fname[3]='H';
@@ -1584,6 +1525,7 @@ static u32 rs_stream_arws_to_cinemadng_seq(volatile struct rs_data *d, const cha
         if (info.wb_from_sr2) d->sr2_wb_hits++;
 
         if (written == 0u) {
+            rs_sd_mkdir(d, dcim_root);
             rs_sd_mkdir(d, cdng_root);
             d->cdng_clip_seq++;
             u32 cseq = d->cdng_clip_seq % 10000u; if (cseq == 0u) cseq = 1u;
@@ -1751,7 +1693,11 @@ static void rs_run_raw_stack_job(volatile struct rs_data *d, u32 mode) {
     }
 
     rs_save_stock_hw(d);
-    (void)rs_ipc_shutter_type(d, 2u /* Silent E-Shutter */);
+    if (d->saved.valid && d->saved.orig_shutter_type != 2u) {
+        if (!rs_ipc_shutter_type(d, 2u /* Silent E-Shutter */)) d->saved.valid = 0u;
+    } else {
+        d->saved.valid = 0u; /* Already on Electronic Shutter: avoid redundant PID_40CE IPC */
+    }
     d->hud.phase = RS_PHASE_CAPTURING;
     static const char k_cap_z[] =
         "RAW LAB \xC2\xB7 CAPTURING RAW BURST\0"

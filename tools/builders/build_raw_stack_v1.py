@@ -114,18 +114,29 @@ APPFW_TEMP_OFF          = 0x07E82E90
 APPFW_GETTER_NTSC_PAL   = 0x0287ABD8  # Wave 32 Bug 6: PRM_setting_ntsc_pal_selector (0=NTSC, 1=PAL)
 APPFW_NTSC_PAL_OFF      = 0x07E82C90
 
-# Verified Ver. 2.01 appFw.so PLT stubs for libInfraFsys.so (direct fallback if dlsym(0, ...) misses)
+# Verified Ver. 2.01 appFw.so PLT stubs & .got.plt slots for libInfraFsys.so (direct fallback if dlsym(0, ...) misses)
 APPFW_PLT_FSYS_GET_DRV    = 0x0165D660
+APPFW_GOT_FSYS_GET_DRV    = 0x05BC1338
 APPFW_PLT_FSYS_FIND_FIRST = 0x0165D610
+APPFW_GOT_FSYS_FIND_FIRST = 0x05BC1310
 APPFW_PLT_FSYS_FIND_NEXT  = 0x0165F550
+APPFW_GOT_FSYS_FIND_NEXT  = 0x05BC22B0
 APPFW_PLT_FSYS_OPEN       = 0x0165E3F0
+APPFW_GOT_FSYS_OPEN       = 0x05BC1A00
 APPFW_PLT_FSYS_CLOSE      = 0x0165FA20
+APPFW_GOT_FSYS_CLOSE      = 0x05BC2518
 APPFW_PLT_FSYS_READ       = 0x0165DCC0
+APPFW_GOT_FSYS_READ       = 0x05BC1668
 APPFW_PLT_FSYS_WRITE      = 0x0165DB20
+APPFW_GOT_FSYS_WRITE      = 0x05BC1598
 APPFW_PLT_FSYS_SEEK       = 0x0165E460
+APPFW_GOT_FSYS_SEEK       = 0x05BC1A38
 APPFW_PLT_FSYS_MKDIR      = 0x0165E080
+APPFW_GOT_FSYS_MKDIR      = 0x05BC1848
 APPFW_PLT_FSYS_RENAME     = 0x0165F880
+APPFW_GOT_FSYS_RENAME     = 0x05BC2448
 APPFW_PLT_FSYS_REMOVE     = 0x0165DA00
+APPFW_GOT_FSYS_REMOVE     = 0x05BC1508
 
 LIBOBJ_INST             = 0x00174F78
 LIBOBJ_MKTEXT           = 0x0012459C
@@ -335,21 +346,26 @@ def build_pool_header(pool_h: Path):
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
         assert ws[4] == 0xD65F03C0, f"Getter {nm} must end in ret!"
-    for pnm, pva in (
-        ("Fsys_GetDriveLetter", APPFW_PLT_FSYS_GET_DRV),
-        ("Fsys_FindFirst",      APPFW_PLT_FSYS_FIND_FIRST),
-        ("Fsys_FindNext",       APPFW_PLT_FSYS_FIND_NEXT),
-        ("Fsys_Open",           APPFW_PLT_FSYS_OPEN),
-        ("Fsys_Close",          APPFW_PLT_FSYS_CLOSE),
-        ("Fsys_Read",           APPFW_PLT_FSYS_READ),
-        ("Fsys_Write",          APPFW_PLT_FSYS_WRITE),
-        ("Fsys_Seek",           APPFW_PLT_FSYS_SEEK),
-        ("Fsys_Mkdir",          APPFW_PLT_FSYS_MKDIR),
-        ("Fsys_Rename",         APPFW_PLT_FSYS_RENAME),
-        ("Fsys_Remove",         APPFW_PLT_FSYS_REMOVE),
+    md_plt = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_ARM)
+    for pnm, pva, gva in (
+        ("Fsys_GetDriveLetter", APPFW_PLT_FSYS_GET_DRV,    APPFW_GOT_FSYS_GET_DRV),
+        ("Fsys_FindFirst",      APPFW_PLT_FSYS_FIND_FIRST, APPFW_GOT_FSYS_FIND_FIRST),
+        ("Fsys_FindNext",       APPFW_PLT_FSYS_FIND_NEXT,  APPFW_GOT_FSYS_FIND_NEXT),
+        ("Fsys_Open",           APPFW_PLT_FSYS_OPEN,       APPFW_GOT_FSYS_OPEN),
+        ("Fsys_Close",          APPFW_PLT_FSYS_CLOSE,      APPFW_GOT_FSYS_CLOSE),
+        ("Fsys_Read",           APPFW_PLT_FSYS_READ,       APPFW_GOT_FSYS_READ),
+        ("Fsys_Write",          APPFW_PLT_FSYS_WRITE,      APPFW_GOT_FSYS_WRITE),
+        ("Fsys_Seek",           APPFW_PLT_FSYS_SEEK,       APPFW_GOT_FSYS_SEEK),
+        ("Fsys_Mkdir",          APPFW_PLT_FSYS_MKDIR,      APPFW_GOT_FSYS_MKDIR),
+        ("Fsys_Rename",         APPFW_PLT_FSYS_RENAME,     APPFW_GOT_FSYS_RENAME),
+        ("Fsys_Remove",         APPFW_PLT_FSYS_REMOVE,     APPFW_GOT_FSYS_REMOVE),
     ):
         pw = struct.unpack("<4I", appfw.at(pva, 16))
         assert pw[3] == 0xD61F0220, f"PLT {pnm} @ 0x{pva:x} must end in br x17!"
+        pins = list(md_plt.disasm(appfw.at(pva, 16), pva))
+        pg = int(pins[0].op_str.split("#")[1], 16)
+        go = int(pins[1].op_str.split("#")[1].rstrip("]"), 16)
+        assert pg + go == gva, f"PLT {pnm} GOT mismatch: 0x{pg+go:x} != 0x{gva:x}"
     # Verify exact Ver. 2.01 ADRP+ADD target offsets for SHUT_TYPE (0x07E6F220)
     assert g_words["G_SHUT_TYPE"][2] == 0x91407800 and g_words["G_SHUT_TYPE"][3] == 0x91352000, (
         f"Unexpected G_SHUT_TYPE encoding: {[hex(w) for w in g_words['G_SHUT_TYPE']]}"
@@ -414,16 +430,27 @@ def build_pool_header(pool_h: Path):
         f"#define APPFW_GETTER_MEDIA_SLOTS 0x{APPFW_GETTER_MEDIA_SLOTS:x}UL",
         f"#define APPFW_MEDIA_SLOTS_OFF   0x{APPFW_MEDIA_SLOTS_OFF:x}UL",
         f"#define APPFW_PLT_FSYS_GET_DRV    0x{APPFW_PLT_FSYS_GET_DRV:x}UL",
+        f"#define APPFW_GOT_FSYS_GET_DRV    0x{APPFW_GOT_FSYS_GET_DRV:x}UL",
         f"#define APPFW_PLT_FSYS_FIND_FIRST 0x{APPFW_PLT_FSYS_FIND_FIRST:x}UL",
+        f"#define APPFW_GOT_FSYS_FIND_FIRST 0x{APPFW_GOT_FSYS_FIND_FIRST:x}UL",
         f"#define APPFW_PLT_FSYS_FIND_NEXT  0x{APPFW_PLT_FSYS_FIND_NEXT:x}UL",
+        f"#define APPFW_GOT_FSYS_FIND_NEXT  0x{APPFW_GOT_FSYS_FIND_NEXT:x}UL",
         f"#define APPFW_PLT_FSYS_OPEN       0x{APPFW_PLT_FSYS_OPEN:x}UL",
+        f"#define APPFW_GOT_FSYS_OPEN       0x{APPFW_GOT_FSYS_OPEN:x}UL",
         f"#define APPFW_PLT_FSYS_CLOSE      0x{APPFW_PLT_FSYS_CLOSE:x}UL",
+        f"#define APPFW_GOT_FSYS_CLOSE      0x{APPFW_GOT_FSYS_CLOSE:x}UL",
         f"#define APPFW_PLT_FSYS_READ       0x{APPFW_PLT_FSYS_READ:x}UL",
+        f"#define APPFW_GOT_FSYS_READ       0x{APPFW_GOT_FSYS_READ:x}UL",
         f"#define APPFW_PLT_FSYS_WRITE      0x{APPFW_PLT_FSYS_WRITE:x}UL",
+        f"#define APPFW_GOT_FSYS_WRITE      0x{APPFW_GOT_FSYS_WRITE:x}UL",
         f"#define APPFW_PLT_FSYS_SEEK       0x{APPFW_PLT_FSYS_SEEK:x}UL",
+        f"#define APPFW_GOT_FSYS_SEEK       0x{APPFW_GOT_FSYS_SEEK:x}UL",
         f"#define APPFW_PLT_FSYS_MKDIR      0x{APPFW_PLT_FSYS_MKDIR:x}UL",
+        f"#define APPFW_GOT_FSYS_MKDIR      0x{APPFW_GOT_FSYS_MKDIR:x}UL",
         f"#define APPFW_PLT_FSYS_RENAME     0x{APPFW_PLT_FSYS_RENAME:x}UL",
+        f"#define APPFW_GOT_FSYS_RENAME     0x{APPFW_GOT_FSYS_RENAME:x}UL",
         f"#define APPFW_PLT_FSYS_REMOVE     0x{APPFW_PLT_FSYS_REMOVE:x}UL",
+        f"#define APPFW_GOT_FSYS_REMOVE     0x{APPFW_GOT_FSYS_REMOVE:x}UL",
         f"#define APPFW_GETTER_SHUT_TYPE  0x{APPFW_GETTER_SHUT_TYPE:x}UL",
         f"#define APPFW_SHUT_TYPE_OFF     0x{APPFW_SHUT_TYPE_OFF:x}UL",
         f"#define APPFW_GETTER_TEMP       0x{APPFW_GETTER_TEMP:x}UL",

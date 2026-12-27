@@ -990,6 +990,129 @@ static void emit_outside_judge_fixtures(const char *out_dir) {
     free(tmp); free(scratch); free(dng_buf); free(truth);
 }
 
+
+/* =========================================================================
+ * W44 Real-Silicon SD 3-Tier Resolver, 0-NAND Exclusion, PID_4038/40CE & Preempt Tests
+ * ========================================================================= */
+static u32 g_w44_mnt_mask = 0u;
+static int g_w44_scenario = 0;
+static int g_w44_probed_nand = 0;
+
+static u32 w44_mock_get_mnt(void) { return g_w44_mnt_mask; }
+
+static int w44_mock_get_drv(const char *dev) {
+    if (!dev) return 0;
+    if (g_w44_scenario == 1 || g_w44_scenario == 2) {
+        if (strcmp(dev, "/nondev/rm2") == 0) return 'C';
+        return 0;
+    }
+    if (g_w44_scenario == 3) {
+        /* NAND on 'D' (/dev/nflasha15), unknown removable device on 'C' (not in Tier 2 table!) */
+        if (strcmp(dev, "/dev/nflasha15") == 0) return 'D';
+        return 0;
+    }
+    if (g_w44_scenario == 4) {
+        /* NAND-only boot: all 7 libInfraFsys.so NAND partitions mounted on 'D'..'J', 0 SD! */
+        if (strcmp(dev, "/dev/nflasha15") == 0) return 'D';
+        if (strcmp(dev, "/dev/nflasha23") == 0) return 'E';
+        if (strcmp(dev, "/dev/nflasha24") == 0) return 'F';
+        if (strcmp(dev, "/dev/nflasha25") == 0) return 'G';
+        if (strcmp(dev, "/dev/nflasha27") == 0) return 'H';
+        if (strcmp(dev, "/dev/nflasha28") == 0) return 'I';
+        if (strcmp(dev, "/dev/nflasha29") == 0) return 'J';
+        return 0;
+    }
+    return 0;
+}
+
+static int w44_mock_probe_dcim(char drv, void *ctx) {
+    (void)ctx;
+    if (g_w44_scenario == 3) {
+        if (drv == 'D') { g_w44_probed_nand = 1; return 0; }
+        return (drv == 'C') ? 1 : 0;
+    }
+    if (g_w44_scenario == 4) {
+        g_w44_probed_nand = 1;
+        return 0;
+    }
+    return 0;
+}
+
+static void test_w44_silicon_sd_and_safety(void) {
+    /* 1. Real ILCE-7CM2 Ver. 2.01 media_slots (0x07E5D0F8): slot 0 = /nondev/rm2, drv='C', mtype=3, mask=0x04 */
+    u8 slots[3 * 0x70];
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 4u, "/nondev/rm2", 12u);
+    slots[0x19u] = (u8)'C';
+    slots[0x1cu] = 3u;
+    g_w44_scenario = 0;
+    g_w44_mnt_mask = (1u << ('C' - 'A'));
+    CHK(rs_resolve_sd_drive_3tier(w44_mock_get_drv, w44_mock_get_mnt, slots, w44_mock_probe_dcim, NULL) == 'C',
+        "W44 Tier 1 real-silicon media_slots (/nondev/rm2, drv=C, mtype=3) resolves 'C'");
+
+    /* 2. media_slots skips /dev/nflasha15 even if present in slot 0! */
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 4u, "/dev/nflasha15", 15u);
+    slots[0x19u] = (u8)'D';
+    slots[0x1cu] = 3u;
+    g_w44_mnt_mask = (1u << ('D' - 'A'));
+    CHK(rs_resolve_sd_drive_3tier(w44_mock_get_drv, w44_mock_get_mnt, slots, NULL, NULL) == 0,
+        "W44 Tier 1 strictly rejects /dev/nflasha15 in media_slots (0 NAND!)");
+
+    /* 3. Tier 2 /nondev/rm2 with empty media_slots & mask=0x04 */
+    memset(slots, 0, sizeof(slots));
+    g_w44_scenario = 1;
+    g_w44_mnt_mask = (1u << ('C' - 'A'));
+    CHK(rs_resolve_sd_drive_3tier(w44_mock_get_drv, w44_mock_get_mnt, slots, w44_mock_probe_dcim, NULL) == 'C',
+        "W44 Tier 2 resolves /nondev/rm2 -> 'C' when media_slots empty");
+
+    /* 4. Tier 2 /nondev/rm2 when Fsys_GetMountDrives() transiently returns 0 (fixes false INSERT SD CARD!) */
+    g_w44_scenario = 2;
+    g_w44_mnt_mask = 0u;
+    CHK(rs_resolve_sd_drive_3tier(w44_mock_get_drv, w44_mock_get_mnt, slots, w44_mock_probe_dcim, NULL) == 'C',
+        "W44 Tier 2 resolves /nondev/rm2 -> 'C' even when mount_mask==0 (no false INSERT SD CARD!)");
+
+    /* 5. Tier 3 strict 0-NAND fallback: masks out NAND 'D', probes 'C:/DCIM', resolves 'C' with 0 NAND probes! */
+    g_w44_scenario = 3;
+    g_w44_probed_nand = 0;
+    g_w44_mnt_mask = (1u << ('C' - 'A')) | (1u << ('D' - 'A'));
+    CHK(rs_resolve_sd_drive_3tier(w44_mock_get_drv, w44_mock_get_mnt, slots, w44_mock_probe_dcim, NULL) == 'C' &&
+        g_w44_probed_nand == 0,
+        "W44 Tier 3 excludes /dev/nflasha15 ('D') & resolves mounted SD 'C' via DCIM probe (0 NAND probes!)");
+
+    /* 6. NAND-only boot (all 7 /dev/nflasha* mounted, 0 SD) -> fails CLOSED with 0 probes! */
+    g_w44_scenario = 4;
+    g_w44_probed_nand = 0;
+    g_w44_mnt_mask = 0x000003F8u; /* bits D..J */
+    CHK(rs_resolve_sd_drive_3tier(w44_mock_get_drv, w44_mock_get_mnt, slots, w44_mock_probe_dcim, NULL) == 0 &&
+        g_w44_probed_nand == 0,
+        "W44 NAND-only boot (all 7 /dev/nflasha*) fails CLOSED with 0 probes!");
+
+    /* 7. PID_4038/4039 standard still S2 trigger type MUST be 0 (wire 0x02, NOT 1/wire 0x0a!) */
+    CHK(RS_PID_4038_TRIG_STILL == 0u, "W44 PID_4038/4039 trig_type == 0u (wire 0x02 standard still S2)");
+
+    /* 8. PID_40CE PRM shutter decode strictly <= 2 (prevents appFw:0x03527e78 abort!) */
+    CHK(rs_decode_prm_shutter_type_core(1u) == 0u &&
+        rs_decode_prm_shutter_type_core(2u) == 1u &&
+        rs_decode_prm_shutter_type_core(3u) == 2u &&
+        rs_decode_prm_shutter_type_core(0u) == 0u &&
+        rs_decode_prm_shutter_type_core(99u) == 0u,
+        "W44 PRM shutter decode maps 1->0, 2->1, 3->2 & clamps unknown to 0 (<= 2)");
+
+    /* 9. Mode-gating & Playback 4/5/6 preemption */
+    CHK(rs_should_preempt_mode(RS_PHASE_WAIT_MENU, RS_SYSMODE_STILLS) == 0, "W44 Stills in WAIT_MENU ok");
+    CHK(rs_should_preempt_mode(RS_PHASE_WAIT_MENU, 3u) == 0, "W44 Movie in WAIT_MENU reaches SWITCH TO STILLS toast");
+    CHK(rs_should_preempt_mode(RS_PHASE_WAIT_MENU, 4u) == 1 &&
+        rs_should_preempt_mode(RS_PHASE_WAIT_MENU, 5u) == 1 &&
+        rs_should_preempt_mode(RS_PHASE_WAIT_MENU, 6u) == 1,
+        "W44 Playback 4/5/6 preempts immediately in WAIT_MENU");
+    CHK(rs_should_preempt_mode(RS_PHASE_CAPTURING, 3u) == 1 &&
+        rs_should_preempt_mode(RS_PHASE_STACKING_DNG, 3u) == 1 &&
+        rs_should_preempt_mode(RS_PHASE_CAPTURING, 5u) == 1 &&
+        rs_should_preempt_mode(RS_PHASE_CAPTURING, RS_SYSMODE_STILLS) == 0,
+        "W44 Movie/Playback preempt immediately during capture/stacking while Stills stays active");
+}
+
 int main(int argc, char **argv) {
     test_neon_vs_scalar_parity();
     test_ghost_rejector_v3();
@@ -1266,6 +1389,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    test_w44_silicon_sd_and_safety();
 
     if (argc >= 3 && strcmp(argv[1], "--emit-dng-dir") == 0) {
         emit_outside_judge_fixtures(argv[2]);
