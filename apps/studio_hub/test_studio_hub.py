@@ -3251,6 +3251,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         reparse_bit = getattr(_stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
 
         class _FakeReparseStat:
+            st_mode = _stat.S_IFDIR | 0o755
             st_file_attributes = reparse_bit
 
         def _fake_gp_reparse_lstat(self_p: Path):
