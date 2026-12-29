@@ -1963,6 +1963,38 @@ def print_telemetry_summary(folder: Path, steps: list, step_entries: list | None
             print("  (result file not saved)")
 
 
+def _check_one_session_live_health(res: dict, expected_steps: int, label: str) -> bool:
+    rec = (res or {}).get("one_session") or {}
+    steps_rec = rec.get("steps") or []
+    residue = [
+        e.get("step") for e in steps_rec
+        if (e.get("ct6") or {}).get("library_on_camera_after") is not False
+    ]
+    if residue:
+        print(f"ERROR ({label}): helper /tmp/jiritsu/libJit.so removal not confirmed on step(s): {residue}")
+        return False
+    if rec.get("stopped_at") or (res or {}).get("one_session_stop"):
+        print(f"ERROR ({label}): session stopped early ({rec.get('stopped_at') or (res or {}).get('one_session_stop')})")
+        return False
+    if rec.get("done") != expected_steps or len(steps_rec) != expected_steps:
+        print(f"ERROR ({label}): completed {rec.get('done', 0)}/{expected_steps} steps")
+        return False
+    return True
+
+
+def _resolve_current_run_folder(res: dict, cam_priv: Path, before_names: set[str]) -> Path | None:
+    folder = Path(res["folder"]) if (res or {}).get("folder") else None
+    if folder is not None and folder.is_dir():
+        return folder
+    if not cam_priv.is_dir():
+        return None
+    new_sessions = sorted(
+        (p for p in cam_priv.glob("CT6_*") if p.is_dir() and p.name not in before_names),
+        key=lambda p: p.stat().st_mtime,
+    )
+    return new_sessions[-1] if new_sessions else None
+
+
 def _run_bonobo_probe_cli(args, here_dir: Path) -> None:
     """Execute `--bonobo-probe` (dry-run, --selftest, or --go) using 100% read-only CP DMA transport."""
     so_p, sha = build_bonobo_probe_so()
@@ -2027,6 +2059,8 @@ def _run_bonobo_probe_cli(args, here_dir: Path) -> None:
     if not ready:
         raise SystemExit("STOPPED: the camera did not show as a USB drive. Nothing was sent.")
 
+    cam_priv = KIT_CT6.parents[1] / "camera_private"
+    before_names = {p.name for p in cam_priv.glob("CT6_*") if p.is_dir()} if cam_priv.is_dir() else set()
     res = osn.run_live(
         steps,
         libs,
@@ -2035,21 +2069,18 @@ def _run_bonobo_probe_cli(args, here_dir: Path) -> None:
         first_clear=clear,
         record={"which": "dump_wave10_telemetry_bonobo_probe", "model": P.MODEL},
     )
-    rec = res.get("one_session") or {}
-    folder = Path(res["folder"]) if res.get("folder") else None
-    if folder is None or not folder.is_dir():
-        cam_priv = KIT_CT6.parents[1] / "camera_private"
-        sessions = sorted(cam_priv.glob("CT6_*"), key=lambda p: p.stat().st_mtime)
-        folder = sessions[-1] if sessions else None
+    folder = _resolve_current_run_folder(res, cam_priv, before_names)
+    saved_ok = False
     if folder is not None and folder.is_dir():
         rf = folder / f"{BONOBO_PROBE_DESIGN}_readcheck_result.txt"
         if rf.is_file():
             raw = rf.read_bytes()
             dec = decode_bonobo_probe(parse_bonobo_probe_data(raw))
             print("\n" + format_bonobo_probe_report(dec))
+            saved_ok = True
         else:
             print("WARNING: Bonobo probe result file not saved.")
-    if rec.get("done") != len(steps):
+    if not _check_one_session_live_health(res, len(steps), "bonobo_probe") or not saved_ok:
         raise SystemExit(1)
 
 
@@ -2581,6 +2612,8 @@ def _run_fsys_probe_cli(args, here_dir: Path) -> None:
     if not ready:
         raise SystemExit("STOPPED: the camera did not show as a USB drive. Nothing was sent.")
 
+    cam_priv = KIT_CT6.parents[1] / "camera_private"
+    before_names = {p.name for p in cam_priv.glob("CT6_*") if p.is_dir()} if cam_priv.is_dir() else set()
     res = osn.run_live(
         steps,
         libs,
@@ -2589,21 +2622,18 @@ def _run_fsys_probe_cli(args, here_dir: Path) -> None:
         first_clear=clear,
         record={"which": "dump_wave10_telemetry_fsys_probe", "model": P.MODEL},
     )
-    rec = res.get("one_session") or {}
-    folder = Path(res["folder"]) if res.get("folder") else None
-    if folder is None or not folder.is_dir():
-        cam_priv = KIT_CT6.parents[1] / "camera_private"
-        sessions = sorted(cam_priv.glob("CT6_*"), key=lambda p: p.stat().st_mtime)
-        folder = sessions[-1] if sessions else None
+    folder = _resolve_current_run_folder(res, cam_priv, before_names)
+    saved_ok = False
     if folder is not None and folder.is_dir():
         rf = folder / f"{FSYS_PROBE_DESIGN}_readcheck_result.txt"
         if rf.is_file():
             raw = rf.read_bytes()
             dec = decode_fsys_probe(parse_fsys_probe_data(raw))
             print("\n" + format_fsys_probe_report(dec))
+            saved_ok = True
         else:
             print("WARNING: Fsys probe result file not saved.")
-    if rec.get("done") != len(steps):
+    if not _check_one_session_live_health(res, len(steps), "fsys_probe") or not saved_ok:
         raise SystemExit(1)
 
 
@@ -2969,6 +2999,8 @@ def main() -> None:
     if not ready:
         raise SystemExit("STOPPED: the camera did not show as a USB drive. Nothing was sent.")
 
+    cam_priv = KIT_CT6.parents[1] / "camera_private"
+    before_names = {p.name for p in cam_priv.glob("CT6_*") if p.is_dir()} if cam_priv.is_dir() else set()
     res = osn.run_live(
         steps,
         libs,
@@ -2978,18 +3010,14 @@ def main() -> None:
         record={"which": "dump_wave10_telemetry", "family": family, "model": P.MODEL},
     )
     rec = res.get("one_session") or {}
-    folder = Path(res["folder"]) if res.get("folder") else None
-    if folder is None or not folder.is_dir():
-        cam_priv = KIT_CT6.parents[1] / "camera_private"
-        sessions = sorted(cam_priv.glob("CT6_*"), key=lambda p: p.stat().st_mtime)
-        folder = sessions[-1] if sessions else None
+    folder = _resolve_current_run_folder(res, cam_priv, before_names)
 
     if folder is not None and folder.is_dir():
         print_telemetry_summary(folder, steps, rec.get("steps"))
     else:
         print("WARNING: no telemetry session folder found.")
 
-    if rec.get("done") != len(steps):
+    if not _check_one_session_live_health(res, len(steps), "telemetry") or folder is None:
         raise SystemExit(1)
 
 

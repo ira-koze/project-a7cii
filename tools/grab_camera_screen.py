@@ -510,18 +510,41 @@ def main() -> int:
             print_usb_recovery_guidance(exc)
             raise
 
+    import json as _json
     after = sorted(set(CAM_PRIV.glob("CT6_*")) - before)
     if not after:
         print("  WARNING: No new CT6 capture directory created (possible stale /tmp_wbshd/readcheck_result.txt EEXIST!).")
         print("           Try re-running with --clear-result <last_sha256> or power-cycling the camera.")
         return 1
+    newest = after[-1]
+    manifest_ok = False
+    mpath = newest / "manifest.json"
+    if mpath.is_file():
+        try:
+            m = _json.loads(mpath.read_text(encoding="utf-8"))
+            ct6 = (m.get("results") or {}).get("ct6") or {}
+            if m.get("status") != "completed":
+                print(f"  ERROR: capture session {newest.name} did not complete (status={m.get('status')!r}).")
+            elif ct6.get("library_on_camera_after") is not False:
+                print(f"  ERROR: helper /tmp/jiritsu/libJit.so removal not confirmed in {newest.name} (library_on_camera_after={ct6.get('library_on_camera_after')!r}).")
+            else:
+                manifest_ok = True
+        except Exception as exc:
+            print(f"  ERROR: malformed manifest.json in {newest.name}: {exc}")
+    else:
+        print(f"  ERROR: missing manifest.json in {newest.name}.")
+    rendered = False
     for d in reversed(after):
         rc = d / "readcheck_result.txt"
         if rc.is_file():
             print(f"\n=== Rendering Live Camera Screen from {d.name} ===")
             decode_and_render(rc.read_text("utf-8", "replace"), OUT_DIR / d.name)
+            rendered = True
             break
-    return 0
+    if not rendered:
+        print("  ERROR: No readcheck_result.txt was captured in the new CT6 session.")
+        return 1
+    return 0 if manifest_ok else 1
 
 
 if __name__ == "__main__":

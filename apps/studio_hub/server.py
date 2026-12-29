@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import base64
+import codecs
 import csv
 import datetime
 import getpass
@@ -38,7 +39,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import parse_qs, urlparse
 from xml.sax.saxutils import escape as _xml_escape
 import zipfile
@@ -61,7 +62,20 @@ MAX_TELEMETRY_ROWS = 512
 MAX_JOB_HISTORY = 48
 MAX_SSE_SUBSCRIBERS = 16
 CANCEL_KILL_TIMEOUT_SEC = 3.0
+DEFAULT_SUBPROCESS_TIMEOUT_S = 300.0
 JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
+RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
+RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
+RECOVERY_TOKEN_UNVERIFIED_LOWER = RECOVERY_TOKEN_UNVERIFIED.lower()
+RECOVERY_NONCE_RE = re.compile(r"^[0-9a-f]{16,64}$")
+RECOVERY_VERIFIED_NONCE_LINE_RE = re.compile(
+    r"^RECOVERY_VERIFIED: RESTORED \[nonce=([0-9a-f]{16,64})\]$"
+)
+ALLOWED_ELEVATED_ENV_KEYS: tuple[str, ...] = (
+    "A7CII_UPSTREAM_DIR",
+    "A7CII_MOD_ROOT",
+    "A7CII_RECOVERY_NONCE",
+)
 
 _FROZEN_ROOT = Path(getattr(sys, "_MEIPASS", HERE))
 STATIC_DIR = (_FROZEN_ROOT / "static") if (_FROZEN_ROOT / "static").is_dir() else (HERE / "static")
@@ -397,12 +411,39 @@ def _validate_macos_usb_elevation_target(
     return py_str, resolved, cwd_str, arg_list
 
 
+def _collect_elevated_env(extra_env: Mapping[str, str] | None = None) -> list[tuple[str, str]]:
+    """Collect strictly allowlisted environment overrides for elevated macOS USB children."""
+    if extra_env is not None:
+        bad_keys = sorted(str(k) for k in extra_env.keys() if k not in ALLOWED_ELEVATED_ENV_KEYS)
+        if bad_keys:
+            raise ValueError(f"Refused macOS elevation: non-allowlisted env key(s): {', '.join(bad_keys)}")
+    pairs: list[tuple[str, str]] = [
+        ("PYTHONDONTWRITEBYTECODE", "1"),
+        ("PYTHONUNBUFFERED", "1"),
+    ]
+    for key in ALLOWED_ELEVATED_ENV_KEYS:
+        raw_val = extra_env.get(key) if (extra_env is not None and key in extra_env) else os.environ.get(key)
+        if raw_val is None:
+            continue
+        val = str(raw_val)
+        if not val:
+            continue
+        if any(bad in val for bad in ("\x00", "\r", "\n")):
+            raise ValueError(f"Refused macOS elevation: control character in env {key}.")
+        if key == "A7CII_RECOVERY_NONCE" and not RECOVERY_NONCE_RE.fullmatch(val):
+            raise ValueError("Refused macOS elevation: malformed A7CII_RECOVERY_NONCE.")
+        pairs.append((key, val))
+    return pairs
+
+
 def build_macos_tty_sudo_usb_command(
     py_exe: Path | str,
     script_path: Path,
     argv: Sequence[str],
     cwd: Path,
     allowed_scripts: Sequence[Path],
+    *,
+    extra_env: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Construct a strictly allowlisted controlling-TTY `sudo -k -H` command for one live USB session.
 
@@ -410,12 +451,14 @@ def build_macos_tty_sudo_usb_command(
     `IOUSBHostInterface` / `kTCCServiceSystemPolicyRemovableVolumes` succeeds after driver detach)
     while keeping the Studio Hub HTTP server completely unprivileged.
     """
+    env_pairs = _collect_elevated_env(extra_env)
     py_str, resolved, _cwd_str, arg_list = _validate_macos_usb_elevation_target(
         py_exe=py_exe,
         script_path=script_path,
         argv=argv,
         cwd=cwd,
         allowed_scripts=allowed_scripts,
+        extra_tokens=tuple(v for _, v in env_pairs),
     )
     return [
         "/usr/bin/sudo",
@@ -424,8 +467,7 @@ def build_macos_tty_sudo_usb_command(
         "-p", "[Project a7C II] macOS admin password for this single USB session: ",
         "--",
         "/usr/bin/env",
-        "PYTHONDONTWRITEBYTECODE=1",
-        "PYTHONUNBUFFERED=1",
+        *(f"{k}={v}" for k, v in env_pairs),
         py_str,
         "-B",
         str(resolved),
@@ -440,6 +482,9 @@ def build_macos_privileged_usb_command(
     cwd: Path,
     log_file: Path,
     allowed_scripts: Sequence[Path],
+    *,
+    exit_code_file: Path | None = None,
+    extra_env: Mapping[str, str] | None = None,
 ) -> list[str]:
     """Construct a strictly allowlisted osascript admin-prompt command for a single live USB session.
 
@@ -448,22 +493,44 @@ def build_macos_privileged_usb_command(
       - Args must include an explicit live USB flag (--go or --usb-send); offline jobs are rejected.
       - Zero AppleScript string interpolation: the shell command is passed as argv[1] to `on run argv`.
       - Every POSIX shell token is strictly shlex.quote()'d with zero NUL/CR/LF bytes.
+      - Optional sidecar exit_code_file preserves real child exit code (e.g. 2) across osascript.
     """
+    env_pairs = _collect_elevated_env(extra_env)
     log_str = str(log_file.resolve())
+    extra_toks: list[str] = [log_str, *(v for _, v in env_pairs)]
+    rc_str: str | None = None
+    if exit_code_file is not None:
+        rc_str = str(exit_code_file.resolve())
+        extra_toks.append(rc_str)
     py_str, resolved, cwd_str, arg_list = _validate_macos_usb_elevation_target(
         py_exe=py_exe,
         script_path=script_path,
         argv=argv,
         cwd=cwd,
         allowed_scripts=allowed_scripts,
-        extra_tokens=(log_str,),
+        extra_tokens=tuple(extra_toks),
     )
+    env_prefix = "PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1"
+    extra_env_parts = [
+        f"{k}={shlex.quote(v)}"
+        for k, v in env_pairs
+        if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONUNBUFFERED")
+    ]
+    if extra_env_parts:
+        env_prefix = f"{env_prefix} {' '.join(extra_env_parts)}"
     quoted_tokens = " ".join(shlex.quote(tok) for tok in (py_str, "-B", str(resolved), *arg_list))
-    shell_cmd = (
-        f"cd {shlex.quote(cwd_str)} && "
-        f"PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 "
-        f"{quoted_tokens} > {shlex.quote(log_str)} 2>&1"
-    )
+    if rc_str is not None:
+        shell_cmd = (
+            f"cd {shlex.quote(cwd_str)} && "
+            f"( {env_prefix} {quoted_tokens} > {shlex.quote(log_str)} 2>&1; "
+            f'rc=$?; printf "%d\\n" "$rc" > {shlex.quote(rc_str)}; exit "$rc" )'
+        )
+    else:
+        shell_cmd = (
+            f"cd {shlex.quote(cwd_str)} && "
+            f"{env_prefix} "
+            f"{quoted_tokens} > {shlex.quote(log_str)} 2>&1"
+        )
     prompt = (
         "Project a7C II needs one-time administrator permission to detach macOS USB Mass Storage "
         "from your Sony a7C II (054C:0E8A). The Studio Hub web server stays unprivileged."
@@ -1699,53 +1766,184 @@ class TooManySubscribersError(Exception):
 
 
 class JobHandle:
-    def terminate(self) -> None:
-        pass
+    def terminate(self) -> bool:
+        return True
+
+    def is_alive(self) -> bool:
+        return False
+
+    @property
+    def terminate_error(self) -> str | None:
+        return None
 
 
 class SubprocessJobHandle(JobHandle):
-    def __init__(self, proc: subprocess.Popen[str], kill_timeout: float = CANCEL_KILL_TIMEOUT_SEC) -> None:
+    def __init__(
+        self,
+        proc: subprocess.Popen[Any],
+        kill_timeout: float = CANCEL_KILL_TIMEOUT_SEC,
+        *,
+        elevated: bool = False,
+        elevation_method: str | None = None,
+    ) -> None:
         self._proc = proc
         self._kill_timeout = kill_timeout
+        self._elevated = bool(elevated)
+        self._elevation_method = elevation_method
         self._lock = threading.Lock()
         self._terminating = False
+        self._terminate_error: str | None = None
 
-    def terminate(self) -> None:
+    @property
+    def terminate_error(self) -> str | None:
+        return self._terminate_error
+
+    def is_alive(self) -> bool:
+        return self._proc.poll() is None
+
+    def terminate(self) -> bool:
         with self._lock:
             if self._terminating:
-                return
+                return not self.is_alive()
             self._terminating = True
         if self._proc.poll() is not None:
-            return
+            return True
+        if self._elevated and self._elevation_method == "osascript":
+            self._terminate_error = (
+                "Cannot safely terminate an active macOS osascript-elevated root USB job from "
+                "unprivileged Studio Hub; keeping USB lock held until the elevated child exits."
+            )
+            with self._lock:
+                self._terminating = False
+            return False
         try:
             self._proc.terminate()
-        except OSError:
-            return
+        except PermissionError:
+            self._terminate_error = (
+                "Cannot terminate elevated child process (PermissionError); "
+                "keeping USB lock held until the process exits."
+            )
+            with self._lock:
+                self._terminating = False
+            return False
+        except OSError as exc:
+            if self._proc.poll() is None:
+                self._terminate_error = f"Failed to terminate child process ({type(exc).__name__})."
+                with self._lock:
+                    self._terminating = False
+                return False
+            return True
         try:
             self._proc.wait(timeout=self._kill_timeout)
+            return True
         except subprocess.TimeoutExpired:
             if self._proc.poll() is None:
                 try:
                     self._proc.kill()
-                except OSError:
+                except PermissionError:
+                    self._terminate_error = (
+                        "Cannot kill elevated child process (PermissionError); "
+                        "keeping USB lock held until the process exits."
+                    )
+                    with self._lock:
+                        self._terminating = False
+                    return False
+                except OSError as exc:
+                    if self._proc.poll() is None:
+                        self._terminate_error = f"Failed to kill child process ({type(exc).__name__})."
+                        with self._lock:
+                            self._terminating = False
+                        return False
+                    return True
+                try:
+                    self._proc.wait(timeout=1.0)
+                except (subprocess.TimeoutExpired, OSError):
                     pass
+            return self._proc.poll() is not None
         except OSError:
-            pass
+            return self._proc.poll() is not None
 
 
-RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
-RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
+class _IncrementalUtf8LogTailer:
+    """Binary byte-offset log tailer with incremental UTF-8 decoding (zero split-UTF-8 corruption)."""
+
+    def __init__(self, log_path: Path) -> None:
+        self._log_path = log_path
+        self._byte_pos = 0
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._partial = ""
+        self.had_output = False
+
+    def drain(self, emit_fn: Callable[[str], None], *, final: bool = False) -> None:
+        raw = b""
+        try:
+            with self._log_path.open("rb") as fh:
+                fh.seek(self._byte_pos)
+                raw = fh.read()
+                self._byte_pos += len(raw)
+        except OSError:
+            raw = b""
+        if raw:
+            self.had_output = True
+        chunk = self._decoder.decode(raw, final=final) if (raw or final) else ""
+        if chunk or final:
+            buf = self._partial + chunk
+            self._partial = ""
+            if buf:
+                if not final and buf.endswith("\r"):
+                    self._partial = "\r"
+                    buf = buf[:-1]
+                parts = buf.splitlines(keepends=True)
+                for piece in parts:
+                    if piece.endswith(("\n", "\r")):
+                        emit_fn(piece.rstrip("\r\n"))
+                    else:
+                        self._partial = piece + self._partial
+        if final and self._partial:
+            if self._partial.strip():
+                emit_fn(self._partial.rstrip("\r\n"))
+            self._partial = ""
 
 
-def has_verified_putback_proof(lines: Sequence[str]) -> bool:
-    """Return True ONLY when live put-back emitted verified two-pass stock readback,
-    confirmed /tmp/jiritsu/libJit.so absence, and exact match to the applied session.
+JOB_KIND_TO_ACTION: dict[str, str] = {
+    "apply": "go",
+    "selftest": "selftest",
+    "dry_run": "dry-run",
+    "telemetry": "telemetry",
+    "telemetry_selftest": "selftest",
+    "putback": "putback",
+    "putback_selftest": "putback_selftest",
+    "screen_grab": "go",
+    "screen_grab_selftest": "selftest",
+    "mlut_push": "go",
+    "mlut_dry_run": "dry-run",
+    "workspace_check": "check",
+    "workspace_install_deps": "install-deps",
+    "workspace_setup_run": "setup",
+}
+
+
+def is_verified_putback_line(line: str, recovery_nonce: str | None) -> bool:
+    """Return True ONLY on an exact anchored `RECOVERY_VERIFIED: RESTORED [nonce=<hex>]` match."""
+    if not isinstance(recovery_nonce, str) or not RECOVERY_NONCE_RE.fullmatch(recovery_nonce):
+        return False
+    raw = str(line or "").rstrip("\r\n")
+    m = RECOVERY_VERIFIED_NONCE_LINE_RE.fullmatch(raw)
+    return bool(m is not None and hmac.compare_digest(m.group(1), recovery_nonce))
+
+
+def has_verified_putback_proof(lines: Sequence[str], *, recovery_nonce: str | None = None) -> bool:
+    """Return True ONLY when lines contain an exact nonce-bound `RECOVERY_VERIFIED: RESTORED [nonce=<hex>]`
+    line AND zero `RECOVERY_STATUS: UNVERIFIED` substrings anywhere. Fails closed if nonce is missing.
     """
+    if not isinstance(recovery_nonce, str) or not RECOVERY_NONCE_RE.fullmatch(recovery_nonce):
+        return False
     saw_restored = False
     for ln in lines:
-        if RECOVERY_TOKEN_UNVERIFIED in ln:
+        raw = str(ln or "").rstrip("\r\n")
+        if RECOVERY_TOKEN_UNVERIFIED_LOWER in raw.lower():
             return False
-        if RECOVERY_TOKEN_RESTORED in ln:
+        if is_verified_putback_line(raw, recovery_nonce):
             saw_restored = True
     return saw_restored
 
@@ -1758,6 +1956,7 @@ class JobState:
     mode: str
     family: str
     cli_preview: list[str]
+    action: str = ""
     status: str = "running"  # "running" | "succeeded" | "failed" | "cancelled"
     step: int = 0
     total_steps: int = 1
@@ -1775,6 +1974,9 @@ class JobState:
     macos_usb_elevation_used: str | None = None
     recovery_status: str | None = None  # None | "restored" | "unverified"
     recovery_label: str | None = None   # None | "Restored" | "Recovery unverified"
+    recovery_nonce: str | None = field(default=None, repr=False)
+    _saw_recovery_restored: bool = field(default=False, repr=False)
+    _saw_recovery_unverified: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _subscribers: list[queue.Queue[tuple[str, dict[str, Any]] | None]] = field(
         default_factory=list, repr=False
@@ -1784,11 +1986,74 @@ class JobState:
     _extra_secrets: tuple[str, ...] = field(default=(), repr=False)
     max_subscribers: int = MAX_SSE_SUBSCRIBERS
 
+    def __post_init__(self) -> None:
+        if not self.action:
+            self.action = JOB_KIND_TO_ACTION.get(self.kind, self.kind)
+        if self.kind == "putback" and self.recovery_nonce is None:
+            self.recovery_nonce = secrets.token_hex(16)
+
+    def _has_verified_putback_proof_locked(self) -> bool:
+        if self.kind != "putback":
+            return False
+        if not isinstance(self.recovery_nonce, str) or not RECOVERY_NONCE_RE.fullmatch(self.recovery_nonce):
+            return False
+        return bool(self._saw_recovery_restored and not self._saw_recovery_unverified)
+
+    def has_verified_putback_proof(self) -> bool:
+        with self._lock:
+            return self._has_verified_putback_proof_locked()
+
+    def saw_recovery_unverified(self) -> bool:
+        with self._lock:
+            return bool(self._saw_recovery_unverified)
+
+    def set_recovery_outcome(
+        self,
+        *,
+        status: str | None,
+        label: str | None,
+        error: str | None = None,
+    ) -> None:
+        with self._lock:
+            self.recovery_status = status
+            self.recovery_label = label
+            if error is not None:
+                self.error = _redact_error_paths(error)
+
+    def _progress_payload_locked(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "action": self.action,
+            "step": self.step,
+            "total_steps": self.total_steps,
+            "label": self.current_label,
+            "status": self.status,
+            "recovery_status": self.recovery_status,
+            "recovery_label": self.recovery_label,
+        }
+
+    def _done_payload_locked(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "action": self.action,
+            "status": self.status,
+            "exit_code": self.exit_code,
+            "error": self.error,
+            "artifact_url": self.artifact_url,
+            "telemetry_rows": list(self.telemetry_rows),
+            "needs_macos_admin": self.needs_macos_admin,
+            "macos_usb_error_kind": self.macos_usb_error_kind,
+            "macos_usb_elevation_used": self.macos_usb_elevation_used,
+            "recovery_status": self.recovery_status,
+            "recovery_label": self.recovery_label,
+        }
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "job_id": self.job_id,
                 "kind": self.kind,
+                "action": self.action,
                 "title": self.title,
                 "mode": self.mode,
                 "family": self.family,
@@ -1817,31 +2082,9 @@ class JobState:
     ) -> tuple[list[tuple[str, dict[str, Any]]], queue.Queue[tuple[str, dict[str, Any]] | None] | None]:
         with self._lock:
             backlog: list[tuple[str, dict[str, Any]]] = [("log", {"line": ln}) for ln in self.lines]
-            backlog.append((
-                "progress",
-                {
-                    "step": self.step,
-                    "total_steps": self.total_steps,
-                    "label": self.current_label,
-                    "status": self.status,
-                },
-            ))
+            backlog.append(("progress", self._progress_payload_locked()))
             if self.status != "running":
-                backlog.append((
-                    "done",
-                    {
-                        "status": self.status,
-                        "exit_code": self.exit_code,
-                        "error": self.error,
-                        "artifact_url": self.artifact_url,
-                        "telemetry_rows": list(self.telemetry_rows),
-                        "needs_macos_admin": self.needs_macos_admin,
-                        "macos_usb_error_kind": self.macos_usb_error_kind,
-                        "macos_usb_elevation_used": self.macos_usb_elevation_used,
-                        "recovery_status": self.recovery_status,
-                        "recovery_label": self.recovery_label,
-                    },
-                ))
+                backlog.append(("done", self._done_payload_locked()))
                 return backlog, None
             if len(self._subscribers) >= self.max_subscribers:
                 raise TooManySubscribersError("Subscriber limit reached for active job.")
@@ -1855,11 +2098,25 @@ class JobState:
                 self._subscribers.remove(q)
 
     def emit_line(self, line: str) -> None:
-        scrubbed, _ = scrub_diagnostics_text(str(line or ""), extra_secrets=self._extra_secrets)
+        raw_line = str(line or "").rstrip("\r\n")
+        scrubbed, _ = scrub_diagnostics_text(raw_line, extra_secrets=self._extra_secrets)
         clean_line = _redact_error_paths(scrubbed)
         upd = M.parse_progress_line(clean_line)
         tele = _parse_telemetry_row(clean_line)
         with self._lock:
+            # Sticky recovery proof/poison flags tracked under _lock so MAX_LOG_LINES ring eviction
+            # can NEVER drop poison or genuine nonce-bound proof.
+            if (
+                RECOVERY_TOKEN_UNVERIFIED_LOWER in raw_line.lower()
+                or RECOVERY_TOKEN_UNVERIFIED_LOWER in clean_line.lower()
+            ):
+                self._saw_recovery_unverified = True
+            elif (
+                self.kind == "putback"
+                and is_verified_putback_line(raw_line, self.recovery_nonce)
+                and is_verified_putback_line(clean_line, self.recovery_nonce)
+            ):
+                self._saw_recovery_restored = True
             self.lines.append(clean_line)
             if len(self.lines) > MAX_LOG_LINES:
                 self.lines = self.lines[-MAX_LOG_LINES:]
@@ -1877,15 +2134,7 @@ class JobState:
                     self.step += 1
                 if upd.label:
                     self.current_label = upd.label
-                events.append((
-                    "progress",
-                    {
-                        "step": self.step,
-                        "total_steps": self.total_steps,
-                        "label": self.current_label,
-                        "status": self.status,
-                    },
-                ))
+                events.append(("progress", self._progress_payload_locked()))
             self._fanout_locked(events)
 
     def set_progress(self, step: int, total_steps: int, label: str) -> None:
@@ -1893,15 +2142,7 @@ class JobState:
             self.step = step
             self.total_steps = max(1, total_steps)
             self.current_label = label
-            self._fanout_locked([(
-                "progress",
-                {
-                    "step": self.step,
-                    "total_steps": self.total_steps,
-                    "label": self.current_label,
-                    "status": self.status,
-                },
-            )])
+            self._fanout_locked([("progress", self._progress_payload_locked())])
 
     def finish(self, exit_code: int, error: str | None = None, artifact_url: str | None = None) -> None:
         with self._lock:
@@ -1921,10 +2162,11 @@ class JobState:
                     self.current_label = "Cancelled by operator."
                 self.error = None
             elif self.kind == "putback":
-                # Strictly reserve "succeeded" + "Restored" for verified stock readback,
-                # confirmed helper absence, and exact match to the applied session.
-                if exit_code == 0 and not eff_error and self.recovery_status == "restored":
+                # Strictly re-verify sticky nonce-bound proof under _lock; NEVER trust pre-set
+                # self.recovery_status == "restored" without verified proof & zero poison.
+                if exit_code == 0 and not eff_error and self._has_verified_putback_proof_locked():
                     self.status = "succeeded"
+                    self.recovery_status = "restored"
                     self.recovery_label = "Restored"
                     self.step = self.total_steps
                     self.current_label = "Restored (verified stock readback, helper absent, session matched)."
@@ -1949,6 +2191,13 @@ class JobState:
                     else:
                         self.error = eff_error or "Recovery unverified — pull the battery for 10–15 seconds to restore stock."
                     self.current_label = "Recovery unverified"
+            elif self.kind == "putback_selftest" and exit_code == 0 and not eff_error:
+                self.status = "succeeded"
+                self.step = self.total_steps
+                self.recovery_status = None
+                self.recovery_label = None
+                self.current_label = "Simulation passed (0 USB touched — camera RAM NOT modified or restored)."
+                self.error = None
             elif exit_code == 0 and not eff_error:
                 self.status = "succeeded"
                 self.step = self.total_steps
@@ -1971,30 +2220,8 @@ class JobState:
                     self.error = eff_error or f"Process exited with code {exit_code}."
                 self.current_label = self.error
             terminal_events: list[tuple[str, dict[str, Any]] | None] = [
-                (
-                    "progress",
-                    {
-                        "step": self.step,
-                        "total_steps": self.total_steps,
-                        "label": self.current_label,
-                        "status": self.status,
-                    },
-                ),
-                (
-                    "done",
-                    {
-                        "status": self.status,
-                        "exit_code": self.exit_code,
-                        "error": self.error,
-                        "artifact_url": self.artifact_url,
-                        "telemetry_rows": list(self.telemetry_rows),
-                        "needs_macos_admin": self.needs_macos_admin,
-                        "macos_usb_error_kind": self.macos_usb_error_kind,
-                        "macos_usb_elevation_used": self.macos_usb_elevation_used,
-                        "recovery_status": self.recovery_status,
-                        "recovery_label": self.recovery_label,
-                    },
-                ),
+                ("progress", self._progress_payload_locked()),
+                ("done", self._done_payload_locked()),
                 None,
             ]
             for q in list(self._subscribers):
@@ -2006,10 +2233,19 @@ class JobState:
         with self._lock:
             if self.status != "running":
                 return False
-            self._cancelled = True
             handle = self._handle
-        if handle is not None:
-            handle.terminate()
+            if handle is None:
+                self._cancelled = True
+                return True
+        terminated = handle.terminate()
+        if not terminated and handle.is_alive():
+            err = handle.terminate_error or "Child process could not be terminated; still running."
+            self.emit_line(f"WARN  Cancel refused: {err}")
+            return False
+        with self._lock:
+            if self.status != "running":
+                return False
+            self._cancelled = True
         return True
 
     def set_handle(self, handle: JobHandle | None) -> None:
@@ -2017,7 +2253,11 @@ class JobState:
             self._handle = handle
             should_kill = self._cancelled
         if should_kill and handle is not None:
-            handle.terminate()
+            if not handle.terminate() and handle.is_alive():
+                err = handle.terminate_error or "Elevated child process could not be terminated; still running."
+                with self._lock:
+                    self._cancelled = False
+                self.emit_line(f"WARN  Deferred cancel refused: {err}")
 
     @staticmethod
     def _force_put_locked(
@@ -2204,6 +2444,7 @@ class StudioHubRuntime:
         self._picked_update: tuple[str, Path] | None = None
         self._jobs: dict[str, JobState] = {}
         self._active_job_id: str | None = None
+        self._elevated_handles: list[JobHandle] = []
         self._watch_usb_busy: bool = False
         self._profile_path: Path | None = profile_path
         self._auto_restore_enabled: bool = False
@@ -2242,6 +2483,10 @@ class StudioHubRuntime:
         if not supplied:
             return False
         return hmac.compare_digest(supplied.strip(), self.token)
+
+    def _has_alive_elevated_child_locked(self) -> bool:
+        self._elevated_handles = [h for h in self._elevated_handles if h.is_alive()]
+        return bool(self._elevated_handles)
 
     def _prune_jobs_locked(self) -> None:
         finished = [
@@ -2292,6 +2537,8 @@ class StudioHubRuntime:
                 "watching": watch_data["watching"],
                 "state": watch_data["state"],
                 "restores_count": watch_data["restores_count"],
+                "restores_failed": watch_data["restores_failed"],
+                "dry_run": watch_data["dry_run"],
                 "last_event": watch_data["last_event"],
                 "last_restore_utc": watch_data["last_restore_utc"],
             },
@@ -2299,26 +2546,16 @@ class StudioHubRuntime:
             "driver_guide": M.platform_driver_notice(),
         }
 
-    def _load_last_applied_manifest(self) -> dict[str, Any] | None:
+    def _load_last_applied_manifest(self, *, require_putback_last_flag: bool = True) -> dict[str, Any] | None:
         suite_script = self.tools.get("suite_script")
-        if suite_script is None or not M.script_supports_flag(suite_script, "--putback-last"):
+        if suite_script is None or M.is_symlink_or_junction(suite_script):
+            return None
+        if require_putback_last_flag and not M.script_supports_flag(suite_script, "--putback-last"):
             return None
         mpath = M.find_last_applied_suite_manifest(self.tools)
         if mpath is None:
             return None
-        try:
-            data = json.loads(mpath.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-        if (
-            isinstance(data, dict)
-            and isinstance(data.get("mode"), str)
-            and data.get("family") in ("NTSC", "PAL")
-            and isinstance(data.get("steps"), list)
-            and len(data["steps"]) > 0
-        ):
-            return data
-        return None
+        return M.load_last_applied_suite_manifest(mpath)
 
     def plan_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         cfg, action, errors = M.config_from_dict(body)
@@ -2333,8 +2570,10 @@ class StudioHubRuntime:
             }
         steps = M.build_plan_steps(cfg)
         wh = M.wake_heal_eligibility(cfg)
-        has_last = (action == "putback") and (self._load_last_applied_manifest() is not None)
+        has_saved_manifest = self._load_last_applied_manifest() is not None
+        has_last = (action == "putback") and has_saved_manifest
         cli = M.format_cli_commands(cfg, action=action, use_putback_last=has_last)
+        putback_cli = M.format_cli_commands(cfg, action="putback", use_putback_last=has_saved_manifest)
         cpu_counts: dict[str, int] = {}
         for st in steps:
             cpu_counts[st.target_cpu] = cpu_counts.get(st.target_cpu, 0) + 1
@@ -2354,6 +2593,7 @@ class StudioHubRuntime:
             "warnings": M.plan_warnings(cfg),
             "preflight_hints": M.build_preflight_hints(cfg),
             "command": cli,
+            "putback_command": putback_cli,
         }
 
     def command_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -2392,6 +2632,11 @@ class StudioHubRuntime:
         worker_fn: JobRunnerFn,
     ) -> tuple[int, dict[str, Any]]:
         with self._lock:
+            if self._has_alive_elevated_child_locked():
+                return HTTPStatus.CONFLICT, {
+                    "error": "An elevated USB child process is still running and could not be terminated. Wait for it to finish first.",
+                    "active_job_id": self._active_job_id,
+                }
             if self._watch_usb_busy:
                 return HTTPStatus.CONFLICT, {
                     "error": "Auto-Restore Watch is currently running a USB session. Wait for it to finish first.",
@@ -2429,6 +2674,10 @@ class StudioHubRuntime:
                 job.finish(1, error=f"Operation failed ({type(exc).__name__}).")
             finally:
                 with self._lock:
+                    cur_handle = job._handle
+                    if cur_handle is not None and cur_handle.is_alive():
+                        if cur_handle not in self._elevated_handles:
+                            self._elevated_handles.append(cur_handle)
                     if self._active_job_id == job_id:
                         self._active_job_id = None
                     self._prune_jobs_locked()
@@ -2452,6 +2701,8 @@ class StudioHubRuntime:
         argv: Sequence[str],
         cwd: Path,
         job: JobState,
+        extra_env: Mapping[str, str] | None = None,
+        timeout_sec: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
     ) -> int:
         sudo_cmd = build_macos_tty_sudo_usb_command(
             py_exe=py_exe,
@@ -2459,6 +2710,7 @@ class StudioHubRuntime:
             argv=argv,
             cwd=cwd,
             allowed_scripts=self._allowed_macos_usb_scripts(),
+            extra_env=extra_env,
         )
         job.macos_usb_elevation_used = "tty_sudo"
         try:
@@ -2486,12 +2738,44 @@ class StudioHubRuntime:
                 cwd=str(cwd),
                 shell=False,
             )
-            job.set_handle(SubprocessJobHandle(proc))
+            handle = SubprocessJobHandle(proc, elevated=True, elevation_method="tty_sudo")
+            job.set_handle(handle)
+
+            def _pump_stdout() -> None:
+                if proc.stdout is None:
+                    return
+                try:
+                    for raw in proc.stdout:
+                        job.emit_line(raw.rstrip("\r\n"))
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+
+            reader = threading.Thread(target=_pump_stdout, daemon=True)
+            reader.start()
             try:
-                assert proc.stdout is not None
-                for raw in proc.stdout:
-                    job.emit_line(raw.rstrip("\r\n"))
-                return proc.wait()
+                try:
+                    rc = proc.wait(timeout=timeout_sec)
+                except subprocess.TimeoutExpired:
+                    terminated = handle.terminate()
+                    if not terminated and handle.is_alive():
+                        with self._lock:
+                            if handle not in self._elevated_handles:
+                                self._elevated_handles.append(handle)
+                        job.emit_line(
+                            f"FAIL  Elevated tty_sudo subprocess timed out after {timeout_sec:.0f}s and could not be terminated; "
+                            "USB lock remains held until the process exits."
+                        )
+                        return 124
+                    reader.join(timeout=2.0)
+                    job.emit_line(f"FAIL  Elevated tty_sudo subprocess timed out after {timeout_sec:.0f}s.")
+                    return 124
+                reader.join(timeout=2.0)
+                return rc
             finally:
                 job.set_handle(None)
         finally:
@@ -2508,20 +2792,28 @@ class StudioHubRuntime:
         argv: Sequence[str],
         cwd: Path,
         job: JobState,
+        extra_env: Mapping[str, str] | None = None,
+        timeout_sec: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
     ) -> int:
         job.macos_usb_elevation_used = "osascript"
         tmp_dir = Path(tempfile.mkdtemp(prefix="a7cii_mac_usb_"))
+        handle: SubprocessJobHandle | None = None
         try:
             os.chmod(tmp_dir, 0o700)
             log_path = tmp_dir / "usb_session.log"
-            log_path.write_text("", encoding="utf-8")
+            log_path.write_bytes(b"")
             os.chmod(log_path, 0o600)
+            rc_path = tmp_dir / "usb_session.rc"
+            rc_path.write_bytes(b"")
+            os.chmod(rc_path, 0o600)
             osa_cmd = build_macos_privileged_usb_command(
                 py_exe=py_exe,
                 script_path=script_path,
                 argv=argv,
                 cwd=cwd,
                 log_file=log_path,
+                exit_code_file=rc_path,
+                extra_env=extra_env,
                 allowed_scripts=self._allowed_macos_usb_scripts(),
             )
             job.emit_line(
@@ -2530,7 +2822,7 @@ class StudioHubRuntime:
             )
             proc = subprocess.Popen(
                 osa_cmd,
-                stdout=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
@@ -2538,46 +2830,66 @@ class StudioHubRuntime:
                 cwd=str(cwd),
                 shell=False,
             )
-            job.set_handle(SubprocessJobHandle(proc))
-            pos = 0
-            partial = ""
-            had_script_output = False
+            handle = SubprocessJobHandle(proc, elevated=True, elevation_method="osascript")
+            job.set_handle(handle)
+            tailer = _IncrementalUtf8LogTailer(log_path)
+            stderr_chunks: list[str] = []
 
-            def _drain_log() -> None:
-                nonlocal pos, partial, had_script_output
+            def _pump_stderr() -> None:
+                if proc.stderr is None:
+                    return
                 try:
-                    with log_path.open("r", encoding="utf-8", errors="replace") as fh:
-                        fh.seek(pos)
-                        chunk = fh.read()
-                        pos = fh.tell()
-                except OSError:
-                    return
-                if not chunk:
-                    return
-                had_script_output = True
-                buf = partial + chunk
-                parts = buf.splitlines(keepends=True)
-                partial = ""
-                for piece in parts:
-                    if piece.endswith(("\n", "\r")):
-                        job.emit_line(piece.rstrip("\r\n"))
-                    else:
-                        partial = piece
+                    stderr_chunks.append(proc.stderr.read())
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    try:
+                        proc.stderr.close()
+                    except OSError:
+                        pass
+
+            stderr_thread = threading.Thread(target=_pump_stderr, daemon=True)
+            stderr_thread.start()
+            deadline = time.monotonic() + max(0.05, float(timeout_sec))
 
             try:
                 while proc.poll() is None:
-                    _drain_log()
-                    time.sleep(0.12)
+                    tailer.drain(job.emit_line, final=False)
+                    if time.monotonic() >= deadline:
+                        terminated = handle.terminate()
+                        tailer.drain(job.emit_line, final=False)
+                        if not terminated and handle.is_alive():
+                            with self._lock:
+                                if handle not in self._elevated_handles:
+                                    self._elevated_handles.append(handle)
+                            job.emit_line(
+                                f"FAIL  Elevated osascript subprocess timed out after {timeout_sec:.0f}s; "
+                                "USB lock remains held until the elevated child exits."
+                            )
+                        else:
+                            job.emit_line(f"FAIL  Elevated osascript subprocess timed out after {timeout_sec:.0f}s.")
+                        return 124
+                    time.sleep(0.05)
                 rc = proc.wait()
-                _drain_log()
-                if partial.strip():
-                    job.emit_line(partial.rstrip("\r\n"))
-                err_txt = (proc.stderr.read() if proc.stderr else "").strip()
-                if rc != 0 and err_txt:
+                stderr_thread.join(timeout=2.0)
+                tailer.drain(job.emit_line, final=True)
+                child_rc: int | None = None
+                try:
+                    raw_rc = rc_path.read_text(encoding="ascii").strip()
+                    if raw_rc and re.fullmatch(r"-?\d+", raw_rc):
+                        child_rc = int(raw_rc)
+                except OSError:
+                    child_rc = None
+                if rc != 0:
+                    effective_rc = child_rc if (child_rc is not None and child_rc != 0) else rc
+                else:
+                    effective_rc = child_rc if child_rc is not None else 0
+                err_txt = "".join(stderr_chunks).strip()
+                if effective_rc != 0 and err_txt:
                     low = err_txt.lower()
                     if "user canceled" in low or "(-128)" in low:
                         job.emit_line("INFO  macOS administrator authorization was cancelled — zero USB changes were made.")
-                    elif not had_script_output:
+                    elif not tailer.had_output:
                         # Only attribute to authorization failure when osascript failed BEFORE starting the USB tool.
                         job.emit_line(f"FAIL  macOS authorization error: {_redact_error_paths(err_txt)}")
                     else:
@@ -2586,11 +2898,12 @@ class StudioHubRuntime:
                             "see the underlying USB error above (if macOS TCC blocked IOUSBHostInterface, "
                             "launch Studio Hub from Terminal to use controlling-TTY `sudo -k -H`)."
                         )
-                return rc
+                return effective_rc
             finally:
                 job.set_handle(None)
         finally:
-            shutil.rmtree(tmp_dir, ignore_errors=True)
+            if handle is None or not handle.is_alive():
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
     def _run_subprocess(
         self,
@@ -2602,6 +2915,8 @@ class StudioHubRuntime:
         macos_elevation_mode: str = "auto",
         script_path: Path | None = None,
         script_argv: Sequence[str] | None = None,
+        extra_env: Mapping[str, str] | None = None,
+        timeout_sec: float = DEFAULT_SUBPROCESS_TIMEOUT_S,
     ) -> int:
         if elevate_macos_usb and macos_usb_needs_admin() and script_path is not None and script_argv is not None:
             eff_mode = resolve_macos_usb_elevation_mode(macos_elevation_mode, has_tty=macos_has_controlling_tty())
@@ -2612,6 +2927,8 @@ class StudioHubRuntime:
                     argv=script_argv,
                     cwd=cwd,
                     job=job,
+                    extra_env=extra_env,
+                    timeout_sec=timeout_sec,
                 )
             return self._run_macos_privileged_subprocess(
                 py_exe=cmd[0],
@@ -2619,10 +2936,16 @@ class StudioHubRuntime:
                 argv=script_argv,
                 cwd=cwd,
                 job=job,
+                extra_env=extra_env,
+                timeout_sec=timeout_sec,
             )
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if extra_env:
+            for k, v in extra_env.items():
+                if k in ALLOWED_ELEVATED_ENV_KEYS and v:
+                    env[k] = str(v)
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -2635,12 +2958,44 @@ class StudioHubRuntime:
             shell=False,
             **M.win_no_window_subprocess_kwargs(),
         )
-        job.set_handle(SubprocessJobHandle(proc))
+        handle = SubprocessJobHandle(proc)
+        job.set_handle(handle)
+
+        def _pump_stdout() -> None:
+            if proc.stdout is None:
+                return
+            try:
+                for raw in proc.stdout:
+                    job.emit_line(raw.rstrip("\r\n"))
+            except (OSError, ValueError):
+                pass
+            finally:
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
+
+        reader = threading.Thread(target=_pump_stdout, daemon=True)
+        reader.start()
         try:
-            assert proc.stdout is not None
-            for raw in proc.stdout:
-                job.emit_line(raw.rstrip("\r\n"))
-            return proc.wait()
+            try:
+                rc = proc.wait(timeout=timeout_sec)
+            except subprocess.TimeoutExpired:
+                terminated = handle.terminate()
+                if not terminated and handle.is_alive():
+                    with self._lock:
+                        if handle not in self._elevated_handles:
+                            self._elevated_handles.append(handle)
+                    job.emit_line(
+                        f"FAIL  Subprocess timed out after {timeout_sec:.0f}s and could not be terminated; "
+                        "USB lock remains held until it exits."
+                    )
+                    return 124
+                reader.join(timeout=2.0)
+                job.emit_line(f"FAIL  Subprocess timed out after {timeout_sec:.0f}s.")
+                return 124
+            reader.join(timeout=2.0)
+            return rc
         finally:
             job.set_handle(None)
 
@@ -2726,13 +3081,19 @@ class StudioHubRuntime:
 
         if kind in ("putback", "putback_selftest"):
             live = kind == "putback"
-            saved_manifest = self._load_last_applied_manifest() if live else None
+            saved_manifest = self._load_last_applied_manifest(require_putback_last_flag=False)
             use_putback_last = saved_manifest is not None
-            cli_preview = M.format_cli_commands(cfg, action="putback", use_putback_last=use_putback_last)["argv"]
+            if live:
+                cli_preview = M.format_cli_commands(cfg, action="putback", use_putback_last=use_putback_last)["argv"]
+            elif use_putback_last:
+                cli_preview = ["--putback-last", "--selftest"]
+            else:
+                base_pb = [tok for tok in M.build_cli_args(cfg, action="putback", include_wake_heal_flag=True) if tok != "--go"]
+                cli_preview = [*base_pb, "--selftest"]
             pb_total_steps = len(saved_manifest["steps"]) if saved_manifest is not None else len(steps)
             return self._spawn_job(
                 kind=kind,
-                title="Safe Put-Back (Restore Stock RAM)" if live else "Safe Put-Back Reverse Plan Verification (0 USB)",
+                title="Safe Put-Back (Restore Stock RAM)" if live else "Safe Put-Back Simulation (Dry-Run, 0 USB)",
                 mode=cfg.mode,
                 family=family,
                 cli_preview=cli_preview,
@@ -3790,6 +4151,8 @@ class StudioHubRuntime:
 
     def _is_job_busy(self) -> bool:
         with self._lock:
+            if self._has_alive_elevated_child_locked():
+                return True
             if self._watch_usb_busy:
                 return True
             if self._active_job_id is None:
@@ -3919,7 +4282,11 @@ class StudioHubRuntime:
         def _guarded_exec(argv: list[str]) -> tuple[int, str]:
             with self._lock:
                 prev = self._jobs.get(self._active_job_id) if self._active_job_id is not None else None
-                if (prev is not None and prev.status == "running") or self._watch_usb_busy:
+                if (
+                    self._has_alive_elevated_child_locked()
+                    or (prev is not None and prev.status == "running")
+                    or self._watch_usb_busy
+                ):
                     return 16, "Skipped: active Studio Hub job holds mutex."
                 self._watch_usb_busy = True
             try:
@@ -4292,25 +4659,44 @@ class StudioHubRuntime:
     ) -> tuple[int, str | None]:
         rev_map = {37: 38, 19: 20, 16: 17, 13: 14, 5: 6}
         rev_steps = list(reversed(steps))
-        pb_argv = M.format_cli_commands(cfg, action="putback", use_putback_last=(live and use_putback_last))["argv"]
+
+        if live:
+            nonce = job.recovery_nonce
+            if not isinstance(nonce, str) or not RECOVERY_NONCE_RE.fullmatch(nonce):
+                nonce = secrets.token_hex(16)
+                with job._lock:
+                    job.recovery_nonce = nonce
+            base_live = list(M.format_cli_commands(cfg, action="putback", use_putback_last=use_putback_last)["argv"])
+            if "--go" not in base_live:
+                base_live.append("--go")
+            pb_argv = [*base_live, "--recovery-nonce", nonce]
+            extra_env: dict[str, str] | None = {"A7CII_RECOVERY_NONCE": nonce}
+        else:
+            if use_putback_last:
+                pb_argv = ["--putback-last", "--selftest"]
+            else:
+                base_pb = [tok for tok in M.build_cli_args(cfg, action="putback", include_wake_heal_flag=True) if tok != "--go"]
+                pb_argv = [*base_pb, "--selftest"]
+            extra_env = None
 
         if self.custom_runner is not None:
-            rc = int(self.custom_runner("putback" if live else "putback_selftest", pb_argv, job))
+            rc = int(self.custom_runner("putback" if live else "putback_selftest", list(pb_argv), job))
             if not live:
                 return rc, None
-            if rc == 0 and has_verified_putback_proof(job.lines):
-                job.recovery_status = "restored"
-                job.recovery_label = "Restored"
+            if rc == 0 and job.has_verified_putback_proof():
+                job.set_recovery_outcome(status="restored", label="Restored")
                 return 0, None
-            job.recovery_status = "unverified"
-            job.recovery_label = "Recovery unverified"
-            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
+            if not job.saw_recovery_unverified():
                 job.emit_line(
-                    f"{RECOVERY_TOKEN_UNVERIFIED} (runner did not prove fresh stock readback, helper absence, and applied-session match)"
+                    f"{RECOVERY_TOKEN_UNVERIFIED} (runner did not prove nonce-bound fresh stock readback, helper absence, and applied-session match)"
                 )
-            job.error = (
-                "Recovery unverified: live put-back did not confirm fresh stock readback, "
-                "helper absence, and applied-session match. Pull battery 10–15 s for guaranteed stock reset."
+            job.set_recovery_outcome(
+                status="unverified",
+                label="Recovery unverified",
+                error=(
+                    "Recovery unverified: live put-back did not confirm nonce-bound fresh stock readback, "
+                    "helper absence, and applied-session match. Pull battery 10–15 s for guaranteed stock reset."
+                ),
             )
             return (rc if rc != 0 else 2), None
 
@@ -4320,24 +4706,83 @@ class StudioHubRuntime:
         job.emit_line(
             "CHECKLIST: Ensure STILLS mode, Open Gate = 4K 3:2, De-Squeeze = Off, Film Roll = Stock, Recipes = Off, XPAN = Off, Guides = Off, Stills FX = Off."
         )
-        if not live:
-            for idx, st in enumerate(rev_steps, 1):
-                if job._cancelled:
-                    return 1, None
-                pb_lv = rev_map.get(st.level, st.level + 1)
-                job.set_progress(idx, len(rev_steps), f"Verified reverse L{pb_lv} {st.design}")
-                job.emit_line(f"PASS  reverse_putback_plan: Step {idx:2d}/{len(rev_steps)} L{pb_lv} {st.design} ({st.target_cpu})")
-            job.emit_line(f"ALL {len(rev_steps)} REVERSE PUT-BACK STEPS VERIFIED (0 USB touched). Pulling battery 10-15s also restores 100% stock.")
-            return 0, None
-
         suite_script = self.tools.get("suite_script")
-        if suite_script is not None and M.script_supports_flag(suite_script, "--putback"):
+
+        if suite_script is not None and M.is_symlink_or_junction(suite_script):
+            job.emit_line("FAIL  Refused symlinked apply_a7cii_suite.py for Put-Back.")
+            if live:
+                job.emit_line(f"{RECOVERY_TOKEN_UNVERIFIED} (refused symlinked suite script; no USB recovery executed)")
+                job.set_recovery_outcome(
+                    status="unverified",
+                    label="Recovery unverified",
+                    error="Recovery unverified: refused symlinked suite runner script.",
+                )
+                return 2, None
+            return 1, None
+
+        if not live:
+            if suite_script is None or not suite_script.is_file() or not M.script_supports_flag(suite_script, "--putback"):
+                job.emit_line(
+                    "FAIL  apply_a7cii_suite.py with --putback support not found; cannot run Put-Back simulation."
+                )
+                return 1, None
+            if use_putback_last and not M.script_supports_flag(suite_script, "--putback-last"):
+                job.emit_line(
+                    "FAIL  Saved last_applied_suite.json exists, but apply_a7cii_suite.py lacks --putback-last; refusing silent fallback."
+                )
+                return 1, None
             py_exe = resolve_tool_python(self.tools)
-            if use_putback_last and M.script_supports_flag(suite_script, "--putback-last"):
-                argv = ["--putback-last", "--go"]
+            if use_putback_last:
+                st_argv = ["--putback-last", "--selftest"]
             else:
-                base_pb = M.format_cli_commands(cfg, action="putback", use_putback_last=False)["argv"]
-                argv = list(base_pb) + ([] if "--go" in base_pb else ["--go"])
+                base_pb = [tok for tok in M.build_cli_args(cfg, action="putback", include_wake_heal_flag=True) if tok != "--go"]
+                st_argv = [*base_pb, "--selftest"]
+            if "--no-wake-heal" in st_argv and not M.script_supports_flag(suite_script, "--no-wake-heal"):
+                st_argv.remove("--no-wake-heal")
+            if "--lab-wake-heal" in st_argv and not M.script_supports_flag(suite_script, "--lab-wake-heal"):
+                st_argv.remove("--lab-wake-heal")
+            rc = self._run_subprocess(
+                [py_exe, "-B", str(suite_script), *st_argv],
+                cwd=suite_script.parent,
+                job=job,
+                elevate_macos_usb=False,
+            )
+            return rc, None
+
+        if use_putback_last and (
+            suite_script is None
+            or not suite_script.is_file()
+            or not M.script_supports_flag(suite_script, "--putback-last")
+        ):
+            job.emit_line(
+                "FAIL  Saved last_applied_suite.json exists, but apply_a7cii_suite.py lacks --putback-last; "
+                "refusing silent fallback to --mode <m> --putback --go."
+            )
+            job.emit_line(f"{RECOVERY_TOKEN_UNVERIFIED} (suite_script lacks --putback-last for saved applied session)")
+            job.set_recovery_outcome(
+                status="unverified",
+                label="Recovery unverified",
+                error=(
+                    "Recovery unverified: saved last_applied_suite.json exists, but suite script lacks --putback-last "
+                    "(refused silent fallback). Pull battery 10–15 s for guaranteed stock reset."
+                ),
+            )
+            return 2, None
+
+        if suite_script is not None and suite_script.is_file() and M.script_supports_flag(suite_script, "--putback"):
+            py_exe = resolve_tool_python(self.tools)
+            if use_putback_last:
+                live_base = ["--putback-last", "--go"]
+            else:
+                live_base = list(M.format_cli_commands(cfg, action="putback", use_putback_last=False)["argv"])
+                if "--go" not in live_base:
+                    live_base.append("--go")
+            if "--no-wake-heal" in live_base and not M.script_supports_flag(suite_script, "--no-wake-heal"):
+                live_base.remove("--no-wake-heal")
+            if "--lab-wake-heal" in live_base and not M.script_supports_flag(suite_script, "--lab-wake-heal"):
+                live_base.remove("--lab-wake-heal")
+            assert extra_env is not None
+            argv = [*live_base, "--recovery-nonce", extra_env["A7CII_RECOVERY_NONCE"]]
             rc = self._run_subprocess(
                 [py_exe, "-B", str(suite_script), *argv],
                 cwd=suite_script.parent,
@@ -4346,27 +4791,27 @@ class StudioHubRuntime:
                 macos_elevation_mode=macos_elevation_mode,
                 script_path=suite_script,
                 script_argv=argv,
+                extra_env=extra_env,
             )
-            if rc == 0 and has_verified_putback_proof(job.lines):
-                job.recovery_status = "restored"
-                job.recovery_label = "Restored"
+            if rc == 0 and job.has_verified_putback_proof():
+                job.set_recovery_outcome(status="restored", label="Restored")
                 return 0, None
-            job.recovery_status = "unverified"
-            job.recovery_label = "Recovery unverified"
-            if not any(RECOVERY_TOKEN_UNVERIFIED in ln for ln in job.lines):
+            if not job.saw_recovery_unverified():
                 job.emit_line(
-                    f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without verified two-pass stock readback)"
+                    f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without verified nonce-bound two-pass stock readback)"
                 )
-            job.error = (
-                "Recovery unverified: put-back did not confirm fresh stock readback, "
-                "helper absence, and applied-session match. Pull battery 10–15 s for guaranteed stock reset."
+            job.set_recovery_outcome(
+                status="unverified",
+                label="Recovery unverified",
+                error=(
+                    "Recovery unverified: put-back did not confirm nonce-bound fresh stock readback, "
+                    "helper absence, and applied-session match. Pull battery 10–15 s for guaranteed stock reset."
+                ),
             )
             return (rc if rc != 0 else 2), None
 
         # Fail-closed fallback: no live --putback runner available. Print reset guidance and
         # reverse plan, mark recovery explicitly UNVERIFIED, and return non-zero (NEVER 0/Passed).
-        job.recovery_status = "unverified"
-        job.recovery_label = "Recovery unverified"
         job.emit_line(
             "WARN  No live --putback runner is available in this workspace — NO USB recovery was performed."
         )
@@ -4381,9 +4826,13 @@ class StudioHubRuntime:
             job.emit_line(f"PLAN  Reverse step {idx}: L{pb_lv} {st.design}")
         job.emit_line(f"PLAN  ... ({len(rev_steps)} total reverse levels queued; use battery-pull 10-15s for fastest 100% stock reset).")
         job.emit_line(f"{RECOVERY_TOKEN_UNVERIFIED} (no live --putback runner available; no USB recovery executed)")
-        job.error = (
-            "Recovery unverified: live --putback runner unavailable (no USB recovery ran). "
-            "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
+        job.set_recovery_outcome(
+            status="unverified",
+            label="Recovery unverified",
+            error=(
+                "Recovery unverified: live --putback runner unavailable (no USB recovery ran). "
+                "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
+            ),
         )
         return 2, None
 
@@ -5096,6 +5545,16 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Job not found."})
                     return
                 cancelled = job.request_cancel()
+                if not cancelled and job.status == "running":
+                    self._send_json(
+                        HTTPStatus.CONFLICT,
+                        {
+                            "job_id": job_id,
+                            "cancelled": False,
+                            "error": "Active elevated USB job cannot be safely terminated; USB lock stays held until it exits.",
+                        },
+                    )
+                    return
                 self._send_json(HTTPStatus.OK, {"job_id": job_id, "cancelled": cancelled})
                 return
 

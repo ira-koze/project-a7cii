@@ -211,15 +211,25 @@
       state.usbConnected = cams.length > 0;
       if (cams.length > 0) {
         const first = cams[0];
+        const stuck = first.state === "stuck_service";
         const service = first.state === "service_mode";
-        pill.dataset.led = service ? "amber" : "emerald";
-        text.textContent = service ? "Service mode" : "USB connected";
+        pill.dataset.led = stuck ? "crimson" : service ? "amber" : "emerald";
+        text.textContent = stuck ? "Battery pull needed" : service ? "Service mode" : "USB connected";
       } else {
         pill.dataset.led = "amber";
         text.textContent = "No camera";
       }
       if (st.active_job_id && st.active_job_id !== state.activeJobId) {
-        attachJobStream(st.active_job_id);
+        let activeAction = st.active_job_action || null;
+        if (!activeAction) {
+          try {
+            const snap = await apiJson(`/api/jobs/${st.active_job_id}`);
+            if (snap && snap.action) activeAction = snap.action;
+          } catch (_snapErr) {
+            // Fall through; SSE progress/done frames also carry action
+          }
+        }
+        attachJobStream(st.active_job_id, null, activeAction);
       }
       await refreshWatchStatus();
     } catch (_err) {
@@ -449,93 +459,161 @@
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
       let currentEvent = "message";
+      let sawDone = false;
+
+      const processBlock = (block) => {
+        let evName = "message";
+        let dataStr = "";
+        for (const rawLine of block.split("\n")) {
+          if (rawLine.startsWith("event:")) {
+            evName = rawLine.slice(6).trim();
+          } else if (rawLine.startsWith("data:")) {
+            dataStr += rawLine.slice(5).trim();
+          }
+        }
+        if (!dataStr) return;
+        currentEvent = evName;
+        let payload = {};
+        try {
+          payload = JSON.parse(dataStr);
+        } catch (_err) {
+          if (currentEvent === "done") {
+            sawDone = true;
+            const prevAction = state.activeJobAction;
+            const isPutback = prevAction === "putback";
+            const parseLabel = isPutback ? "Recovery unverified" : "Stream ended unexpectedly";
+            appendLog(`WARN  Malformed completion payload (${parseLabel}).`);
+            setJobUi(parseLabel, 0, 1, "crimson", false);
+            state.activeJobId = null;
+            state.activeJobAction = null;
+            if (typeof onComplete === "function") {
+              onComplete({
+                action: prevAction,
+                status: "failed",
+                error: parseLabel,
+                recovery_status: isPutback ? "unverified" : null,
+                recovery_label: isPutback ? "Recovery unverified" : null,
+              });
+            }
+          }
+          return;
+        }
+        if (currentEvent === "log" && payload.line) {
+          appendLog(payload.line);
+        } else if (currentEvent === "progress") {
+          if (payload.action) state.activeJobAction = payload.action;
+          const action = payload.action || state.activeJobAction;
+          const isPutback = action === "putback" || payload.recovery_status != null;
+          const running = payload.status === "running";
+          let led;
+          let label = payload.label || "Running...";
+          if (isPutback && !running) {
+            if (payload.status === "succeeded" && payload.recovery_status === "restored") {
+              led = "emerald";
+              label = "Restored";
+            } else {
+              led = payload.status === "cancelled" ? "amber" : "crimson";
+              label = "Recovery unverified";
+            }
+          } else {
+            led =
+              payload.status === "succeeded"
+                ? "emerald"
+                : payload.status === "failed"
+                  ? "crimson"
+                  : "amber";
+          }
+          setJobUi(label, payload.step || 0, payload.total_steps || 1, led, running);
+        } else if (currentEvent === "done") {
+          sawDone = true;
+          if (payload.action) state.activeJobAction = payload.action;
+          const action = payload.action || state.activeJobAction;
+          const isPutback = action === "putback" || payload.recovery_status != null;
+          let led;
+          let msg;
+          if (isPutback) {
+            if (payload.status === "succeeded" && payload.recovery_status === "restored") {
+              led = "emerald";
+              msg = "Restored";
+            } else if (payload.status === "cancelled") {
+              led = "amber";
+              msg = "Recovery unverified";
+            } else {
+              led = "crimson";
+              msg = "Recovery unverified";
+            }
+          } else {
+            const ok = payload.status === "succeeded";
+            led = ok ? "emerald" : payload.status === "cancelled" ? "amber" : "crimson";
+            if (ok) {
+              msg =
+                action === "putback-selftest" || action === "selftest" || action === "telemetry-selftest"
+                  ? "Simulation passed (0 USB writes)"
+                  : "Completed cleanly";
+            } else {
+              msg = payload.error || `Finished (${payload.status})`;
+            }
+          }
+          setJobUi(msg, 1, 1, led, false);
+          state.activeJobId = null;
+          state.activeJobAction = null;
+          if (typeof onComplete === "function") onComplete(payload);
+        }
+      };
 
       while (true) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
         buffer += decoder.decode(value, { stream: true });
         let idx;
         while ((idx = buffer.indexOf("\n\n")) !== -1) {
           const block = buffer.slice(0, idx);
           buffer = buffer.slice(idx + 2);
-          let evName = "message";
-          let dataStr = "";
-          for (const rawLine of block.split("\n")) {
-            if (rawLine.startsWith("event:")) {
-              evName = rawLine.slice(6).trim();
-            } else if (rawLine.startsWith("data:")) {
-              dataStr += rawLine.slice(5).trim();
-            }
-          }
-          if (!dataStr) continue;
-          currentEvent = evName;
-          let payload = {};
-          try {
-            payload = JSON.parse(dataStr);
-          } catch (_err) {
-            continue;
-          }
-          if (currentEvent === "log" && payload.line) {
-            appendLog(payload.line);
-          } else if (currentEvent === "progress") {
-            if (payload.action) state.activeJobAction = payload.action;
-            const action = payload.action || state.activeJobAction;
-            const isPutback = action === "putback" || payload.recovery_status != null;
-            const running = payload.status === "running";
-            let led;
-            let label = payload.label || "Running...";
-            if (isPutback && !running) {
-              if (payload.status === "succeeded" && payload.recovery_status === "restored") {
-                led = "emerald";
-                label = payload.recovery_label || "Restored";
-              } else {
-                led = payload.status === "cancelled" ? "amber" : "crimson";
-                label = payload.recovery_label || "Recovery unverified";
-              }
-            } else {
-              led =
-                payload.status === "succeeded"
-                  ? "emerald"
-                  : payload.status === "failed"
-                    ? "crimson"
-                    : "amber";
-            }
-            setJobUi(label, payload.step || 0, payload.total_steps || 1, led, running);
-          } else if (currentEvent === "done") {
-            const action = payload.action || state.activeJobAction;
-            const isPutback = action === "putback" || payload.recovery_status != null;
-            let led;
-            let msg;
-            if (isPutback) {
-              if (payload.status === "succeeded" && payload.recovery_status === "restored") {
-                led = "emerald";
-                msg = payload.recovery_label || "Restored";
-              } else if (payload.status === "cancelled") {
-                led = "amber";
-                msg = payload.recovery_label || "Recovery unverified";
-              } else {
-                led = "crimson";
-                msg = payload.recovery_label || "Recovery unverified";
-              }
-            } else {
-              const ok = payload.status === "succeeded";
-              led = ok ? "emerald" : payload.status === "cancelled" ? "amber" : "crimson";
-              msg = ok ? "Completed cleanly" : payload.error || `Finished (${payload.status})`;
-            }
-            setJobUi(msg, 1, 1, led, false);
-            state.activeJobId = null;
-            state.activeJobAction = null;
-            if (typeof onComplete === "function") onComplete(payload);
-          }
+          processBlock(block);
+        }
+      }
+      if (buffer.trim()) {
+        processBlock(buffer);
+      }
+      if (!sawDone) {
+        const prevAction = state.activeJobAction;
+        const isPutback = prevAction === "putback";
+        const eofLabel = isPutback ? "Recovery unverified" : "Stream ended unexpectedly";
+        appendLog(`WARN  Log stream ended before completion (${eofLabel}).`);
+        setJobUi(eofLabel, 0, 1, isPutback ? "crimson" : "amber", false);
+        state.activeJobId = null;
+        state.activeJobAction = null;
+        if (typeof onComplete === "function") {
+          onComplete({
+            action: prevAction,
+            status: "failed",
+            error: eofLabel,
+            recovery_status: isPutback ? "unverified" : null,
+            recovery_label: isPutback ? "Recovery unverified" : null,
+          });
         }
       }
     } catch (err) {
       if (err && err.name === "AbortError") return;
+      const prevAction = state.activeJobAction;
+      const isPutback = prevAction === "putback";
       appendLog(`WARN  Log stream interrupted: ${err.message}`);
-      const interruptedLabel = state.activeJobAction === "putback" ? "Recovery unverified" : "Stream closed";
-      setJobUi(interruptedLabel, 0, 1, "amber", false);
+      const interruptedLabel = isPutback ? "Recovery unverified" : "Stream ended unexpectedly";
+      setJobUi(interruptedLabel, 0, 1, isPutback ? "crimson" : "amber", false);
       state.activeJobId = null;
       state.activeJobAction = null;
+      if (typeof onComplete === "function") {
+        onComplete({
+          action: prevAction,
+          status: "failed",
+          error: interruptedLabel,
+          recovery_status: isPutback ? "unverified" : null,
+          recovery_label: isPutback ? "Recovery unverified" : null,
+        });
+      }
     }
   }
 
@@ -547,7 +625,7 @@
         method: "POST",
         body: buildCurrentPlan(action),
       });
-      await attachJobStream(job.job_id);
+      await attachJobStream(job.job_id, null, job.action || action);
     } catch (err) {
       appendLog(`FAIL  ${err.message}`);
       setJobUi(err.message, 0, 1, "crimson", false);
@@ -563,7 +641,11 @@
         method: "POST",
         body: { pal: Boolean(palEl && palEl.checked), live: Boolean(state.usbConnected) },
       });
-      await attachJobStream(job.job_id);
+      await attachJobStream(
+        job.job_id,
+        null,
+        job.action || (state.usbConnected ? "telemetry" : "telemetry-selftest")
+      );
     } catch (err) {
       appendLog(`FAIL  ${err.message}`);
       setJobUi(err.message, 0, 1, "crimson", false);
@@ -819,13 +901,17 @@
     try {
       const job = await apiJson("/api/remote/lut-push", { method: "POST", body });
       resetLog(`> ${action}…`);
-      await attachJobStream(job.job_id, (done) => {
-        if (done.status === "succeeded") {
-          setLutFeedback(body.usb_send ? `Loaded into camera slot ${slot}.` : "LUT check passed. Nothing sent to the camera.", "ok");
-        } else {
-          setLutFeedback(done.error || (body.usb_send ? "LUT push failed." : "LUT check failed."), "error");
-        }
-      });
+      await attachJobStream(
+        job.job_id,
+        (done) => {
+          if (done.status === "succeeded") {
+            setLutFeedback(body.usb_send ? `Loaded into camera slot ${slot}.` : "LUT check passed. Nothing sent to the camera.", "ok");
+          } else {
+            setLutFeedback(done.error || (body.usb_send ? "LUT push failed." : "LUT check failed."), "error");
+          }
+        },
+        job.action || (body.usb_send ? "lut-push" : "lut-dry-run")
+      );
     } catch (err) {
       setLutFeedback(err.message, "error");
     }
@@ -949,15 +1035,21 @@
 
   async function launchPutback(live) {
     const preset = getSelectedPreset();
-    const mode = preset && preset.plan && preset.plan.mode ? preset.plan.mode : "multi";
-    const palEl = $("toggle-pal");
+    const plan = buildCurrentPlan("selftest");
+    delete plan.action;
+    const mode = plan.mode || "multi";
+    const pal = Boolean(plan.pal);
     switchTab("apply");
     resetLog(live ? "> Running Safe Put-Back (restore stock RAM)..." : "> Verifying Safe Put-Back plan...");
     openLogDrawer();
     try {
+      const body = { mode, pal, live: Boolean(live), plan };
+      if (preset && preset.id) {
+        body.preset_id = preset.id;
+      }
       const job = await apiJson("/api/remote/putback", {
         method: "POST",
-        body: { mode, pal: Boolean(palEl && palEl.checked), live: Boolean(live) },
+        body,
       });
       await attachJobStream(job.job_id, null, job.action || (live ? "putback" : "putback-selftest"));
     } catch (err) {

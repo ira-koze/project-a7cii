@@ -207,6 +207,8 @@ class MainActivity : ComponentActivity() {
                 appendLog("USB: Sony a7C II Mass Storage (${cameraInfo.vidPid}), permission=${cameraInfo.hasPermission}")
             CameraUsbMode.SERVICE_MODE ->
                 appendLog("USB: Sony Service Mode (${cameraInfo.vidPid}), permission=${cameraInfo.hasPermission}")
+            CameraUsbMode.STUCK_SERVICE ->
+                appendLog("USB: Stuck Service Mode (${cameraInfo.vidPid}) — unplug USB, power OFF, pull NP-FZ100 battery 10-15s.")
             CameraUsbMode.OTHER_SONY ->
                 appendLog("USB: Other Sony device (${cameraInfo.vidPid}) — set USB Connection Mode = Mass Storage.")
             CameraUsbMode.DISCONNECTED -> Unit
@@ -337,6 +339,8 @@ class MainActivity : ComponentActivity() {
                             CameraUsbMode.SERVICE_MODE ->
                                 "Service Mode (${info.vidPid}) claimed cleanly over Bulk EP0. " +
                                     "Ready for SenserServiceClient.runOneSession()."
+                            CameraUsbMode.STUCK_SERVICE ->
+                                "Stuck Service Mode (${info.vidPid}). Unplug USB, power OFF, pull NP-FZ100 battery 10-15s, then boot in STILLS + Mass Storage."
                             else ->
                                 "Claimed ${info.vidPid}, but device is not in Mass Storage (054C:0E8A) or Service Mode (054C:0336)."
                         }
@@ -395,7 +399,11 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (info.mode != CameraUsbMode.MASS_STORAGE && info.mode != CameraUsbMode.SERVICE_MODE) {
-            val msg = "Unsupported Sony USB device ${info.vidPid}. Switch camera USB Connection Mode to Mass Storage."
+            val msg = if (info.mode == CameraUsbMode.STUCK_SERVICE) {
+                "Camera stuck in Sony Service PID ${info.vidPid}. Unplug USB, power OFF, pull NP-FZ100 battery 10-15s, then reconnect in STILLS + Mass Storage."
+            } else {
+                "Unsupported Sony USB device ${info.vidPid}. Switch camera USB Connection Mode to Mass Storage."
+            }
             progressStatus = msg
             appendLog("FAIL  $msg")
             return
@@ -409,7 +417,7 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             try {
-                withContext(Dispatchers.IO) {
+                val appliedSteps = withContext(Dispatchers.IO) {
                     // 1. Pre-load & SHA-256 verify EVERY module from SAF before touching USB
                     val root = DocumentFile.fromTreeUri(this@MainActivity, treeUri)
                         ?: throw IOException("Cannot access SAF folder.")
@@ -526,8 +534,14 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                if (appliedSteps != steps.size) {
+                    throw IOException(
+                        "Incomplete USB apply session ($appliedSteps / ${steps.size} steps completed). " +
+                            "Cold-boot camera (battery out 10-15s) before recording."
+                    )
+                }
                 progressFraction = 1f
-                progressStatus = "ALL ${steps.size} steps applied cleanly in one USB-C OTG session!"
+                progressStatus = "ALL $appliedSteps steps applied cleanly in one USB-C OTG session!"
             } catch (e: Exception) {
                 progressStatus = "USB apply failed: ${e.message}"
                 appendLog("FAIL  ${e.message}")
@@ -648,6 +662,7 @@ private fun LoaderScreen(
             val (badgeColor, badgeText) = when (cameraInfo.mode) {
                 CameraUsbMode.MASS_STORAGE -> CinemaGreen to "054C:0E8A Mass Storage"
                 CameraUsbMode.SERVICE_MODE -> CinemaSky to "054C:0336 Service Mode"
+                CameraUsbMode.STUCK_SERVICE -> CinemaRed to "054C:096F Stuck Service — Pull Battery"
                 CameraUsbMode.OTHER_SONY -> CinemaAmber to "${cameraInfo.vidPid} Switch to MSC"
                 CameraUsbMode.DISCONNECTED -> CinemaMuted to "No Camera Connected"
             }

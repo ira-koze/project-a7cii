@@ -50,6 +50,20 @@
   const LIB_MAX_BYTES = 65520; // Single-packet upload cap (Erlla / libsencore.so)
   const USB_PACKET_SIZE = 512;
   const SENSER_PART_MAX = 0x100000;
+  const MAX_SERVICE_REPLY_BYTES = 16 * 1024 * 1024; // 16 MiB hard cap on Senser replies
+
+  // Closure-private registry so ONLY the frozen clean-room synthetic fixture may be used
+  // with MockSonyCameraTransport in offline self-tests; real transports & forged probes are blocked.
+  const _APPROVED_MOCK_PROBE_SETS = new WeakSet();
+  const _MOCK_VERIFY_SYM = Symbol("mockIdentityVerify");
+
+  const READCHECK_HEADER_RE = /^readcheck 1 level (0|[1-9]\d*)\n/;
+  const READCHECK_FOOTER_RE = /\n(== done, bytes written before this line: )(0|[1-9]\d*)\n$/;
+
+  function inferModuleLevel(fileName) {
+    const m = String(fileName || "").match(/(?:^|[\\/])libJit_c2_level(\d+)_[^\\/]+\.so$/i);
+    return m ? parseInt(m[1], 10) : null;
+  }
 
   // Mass Storage Bulk-Only Transport (BBB)
   const CBW_SIGNATURE = 0x43425355; // "USBC" LE
@@ -708,6 +722,96 @@
     }
   }
 
+  function evaluateReadcheckResult(resultText, opts = {}) {
+    const raw = String(resultText || "");
+    const expectedLevel = (opts && Number.isInteger(opts.expectedLevel)) ? opts.expectedLevel : null;
+
+    // Scan FULL raw output (not only after levelIdx) so pre-section UNDO INCOMPLETE / NOT DONE never bypass.
+    if (raw.includes("UNDO INCOMPLETE") || raw.includes("UNDO_INCOMPLETE")) {
+      return { ok: false, undoIncomplete: true, reason: "UNDO INCOMPLETE" };
+    }
+    if (!raw) {
+      return { ok: false, undoIncomplete: false, reason: "empty readcheck_result.txt" };
+    }
+    if (/(?:^|\n)NOT DONE:/.test(raw)) {
+      return { ok: false, undoIncomplete: false, reason: "NOT DONE (rolled back)" };
+    }
+
+    // Always require canonical `readcheck 1 level <N>\n` header even when expectedLevel === null.
+    const hdrMatch = raw.match(READCHECK_HEADER_RE);
+    if (!hdrMatch) {
+      return { ok: false, undoIncomplete: false, reason: "missing readcheck 1 level header" };
+    }
+    const detectedLevel = parseInt(hdrMatch[1], 10);
+    if (expectedLevel !== null && detectedLevel !== expectedLevel) {
+      return {
+        ok: false,
+        undoIncomplete: false,
+        reason: "mismatched readcheck header level " + detectedLevel + " != expected " + expectedLevel,
+      };
+    }
+
+    // Require anchored completion trailer AND exact CT6 byte offset (int(group) === digitsOffset == done.start(1)).
+    const footerMatch = READCHECK_FOOTER_RE.exec(raw);
+    if (!footerMatch) {
+      return { ok: false, undoIncomplete: false, reason: "missing completion trailer" };
+    }
+    const footerLineStart = footerMatch.index + 1;
+    const digitsOffset = footerLineStart + footerMatch[1].length;
+    const declaredBytes = parseInt(footerMatch[2], 10);
+    if (declaredBytes !== digitsOffset) {
+      return {
+        ok: false,
+        undoIncomplete: false,
+        reason: "completion trailer byte count mismatch (" + declaredBytes + " != " + digitsOffset + ")",
+      };
+    }
+
+    const levelMarker = "\n== level " + detectedLevel + ":";
+    const levelIdx = raw.indexOf(levelMarker);
+    if (levelIdx < 0 || levelIdx >= footerLineStart) {
+      return { ok: false, undoIncomplete: false, reason: "missing level " + detectedLevel + " section header" };
+    }
+    const activeSection = raw.slice(levelIdx, footerLineStart);
+    if (/(?:^|\n)!! /.test(activeSection) || activeSection.includes(": !! ")) {
+      return { ok: false, undoIncomplete: false, reason: "problem/refusal reported (!!)" };
+    }
+    if (/\bFAIL\b/.test(activeSection)) {
+      return { ok: false, undoIncomplete: false, reason: "FAIL reported in readcheck_result.txt" };
+    }
+    if (/(?:^|\n)DONE:\s/.test(activeSection)) {
+      return { ok: true, undoIncomplete: false, reason: "DONE" };
+    }
+    if (/(?:^|\n)NOTHING TO DO:\s/.test(activeSection)) {
+      return { ok: true, undoIncomplete: false, reason: "NOTHING TO DO" };
+    }
+    return { ok: false, undoIncomplete: false, reason: "no DONE / NOTHING TO DO verdict line" };
+  }
+
+  function _validateIdentitySummary(summary, expectedProbes) {
+    return Boolean(
+      summary &&
+      summary.verified === true &&
+      summary.model === EXPECTED_MODEL &&
+      summary.firmware === EXPECTED_FIRMWARE &&
+      summary.buildId === EXPECTED_BUILD_ID &&
+      summary.chassis === EXPECTED_CHASSIS &&
+      Array.isArray(summary.probes) &&
+      summary.probes.length === expectedProbes.length &&
+      summary.probes.every((rec, idx) => {
+        const exp = expectedProbes[idx];
+        return Boolean(
+          rec &&
+          rec.ok === true &&
+          rec.path === exp.path &&
+          rec.bytes === exp.expectedLen &&
+          isValidSha256Hex(rec.sha256) &&
+          constantTimeEqualHex(rec.sha256, exp.expectedSha256)
+        );
+      })
+    );
+  }
+
   // =========================================================================
   // Strict Allowlist Packet Guard (Mirrors ct6_level1_run.py Guard)
   // =========================================================================
@@ -722,15 +826,22 @@
     }
 
     markIdentityVerified(summary) {
-      const ok =
-        summary &&
-        summary.verified === true &&
-        Array.isArray(summary.probes) &&
-        summary.probes.length === IDENTITY_PROBES.length &&
-        summary.probes.every((rec, idx) => rec && rec.ok === true && rec.path === IDENTITY_PROBES[idx].path);
-      if (!ok) {
+      if (!_validateIdentitySummary(summary, IDENTITY_PROBES)) {
         throw new GuardRefusalError(
-          "IDENTITY REFUSED: invalid 5-partition identity verification summary; write/delete remains blocked."
+          "IDENTITY REFUSED: invalid or non-canonical 5-partition identity verification summary; write/delete remains blocked."
+        );
+      }
+      this.identityVerified = true;
+    }
+
+    _markMockIdentityVerified(sym, summary, approvedProbes) {
+      if (
+        sym !== _MOCK_VERIFY_SYM ||
+        !_APPROVED_MOCK_PROBE_SETS.has(approvedProbes) ||
+        !_validateIdentitySummary(summary, approvedProbes)
+      ) {
+        throw new GuardRefusalError(
+          "IDENTITY REFUSED: invalid mock 5-partition identity verification summary; write/delete remains blocked."
         );
       }
       this.identityVerified = true;
@@ -848,9 +959,13 @@
       throw new GuardRefusalError("Refused unlisted command 0x" + command.toString(16));
     }
 
-    recordSent(info, responseCode) {
-      if (info.name === "SET_FILE_PATH" && responseCode === 0) {
-        this.selectedPath = info.path;
+    recordSent(info, responseCode, statusCode = undefined) {
+      if (info.name === "SET_FILE_PATH") {
+        if (responseCode === 0 && statusCode === ST_OK) {
+          this.selectedPath = info.path;
+        } else {
+          this.selectedPath = null;
+        }
       } else {
         if (info.name === "SET_FILE2") this.writes += 1;
         if (info.name === "FILE_DELETE2" && info.path === PATH_RESULT) this.allowResultDelete = false;
@@ -868,6 +983,7 @@
       throw new VerificationError("Manifest is empty");
     }
     const pins = Object.create(null);
+    const levels = Object.create(null);
     let model = "ILCE-7CM2";
     let firmware = "2.01";
     let order = [];
@@ -886,11 +1002,26 @@
           }
           const base = row.file.split(/[\\/]/).pop();
           pins[base] = row.sha256.toLowerCase();
+          if (Number.isInteger(row.level) && row.level > 0) levels[base] = row.level;
           order.push(base);
         }
       } else if (obj && typeof obj === "object") {
-        if (typeof obj.model === "string") model = obj.model;
-        if (typeof obj.firmware === "string") firmware = obj.firmware;
+        if (Object.prototype.hasOwnProperty.call(obj, "model")) {
+          if (typeof obj.model !== "string" || obj.model.trim() !== EXPECTED_MODEL) {
+            throw new VerificationError(
+              "Unsupported manifest model '" + String(obj.model) + "'; expected '" + EXPECTED_MODEL + "'"
+            );
+          }
+          model = EXPECTED_MODEL;
+        }
+        if (Object.prototype.hasOwnProperty.call(obj, "firmware")) {
+          if (typeof obj.firmware !== "string" || obj.firmware.trim() !== EXPECTED_FIRMWARE) {
+            throw new VerificationError(
+              "Unsupported manifest firmware '" + String(obj.firmware) + "'; expected '" + EXPECTED_FIRMWARE + "'"
+            );
+          }
+          firmware = EXPECTED_FIRMWARE;
+        }
         const map = obj.files || obj.pins || obj.modules;
         if (Array.isArray(map)) {
           for (const row of map) {
@@ -899,6 +1030,7 @@
             }
             const base = row.file.split(/[\\/]/).pop();
             pins[base] = row.sha256.toLowerCase();
+            if (Number.isInteger(row.level) && row.level > 0) levels[base] = row.level;
             order.push(base);
           }
         } else if (map && typeof map === "object") {
@@ -909,6 +1041,7 @@
             }
             const base = k.split(/[\\/]/).pop();
             pins[base] = hash.toLowerCase();
+            if (v && typeof v === "object" && Number.isInteger(v.level) && v.level > 0) levels[base] = v.level;
             order.push(base);
           }
         } else {
@@ -943,7 +1076,13 @@
     if (order.length === 0) {
       throw new VerificationError("Manifest contains zero SHA-256 entries");
     }
-    return { model, firmware, pins, order };
+    for (const base of order) {
+      if (!(base in levels)) {
+        const inferred = inferModuleLevel(base);
+        if (inferred !== null) levels[base] = inferred;
+      }
+    }
+    return { model, firmware, pins, levels, order };
   }
 
   /**
@@ -1010,11 +1149,16 @@
       if (status === "PASS") verifiedCount++;
       else failedCount++;
 
+      const expectedLevel =
+        manifest.levels && Number.isInteger(manifest.levels[name])
+          ? manifest.levels[name]
+          : inferModuleLevel(name);
       items.push({
         name,
         size: bytes.length,
         actualSha256: actual,
         expectedSha256: expected,
+        expectedLevel,
         status,
         reason,
         bytes: status === "PASS" ? bytes : null,
@@ -1118,6 +1262,11 @@
         if (res.status === "stall") await this.device.clearHalt("out", this.epOut);
         throw new ProtocolError("USB bulk OUT failed: " + res.status);
       }
+      if (res.bytesWritten !== u8.length) {
+        throw new ProtocolError(
+          "USB bulk OUT short write: wrote " + res.bytesWritten + " of " + u8.length + " bytes"
+        );
+      }
       return res.bytesWritten;
     }
 
@@ -1134,7 +1283,7 @@
     async vendorRequestOut(request, value, index) {
       const res = await this.device.controlTransferOut({
         requestType: "vendor",
-        recipient: "device",
+        recipient: "other",
         request,
         value,
         index,
@@ -1276,9 +1425,13 @@
       if (hdr.sequence !== expectedSeq) {
         throw new ProtocolError("Service answer sequence " + hdr.sequence + " != expected " + expectedSeq);
       }
+      if (hdr.size > MAX_SERVICE_REPLY_BYTES) {
+        throw new ProtocolError("Service answer size " + hdr.size + " exceeds safe limit " + MAX_SERVICE_REPLY_BYTES);
+      }
       const chunks = [];
       let totalReceived = 0;
       const total = hdr.size;
+      let lastResponse = hdr.response;
       while (totalReceived < total) {
         const partRem = Math.min(total - totalReceived, SENSER_PART_MAX);
         let gotPart = 0;
@@ -1305,9 +1458,13 @@
           if (nextHdr.sequence !== expectedSeq) {
             throw new ProtocolError("Multi-part service answer sequence mismatch");
           }
+          if (nextHdr.size > MAX_SERVICE_REPLY_BYTES) {
+            throw new ProtocolError("Multi-part service answer size " + nextHdr.size + " exceeds safe limit");
+          }
+          lastResponse = nextHdr.response;
         }
       }
-      return { response: hdr.response, data: concatBytes(...chunks) };
+      return { response: lastResponse, data: concatBytes(...chunks) };
     }
 
     async sendGuardedAdjust(guard, payload) {
@@ -1321,24 +1478,53 @@
       await this.transport.writeBulk(concatBytes(header, payload));
       const ans = await this._readServiceAnswer(seq);
       this.sequence += 1;
-      guard.recordSent(info, ans.response);
       if (ans.response !== 0) {
+        guard.recordSent(info, ans.response, null);
         throw new ProtocolError(info.name + " returned transport error " + ans.response);
       }
-      const status = ans.data.length >= 4
-        ? new DataView(ans.data.buffer, ans.data.byteOffset, 4).getUint32(0, true)
-        : ST_OK;
-      return { status, body: ans.data.length >= 4 ? ans.data.subarray(4) : new Uint8Array(0) };
+      if (!ans.data || ans.data.length < 4) {
+        guard.recordSent(info, ans.response, null);
+        throw new ProtocolError(
+          info.name + " returned truncated Jiritsu status reply (" + (ans.data ? ans.data.length : 0) + " bytes)"
+        );
+      }
+      const status = new DataView(ans.data.buffer, ans.data.byteOffset, 4).getUint32(0, true);
+      guard.recordSent(info, ans.response, status);
+      return { status, body: ans.data.subarray(4) };
+    }
+
+    async _selectPath(guard, pathStr) {
+      const sel = await this.sendGuardedAdjust(guard, buildSetFilePathPayload(pathStr));
+      if (sel.status !== ST_OK) {
+        throw new ProtocolError(
+          "SET_FILE_PATH(" + pathStr + ") failed: 0x" + sel.status.toString(16) +
+          " (" + (STATUS_TEXT[sel.status] || "unknown") + ")"
+        );
+      }
+      return sel;
     }
 
     async _readPath(guard, pathStr) {
-      await this.sendGuardedAdjust(guard, buildSetFilePathPayload(pathStr));
+      await this._selectPath(guard, pathStr);
       return this.sendGuardedAdjust(guard, buildGetFile2Payload());
     }
 
     async _deletePath(guard, pathStr) {
-      await this.sendGuardedAdjust(guard, buildSetFilePathPayload(pathStr));
+      await this._selectPath(guard, pathStr);
       return this.sendGuardedAdjust(guard, buildFileDelete2Payload());
+    }
+
+    _resolveAuthorizedIdentityProbes(requestedProbes) {
+      const probes = requestedProbes !== undefined ? requestedProbes : IDENTITY_PROBES;
+      if (probes === IDENTITY_PROBES) {
+        return { probes: IDENTITY_PROBES, isCanonical: true };
+      }
+      if (this.transport instanceof MockSonyCameraTransport && _APPROVED_MOCK_PROBE_SETS.has(probes)) {
+        return { probes, isCanonical: false };
+      }
+      throw new GuardRefusalError(
+        "IDENTITY REFUSED: custom or forged identity probes are blocked; canonical Ver. 2.01 IDENTITY_PROBES are required."
+      );
     }
 
     /**
@@ -1348,19 +1534,15 @@
      * constant-time SHA-256, and ASCII platform stamps before unlocking SET_FILE2 / FILE_DELETE2.
      */
     async verifyCameraIdentity(guard = null, opts = {}) {
-      verifyServiceDeviceId(this.transport.vendorId, this.transport.productId);
-      const probes = (opts && opts.probes) ? opts.probes : IDENTITY_PROBES;
-      if (
-        !Array.isArray(probes) ||
-        probes.length !== IDENTITY_PROBES.length ||
-        !probes.every((pr, idx) => pr && pr.path === IDENTITY_PROBES[idx].path)
-      ) {
-        throw new GuardRefusalError(
-          "IDENTITY REFUSED: invalid 5-partition probe list (must verify all 5 Ver. 2.01 paths)."
-        );
+      // Fail closed immediately: a reused guard MUST lose verified status before re-probing.
+      if (guard) {
+        guard.identityVerified = false;
       }
+      verifyServiceDeviceId(this.transport.vendorId, this.transport.productId);
+      const { probes, isCanonical } = this._resolveAuthorizedIdentityProbes(opts ? opts.probes : undefined);
 
       const activeGuard = guard || new ServicePacketGuard();
+      activeGuard.identityVerified = false;
       const records = [];
       let seenBuild = EXPECTED_BUILD_ID;
       let seenChassis = EXPECTED_CHASSIS;
@@ -1438,7 +1620,11 @@
         chassis: seenChassis,
         probes: records,
       };
-      activeGuard.markIdentityVerified(summary);
+      if (isCanonical) {
+        activeGuard.markIdentityVerified(summary);
+      } else {
+        activeGuard._markMockIdentityVerified(_MOCK_VERIFY_SYM, summary, probes);
+      }
       this.log(
         "Identity gate PASS: " + summary.model + " Ver. " + summary.firmware +
         " build=" + summary.buildId + " chassis=" + summary.chassis +
@@ -1454,10 +1640,10 @@
      *   2. StartSenser + 3-round authenticate.
      *   3. Mandatory read-only 5-partition Ver. 2.01 (32014_05.2025101101) camera identity gate BEFORE ANY write/delete.
      *   4. Ensure /tmp/jiritsu/libJit.so, readcheck_result.txt, and /tmp/jbusy are absent.
-     *   5. Upload verified library to /tmp/jiritsu/libJit.so (camera runs constructor in RAM).
-     *   6. Unconditionally delete /tmp/jiritsu/libJit.so and verify ST_NO_FILE (0x10000006).
-     *   7. Read /tmp_wbshd/readcheck_result.txt, then clear it for subsequent modules.
-     *   8. Unconditionally send StopSenser in finally.
+     *   5. Upload verified library to /tmp/jiritsu/libJit.so (camera runs constructor in RAM) and require ST_OK.
+     *   6. Unconditionally delete /tmp/jiritsu/libJit.so (require ST_OK) and verify ST_NO_FILE (0x10000006).
+     *   7. Read & strictly verify /tmp_wbshd/readcheck_result.txt, then clear it (require ST_OK + ST_NO_FILE).
+     *   8. Unconditionally send StopSenser in finally (wrapped in try/catch so cleanup never masks real errors).
      */
     async runVerifiedLibrary({
       name,
@@ -1466,20 +1652,24 @@
       expectedDeviceInfoSha256 = null,
       clearResultAfter = true,
       identityProbes = IDENTITY_PROBES,
+      expectedLevel = null,
     }) {
       verifyServiceDeviceId(this.transport.vendorId, this.transport.productId);
+      const { probes: authorizedProbes } = this._resolveAuthorizedIdentityProbes(identityProbes);
       const libPayload = await buildSetFile2Payload(bytes, expectedSha256);
       const guard = new ServicePacketGuard(expectedSha256, bytes.length);
       let resultText = "";
+      let verdict = null;
       let uploadStatus = ST_OK;
       let identity = null;
+      let primaryErr = null;
 
       await this.startSenser(guard);
       try {
         await this.authenticateSenser();
 
         // Step 1: Mandatory read-only 5-partition Ver. 2.01 camera identity gate (0 writes, 0 deletes)
-        identity = await this.verifyCameraIdentity(guard, { probes: identityProbes });
+        identity = await this.verifyCameraIdentity(guard, { probes: authorizedProbes });
         if (expectedDeviceInfoSha256) {
           const diHash = identity.probes[0].sha256;
           if (!constantTimeEqualHex(diHash, expectedDeviceInfoSha256)) {
@@ -1501,44 +1691,116 @@
           throw new ProtocolError("Refused: /tmp/jbusy is present on camera");
         }
 
-        // Step 5 & 6: Upload verified library, then ALWAYS delete it in finally
+        // Step 5 & 6: Upload verified library, then ALWAYS delete it in finally (requiring ST_OK + ST_NO_FILE)
         this.log("Uploading verified " + name + " (" + bytes.length + " B, SHA-256 " + expectedSha256.slice(0, 12) + "...)");
+        await this._selectPath(guard, PATH_LIBJIT);
+        let uploadErr = null;
         try {
-          await this.sendGuardedAdjust(guard, buildSetFilePathPayload(PATH_LIBJIT));
           const up = await this.sendGuardedAdjust(guard, libPayload);
           uploadStatus = up.status;
           this.log("Upload status: 0x" + uploadStatus.toString(16) + " (" + (STATUS_TEXT[uploadStatus] || "unknown") + ")");
+        } catch (err) {
+          uploadErr = err;
         } finally {
           this.log("Removing temporary /tmp/jiritsu/libJit.so from camera...");
-          const del = await this._deletePath(guard, PATH_LIBJIT);
-          const verifyGone = await this._readPath(guard, PATH_LIBJIT);
-          if (verifyGone.status !== ST_NO_FILE) {
-            throw new ProtocolError(
-              "Cleanup check failed: /tmp/jiritsu/libJit.so returned 0x" +
-              verifyGone.status.toString(16) + " (delete=0x" + del.status.toString(16) + ")"
-            );
+          let cleanupErr = null;
+          try {
+            const del = await this._deletePath(guard, PATH_LIBJIT);
+            if (del.status !== ST_OK) {
+              throw new ProtocolError(
+                "Cleanup failed: FILE_DELETE2(" + PATH_LIBJIT + ") returned 0x" +
+                del.status.toString(16) + " (" + (STATUS_TEXT[del.status] || "unknown") + ")"
+              );
+            }
+            const verifyGone = await this._readPath(guard, PATH_LIBJIT);
+            if (verifyGone.status !== ST_NO_FILE) {
+              throw new ProtocolError(
+                "Cleanup check failed: /tmp/jiritsu/libJit.so returned 0x" +
+                verifyGone.status.toString(16) + " (expected ST_NO_FILE 0x10000006)"
+              );
+            }
+            this.log("Confirmed /tmp/jiritsu/libJit.so removed (ST_NO_FILE).");
+          } catch (err) {
+            cleanupErr = err;
           }
-          this.log("Confirmed /tmp/jiritsu/libJit.so removed (ST_NO_FILE).");
+          if (cleanupErr) {
+            if (uploadErr) {
+              throw new ProtocolError(
+                "Upload failed (" + uploadErr.message + ") AND libJit.so cleanup failed (" + cleanupErr.message + ")"
+              );
+            }
+            throw cleanupErr;
+          }
+        }
+        if (uploadErr) {
+          throw uploadErr;
+        }
+        if (uploadStatus !== ST_OK) {
+          throw new ProtocolError(
+            "Upload failed for " + name + ": SET_FILE2 returned 0x" + uploadStatus.toString(16) +
+            " (" + (STATUS_TEXT[uploadStatus] || "unknown") + ")"
+          );
         }
 
-        // Step 7: Read result from volatile RAM disk (/tmp_wbshd/readcheck_result.txt)
+        // Step 7: Read & strictly verify result from volatile RAM disk (/tmp_wbshd/readcheck_result.txt)
         const resRead = await this._readPath(guard, PATH_RESULT);
-        if (resRead.status === ST_OK) {
-          resultText = bytesToAscii(resRead.body);
-          if (clearResultAfter) {
-            guard.allowResultDelete = true;
-            await this._deletePath(guard, PATH_RESULT);
+        if (resRead.status !== ST_OK || !resRead.body || resRead.body.length === 0) {
+          throw new ProtocolError(
+            "Module " + name + " produced no readable " + PATH_RESULT +
+            " (status 0x" + resRead.status.toString(16) + ")"
+          );
+        }
+        resultText = bytesToAscii(resRead.body);
+        const resolvedExpectedLevel = Number.isInteger(expectedLevel) ? expectedLevel : inferModuleLevel(name);
+        verdict = evaluateReadcheckResult(resultText, { expectedLevel: resolvedExpectedLevel });
+        if (verdict.undoIncomplete) {
+          throw new VerificationError(
+            "CRITICAL: " + name + " reported UNDO INCOMPLETE. " +
+            "Cold-boot the camera immediately (battery out 10-15s) before anything else."
+          );
+        }
+        if (!verdict.ok) {
+          throw new VerificationError(
+            "Module " + name + " did not succeed (" + verdict.reason + "). Aborting remaining modules."
+          );
+        }
+        if (clearResultAfter) {
+          guard.allowResultDelete = true;
+          const resDel = await this._deletePath(guard, PATH_RESULT);
+          if (resDel.status !== ST_OK) {
+            throw new ProtocolError(
+              "Result cleanup failed: FILE_DELETE2(" + PATH_RESULT + ") returned 0x" +
+              resDel.status.toString(16) + " (" + (STATUS_TEXT[resDel.status] || "unknown") + ")"
+            );
+          }
+          const resGone = await this._readPath(guard, PATH_RESULT);
+          if (resGone.status !== ST_NO_FILE) {
+            throw new ProtocolError(
+              "Result cleanup check failed: " + PATH_RESULT + " returned 0x" +
+              resGone.status.toString(16) + " (expected ST_NO_FILE 0x10000006)"
+            );
           }
         }
+      } catch (err) {
+        primaryErr = err;
+        throw err;
       } finally {
         this.log("Sending StopSenser to return camera to normal mode...");
-        await this.stopSenser(guard);
+        try {
+          await this.stopSenser(guard);
+        } catch (stopErr) {
+          this.log("WARNING: StopSenser cleanup failed: " + stopErr.message);
+          if (!primaryErr) {
+            throw stopErr;
+          }
+        }
       }
 
       return {
         name,
         uploadStatus,
         resultText,
+        verdict,
         identity,
       };
     }
@@ -1568,7 +1830,9 @@
         expectedAscii: base.expectedAscii,
       }));
     }
-    return { probes: Object.freeze(probes), files };
+    const frozenProbes = Object.freeze(probes);
+    _APPROVED_MOCK_PROBE_SETS.add(frozenProbes);
+    return { probes: frozenProbes, files };
   }
 
   class MockSonyCameraTransport {
@@ -1593,6 +1857,7 @@
       this.readPaths = [];
       this.setFile2Count = 0;
       this.deleteFile2Count = 0;
+      this.simulatedLevel = Number.isInteger(opts.simulatedLevel) ? opts.simulatedLevel : 1;
     }
 
     async vendorRequestOut(request, value, index) {
@@ -1691,7 +1956,14 @@
         this.setFile2Count += 1;
         const lib = body.subarray(3);
         this.files[this.selectedPath] = lib.slice();
-        this.files[PATH_RESULT] = asciiToBytes("DONE: simulated volatile RAM load (" + lib.length + " B)\n");
+        const simLv = this.simulatedLevel;
+        const resBody =
+          "readcheck 1 level " + simLv + "\n" +
+          "euid 0\n" +
+          "== level " + simLv + ": simulated volatile RAM load\n" +
+          "DONE: simulated volatile RAM load (" + lib.length + " B)\n";
+        const lead = "== done, bytes written before this line: ";
+        this.files[PATH_RESULT] = asciiToBytes(resBody + lead + (resBody.length + lead.length) + "\n");
         rdv.setUint32(0, ST_OK, true);
       } else if (command === CMD_FILE_DELETE2) {
         this.deleteFile2Count += 1;
@@ -1833,7 +2105,7 @@
     record("5-partition identity gate refuses wrong version.txt before SET_FILE2/FILE_DELETE2", blockedWrongId);
 
     // 8. Full end-to-end simulated Service Mode (0x0336) 5-partition verify + RAM load + delete + StopSenser
-    const mockSenser = new MockSonyCameraTransport("senser", { files: synth.files });
+    const mockSenser = new MockSonyCameraTransport("senser", { files: synth.files, simulatedLevel: 36 });
     const sess = new SonyRamLoaderSession(mockSenser);
     const runRes = await sess.runVerifiedLibrary({
       name: "libJit_c2_level36_wifi_gallery_c2_v1.so",
@@ -1874,6 +2146,7 @@
     EXPECTED_BUILD_ID,
     EXPECTED_CHASSIS,
     LIB_MAX_BYTES,
+    MAX_SERVICE_REPLY_BYTES,
     CBW_SIGNATURE,
     CSW_SIGNATURE,
     CBW_SIZE,
@@ -1954,6 +2227,8 @@
     // Guard, Identity Gates, Manifest, Transport, Session, Dry-Run Self-Test
     verifyMscDeviceId,
     verifyServiceDeviceId,
+    inferModuleLevel,
+    evaluateReadcheckResult,
     ServicePacketGuard,
     parseManifest,
     verifyPayloadManifest,

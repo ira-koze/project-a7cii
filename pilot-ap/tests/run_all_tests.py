@@ -499,16 +499,25 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
         "def opt(flag):\n"
         "    return args[args.index(flag) + 1] if flag in args else None\n"
         "if sub == 'preflight':\n"
-        "    print(json.dumps({\n"
+        "    cfg_map = json.loads(Path(opt('--map')).read_text(encoding='utf-8'))\n"
+        "    win_state = 'stock' if state['appfw_state'] == 'baseline' else state['appfw_state']\n"
+        "    win_list = state.get('windows_override')\n"
+        "    if win_list is None and not state.get('omit_windows'):\n"
+        "        win_list = [{'id': p['id'], 'file_offset': p['file_offset'], 'length': p['length'], 'state': win_state} for p in cfg_map['patches']]\n"
+        "    payload = {\n"
         "        'ok': True, 'nand_writes': 0,\n"
         "        'model': state['model'], 'firmware': state['firmware'],\n"
         "        'battery_pct': state['battery_pct'],\n"
         "        'usr_free_bytes': state['usr_free_bytes'],\n"
         "        'wbi_status': state['wbi_status'],\n"
         "        'state': state['appfw_state'],\n"
-        "        'appfw_size_bytes': state['appfw_size_bytes'],\n"
         "        'appfw_sha256': state['appfw_sha256'],\n"
-        "    }))\n"
+        "    }\n"
+        "    if not state.get('omit_appfw_size'):\n"
+        "        payload['appfw_size_bytes'] = state['appfw_size_bytes']\n"
+        "    if win_list is not None:\n"
+        "        payload['windows'] = win_list\n"
+        "    print(json.dumps(payload))\n"
         "elif sub == 'probe':\n"
         "    reads = int(opt('--reads') or 0)\n"
         "    retries = int(state['probe_retries'])\n"
@@ -531,25 +540,41 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
         "    state['appfw_sha256'] = exp_a\n"
         "    state['wbi_status'] = 'zero'\n"
         "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
-        "    print(json.dumps({\n"
+        "    ins_out = {\n"
         "        'ok': True, 'final_appfw_sha256': exp_a, 'final_pilot_sha256': exp_p,\n"
         "        'wbi_cleared': True, 'cp_nand_writes': 0, 'kernel_writes': 0, 'bootloader_writes': 0,\n"
-        "    }))\n"
+        "    }\n"
+        "    for k, v in (state.get('install_overrides') or {}).items():\n"
+        "        if v == '__OMIT__': ins_out.pop(k, None)\n"
+        "        else: ins_out[k] = v\n"
+        "    print(json.dumps(ins_out))\n"
         "elif sub == 'restore':\n"
         "    exp_a = opt('--expected-appfw-sha256')\n"
         "    state['appfw_state'] = 'baseline'\n"
         "    state['appfw_sha256'] = exp_a\n"
         "    state['wbi_status'] = 'zero'\n"
         "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
-        "    print(json.dumps({'ok': True, 'restored_appfw_sha256': exp_a, 'cp_nand_writes': 0}))\n"
+        "    rb_out = {'ok': True, 'restored_appfw_sha256': exp_a, 'cp_nand_writes': 0}\n"
+        "    for k, v in (state.get('restore_overrides') or {}).items():\n"
+        "        if v == '__OMIT__': rb_out.pop(k, None)\n"
+        "        else: rb_out[k] = v\n"
+        "    print(json.dumps(rb_out))\n"
         "elif sub == 'purge':\n"
-        "    print(json.dumps({'ok': True, 'pilot_purged': True, 'cp_nand_writes': 0}))\n"
+        "    pg_out = {'ok': True, 'pilot_purged': True, 'cp_nand_writes': 0}\n"
+        "    for k, v in (state.get('purge_overrides') or {}).items():\n"
+        "        if v == '__OMIT__': pg_out.pop(k, None)\n"
+        "        else: pg_out[k] = v\n"
+        "    print(json.dumps(pg_out))\n"
         "elif sub == 'restore-wbi':\n"
         "    wbi_bak = Path(opt('--wbi-backup')).read_bytes()\n"
         "    assert len(wbi_bak) == 512 and wbi_bak[:4] == b'WBI2'\n"
         "    state['wbi_status'] = 'wbi2'\n"
         "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
-        "    print(json.dumps({'ok': True, 'wbi_restored_magic': 'WBI2', 'cp_nand_writes': 0}))\n"
+        "    wb_out = {'ok': True, 'wbi_restored_magic': 'WBI2', 'cp_nand_writes': 0}\n"
+        "    for k, v in (state.get('wbi_overrides') or {}).items():\n"
+        "        if v == '__OMIT__': wb_out.pop(k, None)\n"
+        "        else: wb_out[k] = v\n"
+        "    print(json.dumps(wb_out))\n"
         "else:\n"
         "    sys.exit(2)\n",
         encoding="utf-8",
@@ -560,8 +585,8 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
     real_patched_sha = "2ae5a9f017a08bc39f3fbabf42943ed31f72f443025846023375868a6d4a578b"
     real_pilot_sha = hashlib.sha256(pilot_so.read_bytes()).hexdigest()
 
-    def set_stub_state(batt, free_bytes=61_339_648, retries=0):
-        stub_state_path.write_text(json.dumps({
+    def set_stub_state(batt, free_bytes=61_339_648, retries=0, **extra):
+        st = {
             "model": "ILCE-7CM2",
             "firmware": "2.01",
             "battery_pct": batt,
@@ -572,7 +597,9 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
             "appfw_sha256": real_stock_sha,
             "probe_retries": retries,
             "appfw_src": str(appfw),
-        }), encoding="utf-8")
+        }
+        st.update(extra)
+        stub_state_path.write_text(json.dumps(st), encoding="utf-8")
 
     # 8j.0: Explicit negative assertion — UNMOCKED real pilot_ap_flasher.py MUST fail closed at
     # the hardware USB PID + 5-partition SHA-256 identity gate before invoking --pilot-cli at all!
@@ -590,15 +617,19 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
     # Test-only harness that mocks ONLY PilotCliTransport.verify_identity_gate for offline stub CLI runs
     # (never adding any bypass flag/env to production pilot_ap_flasher.py).
     stub_harness = stub_dir / "flasher_stub_harness.py"
+    id_log_path = stub_dir / "identity_gate_calls.jsonl"
     stub_harness.write_text(
         "#!/usr/bin/env python3\n"
-        "import importlib.util, sys\n"
+        "import importlib.util, json, sys\n"
         "from pathlib import Path\n"
         "sys.dont_write_bytecode = True\n"
+        "HERE = Path(__file__).resolve().parent\n"
         "spec = importlib.util.spec_from_file_location('pilot_ap_flasher', Path(sys.argv[1]))\n"
         "mod = importlib.util.module_from_spec(spec)\n"
         "spec.loader.exec_module(mod)\n"
         "def _mock_identity_gate(self):\n"
+        "    with (HERE / 'identity_gate_calls.jsonl').open('a', encoding='utf-8') as f:\n"
+        "        f.write(json.dumps({'nand_writes': self.nand_writes}) + '\\n')\n"
         "    return {'verified': True, 'usb_vid_pid': '054C:0E8A', 'model': mod.EXPECTED_MODEL, 'firmware': mod.EXPECTED_FIRMWARE, 'partitions_verified': 5}\n"
         "mod.PilotCliTransport.verify_identity_gate = _mock_identity_gate\n"
         "sys.argv = [sys.argv[1]] + sys.argv[2:]\n"
@@ -676,7 +707,89 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
     assert wbi_call[wbi_call.index("--wbi-backup") + 1] == str(stub_bak / "pilot_wbi_hdr.stock.bak")
     assert "--yes" in wbi_call
 
-    print("  GATE 8 PASS: Mock torture (8a-8i) + real-99.96MB --pilot-cli stub argv/backup/verify/install/rollback (8j) ALL passed.")
+    # 8j.6: H-2 Fail-Closed Hardening Tests
+    # (a) --allow-synthetic-fixture MUST fail closed (rc=2) when combined with --pilot-cli!
+    argv_log_path.unlink(missing_ok=True)
+    run(stub_flasher_cmd + ["--preflight-only", "--allow-synthetic-fixture", "--strategy", "2stage-barrier", "--map", str(syn_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=2)
+    assert not argv_log_path.exists(), "--allow-synthetic-fixture + --pilot-cli must fail before calling --pilot-cli!"
+
+    # (b) Uncached verify_identity_gate MUST be called AGAIN right before install & rollback NAND writes (2 calls each)!
+    id_log_path.unlink(missing_ok=True)
+    set_stub_state(90)
+    run(stub_flasher_cmd + ["--install", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    id_calls_ins = [json.loads(l) for l in id_log_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(id_calls_ins) == 2, f"Expected 2 uncached verify_identity_gate calls on --install (preflight + pre-write), got {id_calls_ins}"
+    id_log_path.unlink(missing_ok=True)
+    run(stub_flasher_cmd + ["--rollback", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    id_calls_rb = [json.loads(l) for l in id_log_path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert len(id_calls_rb) == 2, f"Expected 2 uncached verify_identity_gate calls on --rollback (preflight + pre-write), got {id_calls_rb}"
+
+    # (c) Missing/bool appfw_size_bytes, missing/tampered windows, missing/bool write counters MUST fail closed!
+    for neg_label, extra_st, mode_flag in [
+        ("missing_appfw_size", {"omit_appfw_size": True}, "--install"),
+        ("bool_appfw_size", {"appfw_size_bytes": False}, "--install"),
+        ("missing_windows", {"omit_windows": True}, "--install"),
+        ("tampered_window", {"windows_override": [{"id": "w0", "file_offset": "0x0", "length": 4, "state": "patched"}]}, "--install"),
+        ("missing_kernel_writes", {"install_overrides": {"kernel_writes": "__OMIT__"}}, "--install"),
+        ("bool_bootloader_writes", {"install_overrides": {"bootloader_writes": False}}, "--install"),
+        ("bool_cp_nand_writes_install", {"install_overrides": {"cp_nand_writes": False}}, "--install"),
+        ("missing_cp_nand_writes_restore", {"restore_overrides": {"cp_nand_writes": "__OMIT__"}}, "--rollback"),
+        ("bool_cp_nand_writes_purge", {"purge_overrides": {"cp_nand_writes": False}}, "--rollback"),
+        ("missing_cp_nand_writes_wbi", {"wbi_overrides": {"cp_nand_writes": "__OMIT__"}}, "--rollback"),
+    ]:
+        set_stub_state(90, **extra_st)
+        r_neg = run(stub_flasher_cmd + [mode_flag, "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+        j_neg = json.loads(r_neg.stdout)
+        assert j_neg.get("ok") is False, f"H-2 negative case {neg_label} unexpectedly succeeded: {j_neg}"
+
+    # (d) P2-3: PilotCliTransport.verify_identity_gate MUST work with real ct1_common.Session (which has NO .status attr)
+    #     AND MUST fail closed when Session.__exit__ swallows StopTest!
+    p23_probe = (
+        "import sys, types\n"
+        f"sys.path.insert(0, {str(ROOT / 'tools')!r})\n"
+        "import pilot_ap_flasher as pf\n"
+        "class _Stop(Exception): pass\n"
+        "class _RealLikeSession:\n"
+        "    def __init__(self, stage, write=False, test='CT6'):\n"
+        "        self.stage = stage; self.results = {}\n"
+        "    def __enter__(self): return self\n"
+        "    def __exit__(self, et, ev, tb): return isinstance(ev, _Stop)\n"
+        "    def say(self, _t): pass\n"
+        "fake_cig = types.SimpleNamespace(\n"
+        "    install_identity_gate=lambda *a, **kw: None,\n"
+        "    verify_msc_device_id=lambda *a, **kw: None,\n"
+        "    verify_service_device_id=lambda *a, **kw: None,\n"
+        "    verify_camera_identity=lambda s, cam, rd, exc, tag='': {'verified': True, 'model': 'ILCE-7CM2', 'firmware': '2.01'},\n"
+        ")\n"
+        "fail_mode = [False]\n"
+        "class _Inner:\n"
+        "    def getId(self): return (0x054C, 0x0336)\n"
+        "fake_svc = types.SimpleNamespace(\n"
+        "    libusb_devices=lambda: ([], [types.SimpleNamespace(idVendor=0x054C, idProduct=0x0336)]),\n"
+        "    connect=lambda s: (_ for _ in ()).throw(_Stop('usb drop')) if fail_mode[0] else _Inner(),\n"
+        ")\n"
+        "fake_c = types.SimpleNamespace(Session=_RealLikeSession, StopTest=_Stop, use_pmca=lambda: None)\n"
+        "fake_R = types.SimpleNamespace(read=lambda c, p: (True, b''), service_session=lambda s, inner, fn, buf: fn(inner))\n"
+        "fake_P = types.SimpleNamespace(c=fake_c, R=fake_R, install=lambda: None)\n"
+        "sys.modules['c2_level_run'] = fake_P\n"
+        "sys.modules['ct1_stage2_service'] = fake_svc\n"
+        "pf._import_camera_identity_gate = lambda: fake_cig\n"
+        "pf._find_ct6_dir = lambda: pf.Path('.')\n"
+        "tr = pf.PilotCliTransport.__new__(pf.PilotCliTransport)\n"
+        "res_ok = tr.verify_identity_gate()\n"
+        "assert res_ok.get('verified') is True, res_ok\n"
+        "fail_mode[0] = True\n"
+        "try:\n"
+        "    tr.verify_identity_gate()\n"
+        "    raise AssertionError('Expected RuntimeError on StopTest')\n"
+        "except RuntimeError as exc:\n"
+        "    assert 'IDENTITY REFUSED' in str(exc), str(exc)\n"
+        "print('P2_3_OK')\n"
+    )
+    r_p23 = run([py, "-B", "-c", p23_probe], expect_rc=0)
+    assert "P2_3_OK" in r_p23.stdout, f"P2-3 probe failed: {r_p23.stdout}"
+
+    print("  GATE 8 PASS: Mock torture (8a-8i) + real-99.96MB --pilot-cli stub + H-2/P2-3 fail-closed hardening (8j) ALL passed.")
 
 
 def gate9_macos_macho_compile_sweep(py: str) -> None:

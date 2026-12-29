@@ -8,22 +8,35 @@ Shared by:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hmac
 import json
 import os
 from pathlib import Path
 import plistlib
 import re
+import secrets
+import stat
 import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "44.3"
+APP_VERSION = "44.4"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336,)
 SONY_STUCK_SERVICE_PID = 0x096F
 
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+PUTBACK_APPLY_LEVELS = frozenset({5, 13, 16, 19, 37})
+MAX_LAST_APPLIED_BYTES = 256 * 1024
+MAX_LAST_APPLIED_STEPS = 256
+RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
+RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
+RECOVERY_NONCE_RE = re.compile(r"^[0-9a-f]{16,64}$")
+RECOVERY_RESTORED_LINE_RE = re.compile(
+    r"^RECOVERY_VERIFIED: RESTORED \[nonce=([0-9a-f]{16,64})\]$"
+)
 PLAN_RE = re.compile(r"Plan \([^)]+\):\s*(\d+)\s+steps\b")
 STEP_OF_RE = re.compile(r"Step\s+(\d+)\s+of\s+(\d+)\s*:\s*(.+)")
 STEP_PLAN_RE = re.compile(r"^\s*Step\s+(\d+):\s+L(\d+)\s+(\S+)")
@@ -58,7 +71,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v44.3 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v44.4 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -224,14 +237,14 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
 
 MODULES_BY_KEY: dict[str, ModuleToggleSpec] = {m.key: m for m in MODULE_TOGGLES}
 
-ALLOWED_ACTIONS = frozenset({"dry-run", "selftest", "go"})
+ALLOWED_ACTIONS = frozenset({"dry-run", "selftest", "go", "putback", "putback-selftest"})
 PRO_BITRATE_MODES = frozenset({"4k", "menus-only"})
 HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"})
 
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v44.3 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v44.4 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -580,7 +593,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v44.3 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v44.4 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -795,17 +808,36 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
     return warnings
 
 
-def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
+def build_cli_args(
+    plan: SuitePlan,
+    action: str = "selftest",
+    *,
+    use_putback_last: bool = False,
+    recovery_nonce: str | None = None,
+) -> list[str]:
     """Build strictly allowlisted argv flags for tools/apply_a7cii_suite.py.
 
-    Raises ValueError if plan or action fails validation.
+    Raises ValueError if plan, action, or recovery_nonce fails validation.
     """
     if action not in ALLOWED_ACTIONS:
         raise ValueError(f"Invalid action '{action}'. Allowed: {', '.join(sorted(ALLOWED_ACTIONS))}.")
+    if use_putback_last and action not in ("putback", "putback-selftest"):
+        raise ValueError("use_putback_last is only valid with action 'putback' or 'putback-selftest'.")
+    if recovery_nonce is not None:
+        if action != "putback":
+            raise ValueError("recovery_nonce is only valid with live action 'putback'.")
+        if not isinstance(recovery_nonce, str) or not RECOVERY_NONCE_RE.fullmatch(recovery_nonce):
+            raise ValueError("recovery_nonce must be 16..64 lowercase hexadecimal characters.")
 
     errors = validate_plan(plan)
     if errors:
         raise ValueError("; ".join(errors))
+
+    if use_putback_last:
+        argv_last: list[str] = ["--putback-last", "--go" if action == "putback" else "--selftest"]
+        if recovery_nonce is not None:
+            argv_last.extend(["--recovery-nonce", recovery_nonce])
+        return argv_last
 
     argv: list[str] = ["--mode", plan.mode]
     spec = MODES_BY_ID[plan.mode]
@@ -946,8 +978,40 @@ def build_cli_args(plan: SuitePlan, action: str = "selftest") -> list[str]:
         argv.append("--selftest")
     elif action == "go":
         argv.append("--go")
+    elif action == "putback":
+        argv.extend(["--putback", "--go"])
+        if recovery_nonce is not None:
+            argv.extend(["--recovery-nonce", recovery_nonce])
+    elif action == "putback-selftest":
+        argv.extend(["--putback", "--selftest"])
 
     return argv
+
+
+def build_putback_cli_args(
+    plan: SuitePlan,
+    *,
+    live: bool = False,
+    use_putback_last: bool = False,
+    recovery_nonce: str | None = None,
+) -> list[str]:
+    """Build allowlisted Safe Put-Back CLI args (--putback-last --go or --putback --selftest/--go)."""
+    if live:
+        if recovery_nonce is None:
+            raise ValueError("Live put-back requires a per-run recovery_nonce.")
+        return build_cli_args(
+            plan,
+            action="putback",
+            use_putback_last=use_putback_last,
+            recovery_nonce=recovery_nonce,
+        )
+    if recovery_nonce is not None:
+        raise ValueError("recovery_nonce must not be supplied for offline put-back selftest.")
+    return build_cli_args(
+        plan,
+        action="putback-selftest",
+        use_putback_last=use_putback_last,
+    )
 
 
 def plan_from_dict(payload: Mapping[str, Any]) -> tuple[SuitePlan | None, str | None, list[str]]:
@@ -1226,7 +1290,7 @@ def parse_progress_line(line: str) -> ProgressUpdate | None:
 class DetectedCamera:
     vid: int
     pid: int
-    state: str  # "mass_storage" | "service_mode" | "other_sony"
+    state: str  # "mass_storage" | "service_mode" | "stuck_service" | "other_sony"
     label: str
     driver: str
     disks: tuple[str, ...] = ()
@@ -1292,6 +1356,11 @@ def classify_sony_pid(pid: int, name: str | None = None) -> tuple[str, str]:
         return "mass_storage", "Sony a7C II — Mass Storage (054C:0E8A)"
     if pid in SONY_SERVICE_PIDS:
         return "service_mode", f"Sony Camera — Service Mode (054C:{pid:04X})"
+    if pid == SONY_STUCK_SERVICE_PID:
+        return (
+            "stuck_service",
+            "Sony Camera — Stuck Service Mode (054C:096F; pull battery 10–15s to reset)",
+        )
     suffix = f" ({name})" if name else ""
     return "other_sony", f"Sony USB Device 054C:{pid:04X}{suffix}"
 
@@ -1590,6 +1659,446 @@ def _detect_pyusb_fallback() -> list[DetectedCamera] | None:
     return found
 
 
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True if path is a POSIX symlink or Windows NTFS junction/reparse point."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_symlink_between(path: Path, root: Path) -> bool:
+    """Return True if root, path, or any component between them is a symlink/junction."""
+    if _is_symlink_or_junction(root):
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if _is_symlink_or_junction(cur):
+            return True
+    return False
+
+
+def script_supports_flag(script_path: Path | None, flag: str) -> bool:
+    """Check whether a regular, non-symlink suite script declares `flag` without executing it."""
+    if script_path is None or _is_symlink_or_junction(script_path) or not script_path.is_file():
+        return False
+    try:
+        text = script_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return f'"{flag}"' in text or f"'{flag}'" in text
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant not permitted: {token}")
+
+
+def resolve_last_applied_suite_path(
+    suite_script: Path | None,
+    explicit: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Locate session-local windows/camera_private/last_applied_suite.json, rejecting symlinks/junctions."""
+    if explicit is not None:
+        p = Path(explicit)
+        if _is_symlink_or_junction(p) or _is_symlink_or_junction(p.parent):
+            return None
+        if p.parent.name == "camera_private" and _is_symlink_or_junction(p.parent.parent):
+            return None
+        return p if p.is_file() else None
+
+    env_map = os.environ if env is None else env
+    candidates: list[Path] = []
+    raw_up = (env_map.get("A7CII_UPSTREAM_DIR") or "").strip()
+    if raw_up:
+        candidates.append(Path(raw_up).expanduser())
+    if suite_script is not None:
+        repo_root = suite_script.parent.parent
+        candidates.extend([
+            repo_root / "a7cii-open-gate-test",
+            repo_root / "tools" / "a7cii-open-gate-test",
+            repo_root.parent / "a7cii-open-gate-kit-v1",
+            repo_root.parent / "a7cii-open-gate-test",
+        ])
+    raw_mod = (env_map.get("A7CII_MOD_ROOT") or "").strip()
+    if raw_mod:
+        mod_root = Path(raw_mod).expanduser()
+        candidates.extend([
+            mod_root / "a7cii-open-gate-kit-v1",
+            mod_root / "a7cii-open-gate-test",
+        ])
+
+    seen: set[Path] = set()
+    for base in candidates:
+        if _is_symlink_or_junction(base):
+            continue
+        if base.parent.name == "tools" and _is_symlink_or_junction(base.parent):
+            continue
+        try:
+            resolved_base = base.resolve(strict=True)
+        except OSError:
+            continue
+        if resolved_base in seen:
+            continue
+        seen.add(resolved_base)
+        cand = base / "windows" / "camera_private" / "last_applied_suite.json"
+        if _has_symlink_between(cand, base) or not cand.is_file():
+            continue
+        try:
+            if not cand.resolve(strict=True).is_relative_to(resolved_base):
+                continue
+        except OSError:
+            continue
+        return cand
+    return None
+
+
+def validate_last_applied_suite_data(data: Any) -> dict[str, Any] | None:
+    """Validate last_applied_suite.json schema: non-empty list of valid [level, design(, sha256)] with no duplicates."""
+    if not isinstance(data, dict):
+        return None
+    if "mode" in data:
+        mode = data.get("mode")
+        if not isinstance(mode, str) or not mode.strip():
+            return None
+    if "family" in data:
+        family = data.get("family")
+        if family not in ("NTSC", "PAL"):
+            return None
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not (1 <= len(steps) <= MAX_LAST_APPLIED_STEPS):
+        return None
+    seen_pairs: set[tuple[int, str]] = set()
+    seen_designs: set[str] = set()
+    for item in steps:
+        if not isinstance(item, (list, tuple)) or len(item) not in (2, 3):
+            return None
+        lv = item[0]
+        design = item[1]
+        if isinstance(lv, bool) or not isinstance(lv, int) or lv not in PUTBACK_APPLY_LEVELS:
+            return None
+        if not isinstance(design, str) or not DESIGN_NAME_RE.fullmatch(design):
+            return None
+        if len(item) == 3:
+            sha = item[2]
+            if not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+                return None
+        pair = (lv, design)
+        if pair in seen_pairs or design in seen_designs:
+            return None
+        seen_pairs.add(pair)
+        seen_designs.add(design)
+    return data
+
+
+def load_last_applied_suite(path: Path | None, root: Path | None = None) -> dict[str, Any] | None:
+    """Safely load & schema-validate last_applied_suite.json (rejects symlinks/junctions & oversized files)."""
+    if path is None:
+        return None
+    p = Path(path)
+    if root is not None:
+        if _has_symlink_between(p, Path(root)):
+            return None
+    else:
+        if _is_symlink_or_junction(p) or _is_symlink_or_junction(p.parent):
+            return None
+        if p.parent.name == "camera_private" and _is_symlink_or_junction(p.parent.parent):
+            return None
+    if not p.is_file():
+        return None
+    try:
+        with p.open("rb") as fh:
+            raw = fh.read(MAX_LAST_APPLIED_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > MAX_LAST_APPLIED_BYTES:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None
+    return validate_last_applied_suite_data(data)
+
+
+def generate_recovery_nonce() -> str:
+    """Generate a 128-bit cryptographic hex nonce binding a live put-back invocation to its proof."""
+    return secrets.token_hex(16)
+
+
+def is_recovery_restored_line(line: str, expected_nonce: str | None) -> bool:
+    """Return True ONLY on exact line-anchored `RECOVERY_VERIFIED: RESTORED [nonce=<expected_nonce>]`."""
+    if not expected_nonce or not RECOVERY_NONCE_RE.fullmatch(expected_nonce):
+        return False
+    m = RECOVERY_RESTORED_LINE_RE.fullmatch(line.rstrip("\r\n"))
+    if not m:
+        return False
+    return hmac.compare_digest(m.group(1), expected_nonce)
+
+
+def is_recovery_unverified_line(line: str) -> bool:
+    """Return True if ANY case-insensitive `RECOVERY_STATUS: UNVERIFIED` substring appears in `line`."""
+    return "recovery_status: unverified" in line.lower()
+
+
+@dataclass
+class PutbackProofTracker:
+    """Sticky per-run put-back proof tracker immune to log truncation or ring-buffer eviction."""
+
+    expected_nonce: str | None
+    saw_restored: bool = False
+    saw_unverified: bool = False
+
+    def observe_line(self, line: str) -> None:
+        if is_recovery_unverified_line(line):
+            self.saw_unverified = True
+        if self.expected_nonce and is_recovery_restored_line(line, self.expected_nonce):
+            self.saw_restored = True
+
+    def is_verified(self, *, exit_code: int = 0, cancelled: bool = False) -> bool:
+        return bool(
+            not cancelled
+            and exit_code == 0
+            and self.expected_nonce
+            and RECOVERY_NONCE_RE.fullmatch(self.expected_nonce)
+            and self.saw_restored
+            and not self.saw_unverified
+        )
+
+
+def verify_putback_output_lines(
+    lines: Sequence[str],
+    expected_nonce: str | None,
+    *,
+    exit_code: int = 0,
+    cancelled: bool = False,
+) -> bool:
+    """Verify sticky nonce-bound put-back proof over output lines (fail-closed)."""
+    tracker = PutbackProofTracker(expected_nonce=expected_nonce)
+    for ln in lines:
+        tracker.observe_line(ln)
+    return tracker.is_verified(exit_code=exit_code, cancelled=cancelled)
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    action: str
+    status: str  # "restored" | "unverified" | "selftest_passed" | "applied" | "dry_run_passed" | "cancelled" | "failed"
+    label: str
+    log_message: str
+    log_tag: str  # "pass" | "err"
+    set_progress_full: bool
+    recovery_status: str | None = None  # None | "restored" | "unverified"
+    recovery_label: str | None = None   # None | "Restored" | "Recovery unverified"
+
+
+def classify_run_outcome(
+    action: str | None,
+    exit_code: int,
+    *,
+    cancelled: bool = False,
+    putback_verified: bool = False,
+    saw_selftest_pass: bool = False,
+    saw_applied_pass: bool = False,
+) -> RunOutcome:
+    """Pure fail-closed run completion classifier for Desktop Loader (distinguishes selftest, go, putback, cancel)."""
+    eff_action = action or "unknown"
+
+    if eff_action == "putback":
+        if cancelled:
+            return RunOutcome(
+                action=eff_action,
+                status="cancelled",
+                label="Cancelled — Recovery unverified. Pull camera battery for 10–15s to restore stock.",
+                log_message="Live Safe Put-Back cancelled — Recovery unverified. Pull battery 10–15s to restore stock.",
+                log_tag="err",
+                set_progress_full=False,
+                recovery_status="unverified",
+                recovery_label="Recovery unverified",
+            )
+        if exit_code == 0 and putback_verified:
+            return RunOutcome(
+                action=eff_action,
+                status="restored",
+                label="Restored (verified stock readback, helper absent, session matched).",
+                log_message="Live Safe Put-Back verified: Restored (exit 0).",
+                log_tag="pass",
+                set_progress_full=True,
+                recovery_status="restored",
+                recovery_label="Restored",
+            )
+        return RunOutcome(
+            action=eff_action,
+            status="unverified",
+            label="Recovery unverified — pull camera battery for 10–15s to restore stock.",
+            log_message=(
+                f"Recovery unverified (exit {exit_code}) — did not confirm nonce-bound two-pass stock readback. "
+                "Pull camera battery for 10–15s to restore stock."
+            ),
+            log_tag="err",
+            set_progress_full=False,
+            recovery_status="unverified",
+            recovery_label="Recovery unverified",
+        )
+
+    if eff_action == "putback-selftest":
+        if cancelled:
+            return RunOutcome(
+                action=eff_action,
+                status="cancelled",
+                label="Put-Back simulation cancelled (0 USB touched).",
+                log_message="Put-Back simulation cancelled by user (0 USB touched).",
+                log_tag="err",
+                set_progress_full=False,
+            )
+        if exit_code == 0 and saw_selftest_pass:
+            return RunOutcome(
+                action=eff_action,
+                status="selftest_passed",
+                label="Put-Back simulation passed (0 USB touched — camera NOT modified).",
+                log_message="Put-Back offline simulation passed (exit 0; 0 USB touched).",
+                log_tag="pass",
+                set_progress_full=True,
+            )
+        if exit_code == 0:
+            return RunOutcome(
+                action=eff_action,
+                status="unverified",
+                label="Put-Back simulation exited 0 without pass confirmation — check console log.",
+                log_message="Put-Back simulation exited 0 without expected completion summary.",
+                log_tag="err",
+                set_progress_full=False,
+            )
+        return RunOutcome(
+            action=eff_action,
+            status="failed",
+            label=f"Put-Back simulation failed (exit code {exit_code}). See console log.",
+            log_message=f"Put-Back simulation exited with code {exit_code}.",
+            log_tag="err",
+            set_progress_full=False,
+        )
+
+    if eff_action == "selftest":
+        if cancelled:
+            return RunOutcome(
+                action=eff_action,
+                status="cancelled",
+                label="Offline selftest cancelled (0 USB touched).",
+                log_message="Offline selftest cancelled by user (0 USB touched).",
+                log_tag="err",
+                set_progress_full=False,
+            )
+        if exit_code == 0 and saw_selftest_pass:
+            return RunOutcome(
+                action=eff_action,
+                status="selftest_passed",
+                label="Offline selftest passed (0 USB touched — camera NOT modified).",
+                log_message="Offline selftest passed cleanly (exit 0; 0 USB touched).",
+                log_tag="pass",
+                set_progress_full=True,
+            )
+        if exit_code == 0:
+            return RunOutcome(
+                action=eff_action,
+                status="unverified",
+                label="Offline selftest exited 0 without pass confirmation — check console log.",
+                log_message="Offline selftest exited 0 without expected completion summary.",
+                log_tag="err",
+                set_progress_full=False,
+            )
+        return RunOutcome(
+            action=eff_action,
+            status="failed",
+            label=f"Offline selftest failed (exit code {exit_code}). See console log.",
+            log_message=f"Offline selftest exited with code {exit_code}.",
+            log_tag="err",
+            set_progress_full=False,
+        )
+
+    if eff_action == "go":
+        if cancelled:
+            return RunOutcome(
+                action=eff_action,
+                status="cancelled",
+                label="Live USB apply cancelled — pull battery 10–15s if camera RAM state is partial.",
+                log_message=(
+                    "Live USB apply cancelled by user — camera RAM state may be partial; "
+                    "pull battery 10–15s to restore stock."
+                ),
+                log_tag="err",
+                set_progress_full=False,
+            )
+        if exit_code == 0 and saw_applied_pass:
+            return RunOutcome(
+                action=eff_action,
+                status="applied",
+                label="Live USB apply completed cleanly (all steps applied in RAM).",
+                log_message="Live USB apply completed cleanly (exit 0).",
+                log_tag="pass",
+                set_progress_full=True,
+            )
+        if exit_code == 0:
+            return RunOutcome(
+                action=eff_action,
+                status="unverified",
+                label="Live USB apply exited 0 without completion confirmation — pull battery 10–15s if unsure.",
+                log_message=(
+                    "Live USB apply exited 0 without expected ALL-STEPS-APPLIED confirmation — "
+                    "check log or pull battery 10–15s."
+                ),
+                log_tag="err",
+                set_progress_full=False,
+            )
+        return RunOutcome(
+            action=eff_action,
+            status="failed",
+            label=f"Live USB apply stopped (exit code {exit_code}) — pull battery 10–15s if RAM is partial.",
+            log_message=f"Live USB apply exited with code {exit_code}.",
+            log_tag="err",
+            set_progress_full=False,
+        )
+
+    if cancelled:
+        return RunOutcome(
+            action=eff_action,
+            status="cancelled",
+            label="Cancelled by user.",
+            log_message="Process cancelled by user.",
+            log_tag="err",
+            set_progress_full=False,
+        )
+    if exit_code == 0:
+        return RunOutcome(
+            action=eff_action,
+            status="dry_run_passed",
+            label="Dry-run verification completed (0 USB touched).",
+            log_message="Dry-run completed cleanly (exit 0; 0 USB touched).",
+            log_tag="pass",
+            set_progress_full=True,
+        )
+    return RunOutcome(
+        action=eff_action,
+        status="failed",
+        label=f"Stopped with exit code {exit_code}. See console log.",
+        log_message=f"Process exited with code {exit_code}.",
+        log_tag="err",
+        set_progress_full=False,
+    )
+
+
 def _suite_candidates_under(root: Path) -> tuple[Path, Path]:
     return (
         root / "tools" / "apply_a7cii_suite.py",
@@ -1603,33 +2112,55 @@ def resolve_suite_script(
     cwd: Path | None = None,
     frozen_exe: Path | None = None,
 ) -> Path:
-    """Locate tools/apply_a7cii_suite.py across source checkouts and PyInstaller bundles.
+    """Locate ONLY the guarded tools/apply_a7cii_suite.py across strictly anchored roots.
 
     Search order:
       1. A7CII_MOD_ROOT environment variable (<root>/tools/... or <root>/sony-a7cii-feature-research/tools/...)
-      2. Frozen PyInstaller executable directory (sys.executable when sys.frozen) + parents
-      3. start_dir (default: this module's directory) + parents
-      4. Current working directory (Path.cwd()) + parents
+      2. Anchored PyInstaller frozen executable layout (<exe_dir>, <repo>/apps/<app>/dist/<exe>, or .app bundle)
+      3. Anchored source checkout layout (<start_dir> or <repo> when <start_dir> is <repo>/apps/<app>)
+
+    Security: NEVER walks untrusted Path.cwd() or arbitrary ancestor directories (`cwd` is accepted
+    only for signature compatibility and is intentionally ignored to prevent CWD/parent hijacking).
     """
+    _ = cwd
     env_map = os.environ if env is None else env
     roots_to_search: list[Path] = []
 
     raw_mod_root = (env_map.get("A7CII_MOD_ROOT") or "").strip()
     if raw_mod_root:
-        roots_to_search.append(Path(raw_mod_root).expanduser().resolve())
+        mod_p = Path(raw_mod_root).expanduser()
+        if not _is_symlink_or_junction(mod_p):
+            try:
+                roots_to_search.append(mod_p.resolve(strict=True))
+            except OSError:
+                pass
 
     exe_path = frozen_exe
     if exe_path is None and getattr(sys, "frozen", False):
-        exe_path = Path(sys.executable).resolve()
+        exe_path = Path(sys.executable)
     if exe_path is not None:
-        exe_dir = exe_path.resolve().parent
-        roots_to_search.extend([exe_dir, *exe_dir.parents])
+        try:
+            exe_dir = exe_path.resolve().parent
+        except OSError:
+            exe_dir = exe_path.parent
+        roots_to_search.append(exe_dir)
+        # Anchored PyInstaller dist layout: <repo>/apps/<desktop|bridge>/dist/<exe>
+        if exe_dir.name == "dist" and len(exe_dir.parents) >= 3 and exe_dir.parents[1].name == "apps":
+            roots_to_search.append(exe_dir.parents[2])
+        # Anchored macOS .app bundle: <bundle>.app/Contents/MacOS/<exe>
+        if exe_dir.name == "MacOS" and exe_dir.parent.name == "Contents":
+            roots_to_search.append(exe_dir.parent / "Resources")
+            app_dir = exe_dir.parent.parent
+            if app_dir.name.endswith(".app"):
+                dist_dir = app_dir.parent
+                roots_to_search.append(dist_dir)
+                if dist_dir.name == "dist" and len(dist_dir.parents) >= 3 and dist_dir.parents[1].name == "apps":
+                    roots_to_search.append(dist_dir.parents[2])
 
     base = (start_dir or Path(__file__).resolve().parent).resolve()
-    roots_to_search.extend([base, *base.parents])
-
-    cur_dir = (cwd or Path.cwd()).resolve()
-    roots_to_search.extend([cur_dir, *cur_dir.parents])
+    roots_to_search.append(base)
+    if base.parent.name == "apps" and len(base.parents) >= 2:
+        roots_to_search.append(base.parents[1])
 
     seen: set[Path] = set()
     for root in roots_to_search:
@@ -1637,10 +2168,17 @@ def resolve_suite_script(
             continue
         seen.add(root)
         for candidate in _suite_candidates_under(root):
+            if _has_symlink_between(candidate, root):
+                continue
             if candidate.is_file():
-                return candidate
+                try:
+                    resolved = candidate.resolve(strict=True)
+                    if resolved.is_relative_to(root.resolve(strict=True)):
+                        return resolved
+                except OSError:
+                    continue
 
-    fallback_root = base.parents[1] if len(base.parents) >= 2 else base
+    fallback_root = base.parents[1] if (base.parent.name == "apps" and len(base.parents) >= 2) else base
     return fallback_root / "tools" / "apply_a7cii_suite.py"
 
 

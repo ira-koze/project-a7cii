@@ -73,7 +73,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "44.3")
+        self.assertEqual(M.APP_VERSION, "44.4")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -664,7 +664,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v44.3", html)
+        self.assertIn("v44.4", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -830,7 +830,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "44.3")
+        self.assertEqual(presets["app_version"], "44.4")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -1137,7 +1137,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "44.3")
+            self.assertEqual(data["app_version"], "44.4")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1612,7 +1612,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "44.3")
+            self.assertEqual(pdata["app_version"], "44.4")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -2032,7 +2032,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "44.3")
+        self.assertEqual(presets["app_version"], "44.4")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2641,11 +2641,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
 
             self.assertTrue(manifest["privacy_scrubbed"])
-            self.assertEqual(manifest["app_version"], "44.3")
+            self.assertEqual(manifest["app_version"], "44.4")
             self.assertEqual(manifest["nand_writes"], 0)
             self.assertEqual(manifest["nvram_writes"], 0)
 
-            self.assertEqual(env_sum["app_version"], "44.3")
+            self.assertEqual(env_sum["app_version"], "44.4")
             self.assertTrue(env_sum["os"]["system"])
             self.assertTrue(env_sum["python"]["version"])
             self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")
@@ -3672,6 +3672,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("--bt-a2dp", pb_full)
         self.assertIn("--no-scopes", pb_full)
         self.assertIn("--putback", pb_full)
+        self.assertIn("--go", pb_full)
         pb_last = M.format_cli_commands(cfg_rich, action="putback", use_putback_last=True)["argv"]
         self.assertEqual(pb_last, ["--putback-last", "--go"])
 
@@ -3685,7 +3686,9 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
 
             def _capture_runner(_kind, argv, job):
                 seen_argv.append(list(argv))
-                job.emit_line(S.RECOVERY_TOKEN_RESTORED)
+                self.assertIn("--recovery-nonce", argv)
+                self.assertIn(job.recovery_nonce, argv)
+                job.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={job.recovery_nonce}]")
                 return 0
 
             rt_pb = S.StudioHubRuntime(
@@ -4176,10 +4179,13 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertEqual(snap_d["status"], "failed")
         self.assertEqual(snap_d["recovery_status"], "unverified")
 
-        # Case E: Verified live put-back emitting RECOVERY_VERIFIED: RESTORED + exit 0 -> "Restored"
-        def _verified_stub(_kind, _argv, job):
+        # Case E: Verified live put-back emitting exact nonce-bound RECOVERY_VERIFIED: RESTORED [nonce=<hex>] + exit 0 -> "Restored"
+        def _verified_stub(_kind, argv, job):
+            self.assertIn("--recovery-nonce", argv)
+            self.assertIsNotNone(job.recovery_nonce)
+            self.assertIn(job.recovery_nonce, argv)
             job.emit_line("Put-Back Step  1/1: shutter_dial_c2_v22 -> done")
-            job.emit_line(S.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok, helper_absent=ok, session_match=ok)")
+            job.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={job.recovery_nonce}]")
             return 0
 
         snap_e, sse_e = _run_putback_http({"suite_script": None}, custom_runner=_verified_stub)
@@ -4188,6 +4194,8 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertEqual(snap_e["recovery_status"], "restored")
         self.assertEqual(snap_e["recovery_label"], "Restored")
         self.assertIn('"recovery_label":"Restored"', sse_e)
+        self.assertIn('"kind":"putback"', sse_e)
+        self.assertIn('"action":"putback"', sse_e)
 
         # Case F: Frontend app.js explicitly gates live putback UI label on recovery_status === "restored"
         app_js = (HERE / "static" / "app.js").read_text(encoding="utf-8")
@@ -4196,6 +4204,690 @@ class TestLauncherAndCleanRoomAudit(unittest.TestCase):
         self.assertIn('"Recovery unverified"', app_js)
         self.assertIn('"Restored"', app_js)
 
+
+    def test_beat_nelson_sh1_to_sh6_fail_closed_regressions(self) -> None:
+        """Beat-Nelson Cross-Stack Regression Suite proving SH_1..SH_6 all fail closed."""
+        import io
+        from unittest import mock
+
+        # ── SH_1: Proof spoofing (substring / un-nonced / wrong-nonce / trailing text) -> FAIL CLOSED
+        spoof_lines = [
+            "DEBUG: expected RECOVERY_VERIFIED: RESTORED but readback failed with drift!",
+            S.RECOVERY_TOKEN_RESTORED,
+            S.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok)",
+            S.RECOVERY_TOKEN_RESTORED + " [nonce=" + ("0" * 32) + "]",
+            "INFO  " + S.RECOVERY_TOKEN_RESTORED + " [nonce={nonce}]",
+            S.RECOVERY_TOKEN_RESTORED + " [nonce={nonce}] extra",
+        ]
+        for idx, tmpl in enumerate(spoof_lines):
+            j = S.JobState(
+                job_id=f"{idx:016x}",
+                kind="putback",
+                title="Put-Back",
+                mode="multi",
+                family="NTSC",
+                cli_preview=["--putback-last", "--go"],
+            )
+            assert j.recovery_nonce is not None
+            j.emit_line(tmpl.format(nonce=j.recovery_nonce))
+            j.finish(0)
+            snap = j.snapshot()
+            self.assertEqual(snap["status"], "failed", msg=f"SH_1 spoof #{idx} bypassed!")
+            self.assertEqual(snap["exit_code"], 2)
+            self.assertEqual(snap["recovery_status"], "unverified")
+            self.assertEqual(snap["recovery_label"], "Recovery unverified")
+
+        # ── SH_2a: 800-line ring buffer eviction of UNVERIFIED poison -> MUST STAY UNVERIFIED
+        j_2a = S.JobState(
+            job_id="2a2a2a2a2a2a2a2a",
+            kind="putback",
+            title="Put-Back",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--putback-last", "--go"],
+        )
+        assert j_2a.recovery_nonce is not None
+        j_2a.emit_line("WARN  RECOVERY_STATUS: UNVERIFIED: CP readback mismatch on L13")
+        for n in range(S.MAX_LOG_LINES + 25):
+            j_2a.emit_line(f"filler line {n}")
+        j_2a.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_2a.recovery_nonce}]")
+        # Confirm poison line was evicted from ring buffer yet sticky flag still fails closed!
+        self.assertFalse(any(S.RECOVERY_TOKEN_UNVERIFIED in ln for ln in j_2a.snapshot()["lines"]))
+        j_2a.finish(0)
+        s_2a = j_2a.snapshot()
+        self.assertEqual(s_2a["status"], "failed")
+        self.assertEqual(s_2a["exit_code"], 2)
+        self.assertEqual(s_2a["recovery_status"], "unverified")
+        self.assertEqual(s_2a["recovery_label"], "Recovery unverified")
+
+        # ── SH_2b: 800-line ring buffer eviction of genuine nonce-bound proof -> MUST STAY RESTORED
+        j_2b = S.JobState(
+            job_id="2b2b2b2b2b2b2b2b",
+            kind="putback",
+            title="Put-Back",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--putback-last", "--go"],
+        )
+        assert j_2b.recovery_nonce is not None
+        j_2b.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_2b.recovery_nonce}]")
+        for n in range(S.MAX_LOG_LINES + 25):
+            j_2b.emit_line(f"post-proof info line {n}")
+        self.assertFalse(any(S.RECOVERY_TOKEN_RESTORED in ln for ln in j_2b.snapshot()["lines"]))
+        j_2b.finish(0)
+        s_2b = j_2b.snapshot()
+        self.assertEqual(s_2b["status"], "succeeded")
+        self.assertEqual(s_2b["exit_code"], 0)
+        self.assertEqual(s_2b["recovery_status"], "restored")
+        self.assertEqual(s_2b["recovery_label"], "Restored")
+
+        # ── SH_3: Direct mutation of recovery_status="restored" or job.lines without emit_line -> FAIL CLOSED
+        j_3 = S.JobState(
+            job_id="3333333333333333",
+            kind="putback",
+            title="Put-Back",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--putback-last", "--go"],
+        )
+        j_3.recovery_status = "restored"
+        j_3.lines.append(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_3.recovery_nonce}]")
+        j_3.finish(0)
+        s_3 = j_3.snapshot()
+        self.assertEqual(s_3["status"], "failed")
+        self.assertEqual(s_3["exit_code"], 2)
+        self.assertEqual(s_3["recovery_status"], "unverified")
+        self.assertEqual(s_3["recovery_label"], "Recovery unverified")
+
+        # Non-zero exit or cancelled job even with genuine nonce-bound proof -> FAIL CLOSED
+        j_3nz = S.JobState(
+            job_id="3434343434343434",
+            kind="putback",
+            title="Put-Back",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--putback-last", "--go"],
+        )
+        j_3nz.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_3nz.recovery_nonce}]")
+        j_3nz.finish(1)
+        self.assertEqual(j_3nz.snapshot()["recovery_status"], "unverified")
+        self.assertEqual(j_3nz.snapshot()["recovery_label"], "Recovery unverified")
+
+        j_3c = S.JobState(
+            job_id="3535353535353535",
+            kind="putback",
+            title="Put-Back",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--putback-last", "--go"],
+        )
+        j_3c.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_3c.recovery_nonce}]")
+        self.assertTrue(j_3c.request_cancel())
+        j_3c.finish(0)
+        self.assertEqual(j_3c.snapshot()["status"], "cancelled")
+        self.assertEqual(j_3c.snapshot()["recovery_status"], "unverified")
+        self.assertEqual(j_3c.snapshot()["recovery_label"], "Recovery unverified")
+
+        # ── SH_4: Deprecated PID 0x02A9 rejected, putback CLI has --go, real putback_selftest subprocess, SSE frames carry kind/action/recovery_*
+        self.assertEqual(M.SONY_SERVICE_PIDS, (0x0336,))
+        st_02a9, _ = M.classify_sony_pid(0x02A9)
+        self.assertEqual(st_02a9, "other_sony")
+        conn_02a9 = M.summarize_connection([
+            M.DetectedCamera(0x054C, 0x02A9, st_02a9, "Sony USB Device 054C:02A9", "libusb0")
+        ])
+        self.assertFalse(conn_02a9["ready_for_usb"])
+
+        cfg_pb = M.SuiteConfig(mode="multi", pal=True, ff60_engine="gate1", wake_heal=False)
+        pb_cmd = M.format_cli_commands(cfg_pb, action="putback", use_putback_last=False)
+        self.assertIn("--putback", pb_cmd["argv"])
+        self.assertIn("--go", pb_cmd["argv"])
+        self.assertIn("--pal", pb_cmd["argv"])
+        self.assertIn("--go", pb_cmd["powershell"])
+        self.assertIn("--go", pb_cmd["posix"])
+
+        # Real putback_selftest invokes suite_script subprocess with --putback --selftest (NOT fake loop)
+        with tempfile.TemporaryDirectory(prefix="a7cii_real_pbst_") as td_s:
+            td = Path(td_s)
+            marker = td / "invoked_argv.json"
+            stub_suite = td / "apply_a7cii_suite.py"
+            stub_suite.write_text(
+                "# supports '--putback' '--putback-last' '--no-wake-heal' '--lab-wake-heal'\n"
+                "import json, pathlib, sys\n"
+                f"pathlib.Path({str(marker)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+                "print('ALL 1 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).')\n",
+                encoding="utf-8",
+            )
+            rt_st = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": stub_suite, "mlut_pusher": None, "screen_grabber": None},
+            )
+            c_st, j_st = rt_st.start_suite_job({
+                "kind": "putback_selftest",
+                "config": {"mode": "shutter-only", "pal": False, "ff60_engine": "stock_s35", "wake_heal": False},
+            })
+            self.assertEqual(c_st, 202)
+            deadline = time.time() + 5.0
+            while time.time() < deadline and rt_st.get_job(j_st["job_id"]).snapshot()["status"] == "running":
+                time.sleep(0.03)
+            job_obj = rt_st.get_job(j_st["job_id"])
+            assert job_obj is not None
+            snap_st = job_obj.snapshot()
+            self.assertEqual(snap_st["status"], "succeeded")
+            self.assertEqual(snap_st["kind"], "putback_selftest")
+            self.assertEqual(snap_st["action"], "putback_selftest")
+            self.assertIsNone(snap_st["recovery_status"])
+            self.assertTrue(marker.is_file(), "putback_selftest did not run real suite_script subprocess!")
+            got_argv = json.loads(marker.read_text(encoding="utf-8"))
+            self.assertIn("--putback", got_argv)
+            self.assertIn("--selftest", got_argv)
+            self.assertNotIn("--go", got_argv)
+
+            # Verify EVERY SSE progress & done frame carries kind, action, recovery_status, recovery_label
+            backlog, _ = job_obj.subscribe()
+            prog_events = [pl for ev, pl in backlog if ev == "progress"]
+            done_events = [pl for ev, pl in backlog if ev == "done"]
+            self.assertTrue(prog_events and done_events)
+            for pl in (*prog_events, *done_events):
+                for req_key in ("kind", "action", "recovery_status", "recovery_label"):
+                    self.assertIn(req_key, pl, msg=f"Missing {req_key} in SSE payload {pl}")
+                self.assertEqual(pl["kind"], "putback_selftest")
+                self.assertEqual(pl["action"], "putback_selftest")
+
+            # Missing suite_script -> putback_selftest MUST fail closed (never fake green pass)
+            rt_no_st = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": None, "mlut_pusher": None, "screen_grabber": None},
+            )
+            c_ns, j_ns = rt_no_st.start_suite_job({
+                "kind": "putback_selftest",
+                "config": {"mode": "shutter-only", "pal": False, "ff60_engine": "stock_s35", "wake_heal": False},
+            })
+            self.assertEqual(c_ns, 202)
+            deadline = time.time() + 5.0
+            while time.time() < deadline and rt_no_st.get_job(j_ns["job_id"]).snapshot()["status"] == "running":
+                time.sleep(0.03)
+            self.assertEqual(rt_no_st.get_job(j_ns["job_id"]).snapshot()["status"], "failed")
+
+        # ── SH_5: macOS osascript & tty_sudo hazards (split UTF-8, sidecar exit code 2, env propagation, timeout, EPERM cancel/mutex)
+        with tempfile.TemporaryDirectory(prefix="a7cii_sh5_") as td_s:
+            td = Path(td_s)
+            # 5a. Incremental binary UTF-8 tailer: split 3-byte em-dash across two reads -> zero U+FFFD!
+            split_log = td / "split_utf8.log"
+            tailer = S._IncrementalUtf8LogTailer(split_log)
+            emitted: list[str] = []
+            split_log.write_bytes(b"PASS step 1 \xe2\x80")
+            tailer.drain(emitted.append, final=False)
+            with split_log.open("ab") as fh:
+                fh.write(b"\x94 ok\n")
+            tailer.drain(emitted.append, final=True)
+            self.assertEqual(emitted, ["PASS step 1 \u2014 ok"])
+            self.assertNotIn("\ufffd", emitted[0])
+
+            # 5b. Sidecar exit code + allowlisted env propagation in osascript & tty_sudo builders
+            suite_p = td / "apply_a7cii_suite.py"
+            suite_p.write_text("# stub\n", encoding="utf-8")
+            if os.name == "posix":
+                os.chmod(suite_p, 0o644)
+            py_p = td / "python3"
+            py_p.write_text("", encoding="utf-8")
+            rc_p = td / "session.rc"
+            nonce_v = "a" * 32
+            extra_env = {
+                "A7CII_UPSTREAM_DIR": str(td / "upstream"),
+                "A7CII_MOD_ROOT": str(td),
+                "A7CII_RECOVERY_NONCE": nonce_v,
+            }
+            osa_cmd = S.build_macos_privileged_usb_command(
+                py_exe=py_p,
+                script_path=suite_p,
+                argv=["--putback-last", "--go", "--recovery-nonce", nonce_v],
+                cwd=td,
+                log_file=split_log,
+                exit_code_file=rc_p,
+                extra_env=extra_env,
+                allowed_scripts=[suite_p],
+            )
+            shell_str = osa_cmd[-1]
+            self.assertIn("A7CII_UPSTREAM_DIR=", shell_str)
+            self.assertIn("A7CII_MOD_ROOT=", shell_str)
+            self.assertIn(f"A7CII_RECOVERY_NONCE=", shell_str)
+            self.assertIn(str(rc_p.resolve()), shell_str)
+            self.assertIn('exit "$rc"', shell_str)
+
+            sudo_cmd = S.build_macos_tty_sudo_usb_command(
+                py_exe=py_p,
+                script_path=suite_p,
+                argv=["--putback-last", "--go", "--recovery-nonce", nonce_v],
+                cwd=td,
+                extra_env=extra_env,
+                allowed_scripts=[suite_p],
+            )
+            self.assertIn(f"A7CII_RECOVERY_NONCE={nonce_v}", sudo_cmd)
+            self.assertIn(f"A7CII_MOD_ROOT={td}", sudo_cmd)
+            with self.assertRaises(ValueError):
+                S.build_macos_tty_sudo_usb_command(
+                    py_exe=py_p,
+                    script_path=suite_p,
+                    argv=["--go"],
+                    cwd=td,
+                    extra_env={"LD_PRELOAD": "/tmp/evil.so"},
+                    allowed_scripts=[suite_p],
+                )
+
+            # 5c. _run_macos_privileged_subprocess preserves child exit code 2 from sidecar & redirects stdout=DEVNULL
+            rt_mac = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": suite_p, "mlut_pusher": None, "screen_grabber": None},
+            )
+            mac_job = S.JobState(
+                job_id="5c5c5c5c5c5c5c5c",
+                kind="putback",
+                title="Put-Back",
+                mode="multi",
+                family="NTSC",
+                cli_preview=["--putback-last", "--go"],
+            )
+            popen_kwargs_seen: list[dict] = []
+            created_dirs: list[Path] = []
+            orig_mkdtemp = S.tempfile.mkdtemp
+
+            def _track_mkdtemp(*a, **kw):
+                d = orig_mkdtemp(*a, **kw)
+                created_dirs.append(Path(d))
+                return d
+
+            class _FakeOsaProc:
+                def __init__(self, log_f: Path, rc_f: Path) -> None:
+                    self._log_f = log_f
+                    self._rc_f = rc_f
+                    self._ticks = 0
+                    self.stderr = io.StringIO("execution error: command exited non-zero (1)")
+
+                def poll(self):
+                    self._ticks += 1
+                    if self._ticks == 1:
+                        self._log_f.write_bytes(b"PASS step 1 \xe2\x80")
+                        return None
+                    if self._ticks == 2:
+                        with self._log_f.open("ab") as fh:
+                            fh.write(b"\x94 ok\nRECOVERY_STATUS: UNVERIFIED (drift)\n")
+                        self._rc_f.write_text("2\n", encoding="ascii")
+                        return 1  # osascript collapses exit 2 -> 1!
+                    return 1
+
+                def wait(self, timeout=None):
+                    return 1
+
+            def _fake_popen(_cmd, **kwargs):
+                popen_kwargs_seen.append(kwargs)
+                newest = created_dirs[-1]
+                return _FakeOsaProc(newest / "usb_session.log", newest / "usb_session.rc")
+
+            with mock.patch.object(S.tempfile, "mkdtemp", side_effect=_track_mkdtemp):
+                with mock.patch.object(S.subprocess, "Popen", side_effect=_fake_popen):
+                    eff_rc = rt_mac._run_macos_privileged_subprocess(
+                        py_exe=str(py_p),
+                        script_path=suite_p,
+                        argv=["--putback-last", "--go", "--recovery-nonce", mac_job.recovery_nonce],
+                        cwd=td,
+                        job=mac_job,
+                        extra_env={"A7CII_RECOVERY_NONCE": mac_job.recovery_nonce},
+                    )
+            self.assertEqual(eff_rc, 2, "osascript sidecar must preserve child exit code 2!")
+            self.assertEqual(popen_kwargs_seen[0].get("stdout"), S.subprocess.DEVNULL)
+            joined_mac = "\n".join(mac_job.snapshot()["lines"])
+            self.assertIn("PASS step 1 \u2014 ok", joined_mac)
+            self.assertNotIn("\ufffd", joined_mac)
+
+            # 5d. Elevated child PermissionError on terminate -> cancel refused & USB mutex stays held while alive!
+            class _UnkillableProc:
+                def __init__(self) -> None:
+                    self.alive = True
+
+                def poll(self):
+                    return None if self.alive else 0
+
+                def terminate(self):
+                    raise PermissionError("EPERM on setuid root sudo")
+
+                def kill(self):
+                    raise PermissionError("EPERM on setuid root sudo")
+
+                def wait(self, timeout=None):
+                    raise S.subprocess.TimeoutExpired("sudo", timeout or 1.0)
+
+            fake_elev = _UnkillableProc()
+            h_elev = S.SubprocessJobHandle(fake_elev, elevated=True, elevation_method="tty_sudo")
+            j_elev = S.JobState(
+                job_id="5d5d5d5d5d5d5d5d",
+                kind="putback",
+                title="Put-Back",
+                mode="multi",
+                family="NTSC",
+                cli_preview=["--putback-last", "--go"],
+            )
+            j_elev.set_handle(h_elev)
+            self.assertFalse(j_elev.request_cancel(), "Cancel MUST fail when elevated child raises PermissionError!")
+            self.assertFalse(j_elev._cancelled)
+            with rt_mac._lock:
+                rt_mac._elevated_handles.append(h_elev)
+            self.assertTrue(rt_mac._is_job_busy())
+            c_busy, resp_busy = rt_mac.start_suite_job({
+                "kind": "selftest",
+                "config": {"mode": "shutter-only", "pal": False, "ff60_engine": "stock_s35", "wake_heal": False},
+            })
+            self.assertEqual(c_busy, 409)
+            self.assertIn("elevated USB child", resp_busy["error"])
+            # Once elevated child exits, mutex releases cleanly
+            fake_elev.alive = False
+            self.assertFalse(rt_mac._is_job_busy())
+
+            # 5e. osascript handle also refuses unsafe wrapper kill
+            fake_osa_alive = _UnkillableProc()
+            h_osa = S.SubprocessJobHandle(fake_osa_alive, elevated=True, elevation_method="osascript")
+            self.assertFalse(h_osa.terminate())
+            self.assertIsNotNone(h_osa.terminate_error)
+
+            # 5f. Subprocess timeout enforcement returns 124 cleanly
+            sleeper = td / "sleep_stub.py"
+            sleeper.write_text("import time; time.sleep(30)\n", encoding="utf-8")
+            j_to = S.JobState(
+                job_id="5f5f5f5f5f5f5f5f",
+                kind="selftest",
+                title="TimeoutTest",
+                mode="shutter-only",
+                family="NTSC",
+                cli_preview=[],
+            )
+            rc_to = rt_mac._run_subprocess(
+                [sys.executable, "-B", str(sleeper)],
+                cwd=td,
+                job=j_to,
+                timeout_sec=0.25,
+            )
+            self.assertEqual(rc_to, 124)
+            self.assertIn("timed out", "\n".join(j_to.snapshot()["lines"]).lower())
+
+        # ── SH_6: Studio Hub Watch API reports distinct dry_run_session / failed_session / stuck_service_session
+        SPS = S._load_profile_sync_module()
+        assert SPS is not None
+        cam_msc = M.DetectedCamera(0x054C, 0x0E8A, "mass_storage", "Sony a7C II · Mass Storage (054C:0E8A)", "libusb0")
+        cam_stuck = M.DetectedCamera(0x054C, 0x096F, "stuck_service", "Sony Stuck Service (054C:096F)", "libusb0")
+        for label, cams_val, dry_flag, exec_fn, exp_state, exp_ok, exp_fail in (
+            ("dry_run", [cam_msc], True, lambda _a: (0, "OK"), "dry_run_session", 0, 0),
+            ("apply_failed", [cam_msc], False, lambda a: (0, "OK") if "--selftest" in a else (1, "FAIL"), "failed_session", 0, 1),
+            ("stuck_096f", [cam_stuck], False, lambda _a: (0, "OK"), "stuck_service_session", 0, 0),
+        ):
+            rt_w = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": None, "mlut_pusher": None, "screen_grabber": None},
+                usb_detector=lambda c=cams_val: (list(c), None),
+                watch_poll_interval=0.02,
+                watch_suite_executor=exec_fn,
+            )
+            try:
+                st_w, _ = rt_w.start_watch_payload({
+                    "preset": "flagship",
+                    "cooldown_sec": 60,
+                    "settle_sec": 0.0,
+                    "disconnect_debounce_sec": 0.05,
+                    "dry_run": dry_flag,
+                })
+                self.assertEqual(st_w, 200, msg=label)
+                deadline = time.time() + 3.0
+                got_snap = None
+                while time.time() < deadline:
+                    _, got_snap = rt_w.watch_status_payload()
+                    if got_snap["state"] == exp_state:
+                        break
+                    time.sleep(0.03)
+                assert got_snap is not None
+                self.assertEqual(got_snap["state"], exp_state, msg=label)
+                self.assertEqual(got_snap["restores_count"], exp_ok, msg=label)
+                self.assertEqual(got_snap["restores_failed"], exp_fail, msg=label)
+                self.assertIsNone(got_snap["last_restore_utc"], msg=label)
+            finally:
+                rt_w.shutdown()
+
+        # ── SH_6 + Frontend app.js fail-closed & watch-badge static audit
+        app_js = (HERE / "static" / "app.js").read_text(encoding="utf-8")
+        for required_snippet in (
+            'w.state === "dry_run_session"',
+            '"Watching · Dry run"',
+            'w.state === "failed_session"',
+            '"Watching · Apply failed"',
+            'w.state === "stuck_service_session"',
+            '"Watching · Battery pull needed"',
+            'finishedKind === "putback_selftest"',
+            '"Simulation passed"',
+            'setJobStateUi("failed", "Recovery unverified")',
+            'apiPost("/api/command", cloneConfigForApi("putback"), true)',
+        ):
+            self.assertIn(required_snippet, app_js, msg=f"Missing frontend safeguard: {required_snippet}")
+        self.assertNotIn('setJobStateUi("neutral", "Done")', app_js)
+
+    def test_beat_nelson_phase2_new4_new5a_regressions(self) -> None:
+        """Beat-Nelson Phase 2 regressions for NEW-4 (manifest/symlink/no-fallback) & NEW-5a (osascript rc/split-CRLF/case-insensitive poison)."""
+        import io
+        from unittest import mock
+
+        # 1. NEW-4: Strict validate_last_applied_suite_data & load_last_applied_suite_manifest
+        valid_manifest = {
+            "mode": "multi",
+            "family": "NTSC",
+            "steps": [
+                [19, "shutter_dial_c2_v22", "a" * 64],
+                [37, "scope_osd_c2_v1", "b" * 64],
+            ],
+        }
+        self.assertIsNotNone(M.validate_last_applied_suite_data(valid_manifest))
+
+        bad_payloads = [
+            {"mode": "multi", "family": "NTSC", "steps": []},
+            {"mode": "multi", "family": "SECAM", "steps": [[19, "shutter_dial_c2_v22"]]},
+            {"mode": "", "family": "NTSC", "steps": [[19, "shutter_dial_c2_v22"]]},
+            {"mode": "multi", "family": "NTSC", "steps": [[999, "../evil", "nothex"]]},
+            {"mode": "multi", "family": "NTSC", "steps": [[True, "shutter_dial_c2_v22"]]},
+            {"mode": "multi", "family": "NTSC", "steps": [[19, "shutter_dial_c2_v22", "short"]]},
+            # Duplicate design across steps
+            {"mode": "multi", "family": "NTSC", "steps": [[19, "shutter_dial_c2_v22"], [37, "shutter_dial_c2_v22"]]},
+        ]
+        for bp in bad_payloads:
+            self.assertIsNone(M.validate_last_applied_suite_data(bp), msg=f"Should reject {bp!r}")
+
+        with tempfile.TemporaryDirectory(prefix="a7cii_p2_manifest_") as td_s:
+            td = Path(td_s)
+            up = td / "a7cii-open-gate-test"
+            win_dir = up / "windows"
+            priv_dir = win_dir / "camera_private"
+            priv_dir.mkdir(parents=True)
+            mfile = priv_dir / "last_applied_suite.json"
+            suite_p = td / "tools" / "apply_a7cii_suite.py"
+            suite_p.parent.mkdir(parents=True)
+
+            # NaN JSON rejected via parse_constant
+            mfile.write_text('{"mode":"multi","family":"NTSC","steps":[[19,"shutter_dial_c2_v22"]],"x":NaN}', encoding="utf-8")
+            self.assertIsNone(M.load_last_applied_suite_manifest(mfile, root=up))
+
+            # Oversized manifest (> MAX_LAST_APPLIED_BYTES) rejected
+            mfile.write_text('{"mode":"multi","family":"NTSC","steps":[[19,"shutter_dial_c2_v22"]],"pad":"' + ("x" * (M.MAX_LAST_APPLIED_BYTES + 16)) + '"}', encoding="utf-8")
+            self.assertIsNone(M.load_last_applied_suite_manifest(mfile, root=up))
+
+            # Valid manifest rejected if windows/ or camera_private/ or suite_script is a symlink/junction
+            mfile.write_text(json.dumps(valid_manifest), encoding="utf-8")
+            self.assertIsNotNone(M.load_last_applied_suite_manifest(mfile, root=up))
+            orig_sym = M.is_symlink_or_junction
+            for bad_node in (win_dir, priv_dir, mfile, suite_p):
+                with mock.patch.object(M, "is_symlink_or_junction", side_effect=lambda p, bn=bad_node: p == bn or orig_sym(p)):
+                    self.assertIsNone(
+                        M.find_last_applied_suite_manifest({"suite_script": suite_p}),
+                        msg=f"Must reject symlinked {bad_node.name}",
+                    )
+
+            # Symlinked suite_script refused in _exec_putback (live AND selftest, zero execution!)
+            ran_marker = td / "should_not_run.txt"
+            suite_p.write_text(
+                "# '--putback' '--putback-last'\n"
+                f"import pathlib; pathlib.Path({str(ran_marker)!r}).write_text('RAN')\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(M, "is_symlink_or_junction", side_effect=lambda p: p == suite_p or orig_sym(p)):
+                rt_sym = S.StudioHubRuntime(
+                    require_token=False,
+                    tool_paths={"suite_script": suite_p, "mlut_pusher": None, "screen_grabber": None},
+                )
+                for kind_t in ("putback", "putback_selftest"):
+                    c_s, j_s = rt_sym.start_suite_job({
+                        "kind": kind_t,
+                        "config": {"mode": "shutter-only", "pal": False, "ff60_engine": "stock_s35", "wake_heal": False},
+                    })
+                    self.assertEqual(c_s, 202)
+                    dl = time.time() + 5.0
+                    while time.time() < dl and rt_sym.get_job(j_s["job_id"]).snapshot()["status"] == "running":
+                        time.sleep(0.02)
+                    sn = rt_sym.get_job(j_s["job_id"]).snapshot()
+                    self.assertEqual(sn["status"], "failed", msg=kind_t)
+                    if kind_t == "putback":
+                        self.assertEqual(sn["exit_code"], 2)
+                        self.assertEqual(sn["recovery_status"], "unverified")
+                        self.assertEqual(sn["recovery_label"], "Recovery unverified")
+            self.assertFalse(ran_marker.exists(), "Symlinked suite_script must NEVER be executed!")
+
+            # Real valid manifest exists while suite_script has --putback ONLY (no --putback-last) -> MUST refuse silent fallback!
+            suite_no_last = td / "tools" / "apply_a7cii_suite.py"
+            suite_no_last.write_text(
+                "# legacy script with '--putback' only (no putback-last)\n"
+                f"import pathlib; pathlib.Path({str(ran_marker)!r}).write_text('FALLBACK_RAN')\n",
+                encoding="utf-8",
+            )
+            rt_nolast = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": suite_no_last, "mlut_pusher": None, "screen_grabber": None},
+            )
+            for kind_t in ("putback", "putback_selftest"):
+                c_nl, j_nl = rt_nolast.start_suite_job({
+                    "kind": kind_t,
+                    "config": {"mode": "shutter-only", "pal": False, "ff60_engine": "stock_s35", "wake_heal": False},
+                })
+                self.assertEqual(c_nl, 202)
+                dl = time.time() + 5.0
+                while time.time() < dl and rt_nolast.get_job(j_nl["job_id"]).snapshot()["status"] == "running":
+                    time.sleep(0.02)
+                sn_nl = rt_nolast.get_job(j_nl["job_id"]).snapshot()
+                self.assertEqual(sn_nl["status"], "failed", msg=kind_t)
+                if kind_t == "putback":
+                    self.assertEqual(sn_nl["exit_code"], 2)
+                    self.assertEqual(sn_nl["recovery_status"], "unverified")
+                    self.assertEqual(sn_nl["recovery_label"], "Recovery unverified")
+            self.assertFalse(ran_marker.exists(), "Must NOT silently fall back to --mode <m> --putback --go when manifest exists!")
+
+        # 2. NEW-5a: _run_macos_privileged_subprocess fails closed whenever osascript rc != 0 even if rc_path == "0"
+        with tempfile.TemporaryDirectory(prefix="a7cii_p2_osa_") as td_s:
+            td = Path(td_s)
+            suite_p = td / "apply_a7cii_suite.py"
+            suite_p.write_text("# stub\n", encoding="utf-8")
+            if os.name == "posix":
+                os.chmod(suite_p, 0o644)
+            py_p = td / "python3"
+            py_p.write_text("", encoding="utf-8")
+            rt_osa = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": suite_p, "mlut_pusher": None, "screen_grabber": None},
+            )
+            for osa_rc, sidecar_txt, expected_rc in (
+                (1, "0\n", 1),   # osascript failed -> MUST fail closed even if rc_path == "0"!
+                (1, "2\n", 2),   # osascript collapsed exit 2 -> preserve real child rc 2!
+                (0, "2\n", 2),   # sidecar non-zero -> fail closed!
+                (0, "0\n", 0),   # both 0 -> ok
+            ):
+                created_dirs: list[Path] = []
+                orig_mkdtemp = S.tempfile.mkdtemp
+
+                def _track_mkdtemp(*a, **kw):
+                    d = orig_mkdtemp(*a, **kw)
+                    created_dirs.append(Path(d))
+                    return d
+
+                class _FakeProc:
+                    def __init__(self, rc_f: Path, r_val: int, sc_txt: str) -> None:
+                        self._rc_f = rc_f
+                        self._r = r_val
+                        self._sc = sc_txt
+                        self._done = False
+                        self.stderr = io.StringIO("")
+
+                    def poll(self):
+                        if not self._done:
+                            self._rc_f.write_text(self._sc, encoding="ascii")
+                            self._done = True
+                            return self._r
+                        return self._r
+
+                    def wait(self, timeout=None):
+                        return self._r
+
+                j_osa = S.JobState(
+                    job_id="5a5a5a5a5a5a5a5a",
+                    kind="putback",
+                    title="Put-Back",
+                    mode="multi",
+                    family="NTSC",
+                    cli_preview=["--putback-last", "--go"],
+                )
+                with mock.patch.object(S.tempfile, "mkdtemp", side_effect=_track_mkdtemp):
+                    with mock.patch.object(
+                        S.subprocess,
+                        "Popen",
+                        side_effect=lambda _cmd, **_kw: _FakeProc(created_dirs[-1] / "usb_session.rc", osa_rc, sidecar_txt),
+                    ):
+                        got_rc = rt_osa._run_macos_privileged_subprocess(
+                            py_exe=str(py_p),
+                            script_path=suite_p,
+                            argv=["--putback-last", "--go", "--recovery-nonce", j_osa.recovery_nonce],
+                            cwd=td,
+                            job=j_osa,
+                            extra_env={"A7CII_RECOVERY_NONCE": j_osa.recovery_nonce},
+                        )
+                self.assertEqual(got_rc, expected_rc, msg=f"osa_rc={osa_rc}, sidecar={sidecar_txt!r}")
+
+            # 3. NEW-5a: _IncrementalUtf8LogTailer buffers trailing \r across split CRLF without spurious "" line
+            crlf_log = td / "split_crlf.log"
+            tailer = S._IncrementalUtf8LogTailer(crlf_log)
+            out_lines: list[str] = []
+            crlf_log.write_bytes(b"line1\r")
+            tailer.drain(out_lines.append, final=False)
+            self.assertEqual(out_lines, [])
+            with crlf_log.open("ab") as fh:
+                fh.write(b"\nline2\r\nline3\r")
+            tailer.drain(out_lines.append, final=False)
+            self.assertEqual(out_lines, ["line1", "line2"])
+            tailer.drain(out_lines.append, final=True)
+            self.assertEqual(out_lines, ["line1", "line2", "line3"])
+
+        # 4. Case-insensitive RECOVERY_STATUS: UNVERIFIED poison
+        j_ci = S.JobState(
+            job_id="c1c1c1c1c1c1c1c1",
+            kind="putback",
+            title="Put-Back",
+            mode="multi",
+            family="NTSC",
+            cli_preview=["--putback-last", "--go"],
+        )
+        assert j_ci.recovery_nonce is not None
+        j_ci.emit_line("warn: Recovery_Status: Unverified (drift)")
+        j_ci.emit_line(f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_ci.recovery_nonce}]")
+        j_ci.finish(0)
+        sn_ci = j_ci.snapshot()
+        self.assertEqual(sn_ci["status"], "failed")
+        self.assertEqual(sn_ci["exit_code"], 2)
+        self.assertEqual(sn_ci["recovery_status"], "unverified")
+        self.assertEqual(sn_ci["recovery_label"], "Recovery unverified")
+        self.assertFalse(
+            S.has_verified_putback_proof(
+                ["recovery_status: unverified", f"{S.RECOVERY_TOKEN_RESTORED} [nonce={j_ci.recovery_nonce}]"],
+                recovery_nonce=j_ci.recovery_nonce,
+            )
+        )
 
     def test_clean_room_zero_leak_audit(self) -> None:
         """Scan every file in studio_hub/ for forbidden strings, private paths, external CDNs, and binary blobs."""

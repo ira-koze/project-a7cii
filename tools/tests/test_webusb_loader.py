@@ -146,22 +146,32 @@ const P = require("./tools/webusb_loader/webusb_pmca.js");
   const pWrite = await P.buildSetFile2Payload(elf, pin);
   const pDel = P.buildFileDelete2Payload();
   const infoPre = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pPath);
-  guard.recordSent(infoPre, 0);
+  guard.recordSent(infoPre, 0, P.ST_OK);
   let blockedWriteBeforeId = false;
   try { await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pWrite); } catch (e) { blockedWriteBeforeId = e instanceof P.GuardRefusalError; }
   let blockedDeleteBeforeId = false;
   try { await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pDel); } catch (e) { blockedDeleteBeforeId = e instanceof P.GuardRefusalError; }
 
-  guard.markIdentityVerified({
+  const canonicalSummary = {
     verified: true,
-    probes: P.IDENTITY_PROBES.map((pr) => ({ path: pr.path, ok: true })),
-  });
+    model: P.EXPECTED_MODEL,
+    firmware: P.EXPECTED_FIRMWARE,
+    buildId: P.EXPECTED_BUILD_ID,
+    chassis: P.EXPECTED_CHASSIS,
+    probes: P.IDENTITY_PROBES.map((pr) => ({
+      path: pr.path,
+      bytes: pr.expectedLen,
+      sha256: pr.expectedSha256,
+      ok: true,
+    })),
+  };
+  guard.markIdentityVerified(canonicalSummary);
   const info1 = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pPath);
-  guard.recordSent(info1, 0);
+  guard.recordSent(info1, 0, P.ST_OK);
   const info2 = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pWrite);
-  guard.recordSent(info2, 0);
+  guard.recordSent(info2, 0, P.ST_OK);
   const info3 = await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pPath);
-  guard.recordSent(info3, 0);
+  guard.recordSent(info3, 0, P.ST_OK);
   let blockedSecondWrite = false;
   try { await guard.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pWrite); } catch (e) { blockedSecondWrite = e instanceof P.GuardRefusalError; }
 
@@ -169,12 +179,9 @@ const P = require("./tools/webusb_loader/webusb_pmca.js");
   let allIdPathsDeleteRefused = true;
   for (const idPath of P.IDENTITY_PATHS) {
     const gRo = new P.ServicePacketGuard(pin, elf.length);
-    gRo.markIdentityVerified({
-      verified: true,
-      probes: P.IDENTITY_PROBES.map((pr) => ({ path: pr.path, ok: true })),
-    });
+    gRo.markIdentityVerified(canonicalSummary);
     const sel = await gRo.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, P.buildSetFilePathPayload(idPath));
-    gRo.recordSent(sel, 0);
+    gRo.recordSent(sel, 0, P.ST_OK);
     let refused = false;
     try { await gRo.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, pDel); } catch (e) { refused = e instanceof P.GuardRefusalError; }
     if (!refused) allIdPathsDeleteRefused = false;
@@ -492,10 +499,678 @@ def test_security_zero_cdn_zero_leak_audit():
     assert "connect-src 'none'" in html_txt, "index.html must enforce connect-src 'none' CSP!"
     assert "webkitdirectory" in html_txt, "index.html must support local helper_c2/ folder picker!"
     assert "webusb_pmca.js" in html_txt, "index.html must load local ./webusb_pmca.js!"
+    assert "res.verdict" in html_txt and "P.ST_OK" in html_txt, "index.html must verify uploadStatus & verdict!"
+    assert "expectedLevel: item.expectedLevel" in html_txt, "index.html must pass expectedLevel to runVerifiedLibrary!"
+    # Syntax-check inline <script> block in index.html using node --check
+    m_inline = re.search(r"<script>\s*(.*?)\s*</script>", html_txt, re.S)
+    assert m_inline is not None, "index.html missing inline script block"
+    r_inline = subprocess.run(
+        ["node", "--check", "--input-type=commonjs"],
+        input=m_inline.group(1),
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert r_inline.returncode == 0, f"index.html inline script syntax error:\n{r_inline.stderr}"
 
     js_txt = JS_PATH.read_text(encoding="utf-8")
     assert "subtle.digest" in js_txt and "SHA-256" in js_txt, "webusb_pmca.js must use WebCrypto SHA-256!"
     print("  [PASS] Zero-CDN, zero-donation-prompt, zero-XSS, zero-buzzword, zero-leak security audit (4/4 files clean)")
+
+
+
+
+def test_nelson_webusb_safety_regressions():
+    """Regression suite covering WEB_1..WEB_5 safety-gate findings."""
+    js_script = r"""
+const P = require("./tools/webusb_loader/webusb_pmca.js");
+(async () => {
+  const elf = new Uint8Array(128);
+  elf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  for (let i = 8; i < elf.length; i++) elf[i] = (i * 23 + 5) & 0xff;
+  const pin = await P.sha256Hex(elf);
+  const synth = await P.createSyntheticIdentityFixture();
+
+  // Helper to build a full valid readcheck transcript
+  function makeValidResult(level, bodyLine) {
+    const body =
+      "readcheck 1 level " + level + "\n" +
+      "euid 0\n" +
+      "== level " + level + ": apply test_mod\n" +
+      bodyLine + "\n";
+    const lead = "== done, bytes written before this line: ";
+    return body + lead + (body.length + lead.length) + "\n";
+  }
+
+  // --- WEB_1: Truncated replies (<4 B) MUST throw ProtocolError, never coerce to ST_OK ---
+  const web1 = {};
+  for (const [label, replyBytes] of [
+    ["empty_0B", new Uint8Array(0)],
+    ["short_2B", new Uint8Array([0x00, 0x00])],
+  ]) {
+    const tr = new P.MockSonyCameraTransport("senser", { files: synth.files });
+    tr.authenticated = true;
+    const origWrite = tr.writeBulk.bind(tr);
+    tr.writeBulk = async function (data) {
+      const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+      const hdr = P.unpackSenserHeader(u8.subarray(0, P.SENSER_HEADER_SIZE));
+      this.rxQueue.push(P.packSenserHeader({
+        size: replyBytes.length,
+        pFunc: hdr.pFunc,
+        sequence: hdr.sequence,
+        response: 0,
+      }));
+      if (replyBytes.length > 0) this.rxQueue.push(replyBytes);
+      return u8.length;
+    };
+    const guard = new P.ServicePacketGuard(pin, elf.length);
+    const sess = new P.SonyRamLoaderSession(tr);
+    let threw = false;
+    try {
+      await sess.sendGuardedAdjust(guard, P.buildSetFilePathPayload(P.PATH_DEVICE_INFO));
+    } catch (e) {
+      threw = e instanceof P.ProtocolError && e.message.includes("truncated");
+    }
+    web1[label] = { threw, selectedPathNull: guard.selectedPath === null };
+  }
+
+  // --- WEB_2: SET_FILE_PATH non-ST_OK status MUST abort & MUST NOT mutate guard.selectedPath ---
+  const g2 = new P.ServicePacketGuard(pin, elf.length);
+  const selInfo = await g2.classifyAndValidate(P.PFUNC_ADJUST_CONTROL, P.buildSetFilePathPayload(P.PATH_DEVICE_INFO));
+  g2.recordSent(selInfo, 0, 0x10000201);
+  const pathNullOnErrStatus = g2.selectedPath === null;
+  g2.recordSent(selInfo, 0); // missing status must fail closed too
+  const pathNullOnMissingStatus = g2.selectedPath === null;
+
+  const trBadPath = new P.MockSonyCameraTransport("senser", { files: synth.files });
+  trBadPath.authenticated = true;
+  trBadPath.selectedPath = "WRONG_FILE";
+  trBadPath.files["WRONG_FILE"] = P.asciiToBytes("SHOULD_NEVER_BE_READ");
+  const origWrite2 = trBadPath.writeBulk.bind(trBadPath);
+  trBadPath.writeBulk = async function (data) {
+    const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const hdr = P.unpackSenserHeader(u8.subarray(0, P.SENSER_HEADER_SIZE));
+    const payload = u8.subarray(P.SENSER_HEADER_SIZE, P.SENSER_HEADER_SIZE + hdr.size);
+    const cmd = new DataView(payload.buffer, payload.byteOffset, 4).getUint16(2, true);
+    if (cmd === P.CMD_SET_FILE_PATH) {
+      const rb = new Uint8Array(4);
+      new DataView(rb.buffer).setUint32(0, 0x10000201, true);
+      this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+      this.rxQueue.push(rb);
+      return u8.length;
+    }
+    return origWrite2(data);
+  };
+  let readPathAborted = false;
+  try {
+    await new P.SonyRamLoaderSession(trBadPath)._readPath(new P.ServicePacketGuard(), P.PATH_DEVICE_INFO);
+  } catch (e) {
+    readPathAborted = e instanceof P.ProtocolError && e.message.includes("10000201");
+  }
+  // Also verify _deletePath aborts without issuing FILE_DELETE2 when SET_FILE_PATH returns 0x10000201
+  const gDel2 = new P.ServicePacketGuard(pin, elf.length);
+  gDel2.markIdentityVerified({
+    verified: true,
+    model: P.EXPECTED_MODEL,
+    firmware: P.EXPECTED_FIRMWARE,
+    buildId: P.EXPECTED_BUILD_ID,
+    chassis: P.EXPECTED_CHASSIS,
+    probes: P.IDENTITY_PROBES.map((pr) => ({
+      path: pr.path,
+      bytes: pr.expectedLen,
+      sha256: pr.expectedSha256,
+      ok: true,
+    })),
+  });
+  let deletePathAborted = false;
+  try {
+    await new P.SonyRamLoaderSession(trBadPath)._deletePath(gDel2, P.PATH_LIBJIT);
+  } catch (e) {
+    deletePathAborted = e instanceof P.ProtocolError && e.message.includes("10000201");
+  }
+  const web2 = {
+    pathNullOnErrStatus,
+    pathNullOnMissingStatus,
+    readPathAborted,
+    deletePathAborted,
+    readsIssued: trBadPath.readPaths.length,
+    deletesIssued: trBadPath.deleteFile2Count,
+  };
+
+  // --- WEB_3a: Forged A7 IV identity probes & markIdentityVerified digest/length pinning ---
+  const a7ivFiles = {
+    [P.PATH_DEVICE_INFO]: P.asciiToBytes("<DeviceInfo>ILCE-7M4</DeviceInfo>"),
+    [P.PATH_VERSION_TXT]: P.asciiToBytes("29010_06.2025010101"),
+    [P.PATH_CHASSIS]: P.asciiToBytes("A7IV_CHASSIS_0000\n"),
+    [P.PATH_LAYOUT_MENU]: P.asciiToBytes("A7IV_LAYOUT_MENU_".repeat(4)),
+    [P.PATH_DMM_CFG]: P.asciiToBytes("A7IV_DMM_CFG_".repeat(8)),
+  };
+  const forgedProbes = [];
+  for (const base of P.IDENTITY_PROBES) {
+    const d = a7ivFiles[base.path];
+    forgedProbes.push({
+      name: base.name,
+      path: base.path,
+      expectedLen: d.length,
+      expectedSha256: await P.sha256Hex(d),
+      partition: base.partition,
+      expectedAscii: null,
+    });
+  }
+  const trA7iv = new P.MockSonyCameraTransport("senser", { files: a7ivFiles });
+  let forgedProbesRefused = false;
+  try {
+    await new P.SonyRamLoaderSession(trA7iv).runVerifiedLibrary({
+      name: "libJit_test.so",
+      bytes: elf,
+      expectedSha256: pin,
+      identityProbes: forgedProbes,
+    });
+  } catch (e) {
+    forgedProbesRefused = e instanceof P.GuardRefusalError && e.message.includes("IDENTITY REFUSED");
+  }
+
+  // Cloned synth probes must also be rejected
+  let clonedSynthRefused = false;
+  try {
+    await new P.SonyRamLoaderSession(new P.MockSonyCameraTransport("senser", { files: synth.files })).runVerifiedLibrary({
+      name: "libJit_test.so",
+      bytes: elf,
+      expectedSha256: pin,
+      identityProbes: synth.probes.slice(),
+    });
+  } catch (e) {
+    clonedSynthRefused = e instanceof P.GuardRefusalError;
+  }
+
+  // Synthetic probes on a non-MockSonyCameraTransport (real transport) must be rejected
+  let nonMockSynthRefused = false;
+  const fakeRealTransport = {
+    vendorId: P.SONY_VID,
+    productId: P.SONY_PID_SENSER,
+    vendorRequestOut: async () => {},
+    writeBulk: async () => 0,
+    readBulk: async () => new Uint8Array(0),
+  };
+  try {
+    await new P.SonyRamLoaderSession(fakeRealTransport).runVerifiedLibrary({
+      name: "libJit_test.so",
+      bytes: elf,
+      expectedSha256: pin,
+      identityProbes: synth.probes,
+    });
+  } catch (e) {
+    nonMockSynthRefused = e instanceof P.GuardRefusalError;
+  }
+
+  // Direct markIdentityVerified checks against canonical IDENTITY_PROBES
+  const gPin = new P.ServicePacketGuard(pin, elf.length);
+  let markMissingShaRefused = false;
+  try {
+    gPin.markIdentityVerified({
+      verified: true,
+      model: P.EXPECTED_MODEL,
+      firmware: P.EXPECTED_FIRMWARE,
+      buildId: P.EXPECTED_BUILD_ID,
+      chassis: P.EXPECTED_CHASSIS,
+      probes: P.IDENTITY_PROBES.map((pr) => ({ path: pr.path, ok: true })),
+    });
+  } catch (e) {
+    markMissingShaRefused = e instanceof P.GuardRefusalError;
+  }
+  let markWrongShaRefused = false;
+  try {
+    gPin.markIdentityVerified({
+      verified: true,
+      model: P.EXPECTED_MODEL,
+      firmware: P.EXPECTED_FIRMWARE,
+      buildId: P.EXPECTED_BUILD_ID,
+      chassis: P.EXPECTED_CHASSIS,
+      probes: P.IDENTITY_PROBES.map((pr, i) => ({
+        path: pr.path,
+        bytes: pr.expectedLen,
+        sha256: i === 0 ? "0".repeat(64) : pr.expectedSha256,
+        ok: true,
+      })),
+    });
+  } catch (e) {
+    markWrongShaRefused = e instanceof P.GuardRefusalError;
+  }
+  let markWrongLenRefused = false;
+  try {
+    gPin.markIdentityVerified({
+      verified: true,
+      model: P.EXPECTED_MODEL,
+      firmware: P.EXPECTED_FIRMWARE,
+      buildId: P.EXPECTED_BUILD_ID,
+      chassis: P.EXPECTED_CHASSIS,
+      probes: P.IDENTITY_PROBES.map((pr, i) => ({
+        path: pr.path,
+        bytes: i === 4 ? pr.expectedLen + 1 : pr.expectedLen,
+        sha256: pr.expectedSha256,
+        ok: true,
+      })),
+    });
+  } catch (e) {
+    markWrongLenRefused = e instanceof P.GuardRefusalError;
+  }
+
+  // --- WEB_3b: ST_LOAD_FAILED, bad readcheck verdicts, ST_REMOVE_FAILED, stranded files ---
+  async function runScenario(customizer) {
+    const tr = new P.MockSonyCameraTransport("senser", { files: Object.assign({}, synth.files) });
+    customizer(tr);
+    let err = null;
+    let res = null;
+    try {
+      res = await new P.SonyRamLoaderSession(tr).runVerifiedLibrary({
+        name: "libJit_test.so",
+        bytes: elf,
+        expectedSha256: pin,
+        identityProbes: synth.probes,
+      });
+    } catch (e) {
+      err = { name: e.name, message: e.message };
+    }
+    return { err, res, stopped: tr.stopped, libPresent: P.PATH_LIBJIT in tr.files, setFile2Count: tr.setFile2Count };
+  }
+
+  // Helper to intercept specific commands in MockSonyCameraTransport
+  function interceptCmd(tr, handler) {
+    const orig = tr.writeBulk.bind(tr);
+    tr.writeBulk = async function (data) {
+      const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+      if (this.authenticated && u8.length >= P.SENSER_HEADER_SIZE + 4) {
+        const hdr = P.unpackSenserHeader(u8.subarray(0, P.SENSER_HEADER_SIZE));
+        const payload = u8.subarray(P.SENSER_HEADER_SIZE, P.SENSER_HEADER_SIZE + hdr.size);
+        const cmd = new DataView(payload.buffer, payload.byteOffset, 4).getUint16(2, true);
+        const handled = handler.call(this, cmd, hdr, payload);
+        if (handled) return u8.length;
+      }
+      return orig(data);
+    };
+  }
+
+  // 1. SET_FILE2 returns ST_LOAD_FAILED (0x10000000) -> MUST still delete libJit.so, stopSenser, and THROW!
+  const scLoadFailed = await runScenario((tr) => {
+    interceptCmd(tr, function (cmd, hdr, payload) {
+      if (cmd === P.CMD_SET_FILE2) {
+        this.setFile2Count += 1;
+        this.files[this.selectedPath] = payload.subarray(7).slice();
+        this.files[P.PATH_RESULT] = P.asciiToBytes(makeValidResult(1, "DONE: fake"));
+        const rb = new Uint8Array(4);
+        new DataView(rb.buffer).setUint32(0, P.ST_LOAD_FAILED, true);
+        this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+        this.rxQueue.push(rb);
+        return true;
+      }
+      return false;
+    });
+  });
+
+  // 2. readcheck_result.txt bad verdicts -> MUST THROW VerificationError
+  const badVerdictCases = [
+    ["undo_incomplete", "readcheck 1 level 16\neuid 0\n== level 16: apply\n!! UNDO INCOMPLETE: write-back failed\n"],
+    ["not_done", makeValidResult(16, "NOT DONE: guard mismatch at 0x1000")],
+    ["bang_line", makeValidResult(16, "!! refused: bad word\nDONE: spoofed")],
+    ["fail_word", makeValidResult(16, "FAIL: readback mismatch")],
+    ["missing_trailer", "readcheck 1 level 16\neuid 0\n== level 16: apply\nDONE: ok\n"],
+    ["missing_verdict", makeValidResult(16, "site 0x1000: checked")],
+  ];
+  const badVerdictResults = {};
+  for (const [label, resultStr] of badVerdictCases) {
+    const sc = await runScenario((tr) => {
+      interceptCmd(tr, function (cmd, hdr, payload) {
+        if (cmd === P.CMD_SET_FILE2) {
+          this.setFile2Count += 1;
+          this.files[this.selectedPath] = payload.subarray(7).slice();
+          this.files[P.PATH_RESULT] = P.asciiToBytes(resultStr);
+          const rb = new Uint8Array(4);
+          new DataView(rb.buffer).setUint32(0, P.ST_OK, true);
+          this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+          this.rxQueue.push(rb);
+          return true;
+        }
+        return false;
+      });
+    });
+    badVerdictResults[label] = {
+      threwVerif: sc.err !== null && sc.err.name === "VerificationError",
+      stopped: sc.stopped,
+      libPresent: sc.libPresent,
+    };
+  }
+
+  // 3. Valid NOTHING TO DO and Level 1 pcie noise before == level 13: MUST PASS
+  const pcieBody =
+    "readcheck 1 level 13\neuid 0\n== file /proc/driver/pcie/0\n!! read failed -21\n" +
+    "== level 13: apply dmm\nDONE: all four sites hold the target bytes (apply)\n";
+  const pcieLead = "== done, bytes written before this line: ";
+  const pcieOk = P.evaluateReadcheckResult(pcieBody + pcieLead + (pcieBody.length + pcieLead.length) + "\n", { expectedLevel: 13 });
+  const nothingToDoOk = P.evaluateReadcheckResult(makeValidResult(19, "NOTHING TO DO: every site already holds the target bytes"), { expectedLevel: 19 });
+
+  // 4. FILE_DELETE2(libJit.so) returns ST_REMOVE_FAILED -> MUST THROW ProtocolError
+  const scDelLibFailed = await runScenario((tr) => {
+    interceptCmd(tr, function (cmd, hdr) {
+      if (cmd === P.CMD_FILE_DELETE2 && this.selectedPath === P.PATH_LIBJIT) {
+        const rb = new Uint8Array(4);
+        new DataView(rb.buffer).setUint32(0, P.ST_REMOVE_FAILED, true);
+        this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+        this.rxQueue.push(rb);
+        return true;
+      }
+      return false;
+    });
+  });
+
+  // 5. FILE_DELETE2(libJit.so) returns ST_OK, but libJit.so remains present (not ST_NO_FILE) -> MUST THROW
+  const scLibStranded = await runScenario((tr) => {
+    interceptCmd(tr, function (cmd, hdr) {
+      if (cmd === P.CMD_FILE_DELETE2 && this.selectedPath === P.PATH_LIBJIT) {
+        // Pretend delete returned ST_OK without actually removing file
+        const rb = new Uint8Array(4);
+        new DataView(rb.buffer).setUint32(0, P.ST_OK, true);
+        this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+        this.rxQueue.push(rb);
+        return true;
+      }
+      return false;
+    });
+  });
+
+  // 6. FILE_DELETE2(readcheck_result.txt) returns ST_REMOVE_FAILED -> MUST THROW
+  const scDelResFailed = await runScenario((tr) => {
+    interceptCmd(tr, function (cmd, hdr) {
+      if (cmd === P.CMD_FILE_DELETE2 && this.selectedPath === P.PATH_RESULT) {
+        const rb = new Uint8Array(4);
+        new DataView(rb.buffer).setUint32(0, P.ST_REMOVE_FAILED, true);
+        this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+        this.rxQueue.push(rb);
+        return true;
+      }
+      return false;
+    });
+  });
+
+  // 7. FILE_DELETE2(readcheck_result.txt) returns ST_OK but file remains present -> MUST THROW
+  const scResStranded = await runScenario((tr) => {
+    interceptCmd(tr, function (cmd, hdr) {
+      if (cmd === P.CMD_FILE_DELETE2 && this.selectedPath === P.PATH_RESULT) {
+        const rb = new Uint8Array(4);
+        new DataView(rb.buffer).setUint32(0, P.ST_OK, true);
+        this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+        this.rxQueue.push(rb);
+        return true;
+      }
+      return false;
+    });
+  });
+
+  // --- WEB_4: parseManifest rejects non-ILCE-7CM2 model or non-2.01 firmware ---
+  const manifestCases = [
+    ["wrong_model_a7iv", JSON.stringify({ model: "ILCE-7M4", firmware: "2.01", files: { "a.so": pin } })],
+    ["wrong_fw_500", JSON.stringify({ model: "ILCE-7CM2", firmware: "5.00", files: { "a.so": pin } })],
+    ["wrong_fw_200", JSON.stringify({ model: "ILCE-7CM2", firmware: "2.00", files: { "a.so": pin } })],
+    ["nonstring_model", JSON.stringify({ model: 7, firmware: "2.01", files: { "a.so": pin } })],
+  ];
+  const web4 = {};
+  for (const [label, rawJson] of manifestCases) {
+    let threw = false;
+    try { P.parseManifest(rawJson); } catch (e) { threw = e instanceof P.VerificationError; }
+    web4[label] = threw;
+  }
+
+  // --- WEB_5: WebUsbTransport recipient="other", short writeBulk rejection, stopSenser try/catch ---
+  let capturedCtrl = null;
+  const fakeUsbDev = {
+    vendorId: P.SONY_VID,
+    productId: P.SONY_PID_SENSER,
+    controlTransferOut: async (setup) => { capturedCtrl = setup; return { status: "ok" }; },
+    transferOut: async (_ep, _data) => ({ status: "ok", bytesWritten: 10 }),
+    clearHalt: async () => {},
+  };
+  const wtr = new P.WebUsbTransport(fakeUsbDev);
+  wtr.epOut = 1;
+  await wtr.vendorRequestOut(1, 0x37ff, 0xd7aa);
+  let shortWriteThrew = false;
+  try {
+    await wtr.writeBulk(new Uint8Array(100));
+  } catch (e) {
+    shortWriteThrew = e instanceof P.ProtocolError && e.message.includes("short write");
+  }
+
+  // Verify stopSenser error in finally does NOT mask real primary VerificationError
+  const scStopDoesNotMask = await runScenario((tr) => {
+    interceptCmd(tr, function (cmd, hdr, payload) {
+      if (cmd === P.CMD_SET_FILE2) {
+        this.setFile2Count += 1;
+        this.files[this.selectedPath] = payload.subarray(7).slice();
+        this.files[P.PATH_RESULT] = P.asciiToBytes("readcheck 1 level 16\neuid 0\n== level 16: apply\n!! UNDO INCOMPLETE\n");
+        const rb = new Uint8Array(4);
+        new DataView(rb.buffer).setUint32(0, P.ST_OK, true);
+        this.rxQueue.push(P.packSenserHeader({ size: 4, pFunc: hdr.pFunc, sequence: hdr.sequence, response: 0 }));
+        this.rxQueue.push(rb);
+        return true;
+      }
+      return false;
+    });
+    const origVendor = tr.vendorRequestOut.bind(tr);
+    tr.vendorRequestOut = async function (req, val, idx) {
+      if (val === P.SONY_VENDOR_STOP_SENSER.value) {
+        throw new P.ProtocolError("USB cable unplugged during StopSenser");
+      }
+      return origVendor(req, val, idx);
+    };
+  });
+
+  // --- Phase 2 Regressions: W2_1a..W2_1e (evaluateReadcheckResult + expectedLevel) & W2_2 (verifyCameraIdentity guard reset) ---
+  // W2_1a: Missing readcheck 1 level header MUST be rejected even when expectedLevel === null
+  const w2_1a_body = "DONE: forged\n";
+  const w2_1a_lead = "== done, bytes written before this line: ";
+  const w2_1a = P.evaluateReadcheckResult(
+    w2_1a_body + w2_1a_lead + (w2_1a_body.length + w2_1a_lead.length) + "\n",
+    { expectedLevel: null }
+  );
+
+  // W2_1b: Pre-section UNDO INCOMPLETE & NOT DONE before == level <L>: MUST be rejected
+  const w2_1b_undo_body =
+    "readcheck 1 level 1\neuid 0\n!! UNDO INCOMPLETE: pre-section\n== level 1: apply\nDONE: ok\n";
+  const w2_1b_undo = P.evaluateReadcheckResult(
+    w2_1b_undo_body + w2_1a_lead + (w2_1b_undo_body.length + w2_1a_lead.length) + "\n",
+    { expectedLevel: 1 }
+  );
+  const w2_1b_notdone_body =
+    "readcheck 1 level 1\neuid 0\nNOT DONE: pre-section\n== level 1: apply\nDONE: ok\n";
+  const w2_1b_notdone = P.evaluateReadcheckResult(
+    w2_1b_notdone_body + w2_1a_lead + (w2_1b_notdone_body.length + w2_1a_lead.length) + "\n",
+    { expectedLevel: 1 }
+  );
+
+  // W2_1c: Wrong trailer byte count (999999, 0, off-by-1, body-only without lead) MUST be rejected
+  const w2_1c_base = "readcheck 1 level 16\neuid 0\n== level 16: apply\nDONE: ok\n";
+  const w2_1c_huge = P.evaluateReadcheckResult(w2_1c_base + w2_1a_lead + "999999\n", { expectedLevel: 16 });
+  const w2_1c_zero = P.evaluateReadcheckResult(w2_1c_base + w2_1a_lead + "0\n", { expectedLevel: 16 });
+  const w2_1c_nolead = P.evaluateReadcheckResult(w2_1c_base + w2_1a_lead + w2_1c_base.length + "\n", { expectedLevel: 16 });
+  const w2_1c_exact = P.evaluateReadcheckResult(
+    w2_1c_base + w2_1a_lead + (w2_1c_base.length + w2_1a_lead.length) + "\n",
+    { expectedLevel: 16 }
+  );
+
+  // W2_1d: Wrong level (level 6 result for a level 37 module) MUST be rejected both explicitly and via filename inference
+  const w2_1d_tr = new P.MockSonyCameraTransport("senser", { files: Object.assign({}, synth.files), simulatedLevel: 6 });
+  let w2_1d_threw = false;
+  try {
+    await new P.SonyRamLoaderSession(w2_1d_tr).runVerifiedLibrary({
+      name: "libJit_c2_level37_wifi_gallery_c2_v1.so",
+      bytes: elf,
+      expectedSha256: pin,
+      identityProbes: synth.probes,
+    });
+  } catch (e) {
+    w2_1d_threw = e instanceof P.VerificationError && e.message.includes("mismatched readcheck header level 6 != expected 37");
+  }
+  const w2_1d_manifest = P.parseManifest(JSON.stringify({
+    model: "ILCE-7CM2",
+    firmware: "2.01",
+    files: { "libJit_c2_level37_wifi_gallery_c2_v1.so": pin },
+  }));
+  const w2_1d_rep = await P.verifyPayloadManifest(
+    [{ name: "libJit_c2_level37_wifi_gallery_c2_v1.so", bytes: elf }],
+    w2_1d_manifest
+  );
+
+  // W2_1e: MockSonyCameraTransport emits exact CT6 byte offset (done.start(1) == resBody.length + lead.length)
+  const w2_1e_tr = new P.MockSonyCameraTransport("senser", { files: Object.assign({}, synth.files), simulatedLevel: 37 });
+  const w2_1e_res = await new P.SonyRamLoaderSession(w2_1e_tr).runVerifiedLibrary({
+    name: "libJit_c2_level37_wifi_gallery_c2_v1.so",
+    bytes: elf,
+    expectedSha256: pin,
+    identityProbes: synth.probes,
+    expectedLevel: 37,
+  });
+
+  // W2_2: verifyCameraIdentity() MUST reset activeGuard.identityVerified = false before probing
+  const reusedGuard = new P.ServicePacketGuard(pin, elf.length);
+  reusedGuard.markIdentityVerified({
+    verified: true,
+    model: P.EXPECTED_MODEL,
+    firmware: P.EXPECTED_FIRMWARE,
+    buildId: P.EXPECTED_BUILD_ID,
+    chassis: P.EXPECTED_CHASSIS,
+    probes: P.IDENTITY_PROBES.map((pr) => ({
+      path: pr.path,
+      bytes: pr.expectedLen,
+      sha256: pr.expectedSha256,
+      ok: true,
+    })),
+  });
+  const wasVerifiedBefore = reusedGuard.identityVerified === true;
+  const badCamTr = new P.MockSonyCameraTransport("senser", {
+    files: Object.assign({}, synth.files, { [P.PATH_VERSION_TXT]: P.asciiToBytes("32014_04.2024090101") }),
+  });
+  badCamTr.authenticated = true;
+  let w2_2_threw = false;
+  try {
+    await new P.SonyRamLoaderSession(badCamTr).verifyCameraIdentity(reusedGuard, { probes: synth.probes });
+  } catch (e) {
+    w2_2_threw = e instanceof P.VerificationError;
+  }
+  const resetAfterFailure = reusedGuard.identityVerified === false;
+
+  console.log(JSON.stringify({
+    web1,
+    web2,
+    w2: {
+      w2_1a_ok: w2_1a.ok,
+      w2_1b_undo: w2_1b_undo,
+      w2_1b_notdone: w2_1b_notdone,
+      w2_1c_huge_ok: w2_1c_huge.ok,
+      w2_1c_zero_ok: w2_1c_zero.ok,
+      w2_1c_nolead_ok: w2_1c_nolead.ok,
+      w2_1c_exact_ok: w2_1c_exact.ok,
+      w2_1d_threw,
+      w2_1d_inferred_level: w2_1d_rep.items[0].expectedLevel,
+      w2_1e_ok: w2_1e_res.verdict && w2_1e_res.verdict.ok === true,
+      w2_2_wasVerifiedBefore: wasVerifiedBefore,
+      w2_2_threw,
+      w2_2_resetAfterFailure: resetAfterFailure,
+    },
+    web3a: {
+      forgedProbesRefused,
+      forgedVendorPackets: trA7iv.vendorLog.length,
+      forgedSetFile2: trA7iv.setFile2Count,
+      clonedSynthRefused,
+      nonMockSynthRefused,
+      markMissingShaRefused,
+      markWrongShaRefused,
+      markWrongLenRefused,
+    },
+    web3b: {
+      scLoadFailed: { threwProto: scLoadFailed.err !== null && scLoadFailed.err.name === "ProtocolError", stopped: scLoadFailed.stopped, libPresent: scLoadFailed.libPresent },
+      badVerdictResults,
+      pcieOk,
+      nothingToDoOk,
+      scDelLibFailed: { threwProto: scDelLibFailed.err !== null && scDelLibFailed.err.name === "ProtocolError", stopped: scDelLibFailed.stopped },
+      scLibStranded: { threwProto: scLibStranded.err !== null && scLibStranded.err.name === "ProtocolError", stopped: scLibStranded.stopped },
+      scDelResFailed: { threwProto: scDelResFailed.err !== null && scDelResFailed.err.name === "ProtocolError", stopped: scDelResFailed.stopped },
+      scResStranded: { threwProto: scResStranded.err !== null && scResStranded.err.name === "ProtocolError", stopped: scResStranded.stopped },
+    },
+    web4,
+    web5: {
+      ctrlRecipient: capturedCtrl && capturedCtrl.recipient,
+      ctrlRequestType: capturedCtrl && capturedCtrl.requestType,
+      shortWriteThrew,
+      stopDoesNotMaskPrimary: scStopDoesNotMask.err !== null &&
+        scStopDoesNotMask.err.name === "VerificationError" &&
+        scStopDoesNotMask.err.message.includes("UNDO INCOMPLETE"),
+    },
+  }));
+})();
+"""
+    res = run_node_eval(js_script)
+
+    # WEB_1
+    for lbl in ("empty_0B", "short_2B"):
+        assert res["web1"][lbl]["threw"] is True and res["web1"][lbl]["selectedPathNull"] is True, (
+            f"WEB_1 failed for {lbl}: {res['web1'][lbl]}"
+        )
+
+    # WEB_2
+    assert res["web2"]["pathNullOnErrStatus"] is True
+    assert res["web2"]["pathNullOnMissingStatus"] is True
+    assert res["web2"]["readPathAborted"] is True
+    assert res["web2"]["deletePathAborted"] is True
+    assert res["web2"]["readsIssued"] == 0, f"WEB_2 read issued despite SET_FILE_PATH error: {res['web2']}"
+    assert res["web2"]["deletesIssued"] == 0, f"WEB_2 delete issued despite SET_FILE_PATH error: {res['web2']}"
+
+    # WEB_3a
+    w3a = res["web3a"]
+    assert w3a["forgedProbesRefused"] is True and w3a["forgedVendorPackets"] == 0 and w3a["forgedSetFile2"] == 0
+    assert w3a["clonedSynthRefused"] is True
+    assert w3a["nonMockSynthRefused"] is True
+    assert w3a["markMissingShaRefused"] is True
+    assert w3a["markWrongShaRefused"] is True
+    assert w3a["markWrongLenRefused"] is True
+
+    # WEB_3b
+    w3b = res["web3b"]
+    assert w3b["scLoadFailed"]["threwProto"] is True and w3b["scLoadFailed"]["stopped"] is True and w3b["scLoadFailed"]["libPresent"] is False
+    for lbl, row in w3b["badVerdictResults"].items():
+        assert row["threwVerif"] is True and row["stopped"] is True and row["libPresent"] is False, (
+            f"WEB_3b bad verdict {lbl} not rejected cleanly: {row}"
+        )
+    assert w3b["pcieOk"]["ok"] is True and w3b["pcieOk"]["reason"] == "DONE"
+    assert w3b["nothingToDoOk"]["ok"] is True and w3b["nothingToDoOk"]["reason"] == "NOTHING TO DO"
+    assert w3b["scDelLibFailed"]["threwProto"] is True and w3b["scDelLibFailed"]["stopped"] is True
+    assert w3b["scLibStranded"]["threwProto"] is True and w3b["scLibStranded"]["stopped"] is True
+    assert w3b["scDelResFailed"]["threwProto"] is True and w3b["scDelResFailed"]["stopped"] is True
+    assert w3b["scResStranded"]["threwProto"] is True and w3b["scResStranded"]["stopped"] is True
+
+    # WEB_4
+    for lbl, threw in res["web4"].items():
+        assert threw is True, f"WEB_4 manifest check {lbl} was not rejected!"
+
+    # WEB_5
+    w5 = res["web5"]
+    assert w5["ctrlRecipient"] == "other" and w5["ctrlRequestType"] == "vendor", f"WEB_5 recipient mismatch: {w5}"
+    assert w5["shortWriteThrew"] is True, "WEB_5 short bulk write must throw ProtocolError"
+    assert w5["stopDoesNotMaskPrimary"] is True, f"WEB_5 stopSenser masked real error: {w5}"
+
+    # Phase 2 regressions: W2_1a..W2_1e & W2_2
+    w2 = res["w2"]
+    assert w2["w2_1a_ok"] is False, f"W2_1a missing header must be rejected: {w2}"
+    assert w2["w2_1b_undo"]["ok"] is False and w2["w2_1b_undo"]["undoIncomplete"] is True, f"W2_1b pre-section UNDO must fail: {w2}"
+    assert w2["w2_1b_notdone"]["ok"] is False, f"W2_1b pre-section NOT DONE must fail: {w2}"
+    assert w2["w2_1c_huge_ok"] is False and w2["w2_1c_zero_ok"] is False and w2["w2_1c_nolead_ok"] is False, (
+        f"W2_1c wrong trailer byte offset must fail: {w2}"
+    )
+    assert w2["w2_1c_exact_ok"] is True, f"W2_1c exact CT6 byte offset must pass: {w2}"
+    assert w2["w2_1d_threw"] is True and w2["w2_1d_inferred_level"] == 37, f"W2_1d wrong level must fail: {w2}"
+    assert w2["w2_1e_ok"] is True, f"W2_1e exact mock trailer must pass: {w2}"
+    assert w2["w2_2_wasVerifiedBefore"] is True and w2["w2_2_threw"] is True and w2["w2_2_resetAfterFailure"] is True, (
+        f"W2_2 reused guard must reset identityVerified=false on re-probe: {w2}"
+    )
+
+    print("  [PASS] Nelson WebUSB safety regressions WEB_1..WEB_5 + W2_1a..W2_1e & W2_2 (header/offset/pre-section/level/guard reset)")
 
 
 def main():
@@ -503,6 +1178,7 @@ def main():
     test_node_syntax()
     test_protocol_and_crypto_parity()
     test_identity_gate_and_pid_enforcement()
+    test_nelson_webusb_safety_regressions()
     test_security_zero_cdn_zero_leak_audit()
     print("=== ALL WEBUSB LOADER TESTS PASSED ===")
 

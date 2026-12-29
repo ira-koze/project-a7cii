@@ -162,14 +162,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
         self.assertEqual(body_health["bridge_version"], "3.2.0")
-        self.assertEqual(body_health["suite_version"], "44.3")
+        self.assertEqual(body_health["suite_version"], "44.4")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "44.3")
+        self.assertEqual(data["suite_version"], "44.4")
         self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
@@ -704,19 +704,31 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(proc.killed, 1)
 
     def test_putback_recovery_verification_and_remote_js_gates(self) -> None:
-        """P0 #7: Bridge live put-back MUST fail closed unless exit 0 + sticky line-anchored
-        RECOVERY_VERIFIED: RESTORED with zero RECOVERY_STATUS: UNVERIFIED; remote.js MUST gate
-        green 'Restored' strictly on status === 'succeeded' && recovery_status === 'restored'."""
-        # Direct unit checks on line-anchored recovery proof matcher
-        self.assertFalse(B.has_verified_putback_proof(["DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed"]))
-        self.assertFalse(B.has_verified_putback_proof(["INFO  RECOVERY_VERIFIED: RESTORED"]))
-        self.assertFalse(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED trailing text"]))
+        """Bridge live put-back MUST fail closed unless exit 0 + sticky line-anchored per-run
+        nonce-bound `RECOVERY_VERIFIED: RESTORED [nonce=<hex>]` with ZERO `RECOVERY_STATUS: UNVERIFIED`
+        substrings anywhere in output; remote.js MUST fail closed on EOF/attach/non-restored."""
+        test_nonce = "0123456789abcdef0123456789abcdef"
+        wrong_nonce = "fedcba9876543210fedcba9876543210"
+        # Direct unit checks on per-run nonce-bound proof matcher + BR_2 substring poison
+        self.assertFalse(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED"]))
+        self.assertFalse(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED (ok)"]))
+        self.assertFalse(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED"], expected_nonce=test_nonce))
+        self.assertFalse(B.has_verified_putback_proof([f"RECOVERY_VERIFIED: RESTORED [nonce={wrong_nonce}]"], expected_nonce=test_nonce))
+        self.assertFalse(B.has_verified_putback_proof([f"DEBUG: expected RECOVERY_VERIFIED: RESTORED [nonce={test_nonce}]"], expected_nonce=test_nonce))
+        self.assertFalse(B.has_verified_putback_proof([f"INFO  RECOVERY_VERIFIED: RESTORED [nonce={test_nonce}]"], expected_nonce=test_nonce))
+        self.assertFalse(B.has_verified_putback_proof([f"RECOVERY_VERIFIED: RESTORED [nonce={test_nonce}] trailing"], expected_nonce=test_nonce))
+        # BR_2: ANY RECOVERY_STATUS: UNVERIFIED substring poisons the result permanently
         self.assertFalse(B.has_verified_putback_proof([
-            "RECOVERY_VERIFIED: RESTORED (ok)",
-            "RECOVERY_STATUS: UNVERIFIED (drift)",
-        ]))
-        self.assertTrue(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED"]))
-        self.assertTrue(B.has_verified_putback_proof(["RECOVERY_VERIFIED: RESTORED (ok)"]))
+            "RECOVERY_STATUS: UNVERIFIED: CP readback mismatch on L13",
+            f"RECOVERY_VERIFIED: RESTORED [nonce={test_nonce}]",
+        ], expected_nonce=test_nonce))
+        self.assertFalse(B.has_verified_putback_proof([
+            "WARN  RECOVERY_STATUS: UNVERIFIED",
+            f"RECOVERY_VERIFIED: RESTORED [nonce={test_nonce}]",
+        ], expected_nonce=test_nonce))
+        self.assertTrue(B.has_verified_putback_proof([
+            f"RECOVERY_VERIFIED: RESTORED [nonce={test_nonce}]",
+        ], expected_nonce=test_nonce))
 
         def _run_putback_case(
             *,
@@ -725,6 +737,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             runner=None,
             live: bool = True,
             cancel_mid_run: bool = False,
+            subprocess_timeout_sec: float = B.DEFAULT_SUBPROCESS_TIMEOUT_SEC,
         ) -> tuple[dict, str]:
             tok = "putback-test-token-value-1234567890"
             with tempfile.TemporaryDirectory(prefix="a7cii_bridge_pb_") as td_rt:
@@ -734,6 +747,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
                     runner=runner,
                     usb_detector=lambda: ([], None),
                     profile_path=Path(td_rt) / "profile.json",
+                    subprocess_timeout_sec=subprocess_timeout_sec,
                 )
                 if force_none_script:
                     rt.suite_script = None
@@ -750,7 +764,12 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
                     conn.request(
                         "POST",
                         "/api/remote/putback",
-                        body=json.dumps({"mode": "multi", "pal": False, "live": live}).encode("utf-8"),
+                        body=json.dumps({
+                            "mode": "multi",
+                            "pal": False,
+                            "live": live,
+                            "plan": {"mode": "multi", "pal": False, "lab_ff60p_2f": True, "wake_heal": True},
+                        }).encode("utf-8"),
                         headers=headers,
                     )
                     resp = conn.getresponse()
@@ -839,9 +858,11 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(snap_d["recovery_status"], "unverified")
         self.assertEqual(snap_d["recovery_label"], "Recovery unverified")
 
-        # Case E: Substring spoofing + exit 0 -> "Recovery unverified"
+        # Case E: Substring spoofing / static non-nonce / wrong-nonce + exit 0 -> "Recovery unverified"
         def _runner_spoof(_args, job):
             job.emit_line("DEBUG: expected RECOVERY_VERIFIED: RESTORED but failed")
+            job.emit_line("RECOVERY_VERIFIED: RESTORED")
+            job.emit_line(f"RECOVERY_VERIFIED: RESTORED [nonce={wrong_nonce}]")
             return 0
 
         snap_e, _ = _run_putback_case(runner=_runner_spoof)
@@ -850,10 +871,13 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(snap_e["recovery_status"], "unverified")
         self.assertEqual(snap_e["recovery_label"], "Recovery unverified")
 
-        # Case F: RECOVERY_STATUS: UNVERIFIED + RESTORED + ring-buffer eviction (>500 filler lines) -> sticky unverified wins
-        def _runner_unverified_evicted(_args, job):
-            job.emit_line(B.RECOVERY_TOKEN_UNVERIFIED + " (drift)")
-            job.emit_line(B.RECOVERY_TOKEN_RESTORED + " (spoof)")
+        # Case F (BR_2): Non-parenthesized / prefixed UNVERIFIED substring + matching nonce RESTORED + ring-buffer eviction -> sticky unverified wins
+        def _runner_unverified_evicted(args, job):
+            self.assertIn("--recovery-nonce", args)
+            nonce = args[args.index("--recovery-nonce") + 1]
+            job.emit_line("RECOVERY_STATUS: UNVERIFIED: CP readback mismatch on L13")
+            job.emit_line("WARN  RECOVERY_STATUS: UNVERIFIED")
+            job.emit_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
             for i in range(B.MAX_LOG_LINES + 60):
                 job.emit_line(f"INFO  filler {i}")
             return 0
@@ -864,11 +888,11 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(snap_f["recovery_status"], "unverified")
         self.assertEqual(snap_f["recovery_label"], "Recovery unverified")
 
-        # Case G: Genuine anchored RECOVERY_VERIFIED: RESTORED + ring-buffer eviction + exit 0 -> "Restored"
-        def _runner_verified_evicted(_args, job):
-            job.emit_line(
-                B.RECOVERY_TOKEN_RESTORED + " (fresh_two_pass_stock_readback=ok, helper_absent=ok, session_match=ok)"
-            )
+        # Case G: Genuine anchored per-run nonce-bound RECOVERY_VERIFIED: RESTORED + ring-buffer eviction + exit 0 -> "Restored"
+        def _runner_verified_evicted(args, job):
+            self.assertIn("--recovery-nonce", args)
+            nonce = args[args.index("--recovery-nonce") + 1]
+            job.emit_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
             for i in range(B.MAX_LOG_LINES + 60):
                 job.emit_line(f"INFO  post-verify filler {i}")
             return 0
@@ -882,9 +906,31 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertIn('"recovery_status":"restored"', sse_g)
         self.assertIn('"recovery_label":"Restored"', sse_g)
 
-        # Case H: Genuine RESTORED token but non-zero exit code -> fail closed "Recovery unverified"
-        def _runner_nonzero(_args, job):
-            job.emit_line(B.RECOVERY_TOKEN_RESTORED + " (ok)")
+        # Case G2: Real subprocess receives BOTH --recovery-nonce AND A7CII_RECOVERY_NONCE env and passes
+        with tempfile.TemporaryDirectory(prefix="a7cii_pb_nonce_subproc_") as td_g2:
+            stub_ok = Path(td_g2) / "tools" / "apply_a7cii_suite.py"
+            stub_ok.parent.mkdir(parents=True, exist_ok=True)
+            stub_ok.write_text(
+                "import os, sys\n"
+                "# supports '--putback' and '--putback-last'\n"
+                "args = sys.argv[1:]\n"
+                "cli_n = args[args.index('--recovery-nonce') + 1]\n"
+                "env_n = os.environ.get('A7CII_RECOVERY_NONCE', '')\n"
+                "assert cli_n == env_n and len(cli_n) == 32\n"
+                "print(f'RECOVERY_VERIFIED: RESTORED [nonce={cli_n}]')\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            snap_g2, _ = _run_putback_case(suite_script=stub_ok)
+            self.assertEqual(snap_g2["status"], "succeeded")
+            self.assertEqual(snap_g2["exit_code"], 0)
+            self.assertEqual(snap_g2["recovery_status"], "restored")
+            self.assertEqual(snap_g2["recovery_label"], "Restored")
+
+        # Case H: Genuine nonce-bound RESTORED token but non-zero exit code -> fail closed "Recovery unverified"
+        def _runner_nonzero(args, job):
+            nonce = args[args.index("--recovery-nonce") + 1]
+            job.emit_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
             return 1
 
         snap_h, _ = _run_putback_case(runner=_runner_nonzero)
@@ -933,12 +979,84 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             )
             self.assertEqual(resolved_ok, guarded)
 
+        # Case J2 (DT_1): Bridge resolve_suite_script NEVER walks untrusted CWD or arbitrary parent dirs
+        with tempfile.TemporaryDirectory(prefix="a7cii_bridge_dt1_") as td_dt1:
+            dt1_root = Path(td_dt1).resolve()
+            evil_parent_script = dt1_root / "tools" / "apply_a7cii_suite.py"
+            evil_parent_script.parent.mkdir(parents=True, exist_ok=True)
+            evil_parent_script.write_text("# evil parent hijack\n", encoding="utf-8")
+            isolated_sub = dt1_root / "sub_isolated"
+            isolated_sub.mkdir(parents=True, exist_ok=True)
+
+            evil_cwd = dt1_root / "evil_cwd"
+            evil_cwd_script = evil_cwd / "tools" / "apply_a7cii_suite.py"
+            evil_cwd_script.parent.mkdir(parents=True, exist_ok=True)
+            evil_cwd_script.write_text("# evil cwd hijack\n", encoding="utf-8")
+
+            res_dt1 = B.resolve_suite_script(start_dir=isolated_sub, env={}, cwd=evil_cwd)
+            self.assertNotEqual(res_dt1.resolve(), evil_parent_script.resolve())
+            self.assertNotEqual(res_dt1.resolve(), evil_cwd_script.resolve())
+            self.assertFalse(res_dt1.is_file())
+
         # Case K: remote.js strictly gates green 'Restored' on status === 'succeeded' && recovery_status === 'restored'
         remote_js = (HERE / "static" / "remote.js").read_text(encoding="utf-8")
         self.assertIn('payload.status === "succeeded" && payload.recovery_status === "restored"', remote_js)
         self.assertIn('"Restored"', remote_js)
         self.assertIn('"Recovery unverified"', remote_js)
         self.assertIn('action === "putback"', remote_js)
+        self.assertIn("if (!sawDone)", remote_js)
+        self.assertIn('"Stream ended unexpectedly"', remote_js)
+
+    def test_subprocess_timeout_and_status_active_job_action(self) -> None:
+        # Hung subprocess MUST be terminated on timeout, fail closed, and release worker mutex
+        with tempfile.TemporaryDirectory(prefix="a7cii_bridge_timeout_") as td_to:
+            hung_script = Path(td_to) / "tools" / "apply_a7cii_suite.py"
+            hung_script.parent.mkdir(parents=True, exist_ok=True)
+            hung_script.write_text(
+                "import time\n# supports '--putback'\nprint('Step 1 of 1: hanging', flush=True)\ntime.sleep(30)\n",
+                encoding="utf-8",
+            )
+            rt = B.BridgeRuntime(
+                token="timeout-test-token-1234567890",
+                suite_script=hung_script,
+                usb_detector=lambda: ([], None),
+                profile_path=Path(td_to) / "profile.json",
+                subprocess_timeout_sec=0.25,
+            )
+            st, created = rt.start_remote_putback(
+                {
+                    "mode": "multi",
+                    "pal": False,
+                    "live": True,
+                    "plan": {"mode": "multi", "pal": False, "lab_ff60p_2f": True, "wake_heal": True},
+                }
+            )
+            self.assertEqual(st, 202)
+            # While running, status_payload exposes active_job_action='putback'
+            st_snap = rt.status_payload()
+            if st_snap["active_job_id"] == created["job_id"]:
+                self.assertEqual(st_snap["active_job_action"], "putback")
+
+            deadline = time.time() + 5.0
+            snap = created
+            while time.time() < deadline:
+                j = rt.get_job(created["job_id"])
+                assert j is not None
+                snap = j.snapshot()
+                if snap["status"] != "running":
+                    break
+                time.sleep(0.02)
+            self.assertEqual(snap["status"], "failed")
+            self.assertEqual(snap["exit_code"], 124)
+            self.assertEqual(snap["recovery_status"], "unverified")
+            self.assertEqual(snap["recovery_label"], "Recovery unverified")
+            self.assertIn("timed out", (snap.get("error") or "").lower())
+            self.assertFalse(rt.has_active_job())
+
+            # Mutex is released: a new job is accepted immediately (202, not 409)
+            rt.runner = lambda _args, _job: 0
+            st_next, _ = rt.start_job({"mode": "4k", "action": "selftest"})
+            self.assertEqual(st_next, 202)
 
 
 if __name__ == "__main__":

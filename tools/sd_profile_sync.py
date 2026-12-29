@@ -838,7 +838,7 @@ def detect_sony_usb_devices() -> list[UsbCameraDevice]:
 @dataclass(frozen=True)
 class AutoRestoreEvent:
     timestamp_utc: str
-    action: str  # "restored" | "preflight_failed" | "apply_failed" | "skipped" | "disconnected"
+    action: str  # "restored" | "dry_run" | "preflight_failed" | "apply_failed" | "skipped" | "disconnected"
     profile_name: str = ""
     reason: str = ""
     exit_code: int | None = None
@@ -938,7 +938,7 @@ class AutoRestoreWatcher:
         self.enabled = bool(enabled)
 
         self._lock = threading.Lock()
-        self._state = "disconnected"  # "disconnected" | "settling" | "restoring" | "restored_session" | "busy_wait"
+        self._state = "disconnected"  # "disconnected" | "settling" | "restoring" | "restored_session" | "dry_run_session" | "failed_session" | "stuck_service_session" | "skipped_session" | "busy_wait"
         self._restoring = False
         self._seen_since: float | None = None
         self._absent_since: float | None = None
@@ -984,10 +984,25 @@ class AutoRestoreWatcher:
             has_stuck = any(d.is_stuck_service for d in devices)
             has_msc = any(d.is_a7cii_msc for d in devices)
 
+            latched_states = (
+                "restored_session",
+                "dry_run_session",
+                "failed_session",
+                "stuck_service_session",
+                "skipped_session",
+            )
+            msc_latched_states = (
+                "restored_session",
+                "dry_run_session",
+                "failed_session",
+                "skipped_session",
+            )
+
             if has_stuck and not has_msc:
                 self._seen_since = None
-                if self._state != "restored_session":
-                    self._state = "restored_session"
+                self._absent_since = None
+                if self._state != "stuck_service_session":
+                    self._state = "stuck_service_session"
                     return self._record(AutoRestoreEvent(
                         timestamp_utc=utc_now_iso(),
                         action="skipped",
@@ -1007,7 +1022,7 @@ class AutoRestoreWatcher:
                     prev = self._state
                     self._state = "disconnected"
                     self._absent_since = None
-                    if prev == "restored_session":
+                    if prev in latched_states:
                         return self._record(AutoRestoreEvent(
                             timestamp_utc=utc_now_iso(),
                             action="disconnected",
@@ -1017,7 +1032,7 @@ class AutoRestoreWatcher:
 
             # Camera 054C:0E8A is connected!
             self._absent_since = None
-            if self._state == "restored_session":
+            if self._state in msc_latched_states:
                 # Hard anti-loop guard: NEVER re-trigger during the same physical USB plug session!
                 return None
 
@@ -1041,7 +1056,7 @@ class AutoRestoreWatcher:
 
             # Respect cooldown window across rapid unplug/replug cycles
             if self._last_restore_at is not None and (now - self._last_restore_at) < self.cooldown_sec:
-                self._state = "restored_session"
+                self._state = "skipped_session"
                 return self._record(AutoRestoreEvent(
                     timestamp_utc=utc_now_iso(),
                     action="skipped",
@@ -1064,6 +1079,7 @@ class AutoRestoreWatcher:
 
         # Release self._lock during profile load & up to 120s USB executor runs so status_snapshot() never stalls!
         ev: AutoRestoreEvent
+        next_state = "failed_session"
         restore_ok = False
         restore_failed = False
         update_last_at = True
@@ -1072,6 +1088,7 @@ class AutoRestoreWatcher:
                 profile = validate_profile_dict(self._profile_loader())
             except Exception as exc:
                 restore_failed = True
+                next_state = "failed_session"
                 ev = AutoRestoreEvent(
                     timestamp_utc=utc_now_iso(),
                     action="preflight_failed",
@@ -1081,6 +1098,7 @@ class AutoRestoreWatcher:
                 pname = str(profile.get("profile_name", "default"))
                 if not profile.get("cinema_lab_preferences", {}).get("auto_restore_on_usb", True):
                     update_last_at = False
+                    next_state = "skipped_session"
                     ev = AutoRestoreEvent(
                         timestamp_utc=utc_now_iso(),
                         action="skipped",
@@ -1093,6 +1111,7 @@ class AutoRestoreWatcher:
                     pf_rc, _pf_out = self._suite_executor(preflight_argv)
                     if pf_rc != 0:
                         restore_failed = True
+                        next_state = "failed_session"
                         ev = AutoRestoreEvent(
                             timestamp_utc=utc_now_iso(),
                             action="preflight_failed",
@@ -1108,18 +1127,32 @@ class AutoRestoreWatcher:
                         ap_rc, _ap_out = self._suite_executor(apply_argv)
                         elapsed = max(0.0, self._clock() - t0)
                         if ap_rc == 0:
-                            restore_ok = True
-                            ev = AutoRestoreEvent(
-                                timestamp_utc=utc_now_iso(),
-                                action="restored",
-                                profile_name=pname,
-                                reason="dry_run_ok" if dry_run else "ram_session_restored",
-                                exit_code=0,
-                                cli_args=tuple(apply_argv),
-                                elapsed_sec=elapsed,
-                            )
+                            if dry_run:
+                                next_state = "dry_run_session"
+                                ev = AutoRestoreEvent(
+                                    timestamp_utc=utc_now_iso(),
+                                    action="dry_run",
+                                    profile_name=pname,
+                                    reason="dry_run_ok",
+                                    exit_code=0,
+                                    cli_args=tuple(apply_argv),
+                                    elapsed_sec=elapsed,
+                                )
+                            else:
+                                restore_ok = True
+                                next_state = "restored_session"
+                                ev = AutoRestoreEvent(
+                                    timestamp_utc=utc_now_iso(),
+                                    action="restored",
+                                    profile_name=pname,
+                                    reason="ram_session_restored",
+                                    exit_code=0,
+                                    cli_args=tuple(apply_argv),
+                                    elapsed_sec=elapsed,
+                                )
                         else:
                             restore_failed = True
+                            next_state = "failed_session"
                             ev = AutoRestoreEvent(
                                 timestamp_utc=utc_now_iso(),
                                 action="apply_failed",
@@ -1129,6 +1162,10 @@ class AutoRestoreWatcher:
                                 cli_args=tuple(apply_argv),
                                 elapsed_sec=elapsed,
                             )
+        except Exception:
+            restore_failed = True
+            next_state = "failed_session"
+            raise
         finally:
             if acquired_session and self._session_release is not None:
                 try:
@@ -1137,7 +1174,7 @@ class AutoRestoreWatcher:
                     pass
             with self._lock:
                 self._restoring = False
-                self._state = "restored_session"
+                self._state = next_state
                 if update_last_at:
                     self._last_restore_at = self._clock()
                 if restore_ok:

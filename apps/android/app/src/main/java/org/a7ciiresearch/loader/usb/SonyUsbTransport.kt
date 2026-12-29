@@ -31,6 +31,7 @@ object SonyUsbConstants {
     const val PID_A7CII_MSC = 0x0E8A
     const val PID_SENSER_MODERN = 0x0336
     const val PID_SENSER_LEGACY = 0x02A9 // Deprecated legacy PID — strictly refused
+    const val PID_STUCK_SERVICE = 0x096F // Stuck Sony Service PID requiring battery pull
 
     val SERVICE_PIDS = setOf(PID_SENSER_MODERN)
 
@@ -50,6 +51,7 @@ object SonyUsbConstants {
     // Senser service protocol framing
     const val SENSER_HEADER_SIZE = 12
     const val SENSER_PART_MAX = 0x100000
+    const val MAX_SERVICE_READ_BYTES = 16 * 1024 * 1024 // 16 MiB hard cap on Senser replies
     const val USB_PACKET_SIZE = 512
     const val MAX_LIBRARY_BYTES = 65_520
 
@@ -106,6 +108,7 @@ enum class CameraUsbMode {
     DISCONNECTED,
     MASS_STORAGE,
     SERVICE_MODE,
+    STUCK_SERVICE,
     OTHER_SONY,
 }
 
@@ -269,13 +272,46 @@ object SonyUsbIdentityGate {
         readFile: (String) -> Pair<Boolean, ByteArray>,
         probes: List<IdentityProbe> = IDENTITY_PROBES,
     ): CameraIdentityReport {
-        if (probes.size != IDENTITY_PROBES.size ||
-            probes.map { it.wirePath } != IDENTITY_PROBES.map { it.wirePath }
-        ) {
+        val matchesCanonical = probes.size == IDENTITY_PROBES.size &&
+            probes.indices.all { idx ->
+                val p = probes[idx]
+                val canon = IDENTITY_PROBES[idx]
+                p.wirePath == canon.wirePath &&
+                    p.expectedLen == canon.expectedLen &&
+                    constantTimeEqualsLower(p.expectedSha256, canon.expectedSha256) &&
+                    p.expectedAscii == canon.expectedAscii
+            }
+        if (!matchesCanonical) {
             throw GuardRefusalException(
-                "IDENTITY REFUSED: invalid 5-partition identity probe list (must cover all 5 Ver. 2.01 paths)."
+                "IDENTITY REFUSED: custom or non-canonical identity probes are blocked; " +
+                    "canonical ILCE-7CM2 Ver. 2.01 IDENTITY_PROBES digests are required."
             )
         }
+        return verifyPartitionsInternal(readFile, IDENTITY_PROBES)
+    }
+
+    internal fun verifyAllPartitionsForUnitTest(
+        readFile: (String) -> Pair<Boolean, ByteArray>,
+        testProbes: List<IdentityProbe>,
+    ): CameraIdentityReport {
+        val validPathsAndStamps = testProbes.size == IDENTITY_PROBES.size &&
+            testProbes.indices.all { idx ->
+                val p = testProbes[idx]
+                val canon = IDENTITY_PROBES[idx]
+                p.wirePath == canon.wirePath && p.expectedAscii == canon.expectedAscii
+            }
+        if (!validPathsAndStamps) {
+            throw GuardRefusalException(
+                "IDENTITY REFUSED: invalid synthetic 5-partition probe list."
+            )
+        }
+        return verifyPartitionsInternal(readFile, testProbes)
+    }
+
+    private fun verifyPartitionsInternal(
+        readFile: (String) -> Pair<Boolean, ByteArray>,
+        probes: List<IdentityProbe>,
+    ): CameraIdentityReport {
         val results = ArrayList<IdentityProbeResult>(probes.size)
         var seenBuild = SonyUsbConstants.EXPECTED_BUILD_ID
         var seenChassis = SonyUsbConstants.EXPECTED_CHASSIS
@@ -686,18 +722,19 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
         headerTimeoutMs: Int = SonyUsbConstants.DEFAULT_TIMEOUT_MS,
     ): Pair<Int, ByteArray> {
         val out = ByteArrayOutputStream()
-        var total = -1
+        var total: Int? = null
         var lastResponse: Int
         while (true) {
-            val hdr = readHeader(if (total < 0) headerTimeoutMs else SonyUsbConstants.DEFAULT_TIMEOUT_MS)
-            val size = hdr[0]
+            val hdr = readHeader(if (total == null) headerTimeoutMs else SonyUsbConstants.DEFAULT_TIMEOUT_MS)
+            val size = decodeServiceAnswerSize(hdr[0])
             val seq = hdr[2]
             lastResponse = hdr[3]
             if (seq != expectedSeq) {
                 throw IOException("Senser sequence mismatch: got $seq, expected $expectedSeq")
             }
-            if (total < 0) total = size
-            val part = minOf(total - out.size(), SonyUsbConstants.SENSER_PART_MAX)
+            val totalBytes = total ?: size.also { total = it }
+            val remaining = totalBytes - out.size()
+            val part = minOf(remaining, SonyUsbConstants.SENSER_PART_MAX)
             var got = 0
             var emptyReads = 0
             while (got < part) {
@@ -709,7 +746,7 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
                 if (chunk.isEmpty()) {
                     emptyReads++
                     if (emptyReads > 4) {
-                        throw IOException("Senser answer stalled at ${out.size() + got} / $total bytes")
+                        throw IOException("Senser answer stalled at ${out.size() + got} / $totalBytes bytes")
                     }
                     continue
                 }
@@ -720,7 +757,7 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
                 out.write(chunk)
                 got += chunk.size
             }
-            if (out.size() >= total) {
+            if (out.size() >= totalBytes) {
                 return lastResponse to out.toByteArray()
             }
         }
@@ -796,14 +833,11 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
      * Mandatory read-only 5-partition ILCE-7CM2 Ver. 2.01 (32014_05.2025101101) identity gate.
      * Must succeed before ANY SET_FILE2 staging or FILE_DELETE2 cleanup is permitted.
      */
-    fun verifyCameraIdentity(
-        probes: List<IdentityProbe> = SonyUsbIdentityGate.IDENTITY_PROBES,
-    ): CameraIdentityReport {
+    fun verifyCameraIdentity(): CameraIdentityReport {
         SonyUsbIdentityGate.verifyServiceDeviceId(handle.device.vendorId, handle.device.productId)
         identityVerified = false
         val report = SonyUsbIdentityGate.verifyAllPartitions(
             readFile = { path -> getFile(path) },
-            probes = probes,
         )
         identityVerified = report.verified
         return report
@@ -874,9 +908,10 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
         manifest: PinManifest,
         onLog: (String) -> Unit,
         onStepProgress: (Int, Int, String) -> Unit,
-    ) {
+    ): Int {
         var clearResultSha: String? = null
         val knownHashes = manifest.allKnownHashes()
+        var completedSteps = 0
 
         for ((idx, step) in steps.withIndex()) {
             val stepNum = idx + 1
@@ -904,7 +939,11 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
                 val leftSha = PinManifest.sha256Hex(leftoverBytes)
                 if (leftSha in knownHashes) {
                     onLog("Cleaning leftover known kit library (${leftSha.take(12)}...)...")
-                    deleteFile(SonyUsbConstants.PATH_LIB_JIT)
+                    cleanupStagedLibraryOrThrow(
+                        deleteFn = { deleteFile(SonyUsbConstants.PATH_LIB_JIT) },
+                        checkPresentFn = { getFile(SonyUsbConstants.PATH_LIB_JIT).first },
+                        stepLabel = "pre-step $stepNum leftover cleanup",
+                    )
                 } else {
                     throw GuardRefusalException(
                         "Unknown /tmp/jiritsu/libJit.so present on camera (SHA-256=$leftSha). Left untouched."
@@ -918,6 +957,12 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
                 val oldSha = PinManifest.sha256Hex(oldResBytes)
                 if (clearResultSha != null && oldSha == clearResultSha) {
                     deleteFile(SonyUsbConstants.PATH_RESULT, allowResultDelete = true)
+                    val (stillHasRes, _) = getFile(SonyUsbConstants.PATH_RESULT)
+                    if (stillHasRes) {
+                        throw IOException(
+                            "Previous readcheck_result.txt remained present after FILE_DELETE2 (not ST_NO_FILE)."
+                        )
+                    }
                 } else {
                     throw IOException("Stale readcheck_result.txt on camera RAM disk. Cold-boot camera first.")
                 }
@@ -930,17 +975,32 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
             }
 
             // 5. Write & load pinned library, then ALWAYS delete /tmp/jiritsu/libJit.so
-            var writeStatus: Int
+            //    and FAIL CLOSED if delete fails or post-delete does not confirm ST_NO_FILE.
+            var writeStatus = SonyUsbConstants.ST_LOAD_FAILED
+            var uploadError: Throwable? = null
             try {
                 onLog("Verified SHA-256 ${expectedSha.take(12)}... (${libBytes.size} B) — uploading...")
                 writeStatus = writePinnedLibrary(libBytes, expectedSha)
                 onLog("SET_FILE2 status: 0x${writeStatus.toString(16)}")
+            } catch (t: Throwable) {
+                uploadError = t
             } finally {
-                runCatching { deleteFile(SonyUsbConstants.PATH_LIB_JIT) }
-                val (stillThere, _) = runCatching { getFile(SonyUsbConstants.PATH_LIB_JIT) }.getOrDefault(true to ByteArray(0))
-                if (stillThere) {
-                    onLog("WARNING: /tmp/jiritsu/libJit.so still reported present after delete.")
-                }
+                cleanupStagedLibraryOrThrow(
+                    deleteFn = { deleteFile(SonyUsbConstants.PATH_LIB_JIT) },
+                    checkPresentFn = { getFile(SonyUsbConstants.PATH_LIB_JIT).first },
+                    stepLabel = "step $stepNum (${step.design})",
+                    primaryError = uploadError,
+                )
+            }
+            val err = uploadError
+            if (err != null) {
+                throw err
+            }
+            if (writeStatus != SonyUsbConstants.ST_OK) {
+                throw IOException(
+                    "Step $stepNum (${step.design}) SET_FILE2 failed with status 0x${writeStatus.toString(16)}. " +
+                        "Stopping session; cold-boot camera before recording."
+                )
             }
 
             // 6. Read volatile result & verify completion against ct6_level1_run.py format
@@ -964,9 +1024,11 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
                         "Stopping session; cold-boot camera before recording."
                 )
             }
+            completedSteps++
             onLog("PASS Step $stepNum (${step.design}): ${verdict.reason}.")
         }
-        onLog("ALL ${steps.size} STEPS APPLIED CLEANLY IN ONE USB-C OTG SESSION!")
+        onLog("ALL $completedSteps STEPS APPLIED CLEANLY IN ONE USB-C OTG SESSION!")
+        return completedSteps
     }
 
     data class ReadcheckVerdict(
@@ -976,47 +1038,119 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
     )
 
     companion object {
-        private val FOOTER_REGEX = Regex("== done, bytes written before this line: \\d+\\n\\z")
+        private val FOOTER_REGEX = Regex("\\n(== done, bytes written before this line: )(0|[1-9]\\d*)\\n\\z")
+
+        internal fun decodeServiceAnswerSize(rawSizeInt: Int): Int {
+            val unsignedSize = rawSizeInt.toUInt()
+            if (unsignedSize > SonyUsbConstants.MAX_SERVICE_READ_BYTES.toUInt()) {
+                throw IOException(
+                    "Senser reply size $unsignedSize bytes exceeds safe maximum " +
+                        "(${SonyUsbConstants.MAX_SERVICE_READ_BYTES} bytes)."
+                )
+            }
+            return unsignedSize.toInt()
+        }
+
+        internal fun cleanupStagedLibraryOrThrow(
+            deleteFn: () -> Unit,
+            checkPresentFn: () -> Boolean,
+            stepLabel: String,
+            primaryError: Throwable? = null,
+        ) {
+            var cleanupFailure: IOException? = null
+            try {
+                deleteFn()
+            } catch (e: Throwable) {
+                cleanupFailure = IOException(
+                    "CRITICAL: Failed to delete ${SonyUsbConstants.PATH_LIB_JIT} after $stepLabel " +
+                        "(${e.message ?: e.javaClass.simpleName}). " +
+                        "Cold-boot the camera immediately (battery out 10-15s).",
+                    e,
+                )
+            }
+            if (cleanupFailure == null) {
+                val stillPresent = try {
+                    checkPresentFn()
+                } catch (e: Throwable) {
+                    cleanupFailure = IOException(
+                        "CRITICAL: Unable to verify ${SonyUsbConstants.PATH_LIB_JIT} removal (ST_NO_FILE) " +
+                            "after $stepLabel (${e.message ?: e.javaClass.simpleName}). " +
+                            "Cold-boot the camera immediately (battery out 10-15s).",
+                        e,
+                    )
+                    true
+                }
+                if (cleanupFailure == null && stillPresent) {
+                    cleanupFailure = IOException(
+                        "CRITICAL: ${SonyUsbConstants.PATH_LIB_JIT} still present after FILE_DELETE2 on $stepLabel " +
+                            "(did not confirm ST_NO_FILE). Cold-boot the camera immediately (battery out 10-15s)."
+                    )
+                }
+            }
+            val failure = cleanupFailure
+            if (failure != null) {
+                if (primaryError != null) {
+                    failure.addSuppressed(primaryError)
+                }
+                throw failure
+            }
+        }
 
         /**
          * Strictly mirrors ct6_level1_run.py check_result() verdict rules:
          *  - Must start with `readcheck 1 level <L>\n`
          *  - Must end with `== done, bytes written before this line: <N>\n`
-         *  - Slices from `\n== level <L>:` so Level 1 `/proc/driver/pcie/*`'s stock
+         *  - Slices from `\n== level <L>:` so Level 1 `/proc/driver/pcie/<N>`'s stock
          *    `!! read failed -21` lines never false-fail real a7C II runs
          *  - Active level section must NOT contain `UNDO INCOMPLETE`, `UNDO_INCOMPLETE`,
          *    `\nNOT DONE:`, or `\n!! ` / `: !! `
          *  - Active level section must contain case-sensitive line-anchored `\nDONE: `
          *    or `\nNOTHING TO DO: `
          */
+        private val FAIL_WORD_REGEX = Regex("\\bFAIL\\b")
+
         fun evaluateReadcheckResult(resultText: String, expectedLevel: Int): ReadcheckVerdict {
-            val levelMarker = "\n== level $expectedLevel:"
-            val levelIdx = resultText.indexOf(levelMarker)
-            val activeSection = if (levelIdx >= 0) resultText.substring(levelIdx) else null
-            val undoScope = activeSection ?: resultText
+            // Scan FULL raw resultText for UNDO INCOMPLETE / NOT DONE so pre-section failures never bypass.
             val undoIncomplete =
-                undoScope.contains("UNDO INCOMPLETE") || undoScope.contains("UNDO_INCOMPLETE")
+                resultText.contains("UNDO INCOMPLETE") || resultText.contains("UNDO_INCOMPLETE")
             if (undoIncomplete) {
                 return ReadcheckVerdict(ok = false, undoIncomplete = true, reason = "UNDO INCOMPLETE")
+            }
+            if (resultText.startsWith("NOT DONE:") || resultText.contains("\nNOT DONE:")) {
+                return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "NOT DONE (rolled back)")
             }
             if (!resultText.startsWith("readcheck 1 level $expectedLevel\n")) {
                 return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "missing/mismatched header")
             }
-            if (!FOOTER_REGEX.containsMatchIn(resultText)) {
-                return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "incomplete result footer")
+            val footerMatch = FOOTER_REGEX.find(resultText)
+                ?: return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "incomplete result footer")
+            val footerLineStart = footerMatch.range.first + 1
+            val digitsGroup = footerMatch.groups[2]
+                ?: return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "incomplete result footer")
+            val digitsOffset = digitsGroup.range.first
+            val declaredBytes = digitsGroup.value.toIntOrNull()
+            if (declaredBytes == null || declaredBytes != digitsOffset) {
+                return ReadcheckVerdict(
+                    ok = false,
+                    undoIncomplete = false,
+                    reason = "completion trailer byte count mismatch ($declaredBytes != $digitsOffset)",
+                )
             }
-            if (activeSection == null) {
+            val levelMarker = "\n== level $expectedLevel:"
+            val levelIdx = resultText.indexOf(levelMarker)
+            if (levelIdx < 0 || levelIdx >= footerLineStart) {
                 return ReadcheckVerdict(
                     ok = false,
                     undoIncomplete = false,
                     reason = "missing level $expectedLevel section header",
                 )
             }
-            if (activeSection.contains("\nNOT DONE:")) {
-                return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "NOT DONE (rolled back)")
-            }
+            val activeSection = resultText.substring(levelIdx, footerLineStart)
             if (activeSection.contains("\n!! ") || activeSection.contains(": !! ")) {
                 return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "problem/refusal reported (!!)")
+            }
+            if (FAIL_WORD_REGEX.containsMatchIn(activeSection)) {
+                return ReadcheckVerdict(ok = false, undoIncomplete = false, reason = "FAIL reported in readcheck_result.txt")
             }
             return when {
                 activeSection.contains("\nDONE: ") ->
@@ -1031,6 +1165,13 @@ class SenserServiceClient(private val handle: SonyUsbSessionHandle) {
 }
 
 object SonyUsbDiscovery {
+    fun classifyPid(productId: Int): CameraUsbMode = when {
+        productId in SonyUsbConstants.SERVICE_PIDS -> CameraUsbMode.SERVICE_MODE
+        productId == SonyUsbConstants.PID_A7CII_MSC -> CameraUsbMode.MASS_STORAGE
+        productId == SonyUsbConstants.PID_STUCK_SERVICE -> CameraUsbMode.STUCK_SERVICE
+        else -> CameraUsbMode.OTHER_SONY
+    }
+
     fun scan(usbManager: UsbManager): UsbCameraInfo {
         val devices = usbManager.deviceList.values.filter { it.vendorId == SonyUsbConstants.SONY_VID }
         val service = devices.firstOrNull { it.productId in SonyUsbConstants.SERVICE_PIDS }
@@ -1040,6 +1181,10 @@ object SonyUsbDiscovery {
         val msc = devices.firstOrNull { it.productId == SonyUsbConstants.PID_A7CII_MSC }
         if (msc != null) {
             return UsbCameraInfo(msc, CameraUsbMode.MASS_STORAGE, usbManager.hasPermission(msc))
+        }
+        val stuck = devices.firstOrNull { it.productId == SonyUsbConstants.PID_STUCK_SERVICE }
+        if (stuck != null) {
+            return UsbCameraInfo(stuck, CameraUsbMode.STUCK_SERVICE, usbManager.hasPermission(stuck))
         }
         val other = devices.firstOrNull()
         if (other != null) {

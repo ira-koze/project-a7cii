@@ -361,8 +361,10 @@ class TestSdProfileSync(unittest.TestCase):
         ev_dry = w_dry.poll_once()
         self.assertIsNotNone(ev_dry)
         assert ev_dry is not None
-        self.assertEqual(ev_dry.action, "restored")
+        self.assertEqual(ev_dry.action, "dry_run")
         self.assertEqual(ev_dry.reason, "dry_run_ok")
+        self.assertEqual(w_dry.status_snapshot()["state"], "dry_run_session")
+        self.assertEqual(w_dry.status_snapshot()["restores_ok"], 0)
         self.assertEqual(len(seen_dry), 2)
         self.assertIn("--selftest", seen_dry[0])
         self.assertNotIn("--go", seen_dry[1])
@@ -479,6 +481,115 @@ class TestSdProfileSync(unittest.TestCase):
             S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "af_spot": True, "wake_heal": False})
         with self.assertRaises(S.ProfileError):
             S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "ff60_engine": "highfps_scope", "wake_heal": False})
+
+
+    def test_nelson_sh6_distinct_session_latch_states(self) -> None:
+        """Beat-Nelson SH_6: dry_run, preflight/apply failures, stuck 054C:096F, and skipped
+        sessions MUST use distinct anti-loop latch states and NEVER report restored_session or
+        increment restores_ok."""
+        prof = S.build_profile(profile_name="sh6_rig", preset="flagship")
+        cam_msc = S.UsbCameraDevice(vid=0x054C, pid=0x0E8A, mode="msc_ready", label="ILCE-7CM2")
+        cam_stuck = S.UsbCameraDevice(vid=0x054C, pid=0x096F, mode="stuck_service", label="Stuck 096F")
+
+        # 1. dry_run -> dry_run_session, action="dry_run", restores_ok=0, latched anti-loop, re-arms on unplug
+        clk1 = FakeClock(4000.0)
+        conn1 = [True]
+        calls1: list[list[str]] = []
+        w_dry = S.AutoRestoreWatcher(
+            profile_loader=lambda: prof,
+            suite_executor=lambda a: (calls1.append(list(a)), (0, "OK"))[1],
+            usb_probe=lambda: [cam_msc] if conn1[0] else [],
+            clock=clk1,
+            settle_sec=0.0,
+            disconnect_debounce_sec=1.0,
+            dry_run=True,
+        )
+        ev_d = w_dry.poll_once()
+        assert ev_d is not None
+        self.assertEqual(ev_d.action, "dry_run")
+        snap_d = w_dry.status_snapshot()
+        self.assertEqual(snap_d["state"], "dry_run_session")
+        self.assertEqual(snap_d["restores_ok"], 0)
+        self.assertEqual(snap_d["restores_failed"], 0)
+        # Anti-loop while still connected
+        self.assertIsNone(w_dry.poll_once())
+        self.assertEqual(len(calls1), 2)
+        # Disconnect debounce re-arms to disconnected
+        conn1[0] = False
+        self.assertIsNone(w_dry.poll_once())
+        clk1.advance(1.5)
+        ev_d_off = w_dry.poll_once()
+        assert ev_d_off is not None and ev_d_off.action == "disconnected"
+        self.assertEqual(w_dry.status_snapshot()["state"], "disconnected")
+
+        # 2. apply_failed (exit 1 after preflight passes) -> failed_session, restores_ok=0, restores_failed=1
+        clk2 = FakeClock(5000.0)
+        calls2: list[list[str]] = []
+
+        def _fail_apply(argv: list[str]) -> tuple[int, str]:
+            calls2.append(list(argv))
+            return (0, "SELFTEST OK") if "--selftest" in argv else (1, "APPLY FAILED")
+
+        w_fail = S.AutoRestoreWatcher(
+            profile_loader=lambda: prof,
+            suite_executor=_fail_apply,
+            usb_probe=lambda: [cam_msc],
+            clock=clk2,
+            settle_sec=0.0,
+        )
+        ev_f = w_fail.poll_once()
+        assert ev_f is not None
+        self.assertEqual(ev_f.action, "apply_failed")
+        snap_f = w_fail.status_snapshot()
+        self.assertEqual(snap_f["state"], "failed_session")
+        self.assertEqual(snap_f["restores_ok"], 0)
+        self.assertEqual(snap_f["restores_failed"], 1)
+        self.assertIsNone(w_fail.poll_once())
+        self.assertEqual(len(calls2), 2)
+
+        # 3. preflight_failed -> failed_session, restores_ok=0, restores_failed=1
+        w_pf = S.AutoRestoreWatcher(
+            profile_loader=lambda: prof,
+            suite_executor=lambda _a: (2, "SELFTEST FAIL"),
+            usb_probe=lambda: [cam_msc],
+            clock=FakeClock(5100.0),
+            settle_sec=0.0,
+        )
+        ev_pf = w_pf.poll_once()
+        assert ev_pf is not None
+        self.assertEqual(ev_pf.action, "preflight_failed")
+        self.assertEqual(w_pf.status_snapshot()["state"], "failed_session")
+        self.assertEqual(w_pf.status_snapshot()["restores_ok"], 0)
+        self.assertEqual(w_pf.status_snapshot()["restores_failed"], 1)
+
+        # 4. stuck 054C:096F -> stuck_service_session, restores_ok=0, never loops, recovers on MSC transition
+        clk4 = FakeClock(6000.0)
+        cur_devs: list[S.UsbCameraDevice] = [cam_stuck]
+        calls4: list[list[str]] = []
+        w_st = S.AutoRestoreWatcher(
+            profile_loader=lambda: prof,
+            suite_executor=lambda a: (calls4.append(list(a)), (0, "OK"))[1],
+            usb_probe=lambda: list(cur_devs),
+            clock=clk4,
+            settle_sec=0.0,
+            disconnect_debounce_sec=1.0,
+        )
+        ev_st = w_st.poll_once()
+        assert ev_st is not None
+        self.assertEqual(ev_st.action, "skipped")
+        self.assertEqual(ev_st.reason, "stuck_service_pid_096f")
+        self.assertEqual(w_st.status_snapshot()["state"], "stuck_service_session")
+        self.assertEqual(w_st.status_snapshot()["restores_ok"], 0)
+        self.assertEqual(len(calls4), 0)
+        # Still stuck -> no duplicate events
+        self.assertIsNone(w_st.poll_once())
+        # User battery-pulls and reconnects cleanly in 054C:0E8A MSC -> restores cleanly
+        cur_devs[:] = [cam_msc]
+        ev_rec = w_st.poll_once()
+        assert ev_rec is not None
+        self.assertEqual(ev_rec.action, "restored")
+        self.assertEqual(w_st.status_snapshot()["state"], "restored_session")
+        self.assertEqual(w_st.status_snapshot()["restores_ok"], 1)
 
 
 if __name__ == "__main__":

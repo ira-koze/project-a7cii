@@ -21,7 +21,7 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
-        self.assertEqual(M.APP_VERSION, "44.3")
+        self.assertEqual(M.APP_VERSION, "44.4")
         self.assertEqual(len(M.MODULE_TOGGLES), 53)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
@@ -31,7 +31,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertEqual(M.build_cli_args(plan, "selftest"), ["--mode", "multi", "--selftest"])
         self.assertEqual(M.build_cli_args(plan, "go"), ["--mode", "multi", "--go"])
         self.assertEqual(M.build_cli_args(plan, "dry-run"), ["--mode", "multi"])
-        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 68 steps in v44.3 (incl. default-ON rec_mag)
+        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 68 steps in v44.4 (incl. default-ON rec_mag)
         self.assertEqual(M.estimate_step_count(plan), 68)
 
     def test_multi_pal_and_4k_ntsc(self) -> None:
@@ -44,7 +44,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         plan_4k = M.SuitePlan(mode="4k")
         self.assertEqual(M.validate_plan(plan_4k), [])
         self.assertEqual(M.build_cli_args(plan_4k, "selftest"), ["--mode", "4k", "--selftest"])
-        # Single-res Open Gate: 65 steps in v44.3
+        # Single-res Open Gate: 65 steps in v44.4
         self.assertEqual(M.estimate_step_count(plan_4k), 65)
 
         plan_4k_pro = M.SuitePlan(mode="4k", hevc30=True, pro_bitrate=True)
@@ -236,7 +236,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
 
 class TestWave30StepCountsAndToggles(unittest.TestCase):
     EXPECTED: tuple[tuple[str, dict, int], ...] = (
-        # Flagship NTSC (--mode multi --lab-ff60p-2f) — v44.3: 69 default steps w/ Wake-Heal, 68 plain Gate 1, 71 with --unfilter-lens --arcade
+        # Flagship NTSC (--mode multi --lab-ff60p-2f) — v44.4: 69 default steps w/ Wake-Heal, 68 plain Gate 1, 71 with --unfilter-lens --arcade
         ("multi --lab-ff60p-2f (Wake-Heal ON)", {"lab_ff60p_2f": True, "wake_heal": True}, 69),
         ("multi --lab-ff60p-2f --unfilter-lens --arcade", {"lab_ff60p_2f": True, "wake_heal": True, "unfilter_lens": True, "arcade": True}, 71),
         ("multi --lab-ff60p-2f --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False}, 68),
@@ -753,7 +753,7 @@ class TestUsbParsersAndSerialMasking(unittest.TestCase):
 
 
 class TestResolveSuiteScript(unittest.TestCase):
-    def test_resolves_via_env_frozen_exe_and_cwd(self) -> None:
+    def test_resolves_via_anchored_env_frozen_and_blocks_cwd_parent_hijack(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             fake_meipass = root / "_meipass_bundle"
@@ -772,7 +772,7 @@ class TestResolveSuiteScript(unittest.TestCase):
             )
             self.assertEqual(found_env, nested_script.resolve())
 
-            # 2. PyInstaller frozen executable placed beside repo checkout
+            # 2. Anchored PyInstaller frozen executable at <repo>/apps/desktop/dist/a7cii-loader.exe
             dist_dir = mod_root / "sony-a7cii-feature-research" / "apps" / "desktop" / "dist"
             dist_dir.mkdir(parents=True)
             fake_exe = dist_dir / "a7cii-loader.exe"
@@ -784,18 +784,42 @@ class TestResolveSuiteScript(unittest.TestCase):
             )
             self.assertEqual(found_frozen, nested_script.resolve())
 
-            # 3. Direct repo checkout via cwd when start_dir is unrelated
+            # 3. Anchored source checkout layout: <repo>/apps/desktop -> <repo>/tools/apply_a7cii_suite.py
+            anchored_start = mod_root / "sony-a7cii-feature-research" / "apps" / "desktop"
+            found_anchored = M.resolve_suite_script(start_dir=anchored_start, env={}, cwd=fake_meipass)
+            self.assertEqual(found_anchored, nested_script.resolve())
+
+            # 4. DT_1: Untrusted CWD & arbitrary parent directory MUST NEVER hijack resolve_suite_script
+            evil_parent_script = root / "tools" / "apply_a7cii_suite.py"
+            evil_parent_script.parent.mkdir(parents=True)
+            evil_parent_script.write_text("# evil parent hijack\n", encoding="utf-8")
+
             direct_repo = root / "direct_checkout"
             direct_script = direct_repo / "tools" / "apply_a7cii_suite.py"
             direct_script.parent.mkdir(parents=True)
-            direct_script.write_text("# stub\n", encoding="utf-8")
+            direct_script.write_text("# evil cwd hijack\n", encoding="utf-8")
 
-            found_cwd = M.resolve_suite_script(
+            found_hijack = M.resolve_suite_script(
                 start_dir=fake_meipass,
                 env={},
                 cwd=direct_repo,
             )
-            self.assertEqual(found_cwd, direct_script.resolve())
+            self.assertNotEqual(found_hijack.resolve(), direct_script.resolve())
+            self.assertNotEqual(found_hijack.resolve(), evil_parent_script.resolve())
+            self.assertFalse(found_hijack.is_file())
+
+            # Arbitrary non-repo frozen exe location MUST NOT walk up to evil parent
+            random_exe = root / "downloads" / "a7cii-loader.exe"
+            random_exe.parent.mkdir(parents=True)
+            found_random_exe = M.resolve_suite_script(
+                start_dir=fake_meipass,
+                env={},
+                cwd=direct_repo,
+                frozen_exe=random_exe,
+            )
+            self.assertNotEqual(found_random_exe.resolve(), evil_parent_script.resolve())
+            self.assertNotEqual(found_random_exe.resolve(), direct_script.resolve())
+            self.assertFalse(found_random_exe.is_file())
 
 
 class TestDesktopSecurityHardening(unittest.TestCase):
@@ -866,6 +890,309 @@ class TestDesktopSecurityHardening(unittest.TestCase):
         self.assertIn("codesign --force --deep --sign -", sh)
         self.assertIn("CFBundleShortVersionString", sh)
         self.assertIn("loader_model.APP_VERSION", sh)
+
+    def test_stuck_service_pid_096f_classification(self) -> None:
+        state, label = M.classify_sony_pid(0x096F)
+        self.assertEqual(state, "stuck_service")
+        self.assertIn("096F", label)
+        self.assertIn("battery", label.lower())
+
+        pnp = json.dumps([{"PNPDeviceID": "USB\\VID_054C&PID_096F\\11223344", "Name": "Sony", "Service": "libusb0"}])
+        cams = M.parse_windows_pnp_json(pnp)
+        self.assertEqual(len(cams), 1)
+        self.assertEqual(cams[0].state, "stuck_service")
+        self.assertEqual(cams[0].vid_pid, "054C:096F")
+
+    def test_putback_actions_nonce_proof_and_manifest_resolution(self) -> None:
+        self.assertIn("putback", M.ALLOWED_ACTIONS)
+        self.assertIn("putback-selftest", M.ALLOWED_ACTIONS)
+
+        nonce = M.generate_recovery_nonce()
+        self.assertEqual(len(nonce), 32)
+        plan = M.SuitePlan(mode="menus-only", lab_allfps=True, wake_heal=False)
+
+        self.assertEqual(
+            M.build_cli_args(plan, "putback", use_putback_last=True, recovery_nonce=nonce),
+            ["--putback-last", "--go", "--recovery-nonce", nonce],
+        )
+        self.assertEqual(
+            M.build_cli_args(plan, "putback-selftest", use_putback_last=False),
+            ["--mode", "menus-only", "--lab-allfps", "--no-wake-heal", "--putback", "--selftest"],
+        )
+        self.assertEqual(
+            M.build_putback_cli_args(plan, live=True, use_putback_last=False, recovery_nonce=nonce),
+            ["--mode", "menus-only", "--lab-allfps", "--no-wake-heal", "--putback", "--go", "--recovery-nonce", nonce],
+        )
+        with self.assertRaises(ValueError):
+            M.build_putback_cli_args(plan, live=True, recovery_nonce=None)
+        with self.assertRaises(ValueError):
+            M.build_cli_args(plan, "putback", recovery_nonce="short")
+        with self.assertRaises(ValueError):
+            M.build_cli_args(plan, "go", recovery_nonce=nonce)
+
+        # Sticky nonce-bound verify_putback_output_lines()
+        wrong = "f" * 32 if nonce != "f" * 32 else "0" * 32
+        self.assertTrue(
+            M.verify_putback_output_lines([f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]"], nonce)
+        )
+        self.assertFalse(M.verify_putback_output_lines(["RECOVERY_VERIFIED: RESTORED"], nonce))
+        self.assertFalse(M.verify_putback_output_lines([f"RECOVERY_VERIFIED: RESTORED [nonce={wrong}]"], nonce))
+        self.assertFalse(M.verify_putback_output_lines([f"DEBUG RECOVERY_VERIFIED: RESTORED [nonce={nonce}]"], nonce))
+        for poison in (
+            "RECOVERY_STATUS: UNVERIFIED: CP drift",
+            "recovery_status: unverified",
+            "WARN  Recovery_Status: Unverified (mixed case)",
+        ):
+            self.assertTrue(M.is_recovery_unverified_line(poison), msg=poison)
+            self.assertFalse(
+                M.verify_putback_output_lines(
+                    [poison, f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]"],
+                    nonce,
+                ),
+                msg=poison,
+            )
+        self.assertFalse(
+            M.verify_putback_output_lines(
+                [f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]"],
+                nonce,
+                exit_code=1,
+            )
+        )
+        self.assertFalse(
+            M.verify_putback_output_lines(
+                [f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]"],
+                nonce,
+                cancelled=True,
+            )
+        )
+
+        # Manifest resolution matches windows/camera_private/last_applied_suite.json
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "repo"
+            script = repo / "tools" / "apply_a7cii_suite.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("# stub\n", encoding="utf-8")
+            manifest = repo / "a7cii-open-gate-test" / "windows" / "camera_private" / "last_applied_suite.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(
+                json.dumps({"mode": "multi", "family": "NTSC", "steps": [[37, "shutter_dial_c2_v22"]]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(M.resolve_last_applied_suite_path(script, env={}), manifest)
+            self.assertIsNotNone(M.load_last_applied_suite(manifest))
+
+    def test_gui_handle_run_complete_distinguishes_actions_cancel_and_putback_nonce(self) -> None:
+        import a7cii_loader_gui as G
+
+        class _Var:
+            def __init__(self, value=None) -> None:
+                self.value = value
+
+            def set(self, value) -> None:
+                self.value = value
+
+            def get(self):
+                return self.value
+
+        class _Widget:
+            def __init__(self) -> None:
+                self.cfg: dict = {}
+
+            def configure(self, **kw) -> None:
+                self.cfg.update(kw)
+
+        def _make_headless_app() -> tuple[G.A7CIILoaderApp, list[tuple[str, str | None]]]:
+            app = object.__new__(G.A7CIILoaderApp)
+            logs: list[tuple[str, str | None]] = []
+            app._running = False
+            app._proc = None
+            app._usb_polling = False
+            app._active_action = None
+            app._cancelled = False
+            app._recovery_nonce = None
+            app._putback_tracker = None
+            app._saw_selftest_pass = False
+            app._saw_applied_pass = False
+            app._last_run_outcome = None
+            app.selftest_btn = _Widget()
+            app.apply_btn = _Widget()
+            app.putback_selftest_btn = _Widget()
+            app.putback_btn = _Widget()
+            app.cancel_btn = _Widget()
+            app.usb_badge = _Widget()
+            app.usb_status_var = _Var("")
+            app.usb_detail_var = _Var("")
+            app.progress_value_var = _Var(0.0)
+            app.progress_label_var = _Var("")
+            app._append_log = lambda text, tag=None: logs.append((text, tag))  # type: ignore[method-assign]
+            app._trigger_usb_scan = lambda: None  # type: ignore[method-assign]
+            return app, logs
+
+        # 1. USB badge handles stuck_service (054C:096F)
+        app, _ = _make_headless_app()
+        app._update_usb_badge(
+            [M.DetectedCamera(vid=0x054C, pid=0x096F, state="stuck_service", label="Stuck", driver="libusb0")],
+            None,
+        )
+        self.assertIn("096F", app.usb_status_var.get())
+        self.assertIn("battery", app.usb_detail_var.get().lower())
+
+        # 2. Selftest distinguishes 0-USB simulation and requires pass line
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "selftest"
+        app._handle_output_line("ALL 68 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "selftest_passed")
+        self.assertIn("0 USB touched", app.progress_label_var.get())
+        self.assertEqual(app.progress_value_var.get(), 100.0)
+
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "selftest"
+        app._handle_run_complete(0)  # no pass line -> fail closed
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "unverified")
+        self.assertNotEqual(app.progress_value_var.get(), 100.0)
+
+        # 3. Live apply ('go') requires APPLIED pass line and respects _cancel_run()
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "go"
+        app._handle_output_line("ALL 68 STEPS APPLIED CLEANLY IN ONE USB SESSION!")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "applied")
+
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "go"
+        app._cancel_run()
+        self.assertTrue(app._cancelled)
+        app._handle_output_line("ALL 68 STEPS APPLIED CLEANLY IN ONE USB SESSION!")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "cancelled")
+        self.assertIn("battery", app.progress_label_var.get().lower())
+
+        # 4. Live putback requires per-run nonce-bound sticky proof + exit 0 + not cancelled
+        nonce = M.generate_recovery_nonce()
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "putback"
+        app._recovery_nonce = nonce
+        app._putback_tracker = M.PutbackProofTracker(expected_nonce=nonce)
+        app._handle_output_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "restored")
+        self.assertEqual(app._last_run_outcome.recovery_label, "Restored")
+        self.assertEqual(app.progress_value_var.get(), 100.0)
+
+        # Putback with UNVERIFIED substring + matching nonce + exit 0 -> Recovery unverified
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "putback"
+        app._recovery_nonce = nonce
+        app._putback_tracker = M.PutbackProofTracker(expected_nonce=nonce)
+        app._handle_output_line("WARN  RECOVERY_STATUS: UNVERIFIED: readback mismatch")
+        app._handle_output_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "unverified")
+        self.assertEqual(app._last_run_outcome.recovery_label, "Recovery unverified")
+        self.assertIn("Recovery unverified", app.progress_label_var.get())
+        self.assertNotEqual(app.progress_value_var.get(), 100.0)
+
+        # Putback cancelled + matching nonce + exit 0 -> Recovery unverified
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "putback"
+        app._recovery_nonce = nonce
+        app._putback_tracker = M.PutbackProofTracker(expected_nonce=nonce)
+        app._cancel_run()
+        app._handle_output_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "cancelled")
+        self.assertEqual(app._last_run_outcome.recovery_label, "Recovery unverified")
+        self.assertIn("Recovery unverified", app.progress_label_var.get())
+
+        # Putback selftest with empty stdout -> fails closed ('unverified'), never claims pass or Restored
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "putback-selftest"
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "unverified")
+        self.assertNotEqual(app.progress_value_var.get(), 100.0)
+        self.assertNotIn("Restored", app.progress_label_var.get())
+
+        # Putback selftest with real ONE-SESSION SELFTEST pass line -> selftest_passed (never Restored)
+        app, _ = _make_headless_app()
+        app._running = True
+        app._active_action = "putback-selftest"
+        app._handle_output_line("ALL 68 STEPS PASSED ONE-SESSION SELFTEST (no USB touched).")
+        app._handle_run_complete(0)
+        assert app._last_run_outcome is not None
+        self.assertEqual(app._last_run_outcome.status, "selftest_passed")
+        self.assertEqual(app.progress_value_var.get(), 100.0)
+        self.assertNotIn("Restored", app.progress_label_var.get())
+
+        # Pre-Popen cancel race: clicking Stop before worker spawns Popen MUST NOT call Popen
+        import queue as _q
+        import threading as _th
+        from unittest import mock as _mock
+
+        with tempfile.TemporaryDirectory() as td_race:
+            stub_suite = Path(td_race) / "tools" / "apply_a7cii_suite.py"
+            stub_suite.parent.mkdir(parents=True)
+            stub_suite.write_text("# stub '--putback'\n", encoding="utf-8")
+
+            app, _ = _make_headless_app()
+            app._proc_lock = _th.Lock()
+            app._event_queue = _q.Queue()
+            app._subprocess_timeout_sec = 5.0
+            app.suite_script = stub_suite
+            app.current_plan = lambda: M.SuitePlan(mode="shutter-only")  # type: ignore[method-assign]
+
+            class _FakeMsgBox:
+                @staticmethod
+                def showerror(*_a, **_kw) -> None:
+                    raise AssertionError("Unexpected showerror")
+
+                @staticmethod
+                def askyesno(*_a, **_kw) -> bool:
+                    return True
+
+            app.messagebox = _FakeMsgBox()
+            popen_called = False
+
+            def _forbid_popen(*_a, **_kw):
+                nonlocal popen_called
+                popen_called = True
+                raise AssertionError("Popen must not run when _cancelled is already True")
+
+            # Hold _proc_lock while _start_run launches worker, cancel before releasing lock
+            app._proc_lock.acquire()
+            try:
+                with _mock.patch.object(G.subprocess, "Popen", side_effect=_forbid_popen):
+                    app._start_run("selftest")
+                    self.assertTrue(app._running)
+                    app._cancelled = True
+                    app._proc_lock.release()
+                    assert app._worker is not None
+                    app._worker.join(timeout=2.0)
+            except BaseException:
+                if app._proc_lock.locked():
+                    app._proc_lock.release()
+                raise
+
+            self.assertFalse(popen_called)
+            kind, payload = app._event_queue.get(timeout=1.0)
+            self.assertEqual(kind, "done")
+            self.assertEqual(payload[0], 130)
 
 
 if __name__ == "__main__":

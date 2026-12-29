@@ -298,12 +298,16 @@ def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: st
     import camera_identity_gate as _cig
     _cig.install_identity_gate(R, M.c, service_required=True)
 
+    import json as _json
+    cam_priv = Path(ct6_dir).parents[1] / "camera_private"
+    before = set(cam_priv.glob("CT6_*")) if cam_priv.is_dir() else set()
     with tempfile.TemporaryDirectory(prefix="mlut_usb_") as td:
         tmp_so = Path(td) / "libJit_mlut_usb_push.so"
         tmp_so.write_bytes(so_bytes)
-        rel_path = os.path.relpath(tmp_so, R.HERE)
+        # ct6_level1_run.py resolves `(HERE / "helper" / path)`; passing absolute resolved path always resolves to tmp_so!
+        abs_path = str(tmp_so.resolve())
         design_key = "mlut_usb_push_v1"
-        R.DESIGN_LIBS[design_key] = {1: (rel_path, sha)}
+        R.DESIGN_LIBS[design_key] = {1: (abs_path, sha)}
         R.KNOWN_LIBS[sha] = "mlut_usb_uploader single-shot .so"
 
         saved_argv = list(sys.argv)
@@ -320,6 +324,31 @@ def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: st
         finally:
             sys.argv = saved_argv
             R.DESIGN_LIBS.pop(design_key, None)
+
+    after = sorted(set(cam_priv.glob("CT6_*")) - before) if cam_priv.is_dir() else []
+    if not after:
+        print("ERROR: push_mlut_cube.py did not create a new CT6 session folder.")
+        return 1
+    newest = after[-1]
+    mpath = newest / "manifest.json"
+    if not mpath.is_file():
+        print(f"ERROR: missing manifest.json in {newest.name}.")
+        return 1
+    try:
+        m = _json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"ERROR: malformed manifest.json in {newest.name}: {exc}")
+        return 1
+    ct6 = (m.get("results") or {}).get("ct6") or {}
+    if m.get("status") != "completed":
+        print(f"ERROR: MLUT USB push session {newest.name} did not complete (status={m.get('status')!r}).")
+        return 1
+    if ct6.get("library_on_camera_after") is not False:
+        print(f"ERROR: helper /tmp/jiritsu/libJit.so removal not confirmed in {newest.name} (library_on_camera_after={ct6.get('library_on_camera_after')!r}).")
+        return 1
+    if ct6.get("result_found") is not True:
+        print(f"ERROR: MLUT USB push session {newest.name} did not capture readcheck_result.txt.")
+        return 1
     return 0
 
 

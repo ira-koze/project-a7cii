@@ -1,4 +1,4 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 44.3 (`v44.3`) "LIVE REC FOCUS MAGNIFIER + DUAL-MODE TC JAM-SYNC + FREED D1 60HZ VP + USB-C MIDI FIZ + BONOBO PROBE + 388-PIN SUITE" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 44.4 (`v44.4`) "LIVE REC FOCUS MAGNIFIER + DUAL-MODE TC JAM-SYNC + FREED D1 60HZ VP + USB-C MIDI FIZ + BONOBO PROBE + 388-PIN SUITE" Flagship Suite.
 
 Applies in ONE single USB session (no unplugging between steps; default --mode multi, 68 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 69 steps; Full Flagship + --imola-master --bt-mic, 72 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 63 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 64 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 62 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
@@ -196,7 +196,7 @@ CUSTOM_PINS = {
     (19, "frontier_cinema_c2_v1"):       "4a379859649308bd0e0786d1714dd5e56b51c96f18fb96f482982a114b8a8ac4",
     (20, "frontier_cinema_c2_v1"):       "36f0651f0276da7393c2b0e7654739880f3a48cb9b635d0eb732f6fc56c1f51d",
     # Wave 29 Zero-Leak (#585): 13-Mode Cinema Scopes OSD (dead-owner 0x5AB4B08 rows, 0 File Format leaks, Auto-ETTR + EL Zone + Astro Red + EVF margin_b=80)
-    (36, "scope_osd_c2_v1"):             "530da0d2bf4019ffc21e37909ec92027391a63084e3032755db6f47ed0b0aa26",
+    (36, "scope_osd_c2_v1"):             "f89f956882ee644c2575aab445061024c752e6b062952e48b0cc3ead8dfeabfe",
     (37, "scope_osd_c2_v1"):             "923cceddd48e9def73c3b972809a40b6d10227c392a895e8a8376ebb7cf0763f",
     (38, "scope_osd_c2_v1"):             "62f2f5d43b6e8106ffdd3e102d6c684f79a1a555b0e3d7d9d8449ca59eb01133",
     # Wave 39 Cinema Craft (#315/#319): Master 23-Grid Composition Atlas + Precision Cinema Ticks + 4px Center Cross + REC Safe Guards (Leaf 3 0x166/0x05a86b50: 23 native exclusive rows 1188..1210, 0x02160094/95 CK)
@@ -428,7 +428,7 @@ CUSTOM_PINS = {
     (37, "cp_wake_heal_lab_c2_v1"):      "0828a54f12feb16a19d3621e992a2c01f8b84e8bd4419ef809879a4b9beaa936",
     (38, "cp_wake_heal_lab_c2_v1"):      "9f6d0593d8e790422479eae3ff2c05fd062e1298f56e92817a482e46f1fecedf",
     # Wave 30 Track 2: Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 Tools #15, 0x02A5/0x05AB8C10, 7 dead iconless rows, ARM64 NEON, 0 B cave, 0 B CP)
-    (36, "ghost_overlay_c2_v1"):         "cb3f495fb1d3d63c65d38fe6b9cfc647cd7360998916d8a2d28d46f55120da71",
+    (36, "ghost_overlay_c2_v1"):         "0620a337c99ac1ae9554e1ebee6d0dbd4bd093116e74f46e6f3edbdc381cc900",
     (37, "ghost_overlay_c2_v1"):         "0be0e50b1b54eafbed754bb6c90f365096341ff5dfb69f4f9dbe0595fa43b266",
     (38, "ghost_overlay_c2_v1"):         "7a36180035e0cefc0a4e0ffc5a6a270b711309321131c11f725483fb841e143d",
     # Wave 31 (v31.0): 6K 30p CinemaScope (5760x2400 12-bit), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48C Shield (G02 #17), 4-Point Cine FIZ (G02 #18), All-34 Language Unlock & Force-English (0x059C1A50), SD Session Snapshot (G01 #14)
@@ -575,6 +575,7 @@ CUSTOM_PINS = {
 
 
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+RECOVERY_NONCE_RE = re.compile(r"^[0-9a-f]{16,64}$")
 PAL_ONLY_MODES = ("6.1k", "6.5k", "5.7k-4x3")
 HIGH_RES_MODES = ("multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3")
 PRO_BITRATE_MODES = ("4k", "menus-only")
@@ -675,14 +676,80 @@ def extract_telemetry_lines(raw_text: str) -> list:
     return out
 
 
-def _newest_ct6_result_file(private_dir: Path) -> Path | None:
+def _snapshot_ct6_dirs(private_dir: Path) -> set[str]:
+    if not private_dir.is_dir():
+        return set()
+    return {p.name for p in private_dir.iterdir() if p.is_dir() and p.name.startswith("CT6_")}
+
+
+def _newest_ct6_session_dir(private_dir: Path, *, after_names: set[str] | None = None) -> Path | None:
     if not private_dir.is_dir():
         return None
-    for folder in sorted((p for p in private_dir.iterdir() if p.is_dir() and p.name.startswith("CT6_")), reverse=True):
+    cands = [
+        p for p in private_dir.iterdir()
+        if p.is_dir() and p.name.startswith("CT6_") and (after_names is None or p.name not in after_names)
+    ]
+    if not cands:
+        return None
+    return sorted(cands, reverse=True)[0]
+
+
+def _newest_ct6_result_file(private_dir: Path, *, after_names: set[str] | None = None) -> Path | None:
+    if not private_dir.is_dir():
+        return None
+    for folder in sorted(
+        (
+            p for p in private_dir.iterdir()
+            if p.is_dir() and p.name.startswith("CT6_") and (after_names is None or p.name not in after_names)
+        ),
+        reverse=True,
+    ):
         cand = folder / "readcheck_result.txt"
         if cand.is_file():
             return cand
     return None
+
+
+def _verify_single_ct6_manifest(
+    session_dir: Path | None,
+    *,
+    require_result: bool = True,
+) -> tuple[bool, str]:
+    if session_dir is None or not session_dir.is_dir():
+        return False, "no new CT6 session directory was created by this run"
+    mpath = session_dir / "manifest.json"
+    if not mpath.is_file():
+        return False, f"missing manifest.json in {session_dir.name}"
+    try:
+        m = json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return False, f"malformed manifest.json in {session_dir.name}: {exc}"
+    if m.get("status") != "completed":
+        return False, f"session {session_dir.name} status={m.get('status')!r} != 'completed'"
+    ct6 = (m.get("results") or {}).get("ct6") or {}
+    if ct6.get("library_on_camera_after") is not False:
+        return False, f"session {session_dir.name} did not confirm /tmp/jiritsu/libJit.so removal (library_on_camera_after={ct6.get('library_on_camera_after')!r})"
+    if require_result:
+        if ct6.get("result_found") is not True:
+            return False, f"session {session_dir.name} did not capture readcheck_result.txt"
+        res_f = ct6.get("result") or {}
+        if res_f.get("complete") is not True:
+            return False, f"session {session_dir.name} readcheck_result.txt incomplete"
+    return True, f"session {session_dir.name} completed cleanly"
+
+
+def _resolve_recovery_nonce(args) -> str | None:
+    raw = getattr(args, "recovery_nonce", None)
+    if raw is None or str(raw).strip() == "":
+        raw = os.environ.get("A7CII_RECOVERY_NONCE", "").strip()
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if not RECOVERY_NONCE_RE.fullmatch(s):
+        raise SystemExit(
+            "STOPPED: --recovery-nonce / A7CII_RECOVERY_NONCE must be 16-64 lowercase hex characters. Nothing was sent."
+        )
+    return s
 
 
 LAB_WAKE_HEAL_FLAGS = (
@@ -748,6 +815,7 @@ def validate_cli_args(args) -> None:
         raise SystemExit("--clear-result must be a 64-character hex SHA-256. Nothing was sent.")
     if args.remove_library and not HEX64_RE.match(args.remove_library):
         raise SystemExit("--remove-library must be a 64-character hex SHA-256. Nothing was sent.")
+    _resolve_recovery_nonce(args)
     if args.si and args.si_hevc:
         raise SystemExit("Pass either --si or --si-hevc, not both. Nothing was sent.")
     if (args.si or args.si_hevc) and args.mode != "5.7k":
@@ -1714,6 +1782,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--putback", action="store_true", help="Best-effort reverse-order RAM put-back (L38 -> L20 -> L17 -> L14 -> L6) restoring stock bytes in ONE USB session (continues past non-hard mailbox/DMM refusals; hard-stops on undo_incomplete)")
     ap.add_argument("--force-mismatch", action="store_true", help="Allow live --putback --go even when explicit flags/pins differ from saved camera_private/last_applied_suite.json (recovery remains UNVERIFIED)")
+    ap.add_argument("--recovery-nonce", default=None, help="Optional 16-64 lowercase hex per-run nonce (or A7CII_RECOVERY_NONCE env) bound into RECOVERY_VERIFIED: RESTORED [nonce=<hex>]")
     ap.add_argument("--probe-identity", action="store_true",
                     help="100%% read-only pre-staging ILCE-7CM2 Ver. 2.01 identity gate check (0 staging, 0 writes, 0 deletes)")
     ap.add_argument("--probe-build-diff", action="store_true",
@@ -2537,12 +2606,15 @@ def _is_valid_sha256_hex(val) -> bool:
 
 
 def _validate_manifest_payload(data) -> dict | None:
-    """Strictly validate last_applied_suite.json (mode, family, non-empty non-duplicate [lv, design, sha256])."""
+    """Strictly validate last_applied_suite.json (mode, family, optional bool in_progress, non-empty non-duplicate [lv, design, sha256])."""
     if not isinstance(data, dict):
         return None
     mode = data.get("mode")
     family = data.get("family")
     raw_steps = data.get("steps")
+    in_progress = data.get("in_progress", False)
+    if not isinstance(in_progress, bool):
+        return None
     if not isinstance(mode, str) or not mode.strip():
         return None
     if not isinstance(family, str) or family not in ("NTSC", "PAL"):
@@ -2568,12 +2640,14 @@ def _validate_manifest_payload(data) -> dict | None:
         seen_pairs.add(pair)
         seen_designs.add(des)
         norm_steps.append((lv, des, sha.lower()))
-    return {"mode": mode.strip(), "family": family, "steps": norm_steps}
+    return {"mode": mode.strip(), "family": family, "steps": norm_steps, "in_progress": in_progress}
 
 
 def _match_last_applied_suite(saved: dict | None, mode: str, family: str, apply_steps: list) -> bool:
-    """Return True strictly when saved manifest matches mode, family, exact step order, and every SHA-256 pin."""
+    """Return True strictly when saved completed manifest matches mode, family, exact step order, and every SHA-256 pin."""
     if not isinstance(saved, dict) or not apply_steps:
+        return False
+    if saved.get("in_progress") is True:
         return False
     if saved.get("mode") != str(mode) or saved.get("family") != str(family):
         return False
@@ -2593,7 +2667,18 @@ def _match_last_applied_suite(saved: dict | None, mode: str, family: str, apply_
     return saved.get("steps") == cur_triples
 
 
-def _save_last_applied_suite(OG, mode: str, family: str, apply_steps: list) -> bool:
+def _manifest_sha256(OG) -> str | None:
+    """Return SHA-256 of last_applied_suite.json without following symlinks, or None if absent/symlink/unreadable."""
+    p = _last_applied_suite_path(OG)
+    try:
+        if p.is_symlink() or not p.is_file():
+            return None
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _save_last_applied_suite(OG, mode: str, family: str, apply_steps: list, *, in_progress: bool = False) -> bool:
     """Atomically persist last applied plan (mode, family, [[level, design, sha256], ...]; zero PII/paths)."""
     p = _last_applied_suite_path(OG)
     norm_steps: list[list] = []
@@ -2604,11 +2689,13 @@ def _save_last_applied_suite(OG, mode: str, family: str, apply_steps: list) -> b
             raise ValueError(f"Refusing to persist invalid/duplicate applied step in manifest: {pair}")
         seen_pairs.add(pair)
         norm_steps.append([int(lv), str(design), str(sha).lower()])
-    payload = {
+    payload: dict = {
         "mode": str(mode),
         "family": str(family),
         "steps": norm_steps,
     }
+    if in_progress:
+        payload["in_progress"] = True
     tmp_path: Path | None = None
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -2638,9 +2725,9 @@ def _save_last_applied_suite(OG, mode: str, family: str, apply_steps: list) -> b
 
 
 def _load_last_applied_suite(OG) -> dict | None:
-    """Load and strictly validate camera_private/last_applied_suite.json; return None on any schema/IO error."""
+    """Load and strictly validate camera_private/last_applied_suite.json (rejects symlinks); return None on any schema/IO error."""
     p = _last_applied_suite_path(OG)
-    if not p.is_file():
+    if p.is_symlink() or not p.is_file():
         return None
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
@@ -2649,13 +2736,24 @@ def _load_last_applied_suite(OG) -> dict | None:
     return _validate_manifest_payload(data)
 
 
-def _clear_last_applied_suite(OG) -> bool:
-    """Remove last_applied_suite.json after verified stock put-back; return False on unlink failure."""
+def _clear_last_applied_suite(OG, *, expected_sha256: str | None = None) -> bool:
+    """Remove last_applied_suite.json after verified stock put-back; refuses symlinks and mid-putback mutations."""
     p = _last_applied_suite_path(OG)
     try:
+        if p.is_symlink():
+            print(f"[WARN] Refusing to unlink symlinked manifest {p.name}")
+            return False
+        if expected_sha256 is not None:
+            if not p.is_file():
+                print(f"[WARN] Manifest {p.name} disappeared mid-putback; refusing to treat as cleared")
+                return False
+            cur_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+            if cur_sha != expected_sha256.lower():
+                print(f"[WARN] Manifest {p.name} changed mid-putback (TOCTOU); refusing to unlink")
+                return False
         if p.is_file():
             p.unlink()
-        return not p.exists()
+        return (not p.exists()) and (not p.is_symlink())
     except OSError as exc:
         print(f"[WARN] Could not clear {p.name}: {exc}")
         return False
@@ -2712,7 +2810,7 @@ def _resolve_putback_fresh_readback_steps(steps, pins_dict) -> tuple[list[tuple]
 
 
 def _verify_fresh_readback_result(
-    chk_step, ct6, *, raw_result=None, expected_spec=None
+    chk_step, ct6, *, raw_result=None, expected_spec=None, runtime_out=None
 ) -> tuple[bool, str]:
     """Strictly verify one fresh read-only L36 or L18 stock-site & guard-identity readback result."""
     import camera_identity_gate as _cig
@@ -2722,6 +2820,8 @@ def _verify_fresh_readback_result(
         return False, f"L{chk_lv} {chk_des} missing ct6 readback payload"
     if ct6.get("library_on_camera_after") is not False:
         return False, f"L{chk_lv} {chk_des} readback helper was not confirmed removed"
+    if ct6.get("leftover_removed"):
+        return False, f"L{chk_lv} {chk_des} encountered unexpected leftover helper removal during fresh readback"
     res_f = ct6.get("result")
     if not isinstance(res_f, dict):
         return False, f"L{chk_lv} {chk_des} missing result facts"
@@ -2731,7 +2831,7 @@ def _verify_fresh_readback_result(
         return False, f"L{chk_lv} {chk_des} readback result header_ok is not True"
     raw_bytes = raw_result if raw_result is not None else ct6.get("raw_result_bytes")
     return _cig.verify_raw_readback_guards_and_sites(
-        chk_lv, chk_des, raw_bytes, res_f, expected_spec,
+        chk_lv, chk_des, raw_bytes, res_f, expected_spec, runtime_out=runtime_out,
     )
 
 
@@ -2745,6 +2845,8 @@ def _run_putback_one_session(
     *,
     applied_session_matched: bool = False,
     expected_readback_specs=None,
+    strict_pins: bool = False,
+    args=None,
 ) -> tuple[int, list[tuple[int, str, str]], dict]:
     """Run reverse put-back in ONE USB session + mandatory full-step two-pass verified stock readback."""
     import camera_identity_gate as _cig
@@ -2816,6 +2918,23 @@ def _run_putback_one_session(
 
     # Resolve and prepare independent read-only stock readback checks covering EVERY applied step
     check_steps, uncovered_steps = _resolve_putback_fresh_readback_steps(steps, P.PINS)
+    # H-4 / P2-2: Copy custom check helpers FIRST, then apply local_pins.json overrides (when not --strict-pins)
+    # and sync updated pins into BOTH P.PINS and R.DESIGN_LIBS before ad.prepare(chk_step)!
+    if check_steps:
+        for cs in check_steps:
+            try:
+                ensure_custom_copied([(cs[0], cs[1])], args=args)
+            except (Exception, SystemExit):
+                pass
+        check_steps = _apply_local_pin_overrides(check_steps, P.PINS, strict_pins, args)
+        design_libs = getattr(R, "DESIGN_LIBS", None)
+        for cs in check_steps:
+            P.PINS[(cs[0], cs[1])] = cs[2]
+            if isinstance(design_libs, dict):
+                design_libs.setdefault(cs[1], {})[cs[0]] = (
+                    f"../helper_c2/libJit_c2_level{cs[0]}_{cs[1]}.so",
+                    cs[2],
+                )
     prepared_checks: list[tuple[tuple, bytes, dict]] = []
     for chk_step in check_steps:
         chk_lv, chk_des = chk_step[0], chk_step[1]
@@ -2825,7 +2944,6 @@ def _run_putback_one_session(
             uncovered_steps.append((orig_lv, chk_des))
             continue
         try:
-            ensure_custom_copied([(chk_lv, chk_des)])
             chk_lib = ad.prepare(chk_step)
         except (Exception, SystemExit):
             uncovered_steps.append((orig_lv, chk_des))
@@ -2862,8 +2980,14 @@ def _run_putback_one_session(
         "fresh_stock_calls": 0,
         "covered_steps": len(prepared_checks),
         "total_steps": len(steps),
+        "helper_absent": False,
+        "identity_stable": False,
+        "stock_readback_ok": False,
+        "runtime_continuity_verified": False,
         "reason": "put-back session did not reach two-pass verification",
     }
+    res: dict = {}
+    session_completed = False
     try:
         with c.Session(ad.name, test="CT6") as session:
             session.results.update(
@@ -2879,12 +3003,22 @@ def _run_putback_one_session(
             except c.StopTest as exc:
                 session.results["one_session_stop"] = f"before the first step: {exc}"
                 raise
+
             def _pb_body(cam):
                 nonlocal recovery_ver
                 osn.body(session, cam, steps, libs, ad, first_clear=clear)
                 rec_inner = session.results.get("one_session") or {}
                 steps_rec = rec_inner.get("steps") or []
-                all_ok = (len(steps_rec) == len(steps)) and all(bool(e.get("ok")) for e in steps_rec) and not rec_inner.get("stopped_at")
+                # C-4: require library_on_camera_after is False on EVERY reverse step
+                all_ok = (
+                    len(steps_rec) == len(steps)
+                    and not rec_inner.get("stopped_at")
+                    and all(
+                        bool(e.get("ok"))
+                        and (e.get("ct6") or {}).get("library_on_camera_after") is False
+                        for e in steps_rec
+                    )
+                )
                 last_res_sha = (
                     ((steps_rec[-1].get("ct6") or {}).get("result") or {}).get("sha256")
                     or steps_rec[-1].get("result_sha256")
@@ -2893,29 +3027,65 @@ def _run_putback_one_session(
                 ) if steps_rec else clear
                 fresh_stock_calls = 0
 
-                def _fresh_readback(pass_idx: int) -> tuple[bool, str]:
+                res_path = getattr(R, "RESULT_PATH", None)
+                clear_res_fn = getattr(R, "body_clear_result", None)
+                can_clear_result = isinstance(res_path, (bytes, bytearray)) and callable(clear_res_fn)
+
+                def _clear_result_file(sha_to_clear: str | None, tag_label: str) -> None:
+                    if not (can_clear_result and sha_to_clear):
+                        return
+                    saved_clr = getattr(R, "CLEAR_SHA", None)
+                    try:
+                        R.CLEAR_SHA = sha_to_clear
+                        ss_clr = osn.StepSession(session, f"clear_result_{tag_label}")
+                        clear_res_fn(ss_clr, cam, b"")
+                    finally:
+                        R.CLEAR_SHA = saved_clr
+
+                # C-3: clear stale RESULT_PATH before Pass 1 so capture_recovery_state verifies clean RAM disk
+                if all_ok and applied_session_matched and not uncovered_labels and can_clear_result and last_res_sha:
+                    _clear_result_file(last_res_sha, "pre_pass1")
+                    last_res_sha = None
+
+                def _fresh_readback(pass_idx: int) -> tuple[bool, str, dict | None]:
                     nonlocal last_res_sha, fresh_stock_calls
                     if uncovered_labels or len(prepared_checks) != len(steps) or len(steps) == 0:
-                        return False, "fresh stock readback does not cover every applied step"
+                        return False, "fresh stock readback does not cover every applied step", None
                     summaries: list[str] = []
+                    checked_keys: list[str] = []
+                    pass_lib_bases: dict[str, tuple[int, int]] = {}
+                    pass_av_phys: int | None = None
+                    pass_ops_ptr: int | None = None
                     for chk_step, chk_lib, exp_spec in prepared_checks:
                         chk_lv, chk_des = chk_step[0], chk_step[1]
                         ad.prepare(chk_step)
                         osn.point_at(R, chk_lib, None)
-                        R.CLEAR_SHA = last_res_sha
-                        ss = osn.StepSession(session, f"verify_r{pass_idx}_L{chk_lv}_{chk_des}")
-                        captured_raw: dict[str, bytes | None] = {"readcheck_result.txt": None}
-                        orig_save_bytes = getattr(ss, "save_bytes", None)
+                        saved_clear_sha = getattr(R, "CLEAR_SHA", None)
+                        saved_known = dict(R.KNOWN_LIBS) if hasattr(R, "KNOWN_LIBS") else None
+                        try:
+                            R.CLEAR_SHA = last_res_sha
+                            # C-4: clear R.KNOWN_LIBS during fresh readback so stray kit libs cannot be silently deleted
+                            if saved_known is not None:
+                                R.KNOWN_LIBS.clear()
+                            ss = osn.StepSession(session, f"verify_r{pass_idx}_L{chk_lv}_{chk_des}")
+                            captured_raw: dict[str, bytes | None] = {"readcheck_result.txt": None}
+                            orig_save_bytes = getattr(ss, "save_bytes", None)
 
-                        def _capturing_save_bytes(name, data, _orig=orig_save_bytes, _cap=captured_raw):
-                            if name == "readcheck_result.txt" and isinstance(data, (bytes, bytearray)):
-                                _cap["readcheck_result.txt"] = bytes(data)
-                            if callable(_orig):
-                                return _orig(name, data)
-                            return None
+                            def _capturing_save_bytes(name, data, _orig=orig_save_bytes, _cap=captured_raw):
+                                if name == "readcheck_result.txt" and isinstance(data, (bytes, bytearray)):
+                                    _cap["readcheck_result.txt"] = bytes(data)
+                                if callable(_orig):
+                                    return _orig(name, data)
+                                return None
 
-                        ss.save_bytes = _capturing_save_bytes
-                        R.body_run(ss, cam, chk_lib)
+                            ss.save_bytes = _capturing_save_bytes
+                            R.body_run(ss, cam, chk_lib)
+                        finally:
+                            # L-1: always restore R.CLEAR_SHA & R.KNOWN_LIBS
+                            R.CLEAR_SHA = saved_clear_sha
+                            if saved_known is not None:
+                                R.KNOWN_LIBS.clear()
+                                R.KNOWN_LIBS.update(saved_known)
                         fresh_stock_calls += 1
                         ct6 = ss.results.get("ct6") or {}
                         res_f = ct6.get("result") or {}
@@ -2925,13 +3095,46 @@ def _run_putback_one_session(
                         raw_bytes = captured_raw["readcheck_result.txt"]
                         if raw_bytes is None and isinstance(ct6, dict):
                             raw_bytes = ct6.get("raw_result_bytes")
+                        step_rt: dict = {}
                         ok_chk, detail_chk = _verify_fresh_readback_result(
-                            chk_step, ct6, raw_result=raw_bytes, expected_spec=exp_spec,
+                            chk_step, ct6, raw_result=raw_bytes, expected_spec=exp_spec, runtime_out=step_rt,
                         )
                         if not ok_chk:
-                            return False, f"pass {pass_idx}: {detail_chk}"
+                            return False, f"pass {pass_idx}: {detail_chk}", None
+                        # C-3: verify intra-pass runtime address-space continuity across steps
+                        checked_keys.append(str(step_rt.get("checked_key") or f"{chk_lv}:{chk_des}"))
+                        for lib_nm, bounds in (step_rt.get("lib_bases") or {}).items():
+                            prev_b = pass_lib_bases.get(lib_nm)
+                            if prev_b is not None and prev_b != bounds:
+                                return (
+                                    False,
+                                    f"pass {pass_idx}: intra-pass {lib_nm} base drifted "
+                                    f"(0x{prev_b[0]:x}-0x{prev_b[1]:x} vs 0x{bounds[0]:x}-0x{bounds[1]:x})",
+                                    None,
+                                )
+                            pass_lib_bases[lib_nm] = bounds
+                        if step_rt.get("av_cam_phys") is not None:
+                            if pass_av_phys is not None and pass_av_phys != step_rt["av_cam_phys"]:
+                                return False, f"pass {pass_idx}: intra-pass av-cam.bin physical address drifted", None
+                            pass_av_phys = step_rt["av_cam_phys"]
+                        if step_rt.get("libobj_ops_ptr") is not None:
+                            if pass_ops_ptr is not None and pass_ops_ptr != step_rt["libobj_ops_ptr"]:
+                                return False, f"pass {pass_idx}: intra-pass libObj ops_ptr drifted", None
+                            pass_ops_ptr = step_rt["libobj_ops_ptr"]
                         summaries.append(detail_chk)
-                    return True, f"pass {pass_idx}: " + "; ".join(summaries)
+
+                    # C-3: clear RESULT_PATH cleanly at end of Pass 1 and Pass 2
+                    if can_clear_result and last_res_sha:
+                        _clear_result_file(last_res_sha, f"post_pass{pass_idx}")
+                        last_res_sha = None
+
+                    pass_fp = {
+                        "checked_keys": checked_keys,
+                        "lib_bases": pass_lib_bases,
+                        "av_cam_phys": pass_av_phys,
+                        "libobj_ops_ptr": pass_ops_ptr,
+                    }
+                    return True, f"pass {pass_idx}: " + "; ".join(summaries), pass_fp
 
                 recovery_ver = _cig.verify_two_pass_recovery(
                     session, cam, R.read, R.LIB_PATH, _fresh_readback, c.StopTest,
@@ -2939,10 +3142,13 @@ def _run_putback_one_session(
                     all_putback_steps_ok=all_ok,
                     expected_step_count=len(steps),
                     uncovered_steps=uncovered_labels,
+                    result_path=(bytes(res_path) if can_clear_result else None),
+                    require_runtime_fingerprint=True,
                 )
                 recovery_ver["fresh_stock_calls"] = fresh_stock_calls
                 recovery_ver["covered_steps"] = len(prepared_checks)
                 recovery_ver["total_steps"] = len(steps)
+
             try:
                 R.service_session(session, inner, _pb_body, libs[ad.key(steps[0])])
             except c.StopTest as exc:
@@ -2952,22 +3158,41 @@ def _run_putback_one_session(
                 import time as _t
                 _t.sleep(3)
                 c.print_pnp(session, "after the stop request")
-            res = dict(session.results)
+            session_completed = True
+        # C-1: dedented outside `with c.Session(...)` so StopTest never leaves `res` unbound!
+        res = dict(session.results)
     finally:
         if known_before is not None:
             R.KNOWN_LIBS.clear()
             R.KNOWN_LIBS.update(known_before)
 
     rec = res.get("one_session") or {}
-    done_cnt = int(rec.get("done", 0))
+    done_cnt = 0
     refused: list[tuple[int, str, str]] = []
     for n, entry in enumerate(rec.get("steps", []), 1):
         st_txt = entry.get("text", "unknown")
+        ct6_entry = entry.get("ct6") or {}
+        has_residue = ct6_entry.get("library_on_camera_after") is not False
         print(f"Put-Back Step {n:2d}/{len(steps)}: {entry.get('step')} -> {st_txt}")
         if not entry.get("ok"):
             refused.append((n, str(entry.get("step")), str(st_txt)))
-    if rec.get("stopped_at") and not refused:
-        raise SystemExit(f"PUT-BACK HARD STOPPED at step {rec['stopped_at']}: {res.get('one_session_stop')}")
+        if has_residue:
+            refused.append((n, str(entry.get("step")), "helper /tmp/jiritsu/libJit.so was not confirmed deleted after step"))
+        if entry.get("ok") and not has_residue:
+            done_cnt += 1
+
+    stop_msg = res.get("one_session_stop")
+    stopped_at = rec.get("stopped_at")
+    if stopped_at or stop_msg or not session_completed:
+        why_stop = stop_msg or (f"stopped at step {stopped_at}" if stopped_at else "put-back session did not complete")
+        if not refused:
+            step_num = int(stopped_at) if isinstance(stopped_at, int) else 0
+            refused.append((step_num, "session_stop", str(why_stop)))
+        recovery_ver["verified"] = False
+        recovery_ver["status"] = "unverified"
+        if not recovery_ver.get("reason") or recovery_ver["reason"] == "put-back session did not reach two-pass verification":
+            recovery_ver["reason"] = f"put-back session halted: {why_stop}"
+
     return done_cnt, refused, recovery_ver
 
 
@@ -2982,9 +3207,23 @@ def _should_retry_usb_handshake(exc: BaseException, attempt: int, step1_started:
     return (attempt == 0) and (not step1_started) and _is_usb_handshake_exception(exc)
 
 
-def _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig) -> int:
+def _finalize_putback_decision(
+    OG,
+    steps,
+    pb_done,
+    pb_refused,
+    pb_recovery,
+    _cig,
+    *,
+    expected_manifest_sha: str | None = None,
+    recovery_nonce: str | None = None,
+) -> int:
     """Fail-closed put-back finalization: clear manifest and emit RESTORED only when every
     applied step passed fresh two-pass stock readback (fresh_stock_calls >= 2 * len(steps))."""
+    if recovery_nonce is not None and not RECOVERY_NONCE_RE.fullmatch(str(recovery_nonce)):
+        print(f"PUT-BACK RECOVERY UNVERIFIED: invalid recovery nonce")
+        print(f"{_cig.RECOVERY_TOKEN_UNVERIFIED} (invalid recovery nonce)")
+        return 1
     pb_rec = pb_recovery if isinstance(pb_recovery, dict) else {}
     try:
         fresh_calls = int(pb_rec.get("fresh_stock_calls", 0))
@@ -3000,14 +3239,21 @@ def _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig
         and pb_rec.get("fresh_readback_covers_all_steps") is True
         and not pb_rec.get("uncovered_steps")
         and fresh_calls >= min_calls
+        and pb_rec.get("helper_absent") is not False
+        and pb_rec.get("stranded_helper_detected") is not True
+        and pb_rec.get("runtime_continuity_verified") is not False
     )
     if is_restored:
-        if not _clear_last_applied_suite(OG):
+        if not _clear_last_applied_suite(OG, expected_sha256=expected_manifest_sha):
             print(f"PUT-BACK RECOVERY UNVERIFIED: failed to clear {_last_applied_suite_path(OG).name}")
             print(f"{_cig.RECOVERY_TOKEN_UNVERIFIED} (manifest could not be cleared)")
             return 1
         print(f"ALL {len(steps)} STEPS PUT BACK TO STOCK CLEANLY IN ONE USB SESSION!")
-        print(f"{_cig.RECOVERY_TOKEN_RESTORED} ({pb_rec.get('reason', 'verified')})")
+        if recovery_nonce:
+            print(f"Recovery details: {pb_rec.get('reason', 'verified')}")
+            print(f"{_cig.RECOVERY_TOKEN_RESTORED} [nonce={recovery_nonce}]")
+        else:
+            print(f"{_cig.RECOVERY_TOKEN_RESTORED} ({pb_rec.get('reason', 'verified')})")
         return 0
 
     why = pb_rec.get("reason")
@@ -3118,7 +3364,15 @@ def _run_telemetry_all(args, P, OG) -> None:
                 print("  " + ln)
         else:
             print("  (result file not saved)")
-    if rec.get("done") != len(tele_steps):
+    steps_rec = rec.get("steps") or []
+    residue_steps = [
+        e.get("step") for e in steps_rec
+        if (e.get("ct6") or {}).get("library_on_camera_after") is not False
+    ]
+    if residue_steps:
+        print(f"ERROR: helper /tmp/jiritsu/libJit.so removal not confirmed on telemetry step(s): {residue_steps}")
+        raise SystemExit(1)
+    if rec.get("done") != len(tele_steps) or rec.get("stopped_at") or res.get("one_session_stop"):
         raise SystemExit(1)
 
 
@@ -3214,17 +3468,41 @@ def main():
         _cig.install_identity_gate(P.R, P.c)
         if args.selftest or not args.go:
             sim = P.R.make_sim(b"\x00" * 16)
+            ident_box: list[dict] = []
+            sess_completed = False
             with P.c.Session("identity_probe_sim", write=False, test="CT6") as sess:
-                P.R.service_session(sess, sim, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_sim", collect_all=True), b"\x00" * 16)
+                P.R.service_session(
+                    sess,
+                    sim,
+                    lambda cam: ident_box.append(
+                        _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_sim", collect_all=True)
+                    ),
+                    b"\x00" * 16,
+                )
+                sess_completed = True
+            if not sess_completed or not ident_box or ident_box[0].get("verified") is not True:
+                raise SystemExit("FAILED: --probe-identity offline selftest did not complete with verified=True.")
             print("PASS  ILCE-7CM2 Ver. 2.01 5-partition pre-staging identity gate verified offline (0 writes).")
             return
         if not OG.wait_for_drive(first=True):
             raise SystemExit("STOPPED: camera not detected in Mass Storage mode. Nothing was sent.")
         import ct1_stage2_service as _svc
         _cig.install_identity_gate(P.R, P.c, _svc, service_required=True)
+        ident_live: list[dict] = []
+        sess_completed = False
         with P.c.Session("identity_probe_ro", test="CT6") as sess:
             inner = _svc.connect(sess)
-            P.R.service_session(sess, inner, lambda cam: _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_live", collect_all=True), b"\x00" * 16)
+            P.R.service_session(
+                sess,
+                inner,
+                lambda cam: ident_live.append(
+                    _cig.verify_camera_identity(sess, cam, P.R.read, P.c.StopTest, tag="probe_live", collect_all=True)
+                ),
+                b"\x00" * 16,
+            )
+            sess_completed = True
+        if not sess_completed or not ident_live or ident_live[0].get("verified") is not True:
+            raise SystemExit("FAILED: --probe-identity live check did not complete with verified=True.")
         return
 
     if getattr(args, "probe_build_diff", False):
@@ -3248,9 +3526,11 @@ def main():
                         tag="build_diff_sim",
                     )
                 )
+            sess_completed = False
             with P.c.Session("build_diff_sim", write=False, test="CT6") as sess:
                 P.R.service_session(sess, sim, _run_sim_diff, b"\x00" * 16)
-            if not report_box or report_box[0].get("verdict") != _cig.VERDICT_FULL_SUITE_CANDIDATE:
+                sess_completed = True
+            if not sess_completed or not report_box or report_box[0].get("verdict") != _cig.VERDICT_FULL_SUITE_CANDIDATE:
                 raise SystemExit("FAILED: --probe-build-diff offline selftest did not reach FULL_SUITE_CANDIDATE.")
             print("PASS  --probe-build-diff offline selftest verified (0 writes, 0 disk dumps, 0 PII, 0 Sony bytes).")
             return
@@ -3260,18 +3540,25 @@ def main():
             raise SystemExit("STOPPED: camera not detected in Mass Storage mode. Nothing was sent.")
         import ct1_stage2_service as _svc
         _cig.install_identity_gate(P.R, P.c, _svc, service_required=True)
+        live_report_box: list[dict] = []
+        sess_completed = False
         with P.c.Session("build_diff_probe_ro", test="CT6") as sess:
             inner = _svc.connect(sess)
             P.R.service_session(
                 sess,
                 inner,
-                lambda cam: _cig.probe_build_diff(
-                    sess, cam, P.R.read, P.c.StopTest,
-                    ref_binaries=(ref_lm, ref_af),
-                    tag="build_diff_live",
+                lambda cam: live_report_box.append(
+                    _cig.probe_build_diff(
+                        sess, cam, P.R.read, P.c.StopTest,
+                        ref_binaries=(ref_lm, ref_af),
+                        tag="build_diff_live",
+                    )
                 ),
                 b"\x00" * 16,
             )
+            sess_completed = True
+        if not sess_completed or not live_report_box:
+            raise SystemExit("FAILED: --probe-build-diff live session did not complete cleanly.")
         return
 
     if args.telemetry:
@@ -3294,6 +3581,9 @@ def main():
         )
         tele_sha = tele_steps[0][2]
         P.PINS[(36, args.telemetry)] = tele_sha
+        # Wire --remove-library BEFORE P.install() so leftover removal works in single-design telemetry
+        if args.remove_library and hasattr(P, "EXTRA_LIBS"):
+            P.EXTRA_LIBS[args.remove_library.lower()] = "user-specified --remove-library"
         # Level 36 = read-only check of one applied Level 37 block (verdict + dw[] telemetry); writes nothing to camera RAM.
         P.install()
         _cig.install_identity_gate(P.R, P.c, service_required=bool(args.go))
@@ -3308,14 +3598,19 @@ def main():
             argv += ["--selftest"] if args.selftest else ["--dry-run"]
         argv += ["--level", "36", "--design", args.telemetry]
         print(f"Level 36 read-only telemetry: {args.telemetry} [{tele_sha[:12]}...]")
+        before_dirs = _snapshot_ct6_dirs(Path(OG.PRIVATE)) if args.go else set()
         sys.argv = argv
         P.R.main()
         if args.go:
-            raw_path = _newest_ct6_result_file(OG.PRIVATE)
+            sess_dir = _newest_ct6_session_dir(Path(OG.PRIVATE), after_names=before_dirs)
+            ok_m, msg_m = _verify_single_ct6_manifest(sess_dir, require_result=True)
+            raw_path = _newest_ct6_result_file(Path(OG.PRIVATE), after_names=before_dirs)
             if raw_path is not None:
                 print(f"\n--- Extracted Telemetry ({args.telemetry}) ---")
                 for ln in extract_telemetry_lines(raw_path.read_text(encoding="utf8", errors="replace")):
                     print("  " + ln)
+            if not ok_m or raw_path is None:
+                raise SystemExit(f"FAILED: single telemetry run did not complete cleanly ({msg_m}).")
         return
 
     is_putback_last = bool(getattr(args, "putback_last", False))
@@ -3341,11 +3636,23 @@ def main():
         applied_session_matched = _match_last_applied_suite(saved, plan_mode, family, resolved_apply)
         if not applied_session_matched:
             print("!" * 78)
-            print(
-                "[PUT-BACK PIN MISMATCH WARNING] Saved last_applied_suite.json SHA-256 pins do not match "
-                "current resolved apply pins — recovery will remain UNVERIFIED unless pins match."
-            )
+            if saved.get("in_progress"):
+                print(
+                    "[PUT-BACK IN-PROGRESS APPLY WARNING] Saved last_applied_suite.json is from an interrupted/partial "
+                    "apply session — recovery will remain UNVERIFIED unless a clean full apply completed."
+                )
+            else:
+                print(
+                    "[PUT-BACK PIN MISMATCH WARNING] Saved last_applied_suite.json SHA-256 pins do not match "
+                    "current resolved apply pins — recovery will remain UNVERIFIED unless pins match."
+                )
             print("!" * 78)
+            if args.go and not getattr(args, "force_mismatch", False):
+                raise SystemExit(
+                    "STOPPED: --putback-last manifest is partial/in-progress or its SHA-256 pins do not match "
+                    "current resolved apply pins (refusing before opening USB). Pass --force-mismatch to proceed "
+                    "best-effort (recovery will stay UNVERIFIED), or pull the NP-FZ100 battery for 10-15s. Nothing was sent."
+                )
         steps = build_putback_plan(apply_steps, P.PINS)
     else:
         apply_steps = build_plan(args, OG)
@@ -3484,19 +3791,61 @@ def main():
                     pass
         return False
 
+    recovery_nonce = _resolve_recovery_nonce(args)
+    expected_manifest_sha = _manifest_sha256(OG) if (is_putback and applied_session_matched) else None
     pb_done = 0
     pb_refused: list[tuple[int, str, str]] = []
     pb_recovery: dict = {"status": "unverified", "verified": False, "reason": "not run"}
     step1_started = [False]
+    in_live_service_session = [False]
+    apply_step_counter = [0]
     _c_track, _R_track, _osn_track = OG.one_session_modules()
     _orig_track_body_run = getattr(_R_track, "body_run", None)
+    _orig_track_service_session = getattr(_R_track, "service_session", None)
+
+    def _tracked_service_session(*s_args, **s_kwargs):
+        _sim_cls = getattr(_R_track, "SimDriver", type(None))
+        _is_live = (
+            len(s_args) >= 2
+            and not isinstance(s_args[1], _sim_cls)
+            and getattr(s_args[0], "write", True) is not False
+            and getattr(s_args[0], "stage", "") != "simulated"
+        )
+        if _is_live:
+            in_live_service_session[0] = True
+        try:
+            return _orig_track_service_session(*s_args, **s_kwargs)
+        finally:
+            if _is_live:
+                in_live_service_session[0] = False
 
     def _tracked_body_run(*b_args, **b_kwargs):
-        step1_started[0] = True
-        return _orig_track_body_run(*b_args, **b_kwargs)
+        if in_live_service_session[0]:
+            step1_started[0] = True
+            if not is_putback:
+                apply_step_counter[0] += 1
+                k = min(apply_step_counter[0], len(steps))
+                # C-2: invalidate any stale prior manifest BEFORE Step 1 writes RAM, tracking exact started steps
+                if k >= 1:
+                    _save_last_applied_suite(OG, plan_mode, family, steps[:k], in_progress=True)
+        out = _orig_track_body_run(*b_args, **b_kwargs)
+        if in_live_service_session[0] and not is_putback and b_args:
+            # C-4: fail immediately if /tmp/jiritsu/libJit.so was NOT confirmed deleted after a live apply step!
+            ss_obj = b_args[0]
+            ct6_res = (getattr(ss_obj, "results", None) or {}).get("ct6") or {}
+            if ct6_res.get("library_on_camera_after") is not False:
+                raise _c_track.StopTest(
+                    f"RESIDUE STOP: /tmp/jiritsu/libJit.so was not confirmed removed after apply step {apply_step_counter[0]} "
+                    f"(library_on_camera_after={ct6_res.get('library_on_camera_after')!r})"
+                )
+        return out
 
     for _attempt in range(2):
         step1_started[0] = False
+        in_live_service_session[0] = False
+        apply_step_counter[0] = 0
+        if callable(_orig_track_service_session):
+            _R_track.service_session = _tracked_service_session
         if callable(_orig_track_body_run):
             _R_track.body_run = _tracked_body_run
         try:
@@ -3504,6 +3853,8 @@ def main():
                 pb_done, pb_refused, pb_recovery = _run_putback_one_session(
                     steps, P.FIRMWARE, family, clear, OG, P,
                     applied_session_matched=applied_session_matched,
+                    strict_pins=strict_pins,
+                    args=args,
                 )
             else:
                 OG.one_session_apply(steps, P.FIRMWARE, family, clear)
@@ -3531,15 +3882,26 @@ def main():
         finally:
             if callable(_orig_track_body_run):
                 _R_track.body_run = _orig_track_body_run
+            if callable(_orig_track_service_session):
+                _R_track.service_session = _orig_track_service_session
     print("\n" + "=" * 78)
     if is_putback:
-        rc = _finalize_putback_decision(OG, steps, pb_done, pb_refused, pb_recovery, _cig)
+        rc = _finalize_putback_decision(
+            OG,
+            steps,
+            pb_done,
+            pb_refused,
+            pb_recovery,
+            _cig,
+            expected_manifest_sha=expected_manifest_sha,
+            recovery_nonce=recovery_nonce,
+        )
         print("=" * 78)
         if rc != 0:
             raise SystemExit(rc)
         return
     else:
-        _save_last_applied_suite(OG, plan_mode, family, steps)
+        _save_last_applied_suite(OG, plan_mode, family, steps, in_progress=False)
         print(f"ALL {len(steps)} STEPS APPLIED CLEANLY IN ONE USB SESSION!")
         if not getattr(args, "no_proxy_autogate", False):
             print("[OK] Smart Proxy Auto-Gate + ExcMgr Resume Guard ACTIVE: Proxy is auto-muted on 100p/120p/240p/FF60p/Lab 2CORE while 24p/25p play57proxy stays ON.")

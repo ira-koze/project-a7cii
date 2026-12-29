@@ -6,13 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-28T20:00:00Z</updated>
+  <updated>2026-12-29T04:15:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
 
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.4</id>
+    <title>Project a7C II v44.4 — Formal Put-Back Recovery Verification, 69/69 Per-Row SHA-256 Readback Pins &amp; Cross-Stack Identity Hardening</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v44.4" rel="alternate" type="text/html"/>
+    <updated>2026-12-29T04:15:00Z</updated>
+    <published>2026-12-29T04:15:00Z</published>
+    <category term="release"/>
+    <category term="wave-44"/>
+    <summary type="text">Wave 44.4 formal recovery and identity hardening release (v44.4, 388/388 bit-exact cross-OS SHA-256 pins, 64 GCC -Werror C test suites, 0 NAND writes in default volatile RAM tier): pins 4,573+ clean-room domain-separated SHA-256 stock readback digests (a7cii-rb-v1, zero raw firmware bytes) across all 69/69 L18+L36 designs plus scope_osd libObj.so guard rows and enforces strict raw readback verification (ASCII hygiene, byte counts, euid/library/RX-overlap/pre-section checks, ASLR-relative pointer and tree-node identity, and unique alias rejection) on both put-back passes; adds per-run cryptographic recovery-status nonces, TOCTOU-safe atomic last_applied_suite.json manifest guards, offline/simulated session exclusion, independent residue reporting, --mode verify-subset, and fail-closed Pilot-AP Session completion latching; and aligns fail-closed recovery and USB identity gates across Studio Hub (osascript non-zero guard, split-CRLF log tailer, manifest schema &amp; --putback-last refusal), LAN Bridge, Desktop Loader, WebUSB &amp; Android (exact CT6 trailer/byte-count/expected-level validation, guard reset on refusal, 054C:096F stuck-service battery-pull handling), and iOS Companion (running-state badge gating &amp; active-job re-attach).</summary>
+  </entry>
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.3</id>
     <title>Project a7C II v44.3 — Full-Stack Security Hardening, Issue #18 PAL 0x01a533b4 Fix, 65/65 L36 Safe Put-Back Verification, Issue #15 --probe-build-diff &amp; 64 C Test Suites</title>

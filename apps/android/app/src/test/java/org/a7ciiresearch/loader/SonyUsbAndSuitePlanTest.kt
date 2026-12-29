@@ -1,31 +1,40 @@
 package org.a7ciiresearch.loader
 
 import org.a7ciiresearch.loader.model.ModuleToggle
+import org.a7ciiresearch.loader.model.PinManifest
 import org.a7ciiresearch.loader.model.SuiteMode
 import org.a7ciiresearch.loader.model.SuitePlan
 import org.a7ciiresearch.loader.model.TvFamily
+import org.a7ciiresearch.loader.usb.CameraUsbMode
 import org.a7ciiresearch.loader.usb.GuardRefusalException
 import org.a7ciiresearch.loader.usb.IdentityProbe
 import org.a7ciiresearch.loader.usb.SenserServiceClient
 import org.a7ciiresearch.loader.usb.SonyUsbConstants
+import org.a7ciiresearch.loader.usb.SonyUsbDiscovery
 import org.a7ciiresearch.loader.usb.SonyUsbIdentityGate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
 
 /**
- * Pure-JVM unit tests for Sony USB transport verdicts & Wave 44 (v44.3) SuitePlan parity.
+ * Pure-JVM unit tests for Sony USB transport verdicts & Wave 44 (v44.4) SuitePlan parity.
  */
 class SonyUsbAndSuitePlanTest {
+
+    private fun withExactCt6Trailer(body: String): String {
+        val lead = "== done, bytes written before this line: "
+        return body + lead + (body.length + lead.length) + "\n"
+    }
 
     @Test
     fun evaluateReadcheckIgnoresLevel1PcieErrorsBeforeActiveLevel() {
         val pcieNoise = (0..9).joinToString("") { i ->
             "== file /proc/driver/pcie/$i\n\n!! read failed -21\n\n== end 0 bytes\n"
         }
-        val body =
+        val body = withExactCt6Trailer(
             "readcheck 1 level 13\n" +
                 "euid 0\n" +
                 "== dir /proc/driver/pcie\nentries 10\n" +
@@ -36,8 +45,8 @@ class SonyUsbAndSuitePlanTest {
                 "pass 2: write, and read each site back\n" +
                 "site 0x02582324: written and read back\n" +
                 "DONE: all four sites hold the target bytes (apply)\n" +
-                "buffer released\n" +
-                "== done, bytes written before this line: 94586\n"
+                "buffer released\n"
+        )
 
         val verdict = SenserServiceClient.evaluateReadcheckResult(body, expectedLevel = 13)
         assertTrue("Expected DONE verdict despite Level 1 pcie !! lines, got: $verdict", verdict.ok)
@@ -47,11 +56,11 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun evaluateReadcheckRejectsProblemInsideActiveLevelSection() {
-        val body =
+        val body = withExactCt6Trailer(
             "readcheck 1 level 16\n" +
                 "== level 16: apply the words of og_multi_cp_w15_c2_v1\n" +
-                "!! guard mismatch at 0x004d43b0; nothing is written\n" +
-                "== done, bytes written before this line: 1200\n"
+                "!! guard mismatch at 0x004d43b0; nothing is written\n"
+        )
 
         val verdict = SenserServiceClient.evaluateReadcheckResult(body, expectedLevel = 16)
         assertFalse(verdict.ok)
@@ -59,13 +68,13 @@ class SonyUsbAndSuitePlanTest {
     }
 
     @Test
-    fun evaluateReadcheckAcceptsNothingToDoAndDetectsTruncatedUndoIncomplete() {
-        val idempotent =
+    fun evaluateReadcheckAcceptsNothingToDoAndDetectsPreSectionAndTrailerBypasses() {
+        val idempotent = withExactCt6Trailer(
             "readcheck 1 level 19\n" +
                 "!! read failed -21\n" +
                 "== level 19: apply the main-processor sites of shutter_dial_c2_v22\n" +
-                "NOTHING TO DO: every site already holds the target bytes\n" +
-                "== done, bytes written before this line: 4200\n"
+                "NOTHING TO DO: every site already holds the target bytes\n"
+        )
         val okVerdict = SenserServiceClient.evaluateReadcheckResult(idempotent, expectedLevel = 19)
         assertTrue(okVerdict.ok)
         assertEquals("NOTHING TO DO", okVerdict.reason)
@@ -77,6 +86,44 @@ class SonyUsbAndSuitePlanTest {
         val undoVerdict = SenserServiceClient.evaluateReadcheckResult(brokenUndo, expectedLevel = 16)
         assertFalse(undoVerdict.ok)
         assertTrue(undoVerdict.undoIncomplete)
+
+        // Pre-section UNDO INCOMPLETE & NOT DONE before == level <L>: MUST still fail closed (NEW-1b)
+        val preUndo = withExactCt6Trailer(
+            "readcheck 1 level 16\n" +
+                "!! UNDO INCOMPLETE before level marker\n" +
+                "== level 16: apply\n" +
+                "DONE: forged\n"
+        )
+        val preUndoVerdict = SenserServiceClient.evaluateReadcheckResult(preUndo, expectedLevel = 16)
+        assertFalse(preUndoVerdict.ok)
+        assertTrue(preUndoVerdict.undoIncomplete)
+
+        val preNotDone = withExactCt6Trailer(
+            "readcheck 1 level 16\n" +
+                "NOT DONE: rolled back before section\n" +
+                "== level 16: apply\n" +
+                "DONE: forged\n"
+        )
+        val preNotDoneVerdict = SenserServiceClient.evaluateReadcheckResult(preNotDone, expectedLevel = 16)
+        assertFalse(preNotDoneVerdict.ok)
+
+        // Wrong trailer byte count MUST fail closed (NEW-1c)
+        val badByteCount =
+            "readcheck 1 level 16\n" +
+                "== level 16: apply\n" +
+                "DONE: ok\n" +
+                "== done, bytes written before this line: 999999\n"
+        val badCountVerdict = SenserServiceClient.evaluateReadcheckResult(badByteCount, expectedLevel = 16)
+        assertFalse(badCountVerdict.ok)
+        assertTrue(badCountVerdict.reason.contains("byte count mismatch"))
+    }
+
+    @Test
+    fun usbDiscoveryClassifiesStuckService096FAndRejectsLegacy02A9() {
+        assertEquals(CameraUsbMode.SERVICE_MODE, SonyUsbDiscovery.classifyPid(SonyUsbConstants.PID_SENSER_MODERN))
+        assertEquals(CameraUsbMode.MASS_STORAGE, SonyUsbDiscovery.classifyPid(SonyUsbConstants.PID_A7CII_MSC))
+        assertEquals(CameraUsbMode.STUCK_SERVICE, SonyUsbDiscovery.classifyPid(SonyUsbConstants.PID_STUCK_SERVICE))
+        assertEquals(CameraUsbMode.OTHER_SONY, SonyUsbDiscovery.classifyPid(SonyUsbConstants.PID_SENSER_LEGACY))
     }
 
     @Test
@@ -175,9 +222,21 @@ class SonyUsbAndSuitePlanTest {
             )
         }
 
-        val okReport = SonyUsbIdentityGate.verifyAllPartitions(
+        // Public verifyAllPartitions MUST lock to canonical Ver. 2.01 digests and refuse custom/forged probes!
+        try {
+            SonyUsbIdentityGate.verifyAllPartitions(
+                readFile = { path -> baseFiles[path]?.let { true to it } ?: (false to ByteArray(0)) },
+                probes = synthProbes,
+            )
+            fail("Expected public verifyAllPartitions to refuse non-canonical/synthetic probes")
+        } catch (e: GuardRefusalException) {
+            assertTrue(e.message!!.contains("IDENTITY REFUSED"))
+        }
+
+        // Internal unit-test hook verifies clean-room 5-partition matrix while preserving canonical paths & stamps
+        val okReport = SonyUsbIdentityGate.verifyAllPartitionsForUnitTest(
             readFile = { path -> baseFiles[path]?.let { true to it } ?: (false to ByteArray(0)) },
-            probes = synthProbes,
+            testProbes = synthProbes,
         )
         assertTrue(okReport.verified)
         assertEquals(SonyUsbConstants.EXPECTED_MODEL, okReport.model)
@@ -203,9 +262,9 @@ class SonyUsbAndSuitePlanTest {
             val mutated = LinkedHashMap(baseFiles)
             if (badBytes == null) mutated.remove(badPath) else mutated[badPath] = badBytes
             try {
-                SonyUsbIdentityGate.verifyAllPartitions(
+                SonyUsbIdentityGate.verifyAllPartitionsForUnitTest(
                     readFile = { path -> mutated[path]?.let { true to it } ?: (false to ByteArray(0)) },
-                    probes = synthProbes,
+                    testProbes = synthProbes,
                 )
                 fail("Expected 5-partition refusal when $badPath is mutated/missing")
             } catch (e: GuardRefusalException) {
@@ -216,7 +275,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("44.3", SuitePlan.APP_VERSION)
+        assertEquals("44.4", SuitePlan.APP_VERSION)
         assertEquals(45, ModuleToggle.entries.size)
         assertEquals("--no-rec-mag", ModuleToggle.REC_MAG.cliFlag)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
@@ -473,5 +532,120 @@ class SonyUsbAndSuitePlanTest {
         val fx3Off = SuitePlan(mode = SuiteMode.OG_MULTI, disabledModules = setOf(ModuleToggle.FX3, ModuleToggle.MAIN_CTRL))
         assertTrue(fx3Off.validate().isEmpty())
         assertTrue(fx3Off.warnings().any { it.contains("FL2/FL3") })
+    }
+
+    @Test
+    fun pinManifestParseRejectsMalformedHashRowsAndWrongTarget() {
+        val goodSha = "a".repeat(64)
+        val goodShaUpper = "B".repeat(64)
+        val badNonHex = "g".repeat(64)
+
+        val wrapped = PinManifest.parse(
+            "{\"model\":\"ILCE-7CM2\",\"firmware\":\"2.01\",\"pins\":{\"13:dmmwb4688_c2_v1\":\"$goodShaUpper\"}}"
+        )
+        assertEquals("b".repeat(64), wrapped.pins["13:dmmwb4688_c2_v1"])
+
+        val flat = PinManifest.parse("{\"19:shutter_dial_c2_v22\":\"$goodSha\"}")
+        assertEquals(goodSha, flat.pins["19:shutter_dial_c2_v22"])
+
+        // Malformed rows alongside a valid hash MUST throw IllegalArgumentException (never silently skip!)
+        val badManifests = listOf(
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"16:bad_short\":\"deadbeef\"}}",
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"16:bad_nonhex\":\"$badNonHex\"}}",
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"16:bad_empty\":\"\"}}",
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"16:bad_num\":12345}}",
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"16:bad_null\":null}}",
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"16:bad_obj\":{}}}",
+            "{\"model\":\"ILCE-7M4\",\"firmware\":\"2.01\",\"pins\":{\"13:ok\":\"$goodSha\"}}",
+            "{\"model\":\"ILCE-7CM2\",\"firmware\":\"5.00\",\"pins\":{\"13:ok\":\"$goodSha\"}}",
+            "{\"pins\":{\"13:ok\":\"$goodSha\",\"13:ok\":\"$goodSha\"}}",
+            "{\"pins\":{}}",
+            "{\"pins\":[]}",
+            "{\"13:ok\":\"$goodSha\"} trailing",
+        )
+        for (raw in badManifests) {
+            try {
+                PinManifest.parse(raw)
+                fail("Expected PinManifest.parse to reject malformed manifest: $raw")
+            } catch (_: IllegalArgumentException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun readServiceAnswerSizeDecodesUnsignedAndRejectsOverflow() {
+        assertEquals(0, SenserServiceClient.decodeServiceAnswerSize(0))
+        assertEquals(4, SenserServiceClient.decodeServiceAnswerSize(4))
+        assertEquals(43_512, SenserServiceClient.decodeServiceAnswerSize(43_512))
+        assertEquals(
+            SonyUsbConstants.MAX_SERVICE_READ_BYTES,
+            SenserServiceClient.decodeServiceAnswerSize(SonyUsbConstants.MAX_SERVICE_READ_BYTES),
+        )
+
+        val invalidSizes = listOf(
+            -1, // 0xFFFFFFFF unsigned
+            Int.MIN_VALUE, // 0x80000000 unsigned
+            0x80000004u.toInt(),
+            SonyUsbConstants.MAX_SERVICE_READ_BYTES + 1,
+        )
+        for (bad in invalidSizes) {
+            try {
+                SenserServiceClient.decodeServiceAnswerSize(bad)
+                fail("Expected decodeServiceAnswerSize to reject $bad (unsigned=${bad.toUInt()})")
+            } catch (_: IOException) {
+                // expected
+            }
+        }
+    }
+
+    @Test
+    fun cleanupStagedLibraryFailsClosedWhenDeleteFailsOrLibRemainsPresent() {
+        // 1. Delete succeeds and post-delete confirms ST_NO_FILE (present == false) -> passes
+        SenserServiceClient.cleanupStagedLibraryOrThrow(
+            deleteFn = {},
+            checkPresentFn = { false },
+            stepLabel = "step 1 (ok)",
+        )
+
+        // 2. FILE_DELETE2 throws (e.g. ST_REMOVE_FAILED) -> MUST throw IOException, never swallow
+        try {
+            SenserServiceClient.cleanupStagedLibraryOrThrow(
+                deleteFn = { throw IOException("FILE_DELETE2 failed: 0x1000000b") },
+                checkPresentFn = { false },
+                stepLabel = "step 1 (del_fail)",
+            )
+            fail("Expected IOException when FILE_DELETE2 fails")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("CRITICAL"))
+        }
+
+        // 3. FILE_DELETE2 succeeds but libJit.so still reported present -> MUST throw IOException
+        try {
+            SenserServiceClient.cleanupStagedLibraryOrThrow(
+                deleteFn = {},
+                checkPresentFn = { true },
+                stepLabel = "step 1 (stranded)",
+            )
+            fail("Expected IOException when libJit.so remains present after delete")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("CRITICAL"))
+            assertTrue(e.message!!.contains("ST_NO_FILE"))
+        }
+
+        // 4. Post-delete getFile throws -> MUST throw IOException and preserve primaryError as suppressed
+        val primary = IOException("SET_FILE2 timeout")
+        try {
+            SenserServiceClient.cleanupStagedLibraryOrThrow(
+                deleteFn = {},
+                checkPresentFn = { throw IOException("USB read timeout") },
+                stepLabel = "step 1 (verify_err)",
+                primaryError = primary,
+            )
+            fail("Expected IOException when post-delete ST_NO_FILE verification throws")
+        } catch (e: IOException) {
+            assertTrue(e.message!!.contains("CRITICAL"))
+            assertTrue(e.suppressed.contains(primary))
+        }
     }
 }

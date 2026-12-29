@@ -371,6 +371,39 @@ static int pb_tree(u64 i) {
     return PB_UNREAD;
 }
 
+#if LEVEL == 36
+static int l36_libobj_guard(const char *name, u64 off, const u32 *exp, u32 nwords) {
+    u32 got[8];
+    u64 nbytes = (u64)nwords * 4ULL;
+    puts_("  libObj guard "); puts_(name); puts_(" "); pb_x(off); puts_(" "); putnum((i64)nbytes);
+    if (!pb_rd(lo_libobj + off, got, nbytes)) {
+        puts_(" !! unreadable\n");
+        return 0;
+    }
+    int same = 1;
+    for (u32 i = 0; i < nwords; i++) if (got[i] != exp[i]) { same = 0; break; }
+    puts_(same ? " SAME " : " DIFFERS ");
+    puthex((const u8 *)got, nbytes);
+    puts_("\n");
+    return same;
+}
+
+static int verify_libobj_guards(void) {
+    int ok = 1;
+    ok &= l36_libobj_guard("is_dirty", LIBOBJ_IS_DIRTY_OFF, PB_G_IS_DIRTY, 6u);
+    ok &= l36_libobj_guard("preswap", LIBOBJ_PRESWAP_OFF, PB_G_PRESWAP, 6u);
+    ok &= l36_libobj_guard("gperm", LIBOBJ_GPERM_OFF, PB_G_GPERM, 8u);
+    ok &= l36_libobj_guard("gfxeng", LIBOBJ_GFXENG_INST_OFF, PB_G_GFXENG_INST, 4u);
+    ok &= l36_libobj_guard("drain_wgt", LIBOBJ_DRAIN_WGT_OFF, PB_G_DRAIN_WGT, 8u);
+    if (!ok) return 0;
+    if (!pb_rd(lo_libobj + LIBOBJ_OPS_PTR_OFF, &libobj_ops_ptr, 8u) || libobj_ops_ptr < 0x10000ULL) {
+        puts_("  libObj ops_ptr !! unreadable\n");
+        return 0;
+    }
+    puts_("  libObj guards SAME, ops_ptr="); pb_x(libobj_ops_ptr); puts_("\n");
+    return 1;
+}
+#else
 static int verify_libobj_guards(void) {
     u32 got[8];
     if (!pb_rd(lo_libobj + LIBOBJ_IS_DIRTY_OFF, got, 24u)) { puts_("  libObj guard is_dirty !! unreadable\n"); return 0; }
@@ -390,6 +423,7 @@ static int verify_libobj_guards(void) {
     puts_("  libObj guards SAME, ops_ptr="); pb_x(libobj_ops_ptr); puts_("\n");
     return 1;
 }
+#endif
 
 #if LEVEL != 36
 __attribute__((noinline)) static int pb_put(const char *what, u64 shown, u64 at, const void *bytes, u64 n, int undo) {

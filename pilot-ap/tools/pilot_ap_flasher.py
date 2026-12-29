@@ -533,10 +533,24 @@ class PilotCliTransport(CameraTransport):
         self._pulled_backup: tuple[bytes, bytes] | None = None
         self._identity_gate_summary: dict | None = None
 
+    @staticmethod
+    def _require_strict_int(mapping: dict, key: str, label: str, *, allow_hex_str: bool = False) -> int:
+        if not isinstance(mapping, dict) or key not in mapping:
+            raise RuntimeError(f"FAIL-CLOSED: missing required telemetry field {key!r} ({label})")
+        val = mapping[key]
+        if val is None or isinstance(val, bool):
+            raise RuntimeError(f"FAIL-CLOSED: invalid {key!r}={val!r} ({label}; bool/null forbidden)")
+        if isinstance(val, int):
+            return val
+        if allow_hex_str and isinstance(val, str):
+            try:
+                return int(val.strip(), 0)
+            except ValueError as exc:
+                raise RuntimeError(f"FAIL-CLOSED: non-integer {key!r}={val!r} ({label})") from exc
+        raise RuntimeError(f"FAIL-CLOSED: non-integer {key!r}={val!r} ({label})")
+
     def verify_identity_gate(self) -> dict:
-        """Enforce mandatory 5-partition SHA-256 + USB 054C:0E8A/0336 PID gate via camera_identity_gate.py."""
-        if self._identity_gate_summary is not None:
-            return self._identity_gate_summary
+        """Enforce fresh uncached 5-partition SHA-256 + USB 054C:0E8A/0336 PID gate via camera_identity_gate.py."""
         cig = _import_camera_identity_gate()
         ct6_dir = _find_ct6_dir()
         if str(ct6_dir) not in sys.path:
@@ -565,6 +579,7 @@ class PilotCliTransport(CameraTransport):
                 stop_exc=RuntimeError,
             )
         summary_box: list[dict] = []
+        sess_completed = False
         with P.c.Session("pilot_ap_identity_gate", write=False, test="CT6") as sess:
             inner = service.connect(sess)
             vid, pid = inner.getId()
@@ -577,17 +592,15 @@ class PilotCliTransport(CameraTransport):
                 ),
                 b"\x00" * 16,
             )
-        if not summary_box or not summary_box[0].get("verified"):
+            sess_completed = True
+        if not sess_completed or not summary_box or summary_box[0].get("verified") is not True:
             raise RuntimeError("IDENTITY REFUSED: 5-partition SHA-256 identity gate did not complete; 0 NAND bytes written.")
         self._identity_gate_summary = summary_box[0]
         return self._identity_gate_summary
 
     def verify_rollback_appfw_sha256(self, expected_size: int, allowed_shas: set[str]) -> dict:
         info = self._ensure_preflight_info(refresh=True)
-        raw_size = info.get("appfw_size_bytes")
-        if raw_size is None or isinstance(raw_size, bool):
-            raise RuntimeError("Rollback preflight FAILED: missing appfw_size_bytes from camera preflight (0 NAND bytes written)")
-        dev_size = int(raw_size)
+        dev_size = self._require_strict_int(info, "appfw_size_bytes", "rollback preflight")
         if dev_size != expected_size:
             raise RuntimeError(
                 f"Rollback preflight FAILED: on-camera appFw.so size {dev_size:,} B != expected {expected_size:,} B (0 NAND bytes written)"
@@ -632,7 +645,7 @@ class PilotCliTransport(CameraTransport):
     def _ensure_preflight_info(self, *, refresh: bool = False) -> dict:
         if self._preflight_info is None or refresh:
             info = self._run_cli_json("preflight", ["--json"])
-            nw = int(info.get("nand_writes", 0))
+            nw = self._require_strict_int(info, "nand_writes", "flash preflight")
             if nw != 0:
                 raise RuntimeError(
                     f"SAFETY VIOLATION: `flash preflight` reported nand_writes={nw} (must be 0)!"
@@ -646,11 +659,11 @@ class PilotCliTransport(CameraTransport):
 
     def run_usb_stability_probe(self, count: int = USB_PROBE_READS) -> dict:
         rep = self._run_cli_json("probe", ["--reads", str(count), "--max-retries", "0", "--json"])
-        if int(rep.get("nand_writes", 0)) != 0:
+        if self._require_strict_int(rep, "nand_writes", "flash probe") != 0:
             raise RuntimeError("SAFETY VIOLATION: USB probe reported non-zero NAND writes!")
-        reads = int(rep.get("reads", 0))
-        retries = int(rep.get("retries", -1))
-        mismatches = int(rep.get("mismatches", 0))
+        reads = self._require_strict_int(rep, "reads", "flash probe")
+        retries = self._require_strict_int(rep, "retries", "flash probe")
+        mismatches = self._require_strict_int(rep, "mismatches", "flash probe")
         status = str(rep.get("status", ""))
         if reads != count or retries != 0 or mismatches != 0 or status != "PASS":
             raise RuntimeError(
@@ -699,7 +712,7 @@ class PilotCliTransport(CameraTransport):
                     "--json",
                 ],
             )
-            if int(rep.get("nand_writes", 0)) != 0:
+            if self._require_strict_int(rep, "nand_writes", "flash backup-pull") != 0:
                 raise RuntimeError("SAFETY VIOLATION: `flash backup-pull` reported non-zero NAND writes!")
             if not appfw_tmp.is_file() or not wbi_tmp.is_file():
                 raise RuntimeError("`flash backup-pull` failed to emit stock appFw.so and 512 B WBI2 files")
@@ -727,23 +740,52 @@ class PilotCliTransport(CameraTransport):
         state = str(info.get("state", ""))
         if state != "baseline":
             raise RuntimeError(f"On-device appFw.so state is {state!r}, expected stock 'baseline'")
-        dev_size = int(info.get("appfw_size_bytes", expected_size))
+        # Fail-closed: never default missing/bool appfw_size_bytes to expected_size
+        dev_size = self._require_strict_int(info, "appfw_size_bytes", "on-device stock snapshot")
         if dev_size != expected_size:
             raise RuntimeError(f"On-device appFw.so size mismatch: {dev_size} != {expected_size}")
-        dev_sha = str(info.get("appfw_sha256", info.get("sha256", ""))).lower()
-        if dev_sha != expected_stock_sha.lower():
+        dev_sha = str(info.get("appfw_sha256", info.get("sha256", ""))).strip().lower()
+        if len(dev_sha) != 64 or dev_sha != expected_stock_sha.lower():
             raise RuntimeError(
                 f"On-device appFw.so SHA-256 mismatch: got {dev_sha!r}, expected stock {expected_stock_sha}"
             )
-        win_reports = [
-            {
-                "id": p["id"],
-                "file_offset": hex(int(p["file_offset"], 0) if isinstance(p["file_offset"], str) else int(p["file_offset"])),
-                "length": int(p["length"]),
+        # Fail-closed: require actual per-window stock telemetry from device (never fabricate "state": "stock")
+        raw_windows = info.get("windows")
+        if not isinstance(raw_windows, list) or len(raw_windows) != len(cfg["patches"]):
+            raise RuntimeError(
+                "On-device preflight missing required per-window stock telemetry (`windows` list covering every patch window)"
+            )
+        by_id: dict[str, dict] = {}
+        for w in raw_windows:
+            if not isinstance(w, dict):
+                raise RuntimeError(f"Malformed on-device window telemetry entry: {w!r}")
+            wid = w.get("id")
+            if not isinstance(wid, str) or not wid or wid in by_id:
+                raise RuntimeError(f"Missing or duplicate on-device window id: {wid!r}")
+            by_id[wid] = w
+        win_reports: list[dict] = []
+        for p in cfg["patches"]:
+            wid = p["id"]
+            exp_off = int(p["file_offset"], 0) if isinstance(p["file_offset"], str) else int(p["file_offset"])
+            exp_len = int(p["length"])
+            obs = by_id.get(wid)
+            if obs is None:
+                raise RuntimeError(f"On-device preflight missing stock verification for window {wid!r}")
+            obs_off = self._require_strict_int(obs, "file_offset", f"window {wid}", allow_hex_str=True)
+            obs_len = self._require_strict_int(obs, "length", f"window {wid}")
+            obs_state = obs.get("state")
+            if obs_off != exp_off or obs_len != exp_len or obs_state != "stock":
+                raise RuntimeError(
+                    f"On-device window {wid!r} failed stock verification: "
+                    f"got offset={hex(obs_off)} len={obs_len} state={obs_state!r}, "
+                    f"expected offset={hex(exp_off)} len={exp_len} state='stock'"
+                )
+            win_reports.append({
+                "id": wid,
+                "file_offset": hex(obs_off),
+                "length": obs_len,
                 "state": "stock",
-            }
-            for p in cfg["patches"]
-        ]
+            })
         return {
             "appfw_size_bytes": dev_size,
             "appfw_sha256": dev_sha,
@@ -759,6 +801,8 @@ class PilotCliTransport(CameraTransport):
         expected_appfw_sha: str,
         strategy: str,
     ) -> dict:
+        # H-2: Fresh uncached identity gate re-verification immediately before any NAND write!
+        self.verify_identity_gate()
         rep = self._run_cli_json(
             "install",
             [
@@ -782,9 +826,12 @@ class PilotCliTransport(CameraTransport):
             )
         if rep.get("wbi_cleared") is not True:
             raise RuntimeError("Install verification FAILED: WBI2 header was not confirmed cleared")
-        if int(rep.get("cp_nand_writes", -1)) != 0:
+        if self._require_strict_int(rep, "cp_nand_writes", "install") != 0:
             raise RuntimeError("POLICY VIOLATION: install reported non-zero cp_nand_writes!")
-        if int(rep.get("kernel_writes", 0)) != 0 or int(rep.get("bootloader_writes", 0)) != 0:
+        if (
+            self._require_strict_int(rep, "kernel_writes", "install") != 0
+            or self._require_strict_int(rep, "bootloader_writes", "install") != 0
+        ):
             raise RuntimeError("POLICY VIOLATION: install reported non-zero kernel/bootloader writes!")
         return {
             "strategy": strategy,
@@ -808,6 +855,9 @@ class PilotCliTransport(CameraTransport):
         if not wbi_bak_path.is_file():
             raise RuntimeError(f"Missing verified host WBI2 backup for restore-wbi: {wbi_bak_path}")
 
+        # H-2: Fresh uncached identity gate re-verification immediately before rollback NAND writes!
+        self.verify_identity_gate()
+
         # Step 1: Restore bit-exact stock appFw.so (and ensure WBI2 is cleared before purge)
         restore_rep = self._run_cli_json(
             "restore",
@@ -823,7 +873,7 @@ class PilotCliTransport(CameraTransport):
             raise RuntimeError(
                 f"Rollback Step 1 (restore) SHA-256 mismatch: got {restored_sha!r}, expected {expected_stock_sha}"
             )
-        if int(restore_rep.get("cp_nand_writes", 0)) != 0:
+        if self._require_strict_int(restore_rep, "cp_nand_writes", "rollback restore") != 0:
             raise RuntimeError("POLICY VIOLATION: rollback restore reported non-zero cp_nand_writes!")
 
         # Step 2: Purge /usr/lib/pilot.so + on-camera WBI backup while WBI2 is zeroed
@@ -831,7 +881,7 @@ class PilotCliTransport(CameraTransport):
         self.nand_writes += 1
         if purge_rep.get("pilot_purged") is not True:
             raise RuntimeError(f"Rollback Step 2 (purge) did not confirm pilot_purged=true: {purge_rep}")
-        if int(purge_rep.get("cp_nand_writes", 0)) != 0:
+        if self._require_strict_int(purge_rep, "cp_nand_writes", "rollback purge") != 0:
             raise RuntimeError("POLICY VIOLATION: rollback purge reported non-zero cp_nand_writes!")
 
         # Step 3: Restore verified 512 B host WBI2 header onto /dev/nflasha5
@@ -847,7 +897,7 @@ class PilotCliTransport(CameraTransport):
         wbi_magic = str(wbi_rep.get("wbi_restored_magic", ""))
         if wbi_magic != "WBI2":
             raise RuntimeError(f"Rollback Step 3 (restore-wbi) failed magic check: got {wbi_magic!r}")
-        if int(wbi_rep.get("cp_nand_writes", 0)) != 0:
+        if self._require_strict_int(wbi_rep, "cp_nand_writes", "rollback restore-wbi") != 0:
             raise RuntimeError("POLICY VIOLATION: rollback restore-wbi reported non-zero cp_nand_writes!")
 
         return {
@@ -1133,6 +1183,14 @@ def main(argv: list[str] | None = None) -> int:
             "FAIL: No transport selected. For real Sony ILCE-7CM2 Ver. 2.01 hardware, pass "
             "--pilot-cli <path/to/pilot.py> --writer <path/to/pilot_ap_flash_a7c2.so> "
             "(WinUSB bound to 054C:0336), or pass --mock-camera-dir <dir> for offline simulation.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.allow_synthetic_fixture and (args.pilot_cli is not None or args.mock_camera_dir is None):
+        print(
+            "FAIL: --allow-synthetic-fixture is strictly restricted to offline --mock-camera-dir simulation "
+            "and cannot be combined with --pilot-cli.",
             file=sys.stderr,
         )
         return 2

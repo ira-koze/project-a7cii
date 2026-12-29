@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v44.3 Client
+/* Project a7C II — Cinema Lab Studio Hub v44.4 Client
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -540,6 +540,18 @@
       } else if (w.state === "restored_session") {
         pill.textContent = "Watching · Restored";
         pill.className = "status-tag passed";
+      } else if (w.state === "dry_run_session") {
+        pill.textContent = "Watching · Dry run";
+        pill.className = "status-tag neutral";
+      } else if (w.state === "failed_session") {
+        pill.textContent = "Watching · Apply failed";
+        pill.className = "status-tag warn";
+      } else if (w.state === "stuck_service_session") {
+        pill.textContent = "Watching · Battery pull needed";
+        pill.className = "status-tag warn";
+      } else if (w.state === "skipped_session") {
+        pill.textContent = "Watching · Skipped";
+        pill.className = "status-tag neutral";
       } else if (w.state === "busy_wait") {
         pill.textContent = "Watching · Busy Wait";
         pill.className = "status-tag warn";
@@ -2412,6 +2424,7 @@
       state.activeSource = null;
     }
 
+    let streamKind = job.kind || (job.action === "putback" ? "putback" : job.action === "putback_selftest" ? "putback_selftest" : null);
     const es = new EventSource(`/api/jobs/${job.job_id}/stream`);
     state.activeSource = es;
 
@@ -2426,6 +2439,11 @@
     es.addEventListener("progress", (ev) => {
       try {
         const d = JSON.parse(ev.data);
+        const frameKind = d.kind || (d.action === "putback" ? "putback" : d.action === "putback_selftest" ? "putback_selftest" : null);
+        if (frameKind) {
+          streamKind = frameKind;
+          state.activeJobKind = frameKind;
+        }
         updateProgress(d.step, d.total_steps, d.label);
       } catch {
         /* ignore */
@@ -2433,13 +2451,14 @@
     });
 
     es.addEventListener("done", (ev) => {
-      const finishedKind = state.activeJobKind;
+      const fallbackKind = streamKind || state.activeJobKind;
       es.close();
       state.activeSource = null;
       state.activeJobId = null;
       state.activeJobKind = null;
       try {
         const d = JSON.parse(ev.data);
+        const finishedKind = d.kind || (d.action === "putback" ? "putback" : d.action === "putback_selftest" ? "putback_selftest" : fallbackKind);
         if (["workspace_setup_run", "selftest", "apply"].includes(finishedKind) && d.status !== "succeeded") {
           guide.failure = finishedKind === "apply"
             ? "The session didn’t finish. Stop and check recovery guidance before recording."
@@ -2449,14 +2468,24 @@
         }
         if (finishedKind === "putback") {
           if (d.status === "succeeded" && d.recovery_status === "restored") {
-            setJobStateUi("passed", d.recovery_label || "Restored");
+            setJobStateUi("passed", "Restored");
             showToast("Restored — verified fresh stock readback, helper absent, and session matched.");
           } else if (d.status === "cancelled") {
-            setJobStateUi("neutral", d.recovery_label || "Recovery unverified");
-            showToast("Put-Back cancelled — recovery unverified. Pull battery 10–15 s for stock reset.");
+            setJobStateUi("failed", "Recovery unverified");
+            showToast("Put-Back cancelled — Recovery unverified. Pull battery 10–15 s for stock reset.");
           } else {
-            setJobStateUi("failed", d.recovery_label || "Recovery unverified");
+            setJobStateUi("failed", "Recovery unverified");
             showToast(d.error || "Recovery unverified — pull battery 10–15 s to restore stock.");
+          }
+        } else if (finishedKind === "putback_selftest") {
+          if (d.status === "succeeded") {
+            setJobStateUi("passed", "Simulation passed");
+            showToast("Put-Back simulation passed (0 USB touched — camera RAM was NOT modified or restored).");
+          } else if (d.status === "cancelled") {
+            setJobStateUi("neutral", "Cancelled");
+          } else {
+            setJobStateUi("failed", "Simulation failed");
+            showToast(d.error || "Put-Back simulation reported an error.");
           }
         } else if (d.status === "succeeded") {
           setJobStateUi("passed", "Passed");
@@ -2478,7 +2507,7 @@
         } else if (d.status === "cancelled") {
           setJobStateUi("neutral", "Cancelled");
         } else {
-          setJobStateUi("failed", d.recovery_label || "Failed");
+          setJobStateUi("failed", "Failed");
           if (d.macos_usb_error_kind === "tcc_interface_denied") {
             showToast(d.error || "macOS TCC denied IOUSBHostInterface after osascript detach — launch Studio Hub from Terminal (sudo -k -H) or run the single sudo command in Terminal.");
           } else if (d.macos_usb_error_kind === "admin_cancelled") {
@@ -2496,17 +2525,31 @@
           void refreshScreenGrabImage();
         }
       } catch {
-        setJobStateUi("neutral", "Done");
+        if (fallbackKind === "putback") {
+          setJobStateUi("failed", "Recovery unverified");
+          showToast("Put-Back stream ended with unreadable status — Recovery unverified. Pull battery 10–15 s to restore stock.");
+        } else {
+          setJobStateUi("failed", "Status error");
+          showToast("Operation finished with unreadable status. Check the log before retrying.");
+        }
       }
     });
 
     es.onerror = () => {
       if (es.readyState === EventSource.CLOSED && state.activeJobId) {
-          state.activeJobId = null;
-          state.activeJobKind = null;
+        const lostKind = streamKind || state.activeJobKind;
+        state.activeJobId = null;
+        state.activeJobKind = null;
+        if (lostKind === "putback") {
+          guide.failure = "Put-Back connection lost — Recovery unverified. Pull battery 10–15 s to restore stock.";
+          guide.verified = false;
+          setJobStateUi("failed", "Recovery unverified");
+          showToast("Put-Back connection lost — Recovery unverified. Pull battery 10–15 s to restore stock.");
+        } else {
           guide.failure = "The connection was lost. Check the result before trying again.";
           guide.verified = false;
           setJobStateUi("neutral", "Disconnected");
+        }
       }
     };
   }
@@ -2532,7 +2575,7 @@
       "/api/jobs",
       {
         kind,
-        config: cloneConfigForApi(kind === "apply" ? "go" : "selftest"),
+        config: cloneConfigForApi(kind === "apply" ? "go" : kind === "putback" ? "putback" : "selftest"),
         elevate_macos_usb: elevateMacosUsb,
         macos_elevation_mode: macosElevationMode,
       },
@@ -2740,7 +2783,11 @@
 
   async function cancelActiveJob() {
     if (!state.activeJobId) return;
-    await apiPost(`/api/jobs/${state.activeJobId}/cancel`, {}, true);
+    const res = await apiPost(`/api/jobs/${state.activeJobId}/cancel`, {}, true).catch(() => ({ ok: false, data: {} }));
+    if (!res.ok || res.data?.cancelled === false) {
+      showToast(res.data?.error || "Active elevated USB job cannot be safely terminated; wait for it to finish.");
+      return;
+    }
     showToast("Cancellation requested.");
   }
 
@@ -3552,13 +3599,28 @@
     $("btn-custom-apply").addEventListener("click", openApplyModal);
     $("btn-selftest").addEventListener("click", () => void launchJob("selftest", { expandDrawer: state.techDetails }));
 
-    $("btn-putback").addEventListener("click", () => {
+    $("btn-putback").addEventListener("click", async () => {
       closeOverflowMenu();
+      let pbCmdObj = state.lastPlan?.putback_command || null;
+      try {
+        const cmdRes = await apiPost("/api/command", cloneConfigForApi("putback"), true);
+        if (cmdRes.ok && cmdRes.data?.actions?.putback) {
+          pbCmdObj = cmdRes.data.actions.putback;
+        }
+      } catch {
+        /* fallback to cached plan putback_command */
+      }
+      const fallbackCli = `python -B tools/apply_a7cii_suite.py --mode ${state.config.mode}${state.config.pal ? " --pal" : ""} --putback --go`;
+      const pbCli = pbCmdObj
+        ? (state.macosUsbNeedsAdmin
+            ? (pbCmdObj.posix_sudo_tty || pbCmdObj.posix_sudo || pbCmdObj.posix || fallbackCli)
+            : (state.cliShell === "posix" ? (pbCmdObj.posix || fallbackCli) : (pbCmdObj.powershell || fallbackCli)))
+        : fallbackCli;
       openConfirmModal({
         eyebrow: "Stock Recovery",
         title: "Put-Back to Stock",
         summary: "Review the steps to clear this session from temporary memory. Saved settings and card files can remain.",
-        cliText: `python -B tools/apply_a7cii_suite.py --mode ${state.config.mode} --putback`,
+        cliText: pbCli,
         hints: [
           {
             severity: "info",
@@ -3575,7 +3637,7 @@
           if (!ok) closeConfirmModal();
         },
         onSimulate: async () => {
-          transitionModalToProgress("Verifying Reverse Put-Back");
+          transitionModalToProgress("Simulating Reverse Put-Back (0 USB)");
           const ok = await launchJob("putback_selftest", { expandDrawer: true });
           if (!ok) closeConfirmModal();
         },
@@ -4614,7 +4676,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "44.3",
+    version: "44.4",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

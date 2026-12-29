@@ -1,10 +1,9 @@
 package org.a7ciiresearch.loader.model
 
-import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 44 (v44.3) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 44 (v44.4) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 45 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -99,7 +98,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v44.3 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v44.4 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -506,7 +505,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v44.3 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v44.4 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -574,7 +573,7 @@ data class SuitePlan(
     }
 
     /**
-     * Produces the ordered v44.3 one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v44.4 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
@@ -1046,7 +1045,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "44.3"
+        const val APP_VERSION = "44.4"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")
@@ -1088,31 +1087,230 @@ data class PinManifest(
 
     companion object {
         private val HEX64 = Regex("^[0-9a-fA-F]{64}$")
+        private const val EXPECTED_MODEL = "ILCE-7CM2"
+        private const val EXPECTED_FIRMWARE = "2.01"
 
+        private class JsonNumber(val raw: String)
+
+        private class StrictJsonParser(private val src: String) {
+            private var pos = 0
+
+            fun parseRootObject(): Map<String, Any?> {
+                skipWs()
+                if (pos >= src.length || src[pos] != '{') {
+                    throw IllegalArgumentException("Malformed pins.json: root must be a JSON object.")
+                }
+                val obj = parseObject()
+                skipWs()
+                if (pos != src.length) {
+                    throw IllegalArgumentException("Malformed pins.json: unexpected trailing content at offset $pos.")
+                }
+                return obj
+            }
+
+            private fun skipWs() {
+                while (pos < src.length && src[pos] in " \t\r\n") pos++
+            }
+
+            private fun parseValue(): Any? {
+                skipWs()
+                if (pos >= src.length) throw IllegalArgumentException("Malformed pins.json: unexpected end of input.")
+                return when (src[pos]) {
+                    '{' -> parseObject()
+                    '[' -> parseArray()
+                    '"' -> parseString()
+                    't' -> expectLiteral("true", true)
+                    'f' -> expectLiteral("false", false)
+                    'n' -> expectLiteral("null", null)
+                    '-', in '0'..'9' -> parseNumber()
+                    else -> throw IllegalArgumentException("Malformed pins.json: unexpected character '${src[pos]}' at offset $pos.")
+                }
+            }
+
+            private fun expectLiteral(lit: String, value: Any?): Any? {
+                if (!src.startsWith(lit, pos)) {
+                    throw IllegalArgumentException("Malformed pins.json: invalid literal at offset $pos.")
+                }
+                pos += lit.length
+                return value
+            }
+
+            private fun parseObject(): Map<String, Any?> {
+                pos++ // '{'
+                val out = LinkedHashMap<String, Any?>()
+                skipWs()
+                if (pos < src.length && src[pos] == '}') {
+                    pos++
+                    return out
+                }
+                while (true) {
+                    skipWs()
+                    if (pos >= src.length || src[pos] != '"') {
+                        throw IllegalArgumentException("Malformed pins.json: expected string key at offset $pos.")
+                    }
+                    val key = parseString()
+                    if (out.containsKey(key)) {
+                        throw IllegalArgumentException("Malformed pins.json: duplicate key '$key'.")
+                    }
+                    skipWs()
+                    if (pos >= src.length || src[pos] != ':') {
+                        throw IllegalArgumentException("Malformed pins.json: expected ':' after key '$key'.")
+                    }
+                    pos++
+                    out[key] = parseValue()
+                    skipWs()
+                    if (pos >= src.length) {
+                        throw IllegalArgumentException("Malformed pins.json: unterminated object.")
+                    }
+                    when (src[pos]) {
+                        ',' -> pos++
+                        '}' -> {
+                            pos++
+                            return out
+                        }
+                        else -> throw IllegalArgumentException("Malformed pins.json: expected ',' or '}' at offset $pos.")
+                    }
+                }
+            }
+
+            private fun parseArray(): List<Any?> {
+                pos++ // '['
+                val out = ArrayList<Any?>()
+                skipWs()
+                if (pos < src.length && src[pos] == ']') {
+                    pos++
+                    return out
+                }
+                while (true) {
+                    out.add(parseValue())
+                    skipWs()
+                    if (pos >= src.length) {
+                        throw IllegalArgumentException("Malformed pins.json: unterminated array.")
+                    }
+                    when (src[pos]) {
+                        ',' -> pos++
+                        ']' -> {
+                            pos++
+                            return out
+                        }
+                        else -> throw IllegalArgumentException("Malformed pins.json: expected ',' or ']' at offset $pos.")
+                    }
+                }
+            }
+
+            private fun parseString(): String {
+                pos++ // '"'
+                val sb = StringBuilder()
+                while (pos < src.length) {
+                    val c = src[pos++]
+                    if (c == '"') return sb.toString()
+                    if (c.code < 0x20) {
+                        throw IllegalArgumentException("Malformed pins.json: unescaped control character in string.")
+                    }
+                    if (c == '\\') {
+                        if (pos >= src.length) throw IllegalArgumentException("Malformed pins.json: truncated string escape.")
+                        when (val esc = src[pos++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > src.length) {
+                                    throw IllegalArgumentException("Malformed pins.json: truncated \\u escape.")
+                                }
+                                val hex = src.substring(pos, pos + 4)
+                                val code = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("Malformed pins.json: invalid \\u$hex escape.")
+                                sb.append(code.toChar())
+                                pos += 4
+                            }
+                            else -> throw IllegalArgumentException("Malformed pins.json: invalid escape '\\$esc'.")
+                        }
+                    } else {
+                        sb.append(c)
+                    }
+                }
+                throw IllegalArgumentException("Malformed pins.json: unterminated string.")
+            }
+
+            private fun parseNumber(): JsonNumber {
+                val start = pos
+                if (src[pos] == '-') pos++
+                if (pos >= src.length || src[pos] !in '0'..'9') {
+                    throw IllegalArgumentException("Malformed pins.json: invalid number at offset $start.")
+                }
+                if (src[pos] == '0') {
+                    pos++
+                } else {
+                    while (pos < src.length && src[pos] in '0'..'9') pos++
+                }
+                if (pos < src.length && src[pos] == '.') {
+                    pos++
+                    if (pos >= src.length || src[pos] !in '0'..'9') {
+                        throw IllegalArgumentException("Malformed pins.json: invalid fraction at offset $start.")
+                    }
+                    while (pos < src.length && src[pos] in '0'..'9') pos++
+                }
+                if (pos < src.length && (src[pos] == 'e' || src[pos] == 'E')) {
+                    pos++
+                    if (pos < src.length && (src[pos] == '+' || src[pos] == '-')) pos++
+                    if (pos >= src.length || src[pos] !in '0'..'9') {
+                        throw IllegalArgumentException("Malformed pins.json: invalid exponent at offset $start.")
+                    }
+                    while (pos < src.length && src[pos] in '0'..'9') pos++
+                }
+                return JsonNumber(src.substring(start, pos))
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
         fun parse(jsonText: String): PinManifest {
             val trimmed = jsonText.trim()
             if (trimmed.isEmpty()) {
                 throw IllegalArgumentException("pins.json is empty.")
             }
-            val root = try {
-                JSONObject(trimmed)
-            } catch (e: Exception) {
-                throw IllegalArgumentException("Malformed pins.json: ${e.message ?: e.javaClass.simpleName}", e)
+            val root = StrictJsonParser(trimmed).parseRootObject()
+            if (root.containsKey("model")) {
+                val model = root["model"] as? String
+                if (model == null || model.trim() != EXPECTED_MODEL) {
+                    throw IllegalArgumentException("Unsupported pins.json model '$model'; expected '$EXPECTED_MODEL'.")
+                }
             }
-            val pinsObj = if (root.has("pins")) {
-                root.optJSONObject("pins")
+            if (root.containsKey("firmware")) {
+                val fw = root["firmware"] as? String
+                if (fw == null || fw.trim() != EXPECTED_FIRMWARE) {
+                    throw IllegalArgumentException("Unsupported pins.json firmware '$fw'; expected '$EXPECTED_FIRMWARE'.")
+                }
+            }
+            val hasPinsWrapper = root.containsKey("pins")
+            val pinsObj: Map<String, Any?> = if (hasPinsWrapper) {
+                (root["pins"] as? Map<String, Any?>)
                     ?: throw IllegalArgumentException("Malformed pins.json: 'pins' field must be a JSON object.")
             } else {
                 root
             }
             val map = LinkedHashMap<String, String>()
-            val keys = pinsObj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val rawHash = pinsObj.optString(key, "").trim().lowercase()
-                if (HEX64.matches(rawHash)) {
-                    map[key] = rawHash
+            for ((key, rawVal) in pinsObj) {
+                if (!hasPinsWrapper && (key == "model" || key == "firmware" || key == "notes")) {
+                    continue
                 }
+                if (key.isBlank()) {
+                    throw IllegalArgumentException("Malformed pins.json: blank pin key.")
+                }
+                if (rawVal !is String) {
+                    throw IllegalArgumentException(
+                        "Malformed SHA-256 pin for '$key' in pins.json: expected 64-hex string."
+                    )
+                }
+                val rawHash = rawVal.trim().lowercase()
+                if (!HEX64.matches(rawHash)) {
+                    throw IllegalArgumentException(
+                        "Malformed SHA-256 pin for '$key' in pins.json: must be exactly 64 hex characters."
+                    )
+                }
+                map[key] = rawHash
             }
             if (map.isEmpty()) {
                 throw IllegalArgumentException("pins.json contains no valid 64-hex SHA-256 entries.")

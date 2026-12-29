@@ -357,7 +357,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "44.3")
+        self.assertEqual(data["suite_version"], "44.4")
         preset_ids = [p["id"] for p in data["presets"]]
         self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
         for flag in (
@@ -1051,6 +1051,219 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             if j and j.snapshot()["status"] != "running":
                 break
             time.sleep(0.01)
+
+    def test_putback_manifest_path_schema_unsupported_flag_and_fallback_guards(self) -> None:
+        # BR_1: Canonical windows/camera_private/last_applied_suite.json resolves; wrong windows/tools/... does NOT.
+        repo_root = self.tmp / "fake_repo"
+        suite_script = repo_root / "tools" / "apply_a7cii_suite.py"
+        suite_script.parent.mkdir(parents=True, exist_ok=True)
+        suite_script.write_text("# supports '--putback' and '--putback-last'\n", encoding="utf-8")
+
+        upstream = repo_root / "a7cii-open-gate-test"
+        wrong_manifest = upstream / "windows" / "tools" / "camera_private" / "last_applied_suite.json"
+        wrong_manifest.parent.mkdir(parents=True, exist_ok=True)
+        valid_payload = {
+            "mode": "multi",
+            "family": "NTSC",
+            "steps": [[37, "shutter_dial_c2_v22", "a" * 64], [19, "markers_og_c2_v1", "b" * 64]],
+        }
+        wrong_manifest.write_text(json.dumps(valid_payload), encoding="utf-8")
+        self.assertIsNone(B._resolve_last_applied_suite_path(suite_script, env={}))
+
+        real_manifest = upstream / "windows" / "camera_private" / "last_applied_suite.json"
+        real_manifest.parent.mkdir(parents=True, exist_ok=True)
+        real_manifest.write_text(json.dumps(valid_payload), encoding="utf-8")
+        resolved = B._resolve_last_applied_suite_path(suite_script, env={})
+        self.assertEqual(resolved, real_manifest)
+        loaded = B._load_last_applied_suite(resolved, root=upstream)
+        self.assertIsNotNone(loaded)
+        assert loaded is not None
+        self.assertEqual(len(loaded["steps"]), 2)
+
+        # Reject ancestor symlinks/junctions (e.g. windows or camera_private symlinked)
+        orig_sym = B._is_symlink_or_junction
+
+        def _fake_ancestor_sym(path: Path) -> bool:
+            if path.name == "camera_private":
+                return True
+            return orig_sym(path)
+
+        with mock.patch.object(B, "_is_symlink_or_junction", side_effect=_fake_ancestor_sym):
+            self.assertIsNone(B._resolve_last_applied_suite_path(suite_script, env={}))
+            self.assertIsNone(B._load_last_applied_suite(real_manifest))
+
+        # Schema validation: accept valid 2-element [level, design]; reject empty, bad level, bad design, duplicates
+        ok_2 = self.tmp / "ok2.json"
+        ok_2.write_text(json.dumps({"steps": [[19, "markers_og_c2_v1"], [37, "scope_osd_c2_v1"]]}), encoding="utf-8")
+        self.assertIsNotNone(B._load_last_applied_suite(ok_2))
+
+        for bad_name, bad_doc in (
+            ("empty_steps", {"steps": []}),
+            ("bad_level", {"steps": [[99, "foo_c2_v1"]]}),
+            ("bool_level", {"steps": [[True, "foo_c2_v1"]]}),
+            ("bad_design", {"steps": [[37, "../evil"]]}),
+            ("bad_sha", {"steps": [[37, "foo_c2_v1", "not_a_sha"]]}),
+            ("dup_pair", {"steps": [[37, "foo_c2_v1"], [37, "foo_c2_v1"]]}),
+            ("dup_design", {"steps": [[19, "foo_c2_v1"], [37, "foo_c2_v1"]]}),
+            ("bad_family", {"mode": "multi", "family": "SECAM", "steps": [[37, "foo_c2_v1"]]}),
+            ("extra_tuple", {"steps": [[37, "foo_c2_v1", "a" * 64, "extra"]]}),
+        ):
+            bf = self.tmp / f"bad_{bad_name}.json"
+            bf.write_text(json.dumps(bad_doc), encoding="utf-8")
+            self.assertIsNone(B._load_last_applied_suite(bf), msg=f"Expected rejection for {bad_name}")
+
+        # BR_3: Script with '--putback' ONLY (no '--putback-last') MUST fail closed when manifest activates --putback-last
+        legacy_repo = self.tmp / "legacy_pb_repo"
+        legacy_script = legacy_repo / "tools" / "apply_a7cii_suite.py"
+        legacy_script.parent.mkdir(parents=True, exist_ok=True)
+        legacy_script.write_text(
+            "import sys\n# supports '--putback' only, NOT putback-last\nprint('SHOULD_NOT_RUN')\nsys.exit(0)\n",
+            encoding="utf-8",
+        )
+        legacy_rt = B.BridgeRuntime(
+            token="br3-tok-0123456789abcdefgh",
+            suite_script=legacy_script,
+            last_applied_suite_path=real_manifest,
+            profile_path=self.tmp / "br3_prof.json",
+            lan_enabled=False,
+        )
+        st_br3, created_br3 = legacy_rt.start_remote_putback({"mode": "multi", "pal": False, "live": True})
+        self.assertEqual(st_br3, 202)
+        self.assertEqual(created_br3["cli_args"], ["--putback-last", "--go"])
+        snap_br3 = created_br3
+        for _ in range(100):
+            j = legacy_rt.get_job(created_br3["job_id"])
+            if j is not None:
+                snap_br3 = j.snapshot()
+                if snap_br3["status"] != "running":
+                    break
+            time.sleep(0.01)
+        self.assertEqual(snap_br3["status"], "failed")
+        self.assertEqual(snap_br3["exit_code"], 2)
+        self.assertEqual(snap_br3["recovery_status"], "unverified")
+        self.assertEqual(snap_br3["recovery_label"], "Recovery unverified")
+        self.assertNotIn("SHOULD_NOT_RUN", "\n".join(snap_br3["lines"]))
+        self.assertIn("RECOVERY_STATUS: UNVERIFIED", "\n".join(snap_br3["lines"]))
+
+        # Mismatched/bare live fallback without last_applied_suite.json and without explicit plan/preset_id MUST be refused
+        recorded_fb: list[list[str]] = []
+
+        def _fb_runner(args: list[str], job: B.JobState) -> int:
+            recorded_fb.append(list(args))
+            nonce = job.recovery_nonce
+            if nonce:
+                job.emit_line(f"RECOVERY_VERIFIED: RESTORED [nonce={nonce}]")
+            return 0
+
+        fb_rt = B.BridgeRuntime(
+            token="fb-tok-0123456789abcdefgh",
+            suite_script=self.tmp / "no_manifest_repo" / "tools" / "apply_a7cii_suite.py",
+            runner=_fb_runner,
+            profile_path=self.tmp / "fb_prof.json",
+            lan_enabled=False,
+        )
+        st_bare, resp_bare = fb_rt.start_remote_putback({"mode": "multi", "pal": False, "live": True})
+        self.assertEqual(st_bare, 400)
+        self.assertEqual(resp_bare["recovery_status"], "unverified")
+        self.assertEqual(resp_bare["recovery_label"], "Recovery unverified")
+        self.assertEqual(recorded_fb, [])
+
+        # Mismatched mode vs preset_id or plan MUST be refused (400)
+        st_mm1, _ = fb_rt.start_remote_putback({"mode": "multi", "preset_id": "allfps", "live": True})
+        self.assertEqual(st_mm1, 400)
+        st_mm2, _ = fb_rt.start_remote_putback(
+            {"mode": "multi", "live": True, "plan": {"mode": "menus-only", "lab_allfps": True}}
+        )
+        self.assertEqual(st_mm2, 400)
+        st_mm3, _ = fb_rt.start_remote_putback(
+            {"mode": "multi", "live": True, "plan": {"mode": "multi", "action": "go"}}
+        )
+        self.assertEqual(st_mm3, 400)
+
+        # Explicit plan preserves all preset/session flags and passes per-run --recovery-nonce
+        st_ok, created_ok = fb_rt.start_remote_putback(
+            {
+                "mode": "menus-only",
+                "pal": False,
+                "live": True,
+                "preset_id": "allfps",
+                "plan": {"mode": "menus-only", "lab_allfps": True, "wake_heal": False, "pal": False},
+            }
+        )
+        self.assertEqual(st_ok, 202)
+        for _ in range(100):
+            j = fb_rt.get_job(created_ok["job_id"])
+            if j is not None and j.snapshot()["status"] != "running":
+                break
+            time.sleep(0.01)
+        j_done = fb_rt.get_job(created_ok["job_id"])
+        assert j_done is not None
+        self.assertEqual(j_done.snapshot()["status"], "succeeded")
+        self.assertEqual(j_done.snapshot()["recovery_status"], "restored")
+        self.assertIn("--lab-allfps", recorded_fb[-1])
+        self.assertIn("--no-wake-heal", recorded_fb[-1])
+        self.assertIn("--putback", recorded_fb[-1])
+        self.assertIn("--go", recorded_fb[-1])
+        self.assertIn("--recovery-nonce", recorded_fb[-1])
+        # Raw nonce must NOT be leaked in HTTP snapshot cli_args
+        self.assertNotIn("--recovery-nonce", created_ok["cli_args"])
+
+        # /api/jobs MUST refuse putback actions so put-backs always go through /api/remote/putback
+        st_jobs_pb, _ = fb_rt.start_job({"mode": "multi", "action": "putback"})
+        self.assertEqual(st_jobs_pb, 400)
+
+        # Case-insensitive RECOVERY_STATUS: UNVERIFIED poison MUST fail closed even with valid nonce
+        ci_nonce = "0123456789abcdef0123456789abcdef"
+        for poison_line in (
+            "recovery_status: unverified",
+            "Recovery_Status: Unverified (drift)",
+            "WARN  rEcOvErY_sTaTuS: uNvErIfIeD: CP mismatch",
+        ):
+            self.assertTrue(B._is_recovery_unverified_line(poison_line), msg=poison_line)
+            self.assertFalse(
+                B.has_verified_putback_proof(
+                    [poison_line, f"RECOVERY_VERIFIED: RESTORED [nonce={ci_nonce}]"],
+                    expected_nonce=ci_nonce,
+                ),
+                msg=poison_line,
+            )
+
+        def _ci_poison_runner(args: list[str], job: B.JobState) -> int:
+            n = args[args.index("--recovery-nonce") + 1]
+            job.emit_line("Recovery_Status: Unverified (lowercase/mixed poison)")
+            job.emit_line(f"RECOVERY_VERIFIED: RESTORED [nonce={n}]")
+            return 0
+
+        fb_rt.runner = _ci_poison_runner
+        st_ci, created_ci = fb_rt.start_remote_putback(
+            {
+                "mode": "menus-only",
+                "pal": False,
+                "live": True,
+                "plan": {"mode": "menus-only", "lab_allfps": True, "pal": False},
+            }
+        )
+        self.assertEqual(st_ci, 202)
+        for _ in range(100):
+            j = fb_rt.get_job(created_ci["job_id"])
+            if j is not None and j.snapshot()["status"] != "running":
+                break
+            time.sleep(0.01)
+        j_ci = fb_rt.get_job(created_ci["job_id"])
+        assert j_ci is not None
+        snap_ci = j_ci.snapshot()
+        self.assertEqual(snap_ci["status"], "failed")
+        self.assertEqual(snap_ci["exit_code"], 2)
+        self.assertEqual(snap_ci["recovery_status"], "unverified")
+        self.assertEqual(snap_ci["recovery_label"], "Recovery unverified")
+
+        # remote.js static fail-closed checks: EOF handling, active_job_action tracking, hardcoded Recovery unverified
+        remote_js = (HERE / "static" / "remote.js").read_text(encoding="utf-8")
+        self.assertIn("active_job_action", remote_js)
+        self.assertIn("if (!sawDone)", remote_js)
+        self.assertIn('"Stream ended unexpectedly"', remote_js)
+        self.assertNotIn('payload.recovery_label || "Recovery unverified"', remote_js)
+        self.assertIn("body.preset_id = preset.id", remote_js)
 
     def test_zero_shell_true_zero_cdn_and_zero_personal_leaks_across_bridge_tree(self) -> None:
         # Dynamically construct forbidden strings so this test file stays 100% clean-room

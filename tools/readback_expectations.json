@@ -1664,7 +1664,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:af_spot_custom_c2_v1": {
     "level": 36,
@@ -1880,7 +1881,8 @@
     ],
     "trees": [],
     "pointer_count": 5,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:anamorphic_ibis_c2_v1": {
     "level": 36,
@@ -2354,7 +2356,8 @@
       ]
     ],
     "pointer_count": 20,
-    "tree_count": 7
+    "tree_count": 7,
+    "relptrs": []
   },
   "36:apple_live_photo_c2_v1": {
     "level": 36,
@@ -2731,7 +2734,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:arcade_optin_c2_v1": {
     "level": 36,
@@ -3229,7 +3233,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:astro_macro_lab_c2_v1": {
     "level": 36,
@@ -3671,7 +3676,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:auto_recog_c2_v1": {
     "level": 36,
@@ -4115,7 +4121,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:bt_a2dp_mon_c2_v1": {
     "level": 36,
@@ -4492,7 +4499,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:bt_earbud_mic_c2_v1": {
     "level": 36,
@@ -4869,7 +4877,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:bt_mic_c2_v1": {
     "level": 36,
@@ -5197,7 +5206,8 @@
     ],
     "trees": [],
     "pointer_count": 15,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:cine_fiz_cue_c2_v1": {
     "level": 36,
@@ -5609,7 +5619,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:cinema_lab_label_c2_v1": {
     "level": 36,
@@ -6261,7 +6272,8 @@
     ],
     "trees": [],
     "pointer_count": 11,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:cinema_vitals_c2_v1": {
     "level": 36,
@@ -6609,7 +6621,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:cp_wake_heal_c2_v1": {
     "level": 36,
@@ -6645,7 +6658,8 @@
     ],
     "trees": [],
     "pointer_count": 1,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:cp_wake_heal_lab_c2_v1": {
     "level": 36,
@@ -6681,7 +6695,8 @@
     ],
     "trees": [],
     "pointer_count": 1,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:cp_wake_heal_pal_c2_v1": {
     "level": 36,
@@ -6717,7 +6732,8 @@
     ],
     "trees": [],
     "pointer_count": 1,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:ddx_badpixel_c2_v1": {
     "level": 36,
@@ -6915,7 +6931,8 @@
     ],
     "trees": [],
     "pointer_count": 11,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:digital_slate_c2_v1": {
     "level": 36,
@@ -7309,7 +7326,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:dsqmenu_c2_v2": {
     "level": 36,
@@ -7842,7 +7860,8 @@
       ]
     ],
     "pointer_count": 25,
-    "tree_count": 10
+    "tree_count": 10,
+    "relptrs": []
   },
   "36:evf_auto_debounce_c2_v1": {
     "level": 36,
@@ -8074,7 +8093,8 @@
     ],
     "trees": [],
     "pointer_count": 15,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:face_af_burst_c2_v1": {
     "level": 36,
@@ -8451,7 +8471,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:ff60p_menu_c2_v1": {
     "level": 36,
@@ -8754,7 +8775,8 @@
       ]
     ],
     "pointer_count": 14,
-    "tree_count": 4
+    "tree_count": 4,
+    "relptrs": []
   },
   "36:field_triggers_c2_v1": {
     "level": 36,
@@ -9131,7 +9153,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:film_fx_live_c2_v1": {
     "level": 36,
@@ -9493,7 +9516,8 @@
     ],
     "trees": [],
     "pointer_count": 19,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:film_recipes_c2_v1": {
     "level": 36,
@@ -9956,7 +9980,8 @@
       ]
     ],
     "pointer_count": 16,
-    "tree_count": 2
+    "tree_count": 2,
+    "relptrs": []
   },
   "36:film_rolls_c2_v1": {
     "level": 36,
@@ -10318,7 +10343,8 @@
       ]
     ],
     "pointer_count": 12,
-    "tree_count": 3
+    "tree_count": 3,
+    "relptrs": []
   },
   "36:focus_hold_c2_v1": {
     "level": 36,
@@ -10684,7 +10710,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:focus_rack_c2_v1": {
     "level": 36,
@@ -11407,7 +11434,8 @@
       ]
     ],
     "pointer_count": 39,
-    "tree_count": 2
+    "tree_count": 2,
+    "relptrs": []
   },
   "36:frame_guides_c2_v1": {
     "level": 36,
@@ -13190,7 +13218,8 @@
       ]
     ],
     "pointer_count": 56,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:freed_vp_c2_v1": {
     "level": 36,
@@ -13609,7 +13638,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:ghost_overlay_c2_v1": {
     "level": 36,
@@ -13987,7 +14017,13 @@
       ]
     ],
     "pointer_count": 19,
-    "tree_count": 3
+    "tree_count": 3,
+    "relptrs": [
+      [
+        "0x5ab8c68",
+        "71e190a3979f73fb13de4067ae1895a672d16ff2bcd49e6932f6839326098ffb"
+      ]
+    ]
   },
   "36:hw_cinema_ctrl_c2_v1": {
     "level": 36,
@@ -14465,7 +14501,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:ibis_assist_c2_v1": {
     "level": 36,
@@ -14695,7 +14732,8 @@
     ],
     "trees": [],
     "pointer_count": 13,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:instax_print_c2_v1": {
     "level": 36,
@@ -15060,7 +15098,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:lang_force_en_c2_v1": {
     "level": 36,
@@ -15161,7 +15200,8 @@
     ],
     "trees": [],
     "pointer_count": 5,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:lang_unlock_c2_v1": {
     "level": 36,
@@ -15262,7 +15302,8 @@
     ],
     "trees": [],
     "pointer_count": 5,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:lcd_d65_cal_c2_v1": {
     "level": 36,
@@ -15428,7 +15469,8 @@
     ],
     "trees": [],
     "pointer_count": 9,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:lens_burst_unfilter_c2_v1": {
     "level": 36,
@@ -15774,7 +15816,8 @@
     ],
     "trees": [],
     "pointer_count": 15,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:melanin_tone_c2_v1": {
     "level": 36,
@@ -16249,7 +16292,8 @@
       ]
     ],
     "pointer_count": 22,
-    "tree_count": 8
+    "tree_count": 8,
+    "relptrs": []
   },
   "36:menu_icons_ux_c2_v1": {
     "level": 36,
@@ -16889,7 +16933,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:midi_fiz_c2_v1": {
     "level": 36,
@@ -17272,7 +17317,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:mlut_ram_c2_v1": {
     "level": 36,
@@ -18103,7 +18149,8 @@
       ]
     ],
     "pointer_count": 33,
-    "tree_count": 2
+    "tree_count": 2,
+    "relptrs": []
   },
   "36:motion_lab_c2_v1": {
     "level": 36,
@@ -18417,7 +18464,8 @@
     ],
     "trees": [],
     "pointer_count": 19,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:og_menu_c2_v1": {
     "level": 36,
@@ -18873,7 +18921,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 5
+    "tree_count": 5,
+    "relptrs": []
   },
   "36:og_menu_pal_c2_v1": {
     "level": 36,
@@ -19329,7 +19378,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 5
+    "tree_count": 5,
+    "relptrs": []
   },
   "36:pixel_shift_c2_v1": {
     "level": 36,
@@ -19752,7 +19802,8 @@
     ],
     "trees": [],
     "pointer_count": 48,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:precap_timeshift_c2_v1": {
     "level": 36,
@@ -19984,7 +20035,8 @@
     ],
     "trees": [],
     "pointer_count": 15,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:pro_audio_lab_c2_v1": {
     "level": 36,
@@ -20332,7 +20384,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:qr_labs_c2_v1": {
     "level": 36,
@@ -20745,7 +20798,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:raw_stack_c2_v1": {
     "level": 36,
@@ -21027,7 +21081,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:raw_video_c2_v1": {
     "level": 36,
@@ -21404,7 +21459,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:rec_mag_c2_v1": {
     "level": 36,
@@ -21736,7 +21792,8 @@
     ],
     "trees": [],
     "pointer_count": 13,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:scope_osd_c2_v1": {
     "level": 36,
@@ -22404,7 +22461,40 @@
     "libobj_hooks": {
       "is_dirty": "8b65d6261aac5064b741aa9d05dbb8b1da040cf742fd9f2ecef5c7e81f92de17",
       "preswap": "82ccb6ef5121295414b5ea2a990c206092c618df0a550ae100e2fa84b7339926"
-    }
+    },
+    "relptrs": [],
+    "libobj_guards": [
+      [
+        "is_dirty",
+        "0x159c28",
+        24,
+        "02c871968e7a76bc504fdfc82b52efe4f3e124ebd67ae7f405e2138d1259c179"
+      ],
+      [
+        "preswap",
+        "0x159d80",
+        24,
+        "17e1fac77a384349d6dd3a6637c85feff480357469a6a7ff60d7a15ce4c1e50e"
+      ],
+      [
+        "gperm",
+        "0x1074c8",
+        32,
+        "5e2b0e6510c61939bf4b87a7a01c7c697f520e024b4a97000218c816134f5f1d"
+      ],
+      [
+        "gfxeng",
+        "0x173a50",
+        16,
+        "9200e33ead37bc99d569327c8e61891a03875554b18a774a34d9defbba2067fd"
+      ],
+      [
+        "drain_wgt",
+        "0x173d6c",
+        32,
+        "5d3bfc940803da70a9159817a7d420510a31a86b29e0a2aac59bebbda96bca6e"
+      ]
+    ]
   },
   "36:session_snap_c2_v1": {
     "level": 36,
@@ -22870,7 +22960,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:shutter_sound_c2_v1": {
     "level": 36,
@@ -23360,7 +23451,8 @@
     ],
     "trees": [],
     "pointer_count": 21,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:srt_stream_c2_v1": {
     "level": 36,
@@ -23779,7 +23871,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:stills_fx_c2_v1": {
     "level": 36,
@@ -24485,7 +24578,8 @@
       ]
     ],
     "pointer_count": 30,
-    "tree_count": 13
+    "tree_count": 13,
+    "relptrs": []
   },
   "36:tc_jamsync_c2_v1": {
     "level": 36,
@@ -24904,7 +24998,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:ultra_hdr_c2_v1": {
     "level": 36,
@@ -25252,7 +25347,8 @@
     ],
     "trees": [],
     "pointer_count": 17,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:usb_audio_mic_c2_v1": {
     "level": 36,
@@ -25665,7 +25761,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:vertical_ntsc_c2_v1": {
     "level": 36,
@@ -25790,7 +25887,8 @@
     ],
     "trees": [],
     "pointer_count": 5,
-    "tree_count": 0
+    "tree_count": 0,
+    "relptrs": []
   },
   "36:vintage_lens_c2_v1": {
     "level": 36,
@@ -26265,7 +26363,8 @@
       ]
     ],
     "pointer_count": 22,
-    "tree_count": 8
+    "tree_count": 8,
+    "relptrs": []
   },
   "36:wifi_gallery_c2_v1": {
     "level": 36,
@@ -26648,7 +26747,8 @@
       ]
     ],
     "pointer_count": 18,
-    "tree_count": 6
+    "tree_count": 6,
+    "relptrs": []
   },
   "36:xpan_stills_c2_v1": {
     "level": 36,
@@ -27172,6 +27272,7 @@
       ]
     ],
     "pointer_count": 27,
-    "tree_count": 3
+    "tree_count": 3,
+    "relptrs": []
   }
 }

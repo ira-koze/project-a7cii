@@ -68,14 +68,7 @@ def main() -> int:
     import ct6_level1_run as R
     import parse_scope_probe as PSP
 
-    # Register our read-only Level 31 probe in memory only (0 edits to c2_level_run.py / ct6_level1_run.py)
-    C2.PINS[(PROBE_LEVEL, PROBE_DESIGN)] = PROBE_SHA256
-    C2.install()
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import camera_identity_gate as _cig
-    _cig.install_identity_gate(R, C2.c, service_required=bool(args.go or args.remove_only))
-
-    # Build exact argv for ct6_level1_run.main()
+    # Build exact argv for ct6_level1_run.main() and extract --remove-library BEFORE C2.install()!
     argv = [
         "c2_level_run.py",
         "--level", str(PROBE_LEVEL),
@@ -96,20 +89,55 @@ def main() -> int:
     else:
         ap.error("specify one of --selftest, --dry-run, --go --firmware-shown 2.01, or --remove-only")
 
+    # Register our read-only Level 31 probe in memory only (0 edits to c2_level_run.py / ct6_level1_run.py)
+    C2.PINS[(PROBE_LEVEL, PROBE_DESIGN)] = PROBE_SHA256
+    cleaned_argv = C2.take_remove_library(argv)
+    C2.install()
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import camera_identity_gate as _cig
+    _cig.install_identity_gate(R, C2.c, service_required=bool(args.go or args.remove_only))
+
     before = set(CAM_PRIV.glob("CT6_*")) if CAM_PRIV.is_dir() else set()
-    sys.argv = C2.take_remove_library(argv)
+    sys.argv = cleaned_argv
     R.main()
 
-    # After a live --go run, automatically parse the saved readcheck_result.txt!
-    if args.go and not args.remove_only and CAM_PRIV.is_dir():
-        after = sorted(set(CAM_PRIV.glob("CT6_*")) - before)
-        for d in reversed(after):
-            rc_file = d / "readcheck_result.txt"
-            if rc_file.is_file():
-                print(f"\n=== Auto-Decoding {rc_file} ===")
-                res = PSP.parse_probe_text(rc_file.read_text(encoding="utf-8", errors="replace"))
-                print(PSP.format_report(res))
-                break
+    # After any live --go or --remove-only run, verify session status, helper absence, and result file!
+    if args.go or args.remove_only:
+        import json as _json
+        after = sorted(set(CAM_PRIV.glob("CT6_*")) - before) if CAM_PRIV.is_dir() else []
+        if not after:
+            print("ERROR: No new CT6 session folder created by run_scope_probe.py.")
+            return 1
+        newest = after[-1]
+        mpath = newest / "manifest.json"
+        if not mpath.is_file():
+            print(f"ERROR: missing manifest.json in {newest.name}.")
+            return 1
+        try:
+            m = _json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(f"ERROR: malformed manifest.json in {newest.name}: {exc}")
+            return 1
+        ct6 = (m.get("results") or {}).get("ct6") or {}
+        if m.get("status") != "completed":
+            print(f"ERROR: scope probe session {newest.name} did not complete (status={m.get('status')!r}).")
+            return 1
+        if ct6.get("library_on_camera_after") is not False:
+            print(f"ERROR: helper /tmp/jiritsu/libJit.so removal not confirmed in {newest.name} (library_on_camera_after={ct6.get('library_on_camera_after')!r}).")
+            return 1
+        if args.go and not args.remove_only:
+            decoded = False
+            for d in reversed(after):
+                rc_file = d / "readcheck_result.txt"
+                if rc_file.is_file():
+                    print(f"\n=== Auto-Decoding {rc_file} ===")
+                    res = PSP.parse_probe_text(rc_file.read_text(encoding="utf-8", errors="replace"))
+                    print(PSP.format_report(res))
+                    decoded = True
+                    break
+            if not decoded:
+                print("ERROR: No readcheck_result.txt was captured by scope probe.")
+                return 1
     return 0
 
 

@@ -374,6 +374,12 @@ static void l36_emit_ptr(u32 va, int st, u64 got) {
     pb_x(got);
     puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
 }
+static void l36_emit_relptr(u32 va, int st, u64 got) {
+    puts_("  relptr "); pb_x(va); puts_(" ");
+    if (st == PB_UNREAD) { puts_("!! not readable\n"); return; }
+    pb_x(got);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET\n" : " OTHER\n");
+}
 #endif
 
 #if LEVEL == 36
@@ -560,6 +566,33 @@ static void pb_run(void) {
                                      &bad_at, &bad_kind, &bad);
     }
 
+#if LEVEL == 36
+    for (u64 i = 0; i < n_rp; i++) {
+        u64 mlo = 0, mhi = 0, mf = 0, got = 0;
+        char mp[8];
+        u64 at = pb_lo + (u64)clab_rel_ptrs[i].va;
+        u64 exp_old = clab_rel_ptrs[i].old_rel ? (pb_lo + (u64)clab_rel_ptrs[i].old_rel) : 0ULL;
+        u64 exp_new = clab_rel_ptrs[i].new_rel ? (pb_lo + (u64)clab_rel_ptrs[i].new_rel) : 0ULL;
+        if (!pb_maps_lib("", 0, at, 8, &mlo, &mhi, &mf, mp) ||
+            (mf + (at - mlo)) != (u64)clab_rel_ptrs[i].foff || !pb_rd(at, &got, 8)) {
+            l36_emit_relptr(clab_rel_ptrs[i].va, PB_UNREAD, 0ULL);
+            if (!bad) { bad_at = clab_rel_ptrs[i].va; bad_kind = 6; }
+            st_rp[i] = PB_UNREAD; bad = 1;
+            continue;
+        }
+        if (got == exp_old) {
+            l36_emit_relptr(clab_rel_ptrs[i].va, PB_STOCK, got);
+            st_rp[i] = PB_STOCK; n_stock++;
+        } else if (got == exp_new) {
+            l36_emit_relptr(clab_rel_ptrs[i].va, PB_TARGET, got);
+            st_rp[i] = PB_TARGET; n_target++;
+        } else {
+            l36_emit_relptr(clab_rel_ptrs[i].va, PB_OTHER, got);
+            if (!bad) { bad_at = clab_rel_ptrs[i].va; bad_kind = 6; }
+            st_rp[i] = PB_OTHER; bad = 1;
+        }
+    }
+#else
     for (u64 i = 0; i < n_rp; i++) {
         u64 mlo = 0, mhi = 0, mf = 0, got = 0;
         char mp[8];
@@ -581,6 +614,7 @@ static void pb_run(void) {
             st_rp[i] = PB_OTHER; bad = 1;
         }
     }
+#endif
 
 #if LEVEL == 36
     for (u64 i = 0; i < n_p; i++) {

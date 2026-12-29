@@ -495,13 +495,24 @@
           name: item.name,
           bytes: item.bytes,
           expectedSha256: item.expectedSha256,
+          expectedLevel: item.expectedLevel,
         });
-        appendLog("Result (" + item.name + "): " + (res.resultText.trim() || "status 0x" + res.uploadStatus.toString(16)));
+        if (!res || res.uploadStatus !== P.ST_OK || !res.verdict || res.verdict.ok !== true) {
+          throw new Error(
+            "Module " + item.name + " returned unverified result (status=0x" +
+            (res ? res.uploadStatus.toString(16) : "unknown") +
+            ", verdict=" + (res && res.verdict ? res.verdict.reason : "missing") + ")."
+          );
+        }
+        appendLog(
+          "PASS (" + item.name + "): " + res.verdict.reason + " — " +
+          (res.resultText.trim().split("\n").slice(-2).join(" | ") || "status 0x0")
+        );
         setProgress(((i + 1) / items.length) * 100);
       }
       deviceStatus.textContent = "Finished loading " + items.length + " verified module(s) into volatile RAM.";
     } catch (err) {
-      appendLog("Deployment stopped safely: " + err.message);
+      appendLog("Deployment aborted: " + err.message);
       deviceStatus.textContent = "Stopped: " + err.message;
     } finally {
       updateButtons();

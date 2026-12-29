@@ -6,7 +6,7 @@ import UIKit
 import AVFoundation
 #endif
 
-// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v44.3) Native iOS / iPadOS SwiftUI Companion
+// MARK: - Sony a7C II (ILCE-7CM2, Ver. 2.01 · v44.4) Native iOS / iPadOS SwiftUI Companion
 //
 // Honest Apple Sandbox Architecture:
 //   - Unjailbroken iPhone cannot issue raw libusb / SCSI vendor transfers over USB-C.
@@ -16,7 +16,7 @@ import AVFoundation
 //     to apps/bridge/bridge_server.py v3.2.0 (Mac, Windows, or $15 pocket Raspberry Pi Zero 2 W)
 //     using a per-session 256-bit Bearer token and live SSE streaming.
 
-private let companionAppVersion = "44.3"
+private let companionAppVersion = "44.4"
 
 @main
 struct A7CIICompanionApp: App {
@@ -93,7 +93,7 @@ struct SuiteModeInfo: Identifiable, Codable, Hashable {
 
     static let fallbackModes: [SuiteModeInfo] = [
         SuiteModeInfo(
-            id: "multi", title: "Cinema Lab v44.3 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
+            id: "multi", title: "Cinema Lab v44.4 Flagship + 6-Mode Open Gate (Recommended)", raster: "Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
             aspect: "Live Menu", palOnly: false, openGate: true, recommended: true,
             summary: "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f), native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR -> DNG, Pro Audio + LTC, Cinema Vitals + 48°C Shield, 4-Point Cine FIZ, Session Snapshot, Hardware Cinema Control (G01 #15), Live Focus Magnifier During Movie REC (G01 #17), Native Vertical Display + NTSC Popup Skip, 4-Group 61-Tool Cinema Lab, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ / Instax Link Print & Proven 911 ms Wake-Heal.",
             playbackNote: "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K."
@@ -233,6 +233,7 @@ struct BridgeStatusDTO: Codable {
     let cameras: [UsbCameraInfoDTO]
     let usbError: String?
     let activeJobId: String?
+    let activeJobAction: String?
 
     enum CodingKeys: String, CodingKey {
         case platform, cameras
@@ -241,6 +242,7 @@ struct BridgeStatusDTO: Codable {
         case suiteAvailable = "suite_available"
         case usbError = "usb_error"
         case activeJobId = "active_job_id"
+        case activeJobAction = "active_job_action"
     }
 }
 
@@ -348,8 +350,106 @@ struct JobCreatePayload: Codable {
     }
 }
 
+struct PutbackPlanPayload: Codable {
+    let mode: String
+    let pal: Bool
+    let hevc25: Bool
+    let hevc30: Bool
+    let proBitrate: Bool
+    let siHevc: Bool
+    let legacy4k: Bool
+    let precap: Bool
+    let wakeHeal: Bool
+    let imolaMaster: Bool
+    let tuneGrain: Bool
+    let btMic: Bool
+    let btA2dp: Bool
+    let btEarbudMic: Bool
+    let fieldTriggers: Bool
+    let vintageLens: Bool
+    let wifiGallery: Bool
+    let appleLivePhoto: Bool
+    let faceAfBurst: Bool
+    let melaninLab: Bool
+    let afPro: Bool
+    let usbMic: Bool
+    let qrLabs: Bool
+    let srtMonitor: Bool
+    let anamorphicIbis: Bool
+    let tcJamsync: Bool
+    let freedVp: Bool
+    let midiFiz: Bool
+    let instaxPrint: Bool
+    let afSpot: Bool
+    let labFf60p2f: Bool
+    let labAllfps: Bool
+    let lab6k30pScope: Bool
+    let labSq240p: Bool
+    let lab58k50p: Bool
+    let labOg30p4k: Bool
+    let labScope30p12b: Bool
+    let labOg1080Hfr: Bool
+    let labOg1080120p: Bool
+    let labGate3Pal50: Bool
+    let labScope120p: Bool
+    let unlockLang: Bool
+    let forceEnglish: Bool
+    let disabledModules: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case mode, pal, hevc25, hevc30, precap
+        case proBitrate = "pro_bitrate"
+        case siHevc = "si_hevc"
+        case legacy4k = "legacy_4k"
+        case wakeHeal = "wake_heal"
+        case imolaMaster = "imola_master"
+        case tuneGrain = "tune_grain"
+        case btMic = "bt_mic"
+        case btA2dp = "bt_a2dp"
+        case btEarbudMic = "bt_earbud_mic"
+        case fieldTriggers = "field_triggers"
+        case vintageLens = "vintage_lens"
+        case wifiGallery = "wifi_gallery"
+        case appleLivePhoto = "apple_live_photo"
+        case faceAfBurst = "face_af_burst"
+        case melaninLab = "melanin_lab"
+        case afPro = "af_pro"
+        case usbMic = "usb_mic"
+        case qrLabs = "qr_labs"
+        case srtMonitor = "srt_monitor"
+        case anamorphicIbis = "anamorphic_ibis"
+        case tcJamsync = "tc_jamsync"
+        case freedVp = "freed_vp"
+        case midiFiz = "midi_fiz"
+        case instaxPrint = "instax_print"
+        case afSpot = "af_spot"
+        case labFf60p2f = "lab_ff60p_2f"
+        case labAllfps = "lab_allfps"
+        case lab6k30pScope = "lab_6k30p_scope"
+        case labSq240p = "lab_sq240p"
+        case lab58k50p = "lab_58k_50p"
+        case labOg30p4k = "lab_og30p_4k"
+        case labScope30p12b = "lab_scope30p_12b"
+        case labOg1080Hfr = "lab_og1080_hfr"
+        case labOg1080120p = "lab_og1080_120p"
+        case labGate3Pal50 = "lab_gate3_pal50"
+        case labScope120p = "lab_scope120p"
+        case unlockLang = "unlock_lang"
+        case forceEnglish = "force_english"
+        case disabledModules = "disabled_modules"
+    }
+}
+
+struct PutbackCreatePayload: Codable {
+    let mode: String
+    let pal: Bool
+    let live: Bool
+    let plan: PutbackPlanPayload
+}
+
 struct JobSnapshotDTO: Codable {
     let jobId: String
+    let action: String?
     let status: String
     let step: Int
     let totalSteps: Int
@@ -358,13 +458,17 @@ struct JobSnapshotDTO: Codable {
     let error: String?
     let lines: [String]
     let warnings: [String]?
+    let recoveryStatus: String?
+    let recoveryLabel: String?
 
     enum CodingKeys: String, CodingKey {
-        case status, step, error, lines, warnings
+        case action, status, step, error, lines, warnings
         case jobId = "job_id"
         case totalSteps = "total_steps"
         case currentLabel = "current_label"
         case exitCode = "exit_code"
+        case recoveryStatus = "recovery_status"
+        case recoveryLabel = "recovery_label"
     }
 }
 
@@ -424,6 +528,9 @@ final class BridgeClient: ObservableObject {
     @Published var disabledModules: Set<String> = []
 
     @Published var activeJobId: String?
+    @Published var activeJobAction: String?
+    @Published var recoveryStatus: String?
+    @Published var recoveryLabel: String?
     @Published var isRunning = false
     @Published var progressStep = 0
     @Published var progressTotal = 1
@@ -432,6 +539,7 @@ final class BridgeClient: ObservableObject {
     @Published var lastError: String?
 
     private var streamTask: Task<Void, Never>?
+    private var completedJobId: String?
 
     var selectedMode: SuiteModeInfo {
         modes.first(where: { $0.id == selectedModeId }) ?? modes[0]
@@ -483,9 +591,28 @@ final class BridgeClient: ObservableObject {
                 lastError = "Bridge returned HTTP \(http.statusCode)."
                 return
             }
-            bridgeStatus = try JSONDecoder().decode(BridgeStatusDTO.self, from: data)
+            let decodedStatus = try JSONDecoder().decode(BridgeStatusDTO.self, from: data)
+            bridgeStatus = decodedStatus
             connected = true
             lastError = nil
+
+            // Re-attach cleanly when the bridge already has an active job running.
+            if let remoteJobId = decodedStatus.activeJobId,
+               !remoteJobId.isEmpty,
+               remoteJobId != completedJobId,
+               (!isRunning || activeJobId != remoteJobId) {
+                let remoteAction = decodedStatus.activeJobAction.flatMap { $0.isEmpty ? nil : $0 }
+                activeJobId = remoteJobId
+                activeJobAction = remoteAction
+                recoveryStatus = nil
+                recoveryLabel = nil
+                isRunning = true
+                progressLabel = initialProgressLabel(for: remoteAction ?? "job")
+                streamTask?.cancel()
+                streamTask = Task { [weak self] in
+                    await self?.streamEvents(jobId: remoteJobId)
+                }
+            }
 
             if let modeReq = try? authorizedRequest(path: "/api/modes"),
                let (mData, mResp) = try? await URLSession.shared.data(for: modeReq),
@@ -532,6 +659,11 @@ final class BridgeClient: ObservableObject {
             lastError = "Pair with your USB bridge first."
             return
         }
+        // Clear any prior job's recovery badge before dispatching a new request.
+        completedJobId = nil
+        recoveryStatus = nil
+        recoveryLabel = nil
+        activeJobAction = action
         let isMenus = selectedModeId == "menus-only"
         let allow2f = selectedModeId == "multi" || isMenus
         let payload = JobCreatePayload(
@@ -593,13 +725,17 @@ final class BridgeClient: ObservableObject {
                 return
             }
             let snap = try JSONDecoder().decode(JobSnapshotDTO.self, from: data)
+            let resolvedAction = snap.action ?? action
             activeJobId = snap.jobId
+            activeJobAction = resolvedAction
+            recoveryStatus = snap.recoveryStatus == "unverified" ? "unverified" : nil
+            recoveryLabel = snap.recoveryStatus == "unverified" ? "Recovery unverified" : nil
             isRunning = true
             progressStep = snap.step
             progressTotal = max(1, snap.totalSteps)
-            progressLabel = "Running \(action) (\(selectedModeId))..."
+            progressLabel = initialProgressLabel(for: resolvedAction)
             lastError = nil
-            appendLog("=== Job \(snap.jobId) started (\(action), mode=\(selectedModeId)) ===")
+            appendLog("=== Job \(snap.jobId) started (\(resolvedAction), mode=\(selectedModeId)) ===")
             for warning in snap.warnings ?? [] {
                 appendLog(warning)
             }
@@ -614,6 +750,129 @@ final class BridgeClient: ObservableObject {
         }
     }
 
+    private func buildCurrentPutbackPlan() -> PutbackPlanPayload {
+        let isMenus = selectedModeId == "menus-only"
+        let allow2f = selectedModeId == "multi" || isMenus
+        return PutbackPlanPayload(
+            mode: selectedModeId,
+            pal: effectivePal,
+            hevc25: useHevc25,
+            hevc30: !effectivePal && selectedModeId != "shutter-only" ? useHevc30 : false,
+            proBitrate: (selectedModeId == "4k" || isMenus) ? useProBitrate : false,
+            siHevc: selectedModeId == "5.7k" ? useSiHevc : false,
+            legacy4k: selectedModeId == "4k" ? useLegacy4k : false,
+            precap: selectedModeId != "shutter-only" ? usePrecap : false,
+            wakeHeal: selectedModeId != "shutter-only" ? useWakeHeal : true,
+            imolaMaster: selectedModeId != "shutter-only" ? useImolaMaster : false,
+            tuneGrain: (selectedModeId != "shutter-only" && !useImolaMaster) ? useTuneGrain : false,
+            btMic: selectedModeId != "shutter-only" ? useBtMic : false,
+            btA2dp: selectedModeId != "shutter-only" ? useBtA2dp : false,
+            btEarbudMic: selectedModeId != "shutter-only" ? useBtEarbudMic : false,
+            fieldTriggers: selectedModeId != "shutter-only" ? useFieldTriggers : false,
+            vintageLens: selectedModeId != "shutter-only" ? useVintageLens : false,
+            wifiGallery: selectedModeId != "shutter-only" ? useWifiGallery : false,
+            appleLivePhoto: selectedModeId != "shutter-only" ? useAppleLivePhoto : false,
+            faceAfBurst: selectedModeId != "shutter-only" ? useFaceAfBurst : false,
+            melaninLab: selectedModeId != "shutter-only" ? useMelaninLab : false,
+            afPro: selectedModeId != "shutter-only" ? useAfPro : false,
+            usbMic: selectedModeId != "shutter-only" ? useUsbMic : false,
+            qrLabs: selectedModeId != "shutter-only" ? useQrLabs : false,
+            srtMonitor: selectedModeId != "shutter-only" ? useSrtMonitor : false,
+            anamorphicIbis: selectedModeId != "shutter-only" ? useAnamorphicIbis : false,
+            tcJamsync: selectedModeId != "shutter-only" ? useTcJamsync : false,
+            freedVp: selectedModeId != "shutter-only" ? useFreedVp : false,
+            midiFiz: selectedModeId != "shutter-only" ? useMidiFiz : false,
+            instaxPrint: selectedModeId != "shutter-only" ? useInstaxPrint : false,
+            afSpot: selectedModeId != "shutter-only" ? useAfSpot : false,
+            labFf60p2f: allow2f && !hasStandaloneLab ? useLabFf60p2f : false,
+            labAllfps: isMenus ? useLabAllfps : false,
+            lab6k30pScope: (isMenus && !effectivePal) ? useLab6k30pScope : false,
+            labSq240p: isMenus ? useLabSq240p : false,
+            lab58k50p: isMenus ? useLab58k50p : false,
+            labOg30p4k: (isMenus && !effectivePal) ? useLabOg30p4k : false,
+            labScope30p12b: (isMenus && !effectivePal) ? useLabScope30p12b : false,
+            labOg1080Hfr: isMenus ? useLabOg1080Hfr : false,
+            labOg1080120p: isMenus ? useLabOg1080120p : false,
+            labGate3Pal50: (isMenus && effectivePal) ? useLabGate3Pal50 : false,
+            labScope120p: isMenus ? useLabScope120p : false,
+            unlockLang: (selectedModeId != "shutter-only" && !useForceEnglish) ? useUnlockLang : false,
+            forceEnglish: selectedModeId != "shutter-only" ? useForceEnglish : false,
+            disabledModules: Array(disabledModules).sorted()
+        )
+    }
+
+    func startPutback(live: Bool) async {
+        guard config.isConfigured else {
+            lastError = "Pair with your USB bridge first."
+            return
+        }
+        // Clear any prior job's recovery badge before dispatching put-back (including dry-run / non-202 errors).
+        completedJobId = nil
+        recoveryStatus = nil
+        recoveryLabel = nil
+        activeJobAction = live ? "putback" : "putback-selftest"
+        let payload = PutbackCreatePayload(
+            mode: selectedModeId,
+            pal: effectivePal,
+            live: live,
+            plan: buildCurrentPutbackPlan()
+        )
+        let fallbackAction = live ? "putback" : "putback-selftest"
+        do {
+            let body = try JSONEncoder().encode(payload)
+            let req = try authorizedRequest(path: "/api/remote/putback", method: "POST", body: body)
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return }
+            guard http.statusCode == 202 else {
+                let text = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+                lastError = "Bridge refused put-back (\(http.statusCode)): \(text)"
+                if live {
+                    applyTerminalState(
+                        action: "putback",
+                        status: "failed",
+                        recoveryStatus: "unverified",
+                        recoveryLabel: nil,
+                        error: lastError
+                    )
+                }
+                appendLog("FAIL  \(lastError ?? "")")
+                return
+            }
+            let snap = try JSONDecoder().decode(JobSnapshotDTO.self, from: data)
+            let resolvedAction = snap.action ?? fallbackAction
+            activeJobId = snap.jobId
+            activeJobAction = resolvedAction
+            recoveryStatus = snap.recoveryStatus == "unverified" ? "unverified" : nil
+            recoveryLabel = snap.recoveryStatus == "unverified" ? "Recovery unverified" : nil
+            isRunning = true
+            progressStep = snap.step
+            progressTotal = max(1, snap.totalSteps)
+            progressLabel = initialProgressLabel(for: resolvedAction)
+            lastError = nil
+            appendLog("=== Job \(snap.jobId) started (\(resolvedAction), mode=\(selectedModeId)) ===")
+            for warning in snap.warnings ?? [] {
+                appendLog(warning)
+            }
+
+            streamTask?.cancel()
+            streamTask = Task { [weak self] in
+                await self?.streamEvents(jobId: snap.jobId)
+            }
+        } catch {
+            lastError = "Failed to start put-back: \(error.localizedDescription)"
+            if live {
+                applyTerminalState(
+                    action: "putback",
+                    status: "failed",
+                    recoveryStatus: "unverified",
+                    recoveryLabel: nil,
+                    error: lastError
+                )
+            }
+            appendLog("FAIL  \(lastError ?? "")")
+        }
+    }
+
     func cancelActiveJob() async {
         guard let jobId = activeJobId else { return }
         if let req = try? authorizedRequest(path: "/api/jobs/\(jobId)/cancel", method: "POST", body: Data("{}".utf8)) {
@@ -622,8 +881,103 @@ final class BridgeClient: ObservableObject {
         }
     }
 
+    private func initialProgressLabel(for action: String) -> String {
+        switch action {
+        case "selftest":
+            return "Running offline self-test (\(selectedModeId))..."
+        case "putback":
+            return "Running live Put-Back recovery (\(selectedModeId))..."
+        case "putback-selftest":
+            return "Running Put-Back dry-run check (\(selectedModeId))..."
+        case "go":
+            return "Applying live RAM suite (\(selectedModeId))..."
+        default:
+            return "Running \(action) (\(selectedModeId))..."
+        }
+    }
+
+    private func isPutbackAction(_ action: String?, recoveryStatus: String?) -> Bool {
+        action == "putback" || recoveryStatus != nil
+    }
+
+    private func formatTerminalLabel(
+        action: String?,
+        status: String,
+        recoveryStatus: String?,
+        recoveryLabel: String?,
+        error: String?
+    ) -> String {
+        if isPutbackAction(action, recoveryStatus: recoveryStatus) {
+            // Fail closed: ONLY display "Restored" when status == "succeeded" AND recovery_status == "restored".
+            if status == "succeeded" && recoveryStatus == "restored" {
+                if let lbl = recoveryLabel, !lbl.isEmpty {
+                    return lbl
+                }
+                return "Restored"
+            }
+            if status == "cancelled" {
+                return "Recovery unverified (cancelled — pull camera battery 10–15s to restore stock)."
+            }
+            return "Recovery unverified — pull camera battery for 10–15s to restore stock."
+        }
+        if status == "succeeded" {
+            switch action {
+            case "selftest":
+                return "Self-test passed (simulation only — camera unchanged)."
+            case "putback-selftest":
+                return "Put-Back dry-run check passed (simulation only — camera unchanged)."
+            case "go":
+                return "Live RAM apply completed cleanly."
+            default:
+                return "Completed cleanly."
+            }
+        }
+        if status == "cancelled" {
+            return "Cancelled."
+        }
+        if let err = error, !err.isEmpty {
+            return "Failed: \(err)"
+        }
+        return "Finished: \(status)"
+    }
+
+    private func applyTerminalState(
+        action: String?,
+        status: String,
+        recoveryStatus incomingRecoveryStatus: String?,
+        recoveryLabel incomingRecoveryLabel: String?,
+        error: String?
+    ) {
+        if let act = action, !act.isEmpty {
+            activeJobAction = act
+        }
+        let effectiveAction = action ?? activeJobAction
+        let isPutback = isPutbackAction(effectiveAction, recoveryStatus: incomingRecoveryStatus ?? recoveryStatus)
+        if isPutback {
+            if status == "succeeded" && incomingRecoveryStatus == "restored" {
+                recoveryStatus = "restored"
+                recoveryLabel = (incomingRecoveryLabel?.isEmpty == false) ? incomingRecoveryLabel! : "Restored"
+            } else {
+                // Fail closed: never trust a spoofed or stale recovery_label on any non-restored outcome.
+                recoveryStatus = "unverified"
+                recoveryLabel = "Recovery unverified"
+            }
+        } else {
+            recoveryStatus = nil
+            recoveryLabel = nil
+        }
+        progressLabel = formatTerminalLabel(
+            action: effectiveAction,
+            status: status,
+            recoveryStatus: recoveryStatus,
+            recoveryLabel: recoveryLabel,
+            error: error
+        )
+    }
+
     private func streamEvents(jobId: String) async {
         defer { isRunning = false }
+        var sawDone = false
         do {
             let req = try authorizedRequest(path: "/api/jobs/\(jobId)/events")
             let (bytes, resp) = try await URLSession.shared.bytes(for: req)
@@ -640,10 +994,16 @@ final class BridgeClient: ObservableObject {
                     let jsonStr = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
                     handleSsePayload(event: currentEvent, jsonText: jsonStr)
                     if currentEvent == "done" {
+                        sawDone = true
+                        completedJobId = jobId
                         await refreshStatus()
                         return
                     }
                 }
+            }
+            // Clean SSE EOF without a terminal "done" frame: poll final state rather than hanging on "Running...".
+            if !sawDone && !Task.isCancelled {
+                await pollUntilDone(jobId: jobId)
             }
         } catch {
             if !Task.isCancelled {
@@ -655,8 +1015,35 @@ final class BridgeClient: ObservableObject {
     private func handleSsePayload(event: String, jsonText: String) {
         guard let data = jsonText.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            if event == "done" {
+                applyTerminalState(
+                    action: activeJobAction,
+                    status: "failed",
+                    recoveryStatus: isPutbackAction(activeJobAction, recoveryStatus: recoveryStatus) ? "unverified" : nil,
+                    recoveryLabel: nil,
+                    error: "Unparseable completion payload"
+                )
+                isRunning = false
+            }
             return
         }
+        let payloadAction = (obj["action"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if let act = payloadAction {
+            activeJobAction = act
+        }
+        let payloadRecoveryStatus: String?
+        if let rs = obj["recovery_status"] as? String, !rs.isEmpty {
+            payloadRecoveryStatus = rs
+        } else {
+            payloadRecoveryStatus = nil
+        }
+        let payloadRecoveryLabel: String?
+        if let rl = obj["recovery_label"] as? String, !rl.isEmpty {
+            payloadRecoveryLabel = rl
+        } else {
+            payloadRecoveryLabel = nil
+        }
+
         switch event {
         case "log":
             if let line = obj["line"] as? String {
@@ -665,11 +1052,35 @@ final class BridgeClient: ObservableObject {
         case "progress":
             if let s = obj["step"] as? Int { progressStep = s }
             if let t = obj["total_steps"] as? Int, t > 0 { progressTotal = t }
-            if let lbl = obj["label"] as? String { progressLabel = lbl }
+            let st = (obj["status"] as? String) ?? "running"
+            if st != "running" {
+                applyTerminalState(
+                    action: payloadAction ?? activeJobAction,
+                    status: st,
+                    recoveryStatus: payloadRecoveryStatus,
+                    recoveryLabel: payloadRecoveryLabel,
+                    error: obj["error"] as? String
+                )
+            } else {
+                // Never display "restored" while status == "running"; only surface unverified faults mid-run.
+                if payloadRecoveryStatus == "unverified" {
+                    recoveryStatus = "unverified"
+                    recoveryLabel = "Recovery unverified"
+                }
+                if let lbl = obj["label"] as? String { progressLabel = lbl }
+            }
         case "done":
-            let st = (obj["status"] as? String) ?? "done"
-            progressLabel = st == "succeeded" ? "Completed cleanly." : "Finished: \(st)"
-            appendLog("=== Job \(st) ===")
+            let st = (obj["status"] as? String) ?? "failed"
+            let errMsg = obj["error"] as? String
+            applyTerminalState(
+                action: payloadAction ?? activeJobAction,
+                status: st,
+                recoveryStatus: payloadRecoveryStatus,
+                recoveryLabel: payloadRecoveryLabel,
+                error: errMsg
+            )
+            let suffix = recoveryLabel.map { " (\($0))" } ?? ""
+            appendLog("=== Job \(st)\(suffix) ===")
             isRunning = false
         default:
             break
@@ -682,17 +1093,41 @@ final class BridgeClient: ObservableObject {
                 let req = try authorizedRequest(path: "/api/jobs/\(jobId)")
                 let (data, _) = try await URLSession.shared.data(for: req)
                 let snap = try JSONDecoder().decode(JobSnapshotDTO.self, from: data)
+                if let act = snap.action, !act.isEmpty {
+                    activeJobAction = act
+                }
                 progressStep = snap.step
                 progressTotal = max(1, snap.totalSteps)
-                progressLabel = snap.currentLabel
                 logs = snap.lines
                 if snap.status != "running" {
+                    applyTerminalState(
+                        action: snap.action ?? activeJobAction,
+                        status: snap.status,
+                        recoveryStatus: snap.recoveryStatus,
+                        recoveryLabel: snap.recoveryLabel,
+                        error: snap.error
+                    )
+                    completedJobId = jobId
                     isRunning = false
                     await refreshStatus()
                     return
                 }
+                if snap.recoveryStatus == "unverified" {
+                    recoveryStatus = "unverified"
+                    recoveryLabel = "Recovery unverified"
+                }
+                progressLabel = snap.currentLabel
             } catch {
                 lastError = "Polling error: \(error.localizedDescription)"
+                if isPutbackAction(activeJobAction, recoveryStatus: recoveryStatus) {
+                    applyTerminalState(
+                        action: activeJobAction,
+                        status: "failed",
+                        recoveryStatus: "unverified",
+                        recoveryLabel: nil,
+                        error: lastError
+                    )
+                }
                 isRunning = false
                 return
             }
@@ -707,6 +1142,7 @@ struct CompanionRootView: View {
     @StateObject private var client = BridgeClient()
     @State private var showPairingSheet = false
     @State private var showLiveConfirm = false
+    @State private var showPutbackConfirm = false
 
     var body: some View {
         NavigationStack {
@@ -744,6 +1180,14 @@ struct CompanionRootView: View {
                 }
             } message: {
                 Text("Ensure camera is cold-booted, Mode dial on STILLS, and USB Connection Mode = Mass Storage. Zero NAND flash is written.")
+            }
+            .alert("Restore Camera to Stock (Put-Back)?", isPresented: $showPutbackConfirm) {
+                Button("Cancel", role: .cancel) {}
+                Button("Run Put-Back", role: .destructive) {
+                    Task { await client.startPutback(live: true) }
+                }
+            } message: {
+                Text("Runs verified reverse-order volatile RAM Put-Back over USB. If recovery is unverified, power camera OFF and pull the NP-FZ100 battery for 10–15 seconds.")
             }
             .onChange(of: client.selectedModeId) { _ in
                 if client.selectedMode.palOnly {
@@ -844,9 +1288,15 @@ struct CompanionRootView: View {
                     .font(.caption)
                     .foregroundStyle(CinemaTheme.red)
             } else if let cam = client.bridgeStatus?.cameras.first {
-                Text("\(cam.label) (driver: \(cam.driver))")
-                    .font(.caption)
-                    .foregroundStyle(CinemaTheme.muted)
+                if isStuckServiceCamera(cam) {
+                    Text("Camera is stuck in Sony Service PID 054C:096F. Unplug USB, turn power OFF, remove the NP-FZ100 battery for 10–15 seconds, then boot in STILLS + Mass Storage.")
+                        .font(.caption)
+                        .foregroundStyle(CinemaTheme.red)
+                } else {
+                    Text("\(cam.label) (driver: \(cam.driver))")
+                        .font(.caption)
+                        .foregroundStyle(CinemaTheme.muted)
+                }
             } else {
                 Text("Connect bridge host (Mac / Windows / Pi Zero 2 W) to a7C II via USB-C.")
                     .font(.caption)
@@ -855,10 +1305,17 @@ struct CompanionRootView: View {
         }
     }
 
+    private func isStuckServiceCamera(_ cam: UsbCameraInfoDTO) -> Bool {
+        cam.state == "stuck_service" || cam.vidPid.uppercased() == "054C:096F"
+    }
+
     private var statusColor: Color {
         guard client.connected else { return CinemaTheme.muted }
-        guard let state = client.bridgeStatus?.cameras.first?.state else { return CinemaTheme.accent }
-        switch state {
+        guard let cam = client.bridgeStatus?.cameras.first else { return CinemaTheme.accent }
+        if isStuckServiceCamera(cam) {
+            return CinemaTheme.red
+        }
+        switch cam.state {
         case "mass_storage": return CinemaTheme.green
         case "service_mode": return CinemaTheme.sky
         default: return CinemaTheme.accent
@@ -869,6 +1326,9 @@ struct CompanionRootView: View {
         guard client.connected else { return "Bridge Offline — Tap Pair Bridge" }
         guard let cam = client.bridgeStatus?.cameras.first else {
             return "Bridge Online — No Sony Camera Detected"
+        }
+        if isStuckServiceCamera(cam) {
+            return "\(cam.vidPid) · Stuck Service Mode — Power OFF & Pull Battery (10–15s)"
         }
         switch cam.state {
         case "service_mode":
@@ -1217,6 +1677,13 @@ struct CompanionRootView: View {
                 .foregroundStyle(.black)
                 .disabled(!client.connected || client.isRunning)
 
+                Button("Put-Back") {
+                    showPutbackConfirm = true
+                }
+                .buttonStyle(.bordered)
+                .tint(CinemaTheme.green)
+                .disabled(!client.connected || client.isRunning)
+
                 if client.isRunning {
                     Button("Stop") {
                         Task { await client.cancelActiveJob() }
@@ -1226,9 +1693,25 @@ struct CompanionRootView: View {
                 }
             }
 
+            if let recLabel = client.recoveryLabel,
+               client.recoveryStatus == "unverified" || (!client.isRunning && client.recoveryStatus == "restored") {
+                let isVerifiedRestored = !client.isRunning && client.recoveryStatus == "restored"
+                Text(isVerifiedRestored ? recLabel : "Recovery unverified")
+                    .font(.caption2.bold())
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background((isVerifiedRestored ? CinemaTheme.green : CinemaTheme.red).opacity(0.18))
+                    .foregroundStyle(isVerifiedRestored ? CinemaTheme.green : CinemaTheme.red)
+                    .clipShape(Capsule())
+            }
+
             Text(client.progressLabel)
                 .font(.caption)
-                .foregroundStyle(CinemaTheme.text)
+                .foregroundStyle(
+                    client.recoveryStatus == "unverified"
+                        ? CinemaTheme.red
+                        : ((!client.isRunning && client.recoveryStatus == "restored") ? CinemaTheme.green : CinemaTheme.text)
+                )
             ProgressView(value: Double(client.progressStep), total: Double(max(1, client.progressTotal)))
                 .tint(CinemaTheme.accent)
 

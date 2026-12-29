@@ -60,10 +60,20 @@ class A7CIILoaderApp:
         self.root.configure(bg=PALETTE["bg"])
 
         self._event_queue: queue.Queue[tuple[str, Any]] = queue.Queue()
+        self._proc_lock = threading.Lock()
         self._proc: subprocess.Popen[str] | None = None
         self._worker: threading.Thread | None = None
         self._usb_polling = False
         self._running = False
+        self._active_action: str | None = None
+        self._cancelled = False
+        self._recovery_nonce: str | None = None
+        self._putback_tracker: M.PutbackProofTracker | None = None
+        self._saw_selftest_pass = False
+        self._saw_applied_pass = False
+        self._last_applied_suite_path: Path | None = None
+        self._last_run_outcome: M.RunOutcome | None = None
+        self._subprocess_timeout_sec: float = 600.0
 
         # Reactive UI variables
         self.mode_var = tk.StringVar(value="multi")
@@ -762,7 +772,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 53 v44.3 toggles)
+        # Feature Modules (scrollable 2-column grid for all 53 v44.4 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -862,6 +872,24 @@ class A7CIILoaderApp:
             state="disabled",
         )
         self.cancel_btn.pack(side="right")
+
+        putback_row = tk.Frame(action_card, bg=PALETTE["surface"])
+        putback_row.pack(fill="x", pady=(0, 8))
+        self.putback_selftest_btn = ttk.Button(
+            putback_row,
+            text="Verify Put-Back (Offline)",
+            style="Secondary.TButton",
+            command=lambda: self._start_run("putback-selftest"),
+        )
+        self.putback_selftest_btn.pack(side="left", padx=(0, 8))
+
+        self.putback_btn = ttk.Button(
+            putback_row,
+            text="Safe Put-Back (Restore Stock)",
+            style="Danger.TButton",
+            command=lambda: self._start_run("putback"),
+        )
+        self.putback_btn.pack(side="left")
 
         ttk.Label(action_card, textvariable=self.progress_label_var, style="Card.TLabel").pack(
             anchor="w", pady=(0, 4)
@@ -1255,9 +1283,17 @@ class A7CIILoaderApp:
             self.usb_detail_var.set(err)
             return
 
+        stuck = [c for c in cams if c.state == "stuck_service"]
         service = [c for c in cams if c.state == "service_mode"]
         msc = [c for c in cams if c.state == "mass_storage"]
-        if service:
+        if stuck:
+            cam = stuck[0]
+            self.usb_status_var.set(f"● {cam.vid_pid} Stuck Service (Battery Pull)")
+            self.usb_badge.configure(bg="#3F1215", fg=PALETTE["red"])
+            self.usb_detail_var.set(
+                "Detected 054C:096F (stuck service mode) — power OFF, unplug USB, and pull battery for 10–15s."
+            )
+        elif service:
             cam = service[0]
             self.usb_status_var.set(f"● {cam.vid_pid} Service Mode")
             self.usb_badge.configure(bg="#0C2D48", fg=PALETTE["sky"])
@@ -1280,8 +1316,17 @@ class A7CIILoaderApp:
                 "Cold boot camera -> Mode dial on STILLS -> Setup > USB > Mass Storage -> plug USB-C"
             )
 
+    def _set_action_buttons_state(self, state: str) -> None:
+        for attr in ("selftest_btn", "apply_btn", "putback_selftest_btn", "putback_btn"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.configure(state=state)
+
     def _start_run(self, action: str) -> None:
         if self._running:
+            return
+        if action not in M.ALLOWED_ACTIONS:
+            self.messagebox.showerror("Invalid Action", f"Unsupported action: {action}")
             return
         plan = self.current_plan()
         errors = M.validate_plan(plan)
@@ -1289,70 +1334,194 @@ class A7CIILoaderApp:
             self.messagebox.showerror("Invalid Configuration", "\n".join(errors))
             return
 
-        if not self.suite_script.is_file():
+        if M._is_symlink_or_junction(self.suite_script) or not self.suite_script.is_file():
             self.messagebox.showerror(
                 "Launcher Script Not Found",
-                f"Expected tools/apply_a7cii_suite.py at:\n{self.suite_script}",
+                f"Expected regular tools/apply_a7cii_suite.py at:\n{self.suite_script}",
             )
             return
 
-        argv = M.build_cli_args(plan, action=action)
-        if action == "go":
-            est = M.estimate_step_count(plan)
-            ok = self.messagebox.askyesno(
-                "Confirm Live USB Apply",
-                f"Apply {est} volatile RAM-only steps ({plan.mode}, {plan.effective_family()}) "
-                "over USB?\n\n"
-                "Checklist:\n"
-                "• Camera cold-booted (battery out 10–15s if previously loaded)\n"
-                "• Mode dial set to STILLS\n"
-                "• USB Connection Mode = Mass Storage\n\n"
-                "Zero NAND flash is written. Continue?",
+        recovery_nonce: str | None = None
+        use_putback_last = False
+        est_total = max(1, M.estimate_step_count(plan))
+
+        if action in ("putback", "putback-selftest"):
+            saved_path = M.resolve_last_applied_suite_path(
+                self.suite_script,
+                getattr(self, "_last_applied_suite_path", None),
             )
-            if not ok:
+            saved_session = M.load_last_applied_suite(saved_path)
+            use_putback_last = saved_session is not None
+            required_flag = "--putback-last" if use_putback_last else "--putback"
+            if not M.script_supports_flag(self.suite_script, required_flag):
+                self._append_log(
+                    f"{M.RECOVERY_TOKEN_UNVERIFIED} (suite runner lacks {required_flag}; no USB recovery executed)",
+                    "err",
+                )
+                self.progress_label_var.set(
+                    "Recovery unverified — pull camera battery for 10–15s to restore stock."
+                )
+                self.messagebox.showerror(
+                    "Recovery Unverified",
+                    f"Suite launcher does not support {required_flag}. No USB recovery ran.\n"
+                    "Power camera OFF and pull battery for 10–15s to restore 100% stock.",
+                )
                 return
+            if use_putback_last and saved_session is not None:
+                est_total = max(1, len(saved_session["steps"]))
+            if action == "putback":
+                recovery_nonce = M.generate_recovery_nonce()
+                argv = M.build_cli_args(
+                    plan,
+                    action="putback",
+                    use_putback_last=use_putback_last,
+                    recovery_nonce=recovery_nonce,
+                )
+                ok = self.messagebox.askyesno(
+                    "Confirm Live Safe Put-Back",
+                    f"Run live volatile RAM Safe Put-Back ({est_total} steps, "
+                    f"{'last applied session' if use_putback_last else f'{plan.mode}, {plan.effective_family()}'}) "
+                    "over USB?\n\n"
+                    "Result is marked 'Restored' ONLY if two-pass stock readback confirms "
+                    "every site and helper absence.\n"
+                    "Pulling the battery for 10–15s also restores 100% stock. Continue?",
+                )
+                if not ok:
+                    return
+            else:
+                argv = M.build_cli_args(
+                    plan,
+                    action="putback-selftest",
+                    use_putback_last=use_putback_last,
+                )
+        else:
+            argv = M.build_cli_args(plan, action=action)
+            if action == "go":
+                est = M.estimate_step_count(plan)
+                ok = self.messagebox.askyesno(
+                    "Confirm Live USB Apply",
+                    f"Apply {est} volatile RAM-only steps ({plan.mode}, {plan.effective_family()}) "
+                    "over USB?\n\n"
+                    "Checklist:\n"
+                    "• Camera cold-booted (battery out 10–15s if previously loaded)\n"
+                    "• Mode dial set to STILLS\n"
+                    "• USB Connection Mode = Mass Storage\n\n"
+                    "Zero NAND flash is written. Continue?",
+                )
+                if not ok:
+                    return
 
         self._running = True
-        self.selftest_btn.configure(state="disabled")
-        self.apply_btn.configure(state="disabled")
+        self._active_action = action
+        self._cancelled = False
+        self._recovery_nonce = recovery_nonce
+        self._putback_tracker = (
+            M.PutbackProofTracker(expected_nonce=recovery_nonce) if action == "putback" else None
+        )
+        self._saw_selftest_pass = False
+        self._saw_applied_pass = False
+        self._set_action_buttons_state("disabled")
         self.cancel_btn.configure(state="normal")
         self.progress_value_var.set(0.0)
-        est_total = max(1, M.estimate_step_count(plan))
+        action_labels = {
+            "selftest": "offline selftest",
+            "go": "live USB apply",
+            "putback": "live Safe Put-Back",
+            "putback-selftest": "offline put-back simulation",
+            "dry-run": "dry-run verification",
+        }
         self.progress_label_var.set(
-            f"Running {'offline selftest' if action == 'selftest' else 'live USB apply'} (0 / {est_total})..."
+            f"Running {action_labels.get(action, action)} (0 / {est_total})..."
         )
+        display_argv = [
+            "<per-run>" if (i > 0 and argv[i - 1] == "--recovery-nonce") else tok
+            for i, tok in enumerate(argv)
+        ]
         self._append_log("=" * 72, "info")
-        self._append_log(f"Launch: python -B {self.suite_script.name} {' '.join(argv)}", "info")
+        self._append_log(f"Launch: python -B {self.suite_script.name} {' '.join(display_argv)}", "info")
 
         cmd = [sys.executable, "-B", str(self.suite_script), *argv]
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if recovery_nonce:
+            env["A7CII_RECOVERY_NONCE"] = recovery_nonce
+        timeout_sec = max(1.0, float(getattr(self, "_subprocess_timeout_sec", 600.0)))
 
         def worker() -> None:
+            timed_out = threading.Event()
+            timer: threading.Timer | None = None
+            lock = getattr(self, "_proc_lock", None)
             try:
-                proc = subprocess.Popen(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    cwd=str(self.suite_script.parent.parent),
-                    env=env,
-                    **M.win_no_window_subprocess_kwargs(),
-                )
-                self._proc = proc
+                if lock is not None:
+                    with lock:
+                        if self._cancelled:
+                            self._event_queue.put(("done", (130, est_total)))
+                            return
+                        proc = subprocess.Popen(
+                            cmd,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            text=True,
+                            encoding="utf-8",
+                            errors="replace",
+                            cwd=str(self.suite_script.parent.parent),
+                            env=env,
+                            shell=False,
+                            **M.win_no_window_subprocess_kwargs(),
+                        )
+                        self._proc = proc
+                else:
+                    if self._cancelled:
+                        self._event_queue.put(("done", (130, est_total)))
+                        return
+                    proc = subprocess.Popen(
+                        cmd,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        cwd=str(self.suite_script.parent.parent),
+                        env=env,
+                        shell=False,
+                        **M.win_no_window_subprocess_kwargs(),
+                    )
+                    self._proc = proc
+
+                def _on_timeout() -> None:
+                    timed_out.set()
+                    self._terminate_with_kill_fallback(proc, 3.0)
+
+                timer = threading.Timer(timeout_sec, _on_timeout)
+                timer.daemon = True
+                timer.start()
+
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
                     self._event_queue.put(("line", raw_line.rstrip("\r\n")))
                 code = proc.wait()
+                if timed_out.is_set():
+                    self._event_queue.put(
+                        ("line", f"FAIL  Subprocess timed out after {timeout_sec:.1f}s and was terminated.")
+                    )
+                    if action == "putback":
+                        self._event_queue.put(
+                            ("line", f"{M.RECOVERY_TOKEN_UNVERIFIED} (live put-back timed out)")
+                        )
+                    code = 124
                 self._event_queue.put(("done", (code, est_total)))
             except Exception as exc:
                 self._event_queue.put(("line", f"FAIL  Launcher error: {type(exc).__name__}: {exc}"))
                 self._event_queue.put(("done", (1, est_total)))
             finally:
-                self._proc = None
+                if timer is not None:
+                    timer.cancel()
+                if lock is not None:
+                    with lock:
+                        self._proc = None
+                else:
+                    self._proc = None
 
         self._worker = threading.Thread(target=worker, daemon=True)
         self._worker.start()
@@ -1377,7 +1546,16 @@ class A7CIILoaderApp:
             pass
 
     def _cancel_run(self) -> None:
-        proc = self._proc
+        if not self._running:
+            return
+        lock = getattr(self, "_proc_lock", None)
+        if lock is not None:
+            with lock:
+                self._cancelled = True
+                proc = self._proc
+        else:
+            self._cancelled = True
+            proc = self._proc
         if proc is not None and proc.poll() is None:
             self._append_log("Stopping subprocess at user request...", "err")
             threading.Thread(
@@ -1403,13 +1581,26 @@ class A7CIILoaderApp:
         self.root.after(100, self._schedule_queue_drain)
 
     def _handle_output_line(self, line: str) -> None:
+        tracker = getattr(self, "_putback_tracker", None)
+        if tracker is not None:
+            tracker.observe_line(line)
+        stripped = line.strip()
+        if M.SELFTEST_PASS_RE.match(stripped):
+            self._saw_selftest_pass = True
+        if M.APPLIED_PASS_RE.match(stripped):
+            self._saw_applied_pass = True
+
         upd = M.parse_progress_line(line)
         tag = None
-        if line.startswith("PASS ") or line.startswith("ALL "):
-            tag = "pass"
-        elif line.startswith("FAIL ") or line.startswith("STOP"):
+        if M.is_recovery_unverified_line(line) or line.startswith("FAIL ") or line.startswith("STOP"):
             tag = "err"
-        elif line.strip().startswith("Step "):
+        elif (
+            (self._recovery_nonce and M.is_recovery_restored_line(line, self._recovery_nonce))
+            or line.startswith("PASS ")
+            or line.startswith("ALL ")
+        ):
+            tag = "pass"
+        elif stripped.startswith("Step "):
             tag = "step"
         self._append_log(line, tag)
 
@@ -1424,17 +1615,36 @@ class A7CIILoaderApp:
                 self.progress_label_var.set(upd.label)
 
     def _handle_run_complete(self, exit_code: int) -> None:
+        action = getattr(self, "_active_action", None)
+        cancelled = bool(getattr(self, "_cancelled", False))
+        tracker = getattr(self, "_putback_tracker", None)
+        putback_verified = bool(
+            tracker is not None and tracker.is_verified(exit_code=exit_code, cancelled=cancelled)
+        )
+        outcome = M.classify_run_outcome(
+            action,
+            exit_code,
+            cancelled=cancelled,
+            putback_verified=putback_verified,
+            saw_selftest_pass=bool(getattr(self, "_saw_selftest_pass", False)),
+            saw_applied_pass=bool(getattr(self, "_saw_applied_pass", False)),
+        )
+        self._last_run_outcome = outcome
         self._running = False
-        self.selftest_btn.configure(state="normal")
-        self.apply_btn.configure(state="normal")
-        self.cancel_btn.configure(state="disabled")
-        if exit_code == 0:
+        self._active_action = None
+        self._cancelled = False
+        self._recovery_nonce = None
+        self._putback_tracker = None
+        self._saw_selftest_pass = False
+        self._saw_applied_pass = False
+
+        self._set_action_buttons_state("normal")
+        if getattr(self, "cancel_btn", None) is not None:
+            self.cancel_btn.configure(state="disabled")
+        if outcome.set_progress_full:
             self.progress_value_var.set(100.0)
-            self.progress_label_var.set("Completed cleanly (exit 0).")
-            self._append_log("Session completed cleanly (exit 0).", "pass")
-        else:
-            self.progress_label_var.set(f"Stopped with exit code {exit_code}. See console log.")
-            self._append_log(f"Process exited with code {exit_code}.", "err")
+        self.progress_label_var.set(outcome.label)
+        self._append_log(outcome.log_message, outcome.log_tag)
         self._trigger_usb_scan()
 
 

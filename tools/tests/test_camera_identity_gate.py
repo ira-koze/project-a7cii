@@ -236,7 +236,7 @@ class TestCameraIdentityGate(unittest.TestCase):
 
         ver = CIG.verify_two_pass_recovery(
             sess, cam_ok, cam_ok.read, lib_path, ok_rb, _FakeStopTest,
-            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes, expected_step_count=2,
         )
         self.assertEqual(seen_passes, [1, 2])
         self.assertTrue(ver["verified"])
@@ -250,7 +250,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         ver_nomatch = CIG.verify_two_pass_recovery(
             _FakeSession(), _FakeCameraFS(base_files), lambda c, p: c.read(c, p), lib_path,
             lambda i: (True, "ok"), _FakeStopTest,
-            applied_session_matched=False, all_putback_steps_ok=True, probes=probes,
+            applied_session_matched=False, all_putback_steps_ok=True, probes=probes, expected_step_count=2,
         )
         self.assertFalse(ver_nomatch["verified"])
         self.assertEqual(ver_nomatch["status"], "unverified")
@@ -259,7 +259,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         ver_partial = CIG.verify_two_pass_recovery(
             _FakeSession(), _FakeCameraFS(base_files), lambda c, p: c.read(c, p), lib_path,
             lambda i: (True, "ok"), _FakeStopTest,
-            applied_session_matched=True, all_putback_steps_ok=False, probes=probes,
+            applied_session_matched=True, all_putback_steps_ok=False, probes=probes, expected_step_count=2,
         )
         self.assertFalse(ver_partial["verified"])
         self.assertEqual(ver_partial["status"], "unverified")
@@ -271,7 +271,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         ver_lib = CIG.verify_two_pass_recovery(
             _FakeSession(), cam_lib, cam_lib.read, lib_path,
             lambda i: (True, "ok"), _FakeStopTest,
-            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes, expected_step_count=2,
         )
         self.assertFalse(ver_lib["verified"])
         self.assertEqual(ver_lib["status"], "unverified")
@@ -287,7 +287,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         ver_mid_lib = CIG.verify_two_pass_recovery(
             _FakeSession(), cam_mid_lib, cam_mid_lib.read, lib_path,
             rb_drops_helper, _FakeStopTest,
-            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes, expected_step_count=2,
         )
         self.assertFalse(ver_mid_lib["verified"])
         self.assertEqual(ver_mid_lib["status"], "unverified")
@@ -304,7 +304,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         ver_drift = CIG.verify_two_pass_recovery(
             _FakeSession(), cam_drift, cam_drift.read, lib_path,
             rb_mutates_fw_on_pass2, _FakeStopTest,
-            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes, expected_step_count=2,
         )
         self.assertFalse(ver_drift["verified"])
         self.assertEqual(ver_drift["status"], "unverified")
@@ -315,7 +315,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         ver_rb2 = CIG.verify_two_pass_recovery(
             _FakeSession(), cam_rb2, cam_rb2.read, lib_path,
             lambda i: (i == 1, "pass 1 ok" if i == 1 else "target bytes remained"), _FakeStopTest,
-            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes, expected_step_count=2,
         )
         self.assertFalse(ver_rb2["verified"])
         self.assertEqual(ver_rb2["status"], "unverified")
@@ -331,6 +331,9 @@ class TestCameraIdentityGate(unittest.TestCase):
         ct6_dir = next((p for p in cands if (p / "ct6_level1_run.py").is_file()), None)
         if ct6_dir is None or CIG._find_unpacked_root() is None:
             self.skipTest("Local upstream CT6 kit or unpacked_201 not present (CI clean-room mode)")
+        import importlib.util as _ilu
+        if _ilu.find_spec("Cryptodome") is None and _ilu.find_spec("Crypto") is None:
+            self.skipTest("pycryptodome not installed in this Python environment (required by upstream sony-pmca-re)")
 
         if str(ct6_dir) not in sys.path:
             sys.path.insert(0, str(ct6_dir))
@@ -668,6 +671,31 @@ class TestCameraIdentityGate(unittest.TestCase):
             "preswap": CIG.compute_l36_libobj_hook_digest(design, "preswap", preswap_rel),
         }
 
+    @staticmethod
+    def _pin_libobj_guards(design: str) -> list[list]:
+        defs = (
+            ("is_dirty", 0x159C28, 24, "11" * 24),
+            ("preswap", 0x159D80, 24, "22" * 24),
+            ("gperm", 0x1074C8, 32, "33" * 32),
+            ("gfxeng", 0x173A50, 16, "44" * 16),
+            ("drain_wgt", 0x173D6C, 32, "55" * 32),
+        )
+        return [
+            [nm, f"0x{off:x}", ln, CIG.compute_l36_libobj_guard_digest(design, nm, off, ln, hx)]
+            for nm, off, ln, hx in defs
+        ]
+
+    @staticmethod
+    def _synth_libobj_guard_lines() -> list[str]:
+        defs = (
+            ("is_dirty", 0x159C28, 24, "11" * 24),
+            ("preswap", 0x159D80, 24, "22" * 24),
+            ("gperm", 0x1074C8, 32, "33" * 32),
+            ("gfxeng", 0x173A50, 16, "44" * 16),
+            ("drain_wgt", 0x173D6C, 32, "55" * 32),
+        )
+        return [f"  libObj guard {nm} 0x{off:x} {ln} SAME {hx}" for nm, off, ln, hx in defs]
+
     @classmethod
     def _build_raw_l36(
         cls,
@@ -688,6 +716,8 @@ class TestCameraIdentityGate(unittest.TestCase):
         map_perms: str = "r-xp",
         euid: int = 0,
         pre_lines: list[str] | None = None,
+        omit_no_block: bool = False,
+        sites_summary_line: str | None = "AUTO",
     ) -> bytes:
         """Synthesize a wire-accurate readcheck_result.txt for Level 36 (clean-room dummy bytes)."""
         primary_lib = library.split(" + ", 1)[0]
@@ -718,10 +748,25 @@ class TestCameraIdentityGate(unittest.TestCase):
             lines.append(f"  tree {cont} key {key} node {node} value {val} {st}")
         if block_line:
             lines.append(block_line)
-        else:
+        elif not omit_no_block:
             lines.append("no block in place")
-        for extra in (extra_lines or []):
+        extras = list(extra_lines or [])
+        has_explicit_sum = any(ln.startswith(("sites:", "sites stock=")) for ln in extras)
+        for extra in extras:
             lines.append(extra)
+        if not has_explicit_sum and sites_summary_line is not None:
+            if sites_summary_line == "AUTO":
+                auto_stk = (
+                    len(sites) + len(ptrs or []) + len(relptrs or []) + len(trees or [])
+                    + (2 if "libObj.so" in library else 0)
+                )
+                auto_lbl = len(labels or [])
+                if auto_lbl > 0:
+                    lines.append(f"sites: {auto_stk} stock, 0 target; label slots: 0 runtime text, {auto_lbl} the file's")
+                else:
+                    lines.append(f"sites: {auto_stk} stock, 0 target")
+            else:
+                lines.append(sites_summary_line)
         if verdict == "READY":
             lines.append("== level 36 verdict: READY: every guard is as in the file and every site holds the stock bytes")
         elif verdict == "APPLIED":
@@ -746,6 +791,7 @@ class TestCameraIdentityGate(unittest.TestCase):
         map_perms: str = "r-xp",
         euid: int = 0,
         pre_lines: list[str] | None = None,
+        emit_summaries: bool = True,
     ) -> bytes:
         """Synthesize a wire-accurate readcheck_result.txt for Level 18 (clean-room dummy bytes)."""
         av_rows = [r for r in guards if r[0] == "av"] + [r for r in sites if r[0] == "av"]
@@ -791,6 +837,17 @@ class TestCameraIdentityGate(unittest.TestCase):
                 hx = row[5] if len(row) > 5 else ("cc" * ln)
                 if tag == "ld":
                     lines.append(f"  ld {idx} site {off} {ln} {st} {hx}" if hx is not None else f"  ld {idx} site {off} {ln} {st}")
+        if emit_summaries:
+            av_g = sum(1 for r in guards if r[0] == "av")
+            av_s = sum(1 for r in sites if r[0] == "av")
+            lm_g = sum(1 for r in guards if r[0] == "lm")
+            lm_s = sum(1 for r in sites if r[0] == "lm")
+            lines.append(f"av-cam.bin: guards {av_g} of {av_g} as in the file; sites: {av_s} stock, 0 target, 0 other")
+            lines.append(f"{library}: guards {lm_g} of {lm_g} as in the file; sites: {lm_s} stock, 0 target, 0 other")
+            if has_data_segment or ld_rows:
+                ld_g = sum(1 for r in guards if r[0] == "ld")
+                ld_s = sum(1 for r in sites if r[0] == "ld")
+                lines.append(f"{library} data segment: guards {ld_g} of {ld_g} as in the file; sites: {ld_s} stock, 0 target, 0 other")
         for extra in (extra_lines or []):
             lines.append(extra)
         if verdict == "READY":
@@ -1124,6 +1181,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 ],
                 "labels": [self._pin_l36_row(design, "data", "label", "0x5a00080", 4)],
                 "pointers": [self._pin_l36_ptr(design, "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
+                "relptrs": [],
                 "trees": [["0x7602f70", 1, 0]],
                 "pointer_count": 1,
                 "tree_count": 1,
@@ -1537,6 +1595,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "sites": [self._pin_l36_row(des_l36, "data", "site", "0x5a00100", 4)],
                 "labels": [],
                 "pointers": [],
+                "relptrs": [],
                 "trees": [],
                 "pointer_count": 0,
                 "tree_count": 0,
@@ -1713,6 +1772,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "sites": [self._pin_l36_row(des_l36, "data", "site", "0x5a00100", 4)],
                 "labels": [],
                 "pointers": [],
+                "relptrs": [],
                 "trees": [],
                 "pointer_count": 0,
                 "tree_count": 0,
@@ -1827,8 +1887,8 @@ class TestCameraIdentityGate(unittest.TestCase):
 
         # Validate every entry strictly for structural clean-room schema, uniqueness & 64-hex SHA-256 digests
         self.assertEqual(len(specs), 69, f"expected 69 designs (65 L36 + 4 L18), got {len(specs)}")
-        base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "trees", "pointer_count", "tree_count"}
-        opt_36_keys = {"relptrs", "libobj_hooks"}
+        base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "relptrs", "trees", "pointer_count", "tree_count"}
+        opt_36_keys = {"libobj_hooks", "libobj_guards"}
         allowed_18_keys = {"level", "design", "library", "guards", "sites", "section_counts"}
         for (lv, des), spec in specs.items():
             if lv == 36:
@@ -1866,6 +1926,14 @@ class TestCameraIdentityGate(unittest.TestCase):
                     self.assertEqual(set(lh.keys()), {"is_dirty", "preswap"})
                     self.assertRegex(lh["is_dirty"], r"^[0-9a-f]{64}$")
                     self.assertRegex(lh["preswap"], r"^[0-9a-f]{64}$")
+                    lg = spec.get("libobj_guards")
+                    self.assertIsInstance(lg, list)
+                    self.assertEqual(len(lg), 5)
+                    for gnm, goff, gln, gdig in lg:
+                        self.assertIn(gnm, CIG.LIBOBJ_GUARD_NAMES)
+                        self.assertRegex(goff, r"^0x[0-9a-f]+$")
+                        self.assertTrue(1 <= int(gln) <= 64)
+                        self.assertRegex(gdig, r"^[0-9a-f]{64}$")
                 self.assertEqual(len(spec["trees"]), int(spec["tree_count"]))
                 for cont, key, old_val in spec["trees"]:
                     self.assertRegex(cont, r"^0x[0-9a-f]+$")
@@ -2016,17 +2084,37 @@ class TestCameraIdentityGate(unittest.TestCase):
                 syn_labels = [(sec, _c_hex_u64(o), l, "FILE", hx) for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 2]
                 syn_ptrs = [(_c_hex_u64(va), _c_hex_u64((rand_app_lo + old_t) if old_t else 0), "STOCK") for va, _fo, old_t, _no in ptrs_q]
                 syn_trees = [(_c_hex_u64(va), k_i, "0x6bfc00", old_v, "STOCK") for va, k_i, old_v, _nv in trees_q]
-                syn_relptrs: list[tuple[str, str, str]] = []
-                if des == "cinema_lab_label_c2_v1":
-                    n_rp = _get_def(txt, "CLAB_N_RELPTR") or 0
-                    rps_q = _parse_quads(_brace_body(txt, r"struct\s+clab_rel_ptr\s+clab_rel_ptrs\s*\[[^\]]*\]\s*=\s*\{"))[:n_rp]
-                    exp_rp = [[f"0x{va:x}", CIG.compute_l36_ptr_digest(des, va, old_r, kind="relptr")] for va, _fo, old_r, _nr in rps_q]
-                    self.assertEqual(spec.get("relptrs"), exp_rp, "L36 relptrs/digest mismatch for cinema_lab_label_c2_v1")
-                    syn_relptrs = [(_c_hex_u64(va), _c_hex_u64((rand_app_lo + old_r) if old_r else 0), "STOCK") for va, _fo, old_r, _nr in rps_q]
+                # CMP-C1: Scan ALL L36 headers for clab_rel_ptrs (not just cinema_lab_label_c2_v1!)
+                rp_body = _brace_body(txt, r"struct\s+clab_rel_ptr\s+clab_rel_ptrs\s*\[[^\]]*\]\s*=\s*\{")
+                rps_q = _parse_quads(rp_body) if rp_body is not None else []
+                n_rp_def = _get_def(txt, "CLAB_N_RELPTR") or _get_def(txt, "PB_N_RELPTR")
+                if n_rp_def is not None:
+                    rps_q = rps_q[:n_rp_def]
+                exp_rp = [[f"0x{va:x}", CIG.compute_l36_ptr_digest(des, va, old_r, kind="relptr")] for va, _fo, old_r, _nr in rps_q]
+                self.assertEqual(spec["relptrs"], exp_rp, f"L36 relptrs/digest mismatch for {des}")
+                syn_relptrs = [(_c_hex_u64(va), _c_hex_u64((rand_app_lo + old_r) if old_r else 0), "STOCK") for va, _fo, old_r, _nr in rps_q]
                 syn_extra: list[str] = []
                 if "libObj.so" in spec["library"]:
+                    def _parse_u32_hex(arr_nm: str, cnt: int) -> str:
+                        m_u = re.search(rf"static\s+const\s+u32\s+{arr_nm}\[{cnt}\]\s*=\s*\{{([^}}]+)\}};", txt)
+                        self.assertIsNotNone(m_u, f"missing {arr_nm} in {hdr}")
+                        ws = [int(x.strip().rstrip("uU"), 16) for x in m_u.group(1).split(",") if x.strip()]
+                        self.assertEqual(len(ws), cnt)
+                        return b"".join(struct.pack("<I", w) for w in ws).hex()
+
+                    lg_defs = [
+                        ("is_dirty", 0x159C28, 24, _parse_u32_hex("PB_G_IS_DIRTY", 6)),
+                        ("preswap", 0x159D80, 24, _parse_u32_hex("PB_G_PRESWAP", 6)),
+                        ("gperm", 0x1074C8, 32, _parse_u32_hex("PB_G_GPERM", 8)),
+                        ("gfxeng", 0x173A50, 16, _parse_u32_hex("PB_G_GFXENG_INST", 4)),
+                        ("drain_wgt", 0x173D6C, 32, _parse_u32_hex("PB_G_DRAIN_WGT", 8)),
+                    ]
+                    exp_lg = [[nm, f"0x{off:x}", ln, CIG.compute_l36_libobj_guard_digest(des, nm, off, ln, hx)] for nm, off, ln, hx in lg_defs]
+                    self.assertEqual(spec.get("libobj_guards"), exp_lg, f"L36 libobj_guards digest mismatch for {des}")
                     syn_extra = [
                         f"libObj.so mapped at 0x{rand_obj_lo:x}-0x{rand_obj_hi:x} r-xp",
+                        "libsencore.so mapped at 0x7f83000000-0x7f83040000 r-xp",
+                        *[f"  libObj guard {nm} {_c_hex_u64(off)} {ln} SAME {hx}" for nm, off, ln, hx in lg_defs],
                         f"  libObj guards SAME, ops_ptr={_c_hex_u64(rand_ops_ptr)}",
                         f"  libObj ops[+0x20] is_dirty {_c_hex_u64(rand_ops_ptr + 0x20)} {_c_hex_u64(rand_obj_lo + 0x159C28)} STOCK",
                         f"  libObj ops[+0xc8] preswap  {_c_hex_u64(rand_ops_ptr + 0xC8)} {_c_hex_u64(rand_obj_lo + 0x159D80)} STOCK",
@@ -2190,6 +2278,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "sites": [self._pin_l36_row(des_l36, "data", "site", "0x5a00100", 1, "00")],
                 "labels": [],
                 "pointers": [],
+                "relptrs": [],
                 "trees": [],
                 "pointer_count": 0,
                 "tree_count": 0,
@@ -2361,6 +2450,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                         "sites": [{"sec": "data", "off": "0x5a00100", "len": 1, **pin_dict}],
                         "labels": [],
                         "pointers": [],
+                        "relptrs": [],
                         "trees": [],
                         "pointer_count": 0,
                         "tree_count": 0,
@@ -2391,12 +2481,15 @@ class TestCameraIdentityGate(unittest.TestCase):
             ],
             "relptrs": [self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00300", 0x200040, kind="relptr")],
             "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
+            "libobj_guards": self._pin_libobj_guards("scope_osd_c2_v1"),
             "trees": [],
             "pointer_count": 2,
             "tree_count": 0,
         }
         good_libobj = [
             f"libObj.so mapped at 0x{rand_obj_lo:x}-0x{rand_obj_hi:x} r-xp",
+            "libsencore.so mapped at 0x7fb5000000-0x7fb5040000 r-xp",
+            *self._synth_libobj_guard_lines(),
             "  libObj guards SAME, ops_ptr=0x7fb0000000",
             f"  libObj ops[+0x20] is_dirty 0x7fb0000020 0x{rand_obj_lo + 0x159C28:x} STOCK",
             f"  libObj ops[+0xc8] preswap  0x7fb00000c8 0x{rand_obj_lo + 0x159D80:x} STOCK",
@@ -2424,8 +2517,8 @@ class TestCameraIdentityGate(unittest.TestCase):
             ("null_ptr_nonzero", dict(ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A000:x}", "STOCK"), ("0x05a00208", "0x04", "STOCK")])),
             ("null_ptr_equals_base", dict(ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A000:x}", "STOCK"), ("0x05a00208", f"0x{rand_lo:x}", "STOCK")])),
             ("relptr_shifted", dict(relptrs=[("0x05a00300", f"0x{rand_lo + 0x200044:x}", "STOCK")])),
-            ("libobj_dirty_target_shifted", dict(extra_lines=[good_libobj[0], good_libobj[1], f"  libObj ops[+0x20] is_dirty 0x7fb0000020 0x{rand_obj_lo + 0x159C2C:x} STOCK", good_libobj[3]])),
-            ("libobj_preswap_slot_wrong", dict(extra_lines=[good_libobj[0], good_libobj[1], good_libobj[2], f"  libObj ops[+0xc8] preswap  0x7fb00000cc 0x{rand_obj_lo + 0x159D80:x} STOCK"])),
+            ("libobj_dirty_target_shifted", dict(extra_lines=[*good_libobj[:-2], f"  libObj ops[+0x20] is_dirty 0x7fb0000020 0x{rand_obj_lo + 0x159C2C:x} STOCK", good_libobj[-1]])),
+            ("libobj_preswap_slot_wrong", dict(extra_lines=[*good_libobj[:-1], f"  libObj ops[+0xc8] preswap  0x7fb00000cc 0x{rand_obj_lo + 0x159D80:x} STOCK"])),
         ]
         for label, overrides in tamper_variants:
             with self.subTest(rich_tamper=label):
@@ -2467,6 +2560,7 @@ class TestCameraIdentityGate(unittest.TestCase):
             "sites": [self._pin_l36_row(des36, "data", "site", "0x5a00100", 4)],
             "labels": [],
             "pointers": [self._pin_l36_ptr(des36, "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
+            "relptrs": [],
             "trees": [["0x7602f70", 42, 100]],
             "pointer_count": 1,
             "tree_count": 1,
@@ -2634,13 +2728,17 @@ class TestCameraIdentityGate(unittest.TestCase):
             "sites": [self._pin_l36_row("scope_osd_c2_v1", "data", "site", "0x5a00100", 4)],
             "labels": [],
             "pointers": [self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
+            "relptrs": [],
             "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
+            "libobj_guards": self._pin_libobj_guards("scope_osd_c2_v1"),
             "trees": [["0x7602f70", 42, 100]],
             "pointer_count": 1,
             "tree_count": 1,
         }
         scope_libobj_ok = [
             "libObj.so mapped at 0x7f61000000-0x7f612dc000 r-xp",
+            "libsencore.so mapped at 0x7f60800000-0x7f60840000 r-xp",
+            *self._synth_libobj_guard_lines(),
             "  libObj guards SAME, ops_ptr=0x7f60000000",
             "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f61159c28 STOCK",
             "  libObj ops[+0xc8] preswap  0x7f600000c8 0x7f61159d80 STOCK",
@@ -2833,7 +2931,9 @@ class TestCameraIdentityGate(unittest.TestCase):
             "sites": [self._pin_l36_row("scope_osd_c2_v1", "data", "site", "0x5a00100", 4)],
             "labels": [],
             "pointers": [self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
+            "relptrs": [],
             "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
+            "libobj_guards": self._pin_libobj_guards("scope_osd_c2_v1"),
             "trees": [["0x7602f70", 42, 100]],
             "pointer_count": 1,
             "tree_count": 1,
@@ -2865,6 +2965,8 @@ class TestCameraIdentityGate(unittest.TestCase):
 
         base_ok = [
             "libObj.so mapped at 0x7f61000000-0x7f612dc000 r-xp",
+            "libsencore.so mapped at 0x7f60800000-0x7f60840000 r-xp",
+            *self._synth_libobj_guard_lines(),
             "  libObj guards SAME, ops_ptr=0x7f60000000",
             "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f61159c28 STOCK",
             "  libObj ops[+0xc8] preswap  0x7f600000c8 0x7f61159d80 STOCK",
@@ -2876,18 +2978,21 @@ class TestCameraIdentityGate(unittest.TestCase):
             )[0]
         )
 
-        # F-03 negative cases: missing/tampered libObj.so mapping, guards, or hooks MUST fail closed!
+        # F-03 negative cases: missing/tampered libObj.so/libsencore.so mapping, guards, or hooks MUST fail closed!
         bad_scope_cases = [
             ("missing_libobj_mapping", base_ok[1:]),
+            ("missing_sencore_mapping", [base_ok[0], *base_ok[2:]]),
             ("non_rxp_libobj_mapping", ["libObj.so mapped at 0x7f61000000-0x7f612dc000 rw-p", *base_ok[1:]]),
-            ("missing_libobj_guards", [base_ok[0], base_ok[2], base_ok[3]]),
-            ("libobj_guard_differs", [base_ok[0], "  libObj guard is_dirty DIFFERS", base_ok[1], base_ok[2], base_ok[3]]),
-            ("libobj_guard_unreadable", [base_ok[0], "  libObj guard preswap unreadable", base_ok[1], base_ok[2], base_ok[3]]),
-            ("missing_is_dirty_hook", [base_ok[0], base_ok[1], base_ok[3]]),
-            ("missing_preswap_hook", [base_ok[0], base_ok[1], base_ok[2]]),
-            ("is_dirty_target", [base_ok[0], base_ok[1], "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f70001000 TARGET (the block)", base_ok[3]]),
-            ("preswap_other", [base_ok[0], base_ok[1], base_ok[2], "  libObj ops[+0xc8] preswap  0x7f600000c8 0xdeadbeef OTHER"]),
-            ("preswap_unreadable", [base_ok[0], base_ok[1], base_ok[2], "  libObj ops[+0xc8] preswap  0x7f600000c8 unreadable"]),
+            ("missing_libobj_guard_byte_row", [*base_ok[:2], *base_ok[3:]]),
+            ("tampered_libobj_guard_hex", [*base_ok[:2], base_ok[2][:-2] + "ff", *base_ok[3:]]),
+            ("missing_libobj_guards", [*base_ok[:-3], *base_ok[-2:]]),
+            ("libobj_guard_differs", [*base_ok[:-3], "  libObj guard is_dirty DIFFERS", *base_ok[-3:]]),
+            ("libobj_guard_unreadable", [*base_ok[:-3], "  libObj guard preswap unreadable", *base_ok[-3:]]),
+            ("missing_is_dirty_hook", [*base_ok[:-2], base_ok[-1]]),
+            ("missing_preswap_hook", [*base_ok[:-1]]),
+            ("is_dirty_target", [*base_ok[:-2], "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f70001000 TARGET (the block)", base_ok[-1]]),
+            ("preswap_other", [*base_ok[:-1], "  libObj ops[+0xc8] preswap  0x7f600000c8 0xdeadbeef OTHER"]),
+            ("preswap_unreadable", [*base_ok[:-1], "  libObj ops[+0xc8] preswap  0x7f600000c8 unreadable"]),
         ]
         for label, lines in bad_scope_cases:
             with self.subTest(scope_osd_case=label):
@@ -3403,7 +3508,31 @@ class TestCameraIdentityGate(unittest.TestCase):
                 )
             self.assertEqual(read_calls, [], "Bad local reference must abort BEFORE reading camera!")
 
+        # L-1: Foreign DeviceInfo.xml or chassis MUST abort BEFORE reading 100 MB appFw.so!
+        syn_probes, syn_id_files = _make_synthetic_probes()
+        precheck_pair = (syn_probes[0], syn_probes[2])
+        for bad_label, bad_fs in (
+            ("foreign_deviceinfo", {syn_probes[0].wire_path: b"WRONG_DEVICEINFO", syn_probes[2].wire_path: syn_id_files[syn_probes[2].wire_path]}),
+            ("foreign_chassis", {syn_probes[0].wire_path: syn_id_files[syn_probes[0].wire_path], syn_probes[2].wire_path: b"CXD99999+CXD99999\n"}),
+        ):
+            with self.subTest(probe_build_diff_precheck=bad_label):
+                seen_paths: list[bytes] = []
+                with self.assertRaises(_FakeStopTest):
+                    CIG.probe_build_diff(
+                        _FakeSession(),
+                        object(),
+                        lambda _cam, wp, _fs=bad_fs, _sp=seen_paths: (_sp.append(wp) or (wp in _fs), _fs.get(wp, b"")),
+                        _FakeStopTest,
+                        ref_binaries=(ref_lm, ref_af),
+                        precheck_probes=precheck_pair,
+                        tag=f"bad_{bad_label}",
+                    )
+                self.assertNotIn(b"../../usr/lib/appFw.so", seen_paths)
+                self.assertNotIn(b"../../usr/lib/libmpr.so", seen_paths)
+
         cam_fs = {
+            syn_probes[0].wire_path: syn_id_files[syn_probes[0].wire_path],
+            syn_probes[2].wire_path: syn_id_files[syn_probes[2].wire_path],
             b"../../version.txt": b"32014_05.2025092301",
             b"../../usr/lib/libmpr.so": cam_lm_data_shift,
             b"../../usr/lib/appFw.so": ref_af,
@@ -3418,6 +3547,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 lambda _cam, wp: (wp in cam_fs, cam_fs.get(wp, b"")),
                 _FakeStopTest,
                 ref_binaries=(ref_lm, ref_af),
+                precheck_probes=precheck_pair,
                 tag="test_0923",
             )
         finally:
@@ -3433,6 +3563,638 @@ class TestCameraIdentityGate(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx_cli:
             suite.validate_cli_args(parsed)
         self.assertNotEqual(ctx_cli.exception.code, 0)
+
+
+
+    def test_beat_nelson_wave_comparator_orchestrator_and_cli_regressions(self) -> None:
+        """Comprehensive regression suite for Beat-Nelson Wave (#78 orchestrator + #80 comparator + nonce)."""
+        import apply_a7cii_suite as SUITE  # noqa: E402
+        import dump_wave10_telemetry as DWT  # noqa: E402
+
+        des36 = "bn_l36_v1"
+        spec36 = {
+            "level": 36,
+            "design": des36,
+            "library": "appFw.so",
+            "guards": [self._pin_l36_row(des36, "seg0", "guard", "0x0", 4, "01020304")],
+            "sites": [self._pin_l36_row(des36, "data", "site", "0x5a00100", 4, "aabbccdd")],
+            "labels": [],
+            "pointers": [self._pin_l36_ptr(des36, "0x5a00200", 0x100000)],
+            "relptrs": [self._pin_l36_ptr(des36, "0x5a00300", 0x200000, kind="relptr")],
+            "trees": [["0x7602f70", 7, 11]],
+            "pointer_count": 1,
+            "tree_count": 1,
+        }
+        base_lo, base_hi = 0x7F62CD6000, 0x7F67E7D000
+
+        def _good36(**kw) -> bytes:
+            defaults = dict(
+                guards=[("seg0", "0x00", 4, "SAME", "01020304")],
+                sites=[("data", "0x05a00100", 4, "STOCK", "aabbccdd")],
+                ptrs=[("0x05a00200", f"0x{base_lo + 0x100000:x}", "STOCK")],
+                relptrs=[("0x05a00300", f"0x{base_lo + 0x200000:x}", "STOCK")],
+                trees=[("0x07602f70", 7, "0x7f68000000", 11, "STOCK")],
+                map_start=base_lo,
+                map_end=base_hi,
+            )
+            defaults.update(kw)
+            return self._build_raw_l36(des36, **defaults)
+
+        ok0, msg0 = CIG.verify_raw_readback_guards_and_sites(
+            36, des36, _good36(), self._parse_readcheck_like_ct6(36, _good36()), spec36
+        )
+        self.assertTrue(ok0, msg0)
+
+        # CMP-H1: Strict full-line allowlist rejects 1/3-space smuggling, same-level apply, write/error tokens, contradictory sites summary
+        for tag, extra_line in (
+            ("1space_smuggle", " seg0 guard 0x00 4 DIFFERS ffffffff"),
+            ("3space_smuggle", "   data site 0x05a00100 4 TARGET 00000000"),
+            ("same_level_apply", f"== level 36: apply the sites of {des36} in appFw.so"),
+            ("done_line", "DONE: every site holds the target bytes (apply)"),
+            ("not_done_line", "NOT DONE: a step failed; every site this run touched was put back"),
+            ("nothing_to_do", "NOTHING TO DO: every site already holds the target bytes (put back)"),
+            ("undo_incomplete", "UNDO INCOMPLETE: main-processor memory may be partly changed"),
+            ("written_and_read_back", "data site 0x5a00100: written and read back"),
+            ("unreadable_at", "  UNREADABLE @ 0x5a00100"),
+            ("write_fail", "  WRITE FAIL @ 0x5a00100"),
+            ("mapped_block_at", "mapped block at 0x7f70000000 data at 0x7f70010000"),
+            ("block_mapped", "block mapped: 0x7f70000000"),
+            ("contradictory_sites_summary", "sites: 99 stock, 0 target"),
+            ("contradictory_labels_summary", "sites: 4 stock, 0 target; label slots: 0 runtime text, 1 the file's"),
+            ("foreign_mapping_line", "libEvil.so mapped at 0x7f50000000-0x7f51000000 r-xp"),
+        ):
+            with self.subTest(cmp_h1=tag):
+                raw_b = _good36(extra_lines=[extra_line])
+                self.assertFalse(
+                    CIG.verify_raw_readback_guards_and_sites(36, des36, raw_b, self._parse_readcheck_like_ct6(36, raw_b), spec36)[0],
+                    f"CMP-H1 must reject {tag}",
+                )
+
+        # Positive control: exact matching sites summary line IS accepted!
+        raw_sum_ok = _good36(extra_lines=["sites: 4 stock, 0 target"])
+        self.assertTrue(
+            CIG.verify_raw_readback_guards_and_sites(36, des36, raw_sum_ok, self._parse_readcheck_like_ct6(36, raw_sum_ok), spec36)[0]
+        )
+
+        # CMP-H1: f36 write-side fields (done, undone, undo_incomplete, written, refused, nothing_to_do, put_back_by_the_undo) rejected!
+        raw_ok = _good36()
+        f_ok = self._parse_readcheck_like_ct6(36, raw_ok)
+        for bad_field in ("done", "undone", "undo_incomplete", "written", "refused", "nothing_to_do", "put_back_by_the_undo"):
+            f_bad = json.loads(json.dumps(f_ok))
+            f_bad["level3638"][bad_field] = True
+            self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des36, raw_ok, f_bad, spec36)[0])
+
+        # CMP-H2: pre-section rejects !! read failed -21 outside /proc/driver/pcie/ and rejects DIFFERS/block/NUL/non-ASCII
+        for tag, pre_ls in (
+            ("pcie_bang_under_maps", ["== file /proc/self/maps", "!! read failed -21", "== end 0 bytes"]),
+            ("pre_block_in_place", ["== file /proc/version", "block in place at 0x7f70000000", "== end 0 bytes"]),
+            ("pre_differs", ["== file /proc/version", "DIFFERS", "== end 0 bytes"]),
+            ("pre_undo_incomplete", ["== file /proc/version", "UNDO INCOMPLETE", "== end 0 bytes"]),
+        ):
+            with self.subTest(cmp_h2=tag):
+                raw_b = _good36(pre_lines=pre_ls)
+                self.assertFalse(
+                    CIG.verify_raw_readback_guards_and_sites(36, des36, raw_b, self._parse_readcheck_like_ct6(36, raw_b), spec36)[0]
+                )
+
+        # CMP-H3: anchored trailer (no glue onto verdict line), no NUL/non-ASCII, no leading zeros on lengths
+        glued_body = raw_ok.split(b"== done, bytes written", 1)[0][:-1]
+        glued_prefix = b"== done, bytes written before this line: "
+        glued_raw = glued_body + glued_prefix + str(len(glued_body) + len(glued_prefix)).encode("ascii") + b"\n"
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des36, glued_raw, self._parse_readcheck_like_ct6(36, glued_raw), spec36)[0])
+        nul_raw = self._finalize_raw_readcheck(raw_ok.split(b"== done, bytes written", 1)[0].replace(b"no block in place", b"no block in place\x00"))
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des36, nul_raw, self._parse_readcheck_like_ct6(36, nul_raw), spec36)[0])
+        lead0_raw = self._finalize_raw_readcheck(raw_ok.split(b"== done, bytes written", 1)[0].replace(b"seg0 guard 0x00 4 ", b"seg0 guard 0x00 04 "))
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des36, lead0_raw, self._parse_readcheck_like_ct6(36, lead0_raw), spec36)[0])
+
+        # CMP-H4: unaligned mapping, tiny RX span, unaligned tree node
+        for tag, kw in (
+            ("unaligned_lo", dict(map_start=base_lo + 4, map_end=base_hi)),
+            ("tiny_rx_span", dict(map_start=base_lo, map_end=base_lo + 0x1000)),
+            ("unaligned_tree_node", dict(trees=[("0x07602f70", 7, "0x7f68000003", 11, "STOCK")])),
+            ("null_tree_node", dict(trees=[("0x07602f70", 7, "0x00", 11, "STOCK")])),
+        ):
+            with self.subTest(cmp_h4=tag):
+                raw_b = _good36(**kw)
+                self.assertFalse(
+                    CIG.verify_raw_readback_guards_and_sites(36, des36, raw_b, self._parse_readcheck_like_ct6(36, raw_b), spec36)[0]
+                )
+
+        # CMP-H5: collect_mod_site_ranges routes L18 libmpr.so rows to libmpr.so, NOT appFw.so!
+        with tempfile.TemporaryDirectory() as td:
+            exp_p = Path(td) / "exp.json"
+            exp_p.write_text(json.dumps({
+                "18:mp_test_v1": {
+                    "level": 18,
+                    "design": "mp_test_v1",
+                    "library": "libmpr.so",
+                    "guards": [["lm", 0, "0x1234", 4, "a" * 64]],
+                    "sites": [["ld", 0, "0x5678", 4, "b" * 64]],
+                    "section_counts": {"av_cam": {"guards": 0, "sites": 0}, "libmpr": {"guards": 1, "sites": 0}, "data_segment": {"guards": 0, "sites": 1}},
+                },
+            }), encoding="utf-8")
+            ranges = CIG.collect_mod_site_ranges(expectations_path=exp_p, helper_dirs=[])
+            self.assertIn((0x1234, 4, "mp_test_v1", "L18:lm:guards"), ranges["libmpr.so"])
+            self.assertIn((0x5678, 4, "mp_test_v1", "L18:ld:sites"), ranges["libmpr.so"])
+            self.assertEqual(ranges["appFw.so"], [])
+
+        # CMP-M1 & M3: giant >2^64 rel_target no struct.error crash; malformed L18 section_counts no KeyError; conflicting alias pins; bool tree key/val
+        self.assertFalse(CIG._verify_rel_ptr_pin({"value_sha256": "a" * 64}, 1 << 70, "a" * 64))
+        bad_l18_spec = {
+            "level": 18, "design": "bad_sc_v1", "library": "appFw.so",
+            "guards": [self._pin_l18_row("bad_sc_v1", "lm", 0, "guard", "0x100", 4)],
+            "sites": [self._pin_l18_row("bad_sc_v1", "lm", 1, "site", "0x200", 4)],
+            "section_counts": {"av_cam": {"guards": True, "sites": 0}, "libmpr": {}, "data_segment": None},
+        }
+        raw18 = self._build_raw_l18("bad_sc_v1", guards=[("lm", 0, "0x0100", 4, "SAME")], sites=[("lm", 1, "0x0200", 4, "STOCK")])
+        ok_sc, _ = CIG.verify_raw_readback_guards_and_sites(18, "bad_sc_v1", raw18, self._parse_readcheck_like_ct6(18, raw18), bad_l18_spec)
+        self.assertFalse(ok_sc)
+        with self.assertRaises(ValueError):
+            CIG._parse_byte_row_pin_dict({"sha256": "a" * 64, "row_sha256": "b" * 64}, 4, "conflict")
+        with self.assertRaises(ValueError):
+            CIG._parse_rel_ptr_pin_dict({"expected_rel": "0x10", "old_target": "0x20"}, "conflict_rel")
+        f_bool_tree = json.loads(json.dumps(f_ok))
+        f_bool_tree["level3638"]["trees"] = [{"container": "0x7602f70", "key": True, "node": "0x7f68000000", "value": 11, "state": "STOCK"}]
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des36, raw_ok, f_bool_tree, spec36)[0])
+
+        # C-3 & C-4: verify_two_pass_recovery rejects expected_step_count=None/0, detects Pass1!=Pass2 ASLR drift,
+        # checks RESULT_PATH hygiene, and ALWAYS runs final helper-absence audit on early return & except!
+        probes, base_files = _make_synthetic_probes()
+        lib_p = b"/tmp/jiritsu/libJit.so"
+        res_p = b"/tmp_wbshd/readcheck_result.txt"
+        cam0 = _FakeCameraFS(base_files)
+        v_none = CIG.verify_two_pass_recovery(
+            _FakeSession(), cam0, cam0.read, lib_p, lambda i: (True, "ok"), _FakeStopTest,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes, expected_step_count=None,
+        )
+        self.assertFalse(v_none["verified"])
+        self.assertTrue(v_none["helper_absent"])
+
+        # Stranded helper on early-return (all_putback_steps_ok=False) MUST be detected & flagged!
+        cam_stranded = _FakeCameraFS({**base_files, lib_p: b"STUCK_LIB"})
+        v_str = CIG.verify_two_pass_recovery(
+            _FakeSession(), cam_stranded, cam_stranded.read, lib_p, lambda i: (True, "ok"), _FakeStopTest,
+            applied_session_matched=True, all_putback_steps_ok=False, probes=probes, expected_step_count=1,
+        )
+        self.assertFalse(v_str["verified"])
+        self.assertTrue(v_str["stranded_helper_detected"])
+        self.assertIn("STILL PRESENT", v_str["reason"])
+
+        # Pass 1 vs Pass 2 ASLR base drift MUST fail closed!
+        fp1 = {"checked_keys": ["36:a"], "lib_bases": {"appFw.so": (0x7F62CD6000, 0x7F67E7D000)}, "av_cam_phys": None, "libobj_ops_ptr": None}
+        fp2 = {"checked_keys": ["36:a"], "lib_bases": {"appFw.so": (0x7F63CD6000, 0x7F68E7D000)}, "av_cam_phys": None, "libobj_ops_ptr": None}
+        v_aslr = CIG.verify_two_pass_recovery(
+            _FakeSession(), cam0, cam0.read, lib_p, lambda i: (True, "ok", fp1 if i == 1 else fp2), _FakeStopTest,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            expected_step_count=1, require_runtime_fingerprint=True,
+        )
+        self.assertFalse(v_aslr["verified"])
+        self.assertIn("drifted", v_aslr["reason"])
+
+        # Stale RESULT_PATH before Pass 1 MUST fail closed!
+        cam_res = _FakeCameraFS({**base_files, res_p: b"stale"})
+        v_res = CIG.verify_two_pass_recovery(
+            _FakeSession(), cam_res, cam_res.read, lib_p, lambda i: (True, "ok", fp1), _FakeStopTest,
+            applied_session_matched=True, all_putback_steps_ok=True, probes=probes,
+            expected_step_count=1, result_path=res_p, require_runtime_fingerprint=True,
+        )
+        self.assertFalse(v_res["verified"])
+        self.assertIn("stale readback result", v_res["reason"])
+
+        # C-2 & H-3: in_progress manifest invalidates match; mid-putback manifest mutation refuses unlink; broken symlink refuses unlink; recovery nonce binding!
+        with tempfile.TemporaryDirectory() as td:
+            fake_OG = types.SimpleNamespace(PRIVATE=Path(td))
+            s1 = [(37, "scope_osd_c2_v1", "a" * 64, "level3638", "Scopes")]
+            self.assertTrue(SUITE._save_last_applied_suite(fake_OG, "verify-subset", "NTSC", s1, in_progress=True))
+            loaded_ip = SUITE._load_last_applied_suite(fake_OG)
+            self.assertIsNotNone(loaded_ip)
+            self.assertTrue(loaded_ip["in_progress"])
+            self.assertFalse(SUITE._match_last_applied_suite(loaded_ip, "verify-subset", "NTSC", s1))
+
+            self.assertTrue(SUITE._save_last_applied_suite(fake_OG, "verify-subset", "NTSC", s1, in_progress=False))
+            snap_sha = SUITE._manifest_sha256(fake_OG)
+            self.assertIsNotNone(snap_sha)
+            # Mutate manifest mid-putback -> _clear_last_applied_suite refuses to unlink!
+            SUITE._last_applied_suite_path(fake_OG).write_text('{"mutated": true}\n', encoding="utf-8")
+            self.assertFalse(SUITE._clear_last_applied_suite(fake_OG, expected_sha256=snap_sha))
+            self.assertTrue(SUITE._last_applied_suite_path(fake_OG).is_file())
+
+            # Valid recovery nonce binding in _finalize_putback_decision!
+            self.assertTrue(SUITE._save_last_applied_suite(fake_OG, "verify-subset", "NTSC", s1, in_progress=False))
+            snap2 = SUITE._manifest_sha256(fake_OG)
+            nonce = "0123456789abcdef0123456789abcdef"
+            restored_rec = {
+                "status": "restored", "verified": True, "fresh_readback_covers_all_steps": True,
+                "uncovered_steps": [], "fresh_stock_calls": 2, "helper_absent": True,
+                "stranded_helper_detected": False, "runtime_continuity_verified": True, "reason": "ok",
+            }
+            buf_n = io.StringIO()
+            with contextlib.redirect_stdout(buf_n):
+                rc_n = SUITE._finalize_putback_decision(
+                    fake_OG, [(38, "scope_osd_c2_v1", "b" * 64, "level3638", "pb")], 1, [], restored_rec, CIG,
+                    expected_manifest_sha=snap2, recovery_nonce=nonce,
+                )
+            self.assertEqual(rc_n, 0)
+            self.assertIn(f"\n{CIG.RECOVERY_TOKEN_RESTORED} [nonce={nonce}]\n", "\n" + buf_n.getvalue())
+            # Invalid nonce rejected by validate_cli_args!
+            ap = SUITE.build_arg_parser()
+            with self.assertRaises(SystemExit):
+                SUITE.validate_cli_args(ap.parse_args(["--recovery-nonce", "NOT-HEX!"]))
+
+        # C-1: StopTest inside _run_putback_one_session routes cleanly to RECOVERY_STATUS: UNVERIFIED (rc=1, no UnboundLocalError!)
+        with tempfile.TemporaryDirectory() as td_c1:
+            class _FakeStopTestC1(Exception):
+                pass
+            class _FakeSessC1:
+                def __init__(self, *_a, **_kw):
+                    self.results = {}
+                    self.status = "completed"
+                def __enter__(self):
+                    return self
+                def __exit__(self, exc_type, exc, tb):
+                    if exc_type is _FakeStopTestC1:
+                        self.status = "stopped"
+                        return True
+                    return False
+                def say(self, *_a, **_kw):
+                    pass
+            class _FakeAdapterC1:
+                def __init__(self, _R, _c, soft=(), name="pb"):
+                    self.name = name
+                def key(self, step):
+                    return step[1]
+                def pin(self, step):
+                    return step[2]
+                def prepare(self, _step):
+                    return b"FAKE_ELF"
+                def offline_checks(self, _step, _lib):
+                    pass
+            fake_c_c1 = types.SimpleNamespace(
+                Session=_FakeSessC1,
+                StopTest=_FakeStopTestC1,
+                EXPECTED_FIRMWARE="2.01",
+                print_pnp=lambda *_a, **_kw: None,
+            )
+            fake_R_c1 = types.SimpleNamespace(
+                PATHS=(),
+                RESULT_PATH=b"/tmp_wbshd/readcheck_result.txt",
+                LIB_PATH=b"/tmp/jiritsu/libJit.so",
+                KNOWN_LIBS={},
+                known_answer=lambda s, c: None,
+                read=lambda c, p: (False, b""),
+                service_session=lambda *_a, **_kw: (_ for _ in ()).throw(_FakeStopTestC1("USB drop")),
+            )
+            fake_osn_c1 = types.SimpleNamespace(
+                DesignAdapter=_FakeAdapterC1,
+                libraries=lambda steps, ad: {ad.key(s): b"FAKE_ELF" for s in steps},
+                selftest=lambda steps, libs, ad: ([], []),
+                known_libs=lambda steps, ad: {},
+                body=lambda *_a, **_kw: None,
+            )
+            fake_svc_c1 = types.SimpleNamespace(
+                SENSER_PIDS=(0x0336,),
+                libusb_devices=lambda: ([], [(0x054C, 0x0336)]),
+                connect=lambda _sess: (_ for _ in ()).throw(_FakeStopTestC1("simulated USB disconnect")),
+            )
+            pb_step_c1 = (38, "scope_osd_c2_v1", "b" * 64, "level3638", "pb")
+            fake_P_c1 = types.SimpleNamespace(
+                MODEL="ILCE-7CM2",
+                PINS={(38, "scope_osd_c2_v1"): "b" * 64, (36, "scope_osd_c2_v1"): "c" * 64},
+            )
+            fake_OG_c1 = types.SimpleNamespace(
+                PRIVATE=Path(td_c1),
+                wait_for_drive=lambda first=True: True,
+                one_session_modules=lambda: (fake_c_c1, fake_R_c1, fake_osn_c1),
+            )
+            saved_svc = sys.modules.get("ct1_stage2_service")
+            sys.modules["ct1_stage2_service"] = fake_svc_c1
+            try:
+                done_c1, ref_c1, rec_c1 = SUITE._run_putback_one_session(
+                    [pb_step_c1], "2.01", "NTSC", None, fake_OG_c1, fake_P_c1,
+                    applied_session_matched=True,
+                    expected_readback_specs={(36, "scope_osd_c2_v1"): spec36},
+                )
+            finally:
+                if saved_svc is None:
+                    sys.modules.pop("ct1_stage2_service", None)
+                else:
+                    sys.modules["ct1_stage2_service"] = saved_svc
+            self.assertEqual(done_c1, 0)
+            self.assertFalse(rec_c1["verified"])
+            self.assertEqual(rec_c1["status"], "unverified")
+            buf_c1 = io.StringIO()
+            with contextlib.redirect_stdout(buf_c1):
+                rc_c1 = SUITE._finalize_putback_decision(fake_OG_c1, [pb_step_c1], done_c1, ref_c1, rec_c1, CIG)
+            self.assertEqual(rc_c1, 1)
+            self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, buf_c1.getvalue())
+            self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, buf_c1.getvalue())
+
+        # M-2: install_identity_gate does NOT set _a7cii_msc_pid_gate_installed when service.connect is missing
+        fake_r2 = types.SimpleNamespace(PATHS=(), known_answer=lambda s, c: None, read=lambda c, p: (False, b""))
+        fake_c2 = types.SimpleNamespace(StopTest=_FakeStopTest)
+        fake_svc_no_conn = types.SimpleNamespace(SENSER_PIDS=())
+        CIG.install_identity_gate(fake_r2, fake_c2, fake_svc_no_conn, service_required=False)
+        self.assertFalse(getattr(fake_svc_no_conn, "_a7cii_msc_pid_gate_installed", False))
+
+        # C-4 / H-1: dump_wave10_telemetry health check rejects helper residue even when done == expected!
+        res_residue = {
+            "one_session": {
+                "done": 1,
+                "stopped_at": None,
+                "steps": [{"step": "og_menu_c2_v1", "ok": True, "ct6": {"library_on_camera_after": True}}],
+            }
+        }
+        self.assertFalse(DWT._check_one_session_live_health(res_residue, 1, "test_residue"))
+
+
+
+    def test_beat_nelson_phase2_closure_all_9_items(self) -> None:
+        """Regression suite for Beat-Nelson Phase 2 closure (#101 P2-1..P2-4 + #102 CMP2-H1/M1/M2/L1/L2)."""
+        import apply_a7cii_suite as SUITE  # noqa: E402
+
+        # --- CMP2-H1 (a): readcheck.c:3710 data-label tallying AND custom loader tallying BOTH pass; arbitrary wrong counts rejected ---
+        des_dl = "phase2_dl_v1"
+        spec_dl = {
+            "level": 36,
+            "design": des_dl,
+            "library": "appFw.so",
+            "guards": [self._pin_l36_row(des_dl, "seg0", "guard", "0x0", 4, "01020304")],
+            "sites": [self._pin_l36_row(des_dl, "data", "site", "0x5a00100", 4, "aabbccdd")],
+            "labels": [
+                self._pin_l36_row(des_dl, "seg0", "label", "0x100", 4, "11111111"),
+                self._pin_l36_row(des_dl, "data", "label", "0x5a00080", 4, "22222222"),
+                self._pin_l36_row(des_dl, "data", "label", "0x5a00090", 4, "33333333"),
+            ],
+            "pointers": [],
+            "relptrs": [],
+            "trees": [],
+            "pointer_count": 0,
+            "tree_count": 0,
+        }
+        dl_kw = dict(
+            guards=[("seg0", "0x00", 4, "SAME", "01020304")],
+            sites=[("data", "0x05a00100", 4, "STOCK", "aabbccdd")],
+            labels=[
+                ("seg0", "0x0100", 4, "FILE", "11111111"),
+                ("data", "0x05a00080", 4, "FILE", "22222222"),
+                ("data", "0x05a00090", 4, "FILE", "33333333"),
+            ],
+        )
+        # Custom loader style: (1 stock, 3 file labels)
+        raw_cust = self._build_raw_l36(des_dl, **dl_kw, sites_summary_line="sites: 1 stock, 0 target; label slots: 0 runtime text, 3 the file's")
+        self.assertTrue(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_cust, self._parse_readcheck_like_ct6(36, raw_cust), spec_dl)[0])
+        # Upstream readcheck.c:3710 style: (1 + 2 data labels = 3 stock, 1 seg0 label)
+        raw_rc = self._build_raw_l36(des_dl, **dl_kw, sites_summary_line="sites: 3 stock, 0 target; label slots: 0 runtime text, 1 the file's")
+        self.assertTrue(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_rc, self._parse_readcheck_like_ct6(36, raw_rc), spec_dl)[0])
+        # Contradictory intermediate count (2 stock, 2 file) MUST fail closed!
+        raw_bad_dl = self._build_raw_l36(des_dl, **dl_kw, sites_summary_line="sites: 2 stock, 0 target; label slots: 0 runtime text, 2 the file's")
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_bad_dl, self._parse_readcheck_like_ct6(36, raw_bad_dl), spec_dl)[0])
+        # Omitted label slots when seg0_labels == 1 MUST fail closed!
+        raw_bad_nolbl = self._build_raw_l36(des_dl, **dl_kw, sites_summary_line="sites: 3 stock, 0 target")
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_bad_nolbl, self._parse_readcheck_like_ct6(36, raw_bad_nolbl), spec_dl)[0])
+
+        # --- CMP2-H1 (b): stills_fx_c2_v1 alternate summary + optional no_block_in_place strictly scoped to 3 designs ---
+        spec_sfx = {
+            "level": 36, "design": "stills_fx_c2_v1", "library": "appFw.so",
+            "guards": [self._pin_l36_row("stills_fx_c2_v1", "seg0", "guard", "0x0", 4, "01020304")],
+            "sites": [self._pin_l36_row("stills_fx_c2_v1", "data", "site", "0x5a00100", 4, "aabbccdd")],
+            "labels": [], "pointers": [], "relptrs": [], "trees": [], "pointer_count": 0, "tree_count": 0,
+        }
+        raw_sfx = self._build_raw_l36(
+            "stills_fx_c2_v1",
+            guards=[("seg0", "0x00", 4, "SAME", "01020304")],
+            sites=[("data", "0x05a00100", 4, "STOCK", "aabbccdd")],
+            omit_no_block=True,
+            sites_summary_line="sites stock=1 target=0 runtime=0 bad=0",
+        )
+        self.assertTrue(CIG.verify_raw_readback_guards_and_sites(36, "stills_fx_c2_v1", raw_sfx, self._parse_readcheck_like_ct6(36, raw_sfx), spec_sfx)[0])
+        # Non-allowlisted design omitting no_block_in_place OR using stills_fx summary MUST fail closed!
+        raw_nonallow_nob = self._build_raw_l36(des_dl, **dl_kw, omit_no_block=True, sites_summary_line="sites: 3 stock, 0 target; label slots: 0 runtime text, 1 the file's")
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_nonallow_nob, self._parse_readcheck_like_ct6(36, raw_nonallow_nob), spec_dl)[0])
+        raw_nonallow_sfx = self._build_raw_l36(des_dl, **dl_kw, sites_summary_line="sites stock=1 target=0 runtime=0 bad=0")
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_nonallow_sfx, self._parse_readcheck_like_ct6(36, raw_nonallow_sfx), spec_dl)[0])
+
+        # --- CMP2-L1: Omitting L36 sites summary OR omitting L18 summary lines MUST fail closed! ---
+        raw_no_sum36 = self._build_raw_l36(des_dl, **dl_kw, sites_summary_line=None)
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_no_sum36, self._parse_readcheck_like_ct6(36, raw_no_sum36), spec_dl)[0])
+        spec18_s = {
+            "level": 18, "design": "p2_l18_v1", "library": "appFw.so",
+            "guards": [self._pin_l18_row("p2_l18_v1", "av", 0, "guard", "0x100", 4), self._pin_l18_row("p2_l18_v1", "lm", 0, "guard", "0x200", 4)],
+            "sites": [self._pin_l18_row("p2_l18_v1", "lm", 1, "site", "0x300", 4)],
+            "section_counts": {"av_cam": {"guards": 1, "sites": 0}, "libmpr": {"guards": 1, "sites": 1}, "data_segment": None},
+        }
+        raw18_nosum = self._build_raw_l18(
+            "p2_l18_v1",
+            guards=[("av", 0, "0x100", 4, "SAME"), ("lm", 0, "0x200", 4, "SAME")],
+            sites=[("lm", 1, "0x300", 4, "STOCK")],
+            emit_summaries=False,
+        )
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(18, "p2_l18_v1", raw18_nosum, self._parse_readcheck_like_ct6(18, raw18_nosum), spec18_s)[0])
+
+        # --- CMP2-M1: Overlapping library RX ranges + libsencore.so before appFw.so MUST fail closed! ---
+        spec_sc = {
+            "level": 36, "design": "scope_osd_c2_v1", "library": "appFw.so + libObj.so",
+            "guards": [self._pin_l36_row("scope_osd_c2_v1", "seg0", "guard", "0x0", 16)],
+            "sites": [self._pin_l36_row("scope_osd_c2_v1", "data", "site", "0x5a00100", 4)],
+            "labels": [], "pointers": [], "relptrs": [], "trees": [],
+            "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
+            "libobj_guards": self._pin_libobj_guards("scope_osd_c2_v1"),
+            "pointer_count": 0, "tree_count": 0,
+        }
+        # Overlapping libObj.so range inside appFw.so (0x7f62cd6000-0x7f67e7d000)
+        raw_overlap = self._build_raw_l36(
+            "scope_osd_c2_v1", library="appFw.so + libObj.so",
+            guards=[("seg0", "0x00", 16, "SAME")], sites=[("data", "0x05a00100", 4, "STOCK")],
+            extra_lines=[
+                "libObj.so mapped at 0x7f62cd6000-0x7f63000000 r-xp",
+                "libsencore.so mapped at 0x7f60800000-0x7f60840000 r-xp",
+                *self._synth_libobj_guard_lines(),
+                "  libObj guards SAME, ops_ptr=0x7f60000000",
+                "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f62e2fc28 STOCK",
+                "  libObj ops[+0xc8] preswap  0x7f600000c8 0x7f62e2fd80 STOCK",
+            ],
+        )
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "scope_osd_c2_v1", raw_overlap, self._parse_readcheck_like_ct6(36, raw_overlap), spec_sc)[0])
+        # libsencore.so appearing BEFORE appFw.so
+        raw_order_ok = self._build_raw_l36(
+            "scope_osd_c2_v1", library="appFw.so + libObj.so",
+            guards=[("seg0", "0x00", 16, "SAME")], sites=[("data", "0x05a00100", 4, "STOCK")],
+            extra_lines=[
+                "libObj.so mapped at 0x7f61000000-0x7f612dc000 r-xp",
+                "libsencore.so mapped at 0x7f60800000-0x7f60840000 r-xp",
+                *self._synth_libobj_guard_lines(),
+                "  libObj guards SAME, ops_ptr=0x7f60000000",
+                "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f61159c28 STOCK",
+                "  libObj ops[+0xc8] preswap  0x7f600000c8 0x7f61159d80 STOCK",
+            ],
+        )
+        raw_sencore_first = self._finalize_raw_readcheck(
+            raw_order_ok.split(b"== done, bytes written", 1)[0]
+            .replace(b"libsencore.so mapped at 0x7f60800000-0x7f60840000 r-xp\n", b"")
+            .replace(b"appFw.so mapped at ", b"libsencore.so mapped at 0x7f60800000-0x7f60840000 r-xp\nappFw.so mapped at ", 1)
+        )
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "scope_osd_c2_v1", raw_sencore_first, self._parse_readcheck_like_ct6(36, raw_sencore_first), spec_sc)[0])
+
+        # --- CMP2-M2: pre-section smuggling (TARGET/UNREADABLE/MISMATCH/== done,) and unclosed == file block MUST fail closed! ---
+        for p2_tag, pre_ls in (
+            ("smuggle_target", ["== file /proc/version", "  seg0 site 0x0 4 TARGET deadbeef", "== end 32 bytes"]),
+            ("smuggle_unread", ["== file /proc/version", "  UNREADABLE @ 0x0", "== end 16 bytes"]),
+            ("smuggle_done", ["== file /proc/version", "== done, bytes written before this line: 0", "== end 0 bytes"]),
+            ("unclosed_pcie_file", ["== file /proc/driver/pcie/fake", "!! read failed -21"]),
+            ("stray_after_end", ["== file /proc/driver/pcie/a", "== end 0 bytes", "!! read failed -21"]),
+        ):
+            with self.subTest(cmp2_m2=p2_tag):
+                raw_pre_bad = self._build_raw_l36(des_dl, **dl_kw, pre_lines=pre_ls)
+                self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_pre_bad, self._parse_readcheck_like_ct6(36, raw_pre_bad), spec_dl)[0])
+        # Positive control: genuine closed == file /proc/driver/pcie/<x> with !! read failed -21 + == end 0 bytes + == dir /proc/driver/pcie PASSES!
+        raw_pre_ok = self._build_raw_l36(
+            des_dl, **dl_kw,
+            pre_lines=["== dir /proc/driver/pcie", "ep0", "== file /proc/driver/pcie/ep0", "!! read failed -21", "== end 0 bytes"],
+        )
+        self.assertTrue(CIG.verify_raw_readback_guards_and_sites(36, des_dl, raw_pre_ok, self._parse_readcheck_like_ct6(36, raw_pre_ok), spec_dl)[0])
+
+        # --- CMP2-L2: parsed tree node None/mismatch, underscore hex, conflicting sec/off/len aliases, preswap 10 spaces ---
+        spec_tr = {
+            "level": 36, "design": "p2_tr_v1", "library": "appFw.so",
+            "guards": [self._pin_l36_row("p2_tr_v1", "seg0", "guard", "0x0", 4, "01020304")],
+            "sites": [], "labels": [], "pointers": [], "relptrs": [],
+            "trees": [["0x7602f70", 7, 11]], "pointer_count": 0, "tree_count": 1,
+        }
+        raw_tr = self._build_raw_l36("p2_tr_v1", guards=[("seg0", "0x00", 4, "SAME", "01020304")], sites=[], trees=[("0x07602f70", 7, "0x7f68000000", 11, "STOCK")])
+        f_tr_none = self._parse_readcheck_like_ct6(36, raw_tr)
+        f_tr_none["level3638"]["trees"][0]["node"] = None
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "p2_tr_v1", raw_tr, f_tr_none, spec_tr)[0])
+        f_tr_shift = self._parse_readcheck_like_ct6(36, raw_tr)
+        f_tr_shift["level3638"]["trees"][0]["node"] = "0x7f68000040"
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "p2_tr_v1", raw_tr, f_tr_shift, spec_tr)[0])
+        with self.assertRaises(ValueError):
+            CIG._parse_hex_offset("0x7f62_cd6000")
+        with self.assertRaises(ValueError):
+            CIG._parse_l36_byte_spec_rows([{"sec": "seg0", "section": "data", "off": "0x0", "len": 4, "sha256": "a" * 64}], "guard")
+        with self.assertRaises(ValueError):
+            CIG._parse_l36_byte_spec_rows([{"sec": "seg0", "off": "0x0", "offset": "0x4", "len": 4, "sha256": "a" * 64}], "guard")
+        with self.assertRaises(ValueError):
+            CIG._parse_l36_byte_spec_rows([{"sec": "seg0", "off": "0x0", "len": 4, "length": 8, "sha256": "a" * 64}], "guard")
+        # CMP3-L1: conflicting offset/length aliases in dict-form libobj_guards must be rejected cleanly
+        _lg_base = [
+            {"name": nm, "off": "0x10", "len": 4, "sha256": "a" * 64}
+            for nm in CIG.LIBOBJ_GUARD_NAMES
+        ]
+        self.assertEqual(len(CIG._parse_libobj_guard_pins(_lg_base, "scope_osd_c2_v1")), len(CIG.LIBOBJ_GUARD_NAMES))
+        _lg_agree = [dict(r) for r in _lg_base]
+        _lg_agree[0].update({"offset": "0x10", "length": 4})
+        self.assertEqual(len(CIG._parse_libobj_guard_pins(_lg_agree, "scope_osd_c2_v1")), len(CIG.LIBOBJ_GUARD_NAMES))
+        _lg_bad_off = [dict(r) for r in _lg_base]
+        _lg_bad_off[0]["offset"] = "0x20"
+        with self.assertRaises(ValueError):
+            CIG._parse_libobj_guard_pins(_lg_bad_off, "scope_osd_c2_v1")
+        _lg_bad_len = [dict(r) for r in _lg_base]
+        _lg_bad_len[0]["length"] = 8
+        with self.assertRaises(ValueError):
+            CIG._parse_libobj_guard_pins(_lg_bad_len, "scope_osd_c2_v1")
+        raw_preswap_10sp = self._finalize_raw_readcheck(
+            raw_order_ok.split(b"== done, bytes written", 1)[0].replace(b"preswap  0x", b"preswap          0x")
+        )
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "scope_osd_c2_v1", raw_preswap_10sp, self._parse_readcheck_like_ct6(36, raw_preswap_10sp), spec_sc)[0])
+
+        # --- P2-2 & P2-4: H-4 R.DESIGN_LIBS sync for local_pins.json AND independent residue reporting when ok=False ---
+        with tempfile.TemporaryDirectory() as td_p2:
+            tdp = Path(td_p2)
+            local_so_bytes = b"LOCAL_L36_SYNTH_ELF"
+            local_l36_sha = hashlib.sha256(local_so_bytes).hexdigest()
+            local_l38_sha = "2" * 64
+            (tdp / "libJit_c2_level36_scope_osd_c2_v1.so").write_bytes(local_so_bytes)
+            seen_design_libs: dict = {"scope_osd_c2_v1": {36: ("../helper_c2/libJit_c2_level36_scope_osd_c2_v1.so", "9" * 64)}}
+            class _StopP2(Exception):
+                pass
+            class _SessP2:
+                def __init__(self, *_a, **_kw):
+                    self.results = {}
+                def __enter__(self):
+                    return self
+                def __exit__(self, et, ev, tb):
+                    return et is _StopP2
+                def say(self, *_a):
+                    pass
+            class _AdP2:
+                def __init__(self, R_m, c_m, soft=(), name="pb"):
+                    self.R = R_m
+                    self.name = name
+                def key(self, s): return s[1]
+                def pin(self, s): return s[2]
+                def prepare(self, s):
+                    # Verify R.DESIGN_LIBS matches s[2] just like upstream one_session.py:33-35!
+                    if s[0] == 36:
+                        entry = self.R.DESIGN_LIBS.get(s[1], {}).get(s[0])
+                        if not entry or entry[1] != s[2]:
+                            raise SystemExit("apply's pin is not the runner's")
+                    return b"FAKE"
+                def offline_checks(self, _s, _b): pass
+            fake_c_p2 = types.SimpleNamespace(Session=_SessP2, StopTest=_StopP2, EXPECTED_FIRMWARE="2.01", print_pnp=lambda *a: None)
+            fake_R_p2 = types.SimpleNamespace(
+                PATHS=(), RESULT_PATH=b"/tmp_wbshd/readcheck_result.txt", LIB_PATH=b"/tmp/jiritsu/libJit.so",
+                KNOWN_LIBS={}, DESIGN_LIBS=seen_design_libs,
+                known_answer=lambda s, c: None, read=lambda c, p: (False, b""),
+                service_session=lambda s, i, fn, b: fn(i),
+            )
+            def _osn_body_p24(sess, cam, plan, libs, ad, first_clear=None):
+                sess.results["one_session"] = {
+                    "steps": [{"step": "scope_osd_c2_v1", "ok": False, "text": "refused", "ct6": {"library_on_camera_after": True}}],
+                    "stopped_at": None,
+                }
+            fake_osn_p2 = types.SimpleNamespace(
+                DesignAdapter=_AdP2, libraries=lambda st, ad: {ad.key(s): b"FAKE" for s in st},
+                selftest=lambda st, lb, ad: ([], []), known_libs=lambda st, ad: {},
+                body=_osn_body_p24, StepSession=lambda s, n: s,
+            )
+            fake_svc_p2 = types.SimpleNamespace(
+                SENSER_PIDS=(0x0336,), libusb_devices=lambda: ([], [types.SimpleNamespace(idVendor=0x054C, idProduct=0x0336)]),
+                connect=lambda s: types.SimpleNamespace(getId=lambda: (0x054C, 0x0336)),
+            )
+            pb_st = (38, "scope_osd_c2_v1", local_l38_sha, "level3638", "pb")
+            fake_P_p2 = types.SimpleNamespace(MODEL="ILCE-7CM2", PINS={(38, "scope_osd_c2_v1"): local_l38_sha, (36, "scope_osd_c2_v1"): "9" * 64})
+            fake_OG_p2 = types.SimpleNamespace(PRIVATE=tdp, wait_for_drive=lambda first=True: True, one_session_modules=lambda: (fake_c_p2, fake_R_p2, fake_osn_p2))
+            saved_s2 = sys.modules.get("ct1_stage2_service")
+            orig_load_lp = SUITE._load_local_pins
+            orig_ecc = SUITE.ensure_custom_copied
+            orig_kit_c2 = SUITE.KIT_C2
+            orig_v_elf = SUITE._verify_local_elf_so
+            sys.modules["ct1_stage2_service"] = fake_svc_p2
+            SUITE._load_local_pins = lambda _args=None: {(36, "scope_osd_c2_v1"): local_l36_sha}
+            SUITE.ensure_custom_copied = lambda *_a, **_kw: None
+            SUITE.KIT_C2 = tdp
+            SUITE._verify_local_elf_so = lambda _p, _s: True
+            try:
+                done_p2, ref_p2, rec_p2 = SUITE._run_putback_one_session(
+                    [pb_st], "2.01", "NTSC", None, fake_OG_p2, fake_P_p2,
+                    applied_session_matched=True,
+                    expected_readback_specs={(36, "scope_osd_c2_v1"): spec_sc},
+                    strict_pins=False,
+                )
+            finally:
+                SUITE._load_local_pins = orig_load_lp
+                SUITE.ensure_custom_copied = orig_ecc
+                SUITE.KIT_C2 = orig_kit_c2
+                SUITE._verify_local_elf_so = orig_v_elf
+                if saved_s2 is None:
+                    sys.modules.pop("ct1_stage2_service", None)
+                else:
+                    sys.modules["ct1_stage2_service"] = saved_s2
+            # P2-2: R.DESIGN_LIBS was synced to local_l36_sha so check step is covered (uncovered_steps == [])!
+            self.assertEqual(seen_design_libs["scope_osd_c2_v1"][36][1], local_l36_sha)
+            self.assertEqual(rec_p2["uncovered_steps"], [])
+            # P2-4: BOTH ok=False AND has_residue=True reported in ref_p2!
+            self.assertEqual(done_p2, 0)
+            self.assertEqual(len(ref_p2), 2)
+            self.assertTrue(any("not confirmed deleted" in r[2] for r in ref_p2))
+
+        # --- P2-1: _tracked_service_session MUST exclude offline SimDriver & write=False / stage=='simulated' sessions ---
+        suite_src = (REPO_ROOT / "tools" / "apply_a7cii_suite.py").read_text(encoding="utf-8")
+        idx_ts = suite_src.index("def _tracked_service_session(")
+        ts_body = suite_src[idx_ts : idx_ts + 500]
+        self.assertIn("SimDriver", ts_body)
+        self.assertIn('"simulated"', ts_body)
+        self.assertIn('"write"', ts_body)
 
 
 if __name__ == "__main__":

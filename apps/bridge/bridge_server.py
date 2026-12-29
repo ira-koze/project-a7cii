@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - optional fallback if tools/ unavailabl
     S = None  # type: ignore[assignment]
 
 BRIDGE_VERSION = "3.2.0"
-SUITE_VERSION = "44.3"
+SUITE_VERSION = "44.4"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -84,6 +84,7 @@ AUTH_GLOBAL_FAIL_MAX = 100
 AUTH_LOCKOUT_SEC = 60.0
 AUTH_TRACKED_IPS_MAX = 256
 CANCEL_KILL_TIMEOUT_SEC = 3.0
+DEFAULT_SUBPROCESS_TIMEOUT_SEC = 600.0
 DEFAULT_TELEMETRY_STEPS = 58
 JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
@@ -509,14 +510,19 @@ def _resolve_last_applied_suite_path(
     explicit: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> Path | None:
-    """Locate session-local camera_private/last_applied_suite.json matching apply_a7cii_suite.py."""
+    """Locate session-local windows/camera_private/last_applied_suite.json matching apply_a7cii_suite.py."""
     if explicit is not None:
-        return Path(explicit)
+        p = Path(explicit)
+        if _is_symlink_or_junction(p) or _is_symlink_or_junction(p.parent):
+            return None
+        if p.parent.name == "camera_private" and _is_symlink_or_junction(p.parent.parent):
+            return None
+        return p if p.is_file() else None
     env_map = os.environ if env is None else env
     candidates: list[Path] = []
     raw_up = (env_map.get("A7CII_UPSTREAM_DIR") or "").strip()
     if raw_up:
-        candidates.append(Path(raw_up))
+        candidates.append(Path(raw_up).expanduser())
     if suite_script is not None:
         repo_root = suite_script.parent.parent
         candidates.extend([
@@ -527,43 +533,59 @@ def _resolve_last_applied_suite_path(
         ])
     raw_mod = (env_map.get("A7CII_MOD_ROOT") or "").strip()
     if raw_mod:
-        mod_root = Path(raw_mod)
+        mod_root = Path(raw_mod).expanduser()
         candidates.extend([
             mod_root / "a7cii-open-gate-kit-v1",
             mod_root / "a7cii-open-gate-test",
         ])
     seen: set[Path] = set()
     for base in candidates:
+        if _is_symlink_or_junction(base):
+            continue
+        if base.parent.name == "tools" and _is_symlink_or_junction(base.parent):
+            continue
         try:
-            resolved_base = base.resolve()
+            resolved_base = base.resolve(strict=True)
         except OSError:
             continue
         if resolved_base in seen:
             continue
         seen.add(resolved_base)
-        cand = base / "windows" / "tools" / "camera_private" / "last_applied_suite.json"
-        if not _is_symlink_or_junction(cand) and cand.is_file():
-            return cand
+        cand = base / "windows" / "camera_private" / "last_applied_suite.json"
+        if _has_symlink_between(cand, base) or not cand.is_file():
+            continue
+        try:
+            if not cand.resolve(strict=True).is_relative_to(resolved_base):
+                continue
+        except OSError:
+            continue
+        return cand
     return None
 
 
-def _load_last_applied_suite(path: Path | None) -> dict[str, Any] | None:
-    """Safely load and validate last_applied_suite.json (non-symlink, bounded size, non-empty steps)."""
-    if path is None or _is_symlink_or_junction(path) or not path.is_file():
+def _load_last_applied_suite(path: Path | None, root: Path | None = None) -> dict[str, Any] | None:
+    """Safely load and schema-validate last_applied_suite.json (rejects symlinks/junctions & duplicates)."""
+    if path is None:
         return None
-    raw = _safe_read_bounded_bytes(path, MAX_LAST_APPLIED_BYTES)
+    p = Path(path)
+    if root is not None:
+        if _has_symlink_between(p, Path(root)):
+            return None
+    else:
+        if _is_symlink_or_junction(p) or _is_symlink_or_junction(p.parent):
+            return None
+        if p.parent.name == "camera_private" and _is_symlink_or_junction(p.parent.parent):
+            return None
+    if not p.is_file():
+        return None
+    raw = _safe_read_bounded_bytes(p, MAX_LAST_APPLIED_BYTES)
     if raw is None:
         return None
     try:
-        data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return None
-    if not isinstance(data, dict):
-        return None
-    steps = data.get("steps")
-    if not isinstance(steps, list) or len(steps) == 0:
-        return None
-    return data
+    return M.validate_last_applied_suite_data(data)
 
 
 def format_startup_token_lines(token: str, pairing_uri: str, from_token_file: bool) -> tuple[str, str]:
@@ -749,38 +771,20 @@ def resolve_suite_script(
     start_dir: Path | None = None,
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
+    frozen_exe: Path | None = None,
 ) -> Path:
-    """Resolve ONLY the guarded tools/apply_a7cii_suite.py (never an unguarded root script)."""
-    env_map = os.environ if env is None else env
-    roots: list[Path] = []
-    raw_mod_root = (env_map.get("A7CII_MOD_ROOT") or "").strip()
-    if raw_mod_root:
-        roots.append(Path(raw_mod_root).expanduser().resolve())
-    if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).resolve().parent
-        roots.extend([exe_dir, *exe_dir.parents])
-    base = (start_dir or HERE).resolve()
-    roots.extend([base, *base.parents])
-    cur_dir = (cwd or Path.cwd()).resolve()
-    roots.extend([cur_dir, *cur_dir.parents])
-
-    seen: set[Path] = set()
-    for root in roots:
-        if root in seen:
-            continue
-        seen.add(root)
-        for cand in (
-            root / "tools" / "apply_a7cii_suite.py",
-            root / "sony-a7cii-feature-research" / "tools" / "apply_a7cii_suite.py",
-        ):
-            if cand.is_file():
-                return cand
-    fallback_root = base.parents[1] if len(base.parents) >= 2 else base
-    return fallback_root / "tools" / "apply_a7cii_suite.py"
+    """Resolve ONLY the guarded tools/apply_a7cii_suite.py via strictly anchored roots (never CWD/parent walk)."""
+    _ = cwd  # Intentionally ignored: untrusted CWD must never hijack suite script resolution.
+    return M.resolve_suite_script(
+        start_dir=start_dir or HERE,
+        env=env,
+        cwd=None,
+        frozen_exe=frozen_exe,
+    )
 
 
 def _script_supports_flag(script_path: Path | None, flag: str) -> bool:
-    if script_path is None or not script_path.is_file():
+    if script_path is None or _is_symlink_or_junction(script_path) or not script_path.is_file():
         return False
     try:
         text = script_path.read_text(encoding="utf-8", errors="ignore")
@@ -798,7 +802,7 @@ def _resolve_tool_script(suite_script: Path | None, filename: str) -> Path | Non
         HERE.parent.parent / "tools" / filename,
     ])
     for cand in candidates:
-        if cand.is_file():
+        if not _is_symlink_or_junction(cand) and cand.is_file():
             return cand
     return None
 
@@ -809,10 +813,7 @@ def _resolve_luts_dir(suite_script: Path | None, explicit: Path | None = None) -
     candidates: list[Path] = []
     if suite_script is not None:
         candidates.append(suite_script.parent.parent / "luts")
-    candidates.extend([
-        HERE.parent.parent / "luts",
-        Path.cwd() / "luts",
-    ])
+    candidates.append(HERE.parent.parent / "luts")
     for cand in candidates:
         if cand.is_dir():
             return cand
@@ -985,31 +986,29 @@ class JobHandle:
         pass
 
 
-RECOVERY_TOKEN_RESTORED = "RECOVERY_VERIFIED: RESTORED"
-RECOVERY_TOKEN_UNVERIFIED = "RECOVERY_STATUS: UNVERIFIED"
-RECOVERY_RESTORED_LINE_RE = re.compile(r"^RECOVERY_VERIFIED: RESTORED(?:\s+\(.*\))?$")
-RECOVERY_UNVERIFIED_LINE_RE = re.compile(r"^RECOVERY_STATUS: UNVERIFIED(?:\s+\(.*\))?$")
+RECOVERY_TOKEN_RESTORED = M.RECOVERY_TOKEN_RESTORED
+RECOVERY_TOKEN_UNVERIFIED = M.RECOVERY_TOKEN_UNVERIFIED
+RECOVERY_NONCE_RE = M.RECOVERY_NONCE_RE
+RECOVERY_RESTORED_LINE_RE = M.RECOVERY_RESTORED_LINE_RE
 
 
-def _is_recovery_restored_line(line: str) -> bool:
-    return bool(RECOVERY_RESTORED_LINE_RE.fullmatch(line.rstrip("\r\n")))
+def _is_recovery_restored_line(line: str, expected_nonce: str | None = None) -> bool:
+    return M.is_recovery_restored_line(line, expected_nonce)
 
 
 def _is_recovery_unverified_line(line: str) -> bool:
-    return bool(RECOVERY_UNVERIFIED_LINE_RE.fullmatch(line.rstrip("\r\n")))
+    return "recovery_status: unverified" in line.lower()
 
 
-def has_verified_putback_proof(lines: Sequence[str]) -> bool:
-    """Return True ONLY when live put-back emitted line-anchored verified two-pass stock readback,
-    confirmed /tmp/jiritsu/libJit.so absence, and exact match to the applied session.
+def has_verified_putback_proof(
+    lines: Sequence[str],
+    expected_nonce: str | None = None,
+) -> bool:
+    """Return True ONLY when live put-back emitted exact line-anchored nonce-bound
+    `RECOVERY_VERIFIED: RESTORED [nonce=<expected_nonce>]` with ZERO `RECOVERY_STATUS: UNVERIFIED`
+    substrings anywhere in the output.
     """
-    saw_restored = False
-    for ln in lines:
-        if _is_recovery_unverified_line(ln):
-            return False
-        if _is_recovery_restored_line(ln):
-            saw_restored = True
-    return saw_restored
+    return M.verify_putback_output_lines(lines, expected_nonce, exit_code=0, cancelled=False)
 
 
 @dataclass
@@ -1031,6 +1030,7 @@ class JobState:
     warnings: list[str] = field(default_factory=list)
     recovery_status: str | None = None  # None | "restored" | "unverified"
     recovery_label: str | None = None   # None | "Restored" | "Recovery unverified"
+    recovery_nonce: str | None = field(default=None, repr=False)
     _saw_recovery_restored: bool = field(default=False, repr=False)
     _saw_recovery_unverified: bool = field(default=False, repr=False)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -1062,9 +1062,31 @@ class JobState:
             }
 
     def has_verified_putback(self) -> bool:
-        """Return True ONLY when sticky line-anchored recovery proof was observed with zero unverified tokens."""
+        """Return True ONLY when sticky per-run nonce-bound recovery proof was observed with zero unverified tokens."""
         with self._lock:
-            return bool(self._saw_recovery_restored and not self._saw_recovery_unverified)
+            return bool(
+                self.recovery_nonce
+                and RECOVERY_NONCE_RE.fullmatch(self.recovery_nonce)
+                and self._saw_recovery_restored
+                and not self._saw_recovery_unverified
+            )
+
+    def saw_recovery_unverified(self) -> bool:
+        with self._lock:
+            return bool(self._saw_recovery_unverified)
+
+    def set_recovery_outcome(
+        self,
+        recovery_status: str,
+        recovery_label: str,
+        *,
+        error: str | None = None,
+    ) -> None:
+        with self._lock:
+            self.recovery_status = recovery_status
+            self.recovery_label = recovery_label
+            if error is not None:
+                self.error = error
 
     def subscribe(
         self,
@@ -1117,12 +1139,11 @@ class JobState:
 
     def emit_line(self, line: str) -> None:
         upd = M.parse_progress_line(line)
-        saw_restored = _is_recovery_restored_line(line)
         saw_unverified = _is_recovery_unverified_line(line)
         with self._lock:
             if saw_unverified:
                 self._saw_recovery_unverified = True
-            if saw_restored:
+            if self.recovery_nonce and _is_recovery_restored_line(line, self.recovery_nonce):
                 self._saw_recovery_restored = True
             self.lines.append(line)
             if len(self.lines) > MAX_LOG_LINES:
@@ -1166,12 +1187,14 @@ class JobState:
                     self.current_label = "Cancelled by client."
                 self.error = None
             elif self.action == "putback":
-                # Strictly reserve "succeeded" + "Restored" for verified stock readback,
-                # confirmed helper absence, and exact match to the applied session.
+                # Strictly reserve "succeeded" + "Restored" for verified per-run nonce-bound
+                # stock readback, confirmed helper absence, and exact match to the applied session.
                 if (
                     exit_code == 0
                     and not eff_error
                     and self.recovery_status == "restored"
+                    and self.recovery_nonce
+                    and RECOVERY_NONCE_RE.fullmatch(self.recovery_nonce)
                     and self._saw_recovery_restored
                     and not self._saw_recovery_unverified
                 ):
@@ -1319,10 +1342,18 @@ LutRunnerFn = Callable[[list[str], str, JobState], int]
 ScreenGrabRunnerFn = Callable[[bool, JobState], tuple[int, bytes | None, str | None]]
 
 
-def _run_subprocess_streaming(cmd: list[str], cwd: Path, job: JobState) -> int:
+def _run_subprocess_streaming(
+    cmd: list[str],
+    cwd: Path,
+    job: JobState,
+    *,
+    timeout_sec: float = DEFAULT_SUBPROCESS_TIMEOUT_SEC,
+) -> int:
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if job.recovery_nonce:
+        env["A7CII_RECOVERY_NONCE"] = job.recovery_nonce
     proc = subprocess.Popen(
         cmd,
         stdout=subprocess.PIPE,
@@ -1335,7 +1366,21 @@ def _run_subprocess_streaming(cmd: list[str], cwd: Path, job: JobState) -> int:
         shell=False,
         **M.win_no_window_subprocess_kwargs(),
     )
-    job.set_handle(SubprocessJobHandle(proc))
+    handle = SubprocessJobHandle(proc)
+    job.set_handle(handle)
+    timed_out = threading.Event()
+    eff_timeout = float(timeout_sec)
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        handle.terminate()
+
+    timer: threading.Timer | None = None
+    if eff_timeout > 0:
+        timer = threading.Timer(eff_timeout, _on_timeout)
+        timer.daemon = True
+        timer.start()
+
     try:
         assert proc.stdout is not None
         try:
@@ -1343,20 +1388,52 @@ def _run_subprocess_streaming(cmd: list[str], cwd: Path, job: JobState) -> int:
                 job.emit_line(raw.rstrip("\r\n"))
         finally:
             proc.stdout.close()
-        return proc.wait()
+        try:
+            wait_budget = CANCEL_KILL_TIMEOUT_SEC if timed_out.is_set() else max(1.0, eff_timeout)
+            rc = proc.wait(timeout=wait_budget)
+        except subprocess.TimeoutExpired:
+            timed_out.set()
+            handle.terminate()
+            try:
+                rc = proc.wait(timeout=CANCEL_KILL_TIMEOUT_SEC)
+            except subprocess.TimeoutExpired:
+                rc = 124
     finally:
+        if timer is not None:
+            timer.cancel()
         job.set_handle(None)
 
+    if timed_out.is_set():
+        job.emit_line(f"FAIL  Subprocess timed out after {eff_timeout:.1f}s and was terminated.")
+        if job.action == "putback":
+            job.emit_line(
+                f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back timed out after {eff_timeout:.1f}s)"
+            )
+        with job._lock:
+            if not job._cancelled:
+                job.error = f"Subprocess timed out after {eff_timeout:.1f}s."
+        return 124
+    return int(rc)
 
-def make_subprocess_runner(suite_script: Path | None) -> RunnerFn:
+
+def make_subprocess_runner(
+    suite_script: Path | None,
+    *,
+    timeout_sec: float = DEFAULT_SUBPROCESS_TIMEOUT_SEC,
+) -> RunnerFn:
     """Default runner: launches tools/apply_a7cii_suite.py with shell=False and allowlisted argv."""
 
     def run(cli_args: list[str], job: JobState) -> int:
-        if suite_script is None or not suite_script.is_file():
+        if suite_script is None or _is_symlink_or_junction(suite_script) or not suite_script.is_file():
             job.emit_line("FAIL  Suite launcher script is not present on this bridge host.")
             return 1
         cmd = [sys.executable, "-B", str(suite_script), *cli_args]
-        return _run_subprocess_streaming(cmd, cwd=suite_script.parent.parent, job=job)
+        return _run_subprocess_streaming(
+            cmd,
+            cwd=suite_script.parent.parent,
+            job=job,
+            timeout_sec=timeout_sec,
+        )
 
     return run
 
@@ -1389,13 +1466,18 @@ class BridgeRuntime:
         lut_runner: LutRunnerFn | None = None,
         screen_grab_runner: ScreenGrabRunnerFn | None = None,
         last_applied_suite_path: Path | None = None,
+        subprocess_timeout_sec: float = DEFAULT_SUBPROCESS_TIMEOUT_SEC,
     ) -> None:
         self.token = token or secrets.token_urlsafe(32)
         self.suite_script: Path | None = (
             suite_script if suite_script is not None else resolve_suite_script(HERE)
         )
+        self.subprocess_timeout_sec = max(0.05, float(subprocess_timeout_sec))
         self._is_default_runner = runner is None
-        self.runner = runner or make_subprocess_runner(self.suite_script)
+        self.runner = runner or make_subprocess_runner(
+            self.suite_script,
+            timeout_sec=self.subprocess_timeout_sec,
+        )
         self.usb_detector = usb_detector or M.detect_usb_cameras
         self.lan_enabled = bool(lan_enabled)
         self.max_job_history = max(1, int(max_job_history))
@@ -1772,6 +1854,7 @@ class BridgeRuntime:
         total_steps: int,
         warnings: list[str],
         worker_fn: Callable[[JobState], int],
+        recovery_nonce: str | None = None,
     ) -> tuple[int, dict[str, Any]]:
         with self._lock:
             if self._auto_restore_usb_active:
@@ -1796,6 +1879,7 @@ class BridgeRuntime:
                 cli_args=list(cli_args),
                 total_steps=max(1, total_steps),
                 warnings=list(warnings),
+                recovery_nonce=recovery_nonce,
                 max_subscribers=self.max_sse_subscribers,
             )
             self._jobs[job_id] = job
@@ -1838,6 +1922,7 @@ class BridgeRuntime:
             "cameras": [c.to_dict() for c in cams],
             "usb_error": usb_err,
             "active_job_id": active_id if (active_job and active_job.status == "running") else None,
+            "active_job_action": active_job.action if (active_job and active_job.status == "running") else None,
             "auto_restore_enabled": bool(self.watcher.enabled) if self.watcher is not None else False,
             "volatile_ram_only": True,
             "nand_writes": 0,
@@ -1855,6 +1940,11 @@ class BridgeRuntime:
         parsed, errors = _parse_and_build_v31_plan(payload)
         if errors or parsed is None:
             return HTTPStatus.BAD_REQUEST, {"error": "Invalid job request.", "details": errors}
+        if parsed["action"] in ("putback", "putback-selftest"):
+            return HTTPStatus.BAD_REQUEST, {
+                "error": "Use POST /api/remote/putback for Safe Put-Back jobs.",
+                "details": ["Put-Back jobs require /api/remote/putback nonce-bound verification."],
+            }
 
         cli_args = list(parsed["cli_args"])
         return self._spawn_exclusive_job(
@@ -2050,7 +2140,12 @@ class BridgeRuntime:
                     cmd.extend(["--usb-send", "--firmware-shown", TARGET_FIRMWARE])
                 else:
                     cmd.append("--dry-run")
-                return _run_subprocess_streaming(cmd, cwd=self.mlut_pusher.parent, job=job)
+                return _run_subprocess_streaming(
+                    cmd,
+                    cwd=self.mlut_pusher.parent,
+                    job=job,
+                    timeout_sec=self.subprocess_timeout_sec,
+                )
 
         return self._spawn_exclusive_job(
             mode="mlut",
@@ -2326,7 +2421,12 @@ class BridgeRuntime:
 
             job.emit_line("Step 1 of 2: Capturing live 640x480 camera OSD + LiveView (read-only)...")
             cmd = [sys.executable, "-B", str(self.screen_grabber), "--go"]
-            rc = _run_subprocess_streaming(cmd, cwd=self.screen_grabber.parent, job=job)
+            rc = _run_subprocess_streaming(
+                cmd,
+                cwd=self.screen_grabber.parent,
+                job=job,
+                timeout_sec=self.subprocess_timeout_sec,
+            )
             if rc != 0:
                 return rc
 
@@ -2418,7 +2518,7 @@ class BridgeRuntime:
         )
 
     def start_remote_putback(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        allowed = {"mode", "pal", "live"}
+        allowed = {"mode", "pal", "live", "plan", "preset_id"}
         extra = sorted(str(k) for k in body.keys() if k not in allowed)
         if extra:
             return HTTPStatus.BAD_REQUEST, {"error": f"Unexpected field(s): {', '.join(extra)}."}
@@ -2430,29 +2530,128 @@ class BridgeRuntime:
         if not isinstance(pal, bool) or not isinstance(live, bool):
             return HTTPStatus.BAD_REQUEST, {"error": "Fields 'pal' and 'live' must be booleans."}
 
+        presets_by_id = {p["id"]: p for p in REMOTE_PRESETS}
+        preset_id = body.get("preset_id")
+        preset_spec: dict[str, Any] | None = None
+        if preset_id is not None:
+            if not isinstance(preset_id, str) or preset_id not in presets_by_id:
+                return HTTPStatus.BAD_REQUEST, {"error": "Invalid 'preset_id' for Safe Put-Back."}
+            preset_spec = presets_by_id[preset_id]
+            if "mode" in body and body["mode"] != preset_spec["plan"]["mode"]:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Mismatched 'mode' for selected 'preset_id'.",
+                    "recovery_status": "unverified",
+                    "recovery_label": "Recovery unverified",
+                }
+
+        raw_plan = body.get("plan")
+        parsed_fallback: dict[str, Any] | None = None
+        if raw_plan is not None:
+            if not isinstance(raw_plan, dict):
+                return HTTPStatus.BAD_REQUEST, {"error": "Field 'plan' must be a JSON object."}
+            if "action" in raw_plan:
+                return HTTPStatus.BAD_REQUEST, {"error": "Field 'plan' must not include 'action'."}
+            if "mode" in body and "mode" in raw_plan and body["mode"] != raw_plan["mode"]:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Mismatched 'mode' between request and 'plan'.",
+                    "recovery_status": "unverified",
+                    "recovery_label": "Recovery unverified",
+                }
+            if "pal" in body and "pal" in raw_plan and body["pal"] != raw_plan["pal"]:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Mismatched 'pal' between request and 'plan'.",
+                    "recovery_status": "unverified",
+                    "recovery_label": "Recovery unverified",
+                }
+            if preset_spec is not None and "mode" in raw_plan and raw_plan["mode"] != preset_spec["plan"]["mode"]:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Mismatched 'mode' between 'preset_id' and 'plan'.",
+                    "recovery_status": "unverified",
+                    "recovery_label": "Recovery unverified",
+                }
+            plan_payload = dict(raw_plan)
+            plan_payload.setdefault("mode", mode)
+            plan_payload.setdefault("pal", pal)
+            plan_payload["action"] = "dry-run"
+            parsed_fallback, plan_errors = _parse_and_build_v31_plan(plan_payload)
+            if plan_errors or parsed_fallback is None:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Invalid Safe Put-Back 'plan'.",
+                    "details": plan_errors,
+                    "recovery_status": "unverified",
+                    "recovery_label": "Recovery unverified",
+                }
+        elif preset_spec is not None:
+            derived_plan = dict(preset_spec["plan"])
+            if "pal" in body:
+                derived_plan["pal"] = pal
+                if pal and derived_plan.get("lab_ff60p_2f"):
+                    derived_plan.pop("lab_ff60p_2f", None)
+            derived_plan["action"] = "dry-run"
+            parsed_fallback, plan_errors = _parse_and_build_v31_plan(derived_plan)
+            if plan_errors or parsed_fallback is None:
+                return HTTPStatus.BAD_REQUEST, {
+                    "error": "Invalid Safe Put-Back preset configuration.",
+                    "details": plan_errors,
+                    "recovery_status": "unverified",
+                    "recovery_label": "Recovery unverified",
+                }
+
         saved_path = _resolve_last_applied_suite_path(self.suite_script, self.last_applied_suite_path)
         saved_session = _load_last_applied_suite(saved_path)
         use_putback_last = saved_session is not None
         if use_putback_last:
             assert saved_session is not None
-            cli_args = ["--putback-last", "--go" if live else "--selftest"]
+            base_cli_args = ["--putback-last", "--go" if live else "--selftest"]
             total_steps = max(1, len(saved_session["steps"]))
             saved_mode = saved_session.get("mode")
             effective_mode = saved_mode if isinstance(saved_mode, str) and saved_mode in M.MODES_BY_ID else mode
             saved_family = saved_session.get("family")
             effective_family = saved_family if saved_family in ("NTSC", "PAL") else ("PAL" if pal else "NTSC")
+        elif parsed_fallback is not None:
+            base_cli_args = [*parsed_fallback["cli_args"], "--putback", "--go" if live else "--selftest"]
+            total_steps = max(1, int(parsed_fallback["total_steps"]))
+            effective_mode = str(parsed_fallback["mode"])
+            effective_family = str(parsed_fallback["family"])
+        elif live:
+            return HTTPStatus.BAD_REQUEST, {
+                "error": (
+                    "Refused live fallback put-back: last_applied_suite.json was not found and no explicit "
+                    "session 'plan' or 'preset_id' was supplied (bare mode/pal would silently strip "
+                    "preset/session flags). Pull camera battery for 10–15 seconds to restore stock."
+                ),
+                "recovery_status": "unverified",
+                "recovery_label": "Recovery unverified",
+            }
         else:
-            cli_args = ["--mode", mode] + (["--pal"] if pal else []) + ["--putback", "--go" if live else "--selftest"]
+            base_cli_args = ["--mode", mode] + (["--pal"] if pal else []) + ["--putback", "--selftest"]
             total_steps = max(1, M.estimate_step_count(M.SuitePlan(mode=mode, pal=pal)))
             effective_mode = mode
             effective_family = "PAL" if pal else "NTSC"
 
+        recovery_nonce = secrets.token_hex(16) if live else None
+        run_cli_args = (
+            [*base_cli_args, "--recovery-nonce", recovery_nonce]
+            if recovery_nonce is not None
+            else list(base_cli_args)
+        )
+
         def _run_putback(job: JobState) -> int:
             required_flag = "--putback-last" if use_putback_last else "--putback"
             if self._is_default_runner:
-                if self.suite_script is None or not self.suite_script.is_file():
-                    job.recovery_status = "unverified"
-                    job.recovery_label = "Recovery unverified"
+                if (
+                    self.suite_script is None
+                    or _is_symlink_or_junction(self.suite_script)
+                    or not self.suite_script.is_file()
+                ):
+                    job.set_recovery_outcome(
+                        "unverified",
+                        "Recovery unverified",
+                        error=(
+                            "Recovery unverified: live --putback runner unavailable (no USB recovery ran). "
+                            "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
+                        ),
+                    )
                     job.emit_line(
                         "WARN  No live --putback runner is available on this bridge host — NO USB recovery was performed."
                     )
@@ -2462,58 +2661,61 @@ class BridgeRuntime:
                     job.emit_line(
                         f"{RECOVERY_TOKEN_UNVERIFIED} (no --putback runner available; no USB recovery executed)"
                     )
-                    job.error = (
-                        "Recovery unverified: live --putback runner unavailable (no USB recovery ran). "
-                        "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
-                    )
                     return 2
-                if not _script_supports_flag(self.suite_script, required_flag) and not (
-                    use_putback_last and _script_supports_flag(self.suite_script, "--putback")
-                ):
-                    job.recovery_status = "unverified"
-                    job.recovery_label = "Recovery unverified"
+                if not _script_supports_flag(self.suite_script, required_flag):
+                    job.set_recovery_outcome(
+                        "unverified",
+                        "Recovery unverified",
+                        error=(
+                            f"Recovery unverified: suite runner does not support {required_flag} "
+                            "(no USB recovery ran). Power camera OFF and pull the battery for 10–15 seconds to restore stock."
+                        ),
+                    )
                     job.emit_line(
-                        "WARN  Suite runner predates --putback — NO USB recovery was performed."
+                        f"WARN  Suite runner does not support {required_flag} — NO USB recovery was performed."
                     )
                     job.emit_line(
                         "INFO  Power camera OFF and pull the battery for 10–15 seconds to restore 100% stock (0 NAND writes)."
                     )
                     job.emit_line(
-                        f"{RECOVERY_TOKEN_UNVERIFIED} (suite runner predates --putback; no USB recovery executed)"
-                    )
-                    job.error = (
-                        "Recovery unverified: suite runner predates --putback (no USB recovery ran). "
-                        "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
+                        f"{RECOVERY_TOKEN_UNVERIFIED} (suite runner lacks {required_flag}; no USB recovery executed)"
                     )
                     return 2
 
-            rc = int(self.runner(list(cli_args), job))
+            rc = int(self.runner(list(run_cli_args), job))
             if not live:
                 return rc
             if rc == 0 and job.has_verified_putback():
-                job.recovery_status = "restored"
-                job.recovery_label = "Restored"
+                job.set_recovery_outcome("restored", "Restored")
                 return 0
-            job.recovery_status = "unverified"
-            job.recovery_label = "Recovery unverified"
-            if not any(_is_recovery_unverified_line(ln) for ln in job.snapshot()["lines"]):
-                job.emit_line(
-                    f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without verified two-pass stock readback, helper absence, and applied-session match)"
-                )
-            job.error = (
-                "Recovery unverified: live put-back did not confirm fresh stock readback, "
-                "helper absence, and applied-session match. Pull camera battery for 10–15 seconds to restore stock."
+            existing_err = job.snapshot().get("error")
+            job.set_recovery_outcome(
+                "unverified",
+                "Recovery unverified",
+                error=(
+                    f"Recovery unverified: {existing_err} Pull camera battery for 10–15 seconds to restore stock."
+                    if existing_err
+                    else (
+                        "Recovery unverified: live put-back did not confirm nonce-bound fresh stock readback, "
+                        "helper absence, and applied-session match. Pull camera battery for 10–15 seconds to restore stock."
+                    )
+                ),
             )
+            if not job.saw_recovery_unverified():
+                job.emit_line(
+                    f"{RECOVERY_TOKEN_UNVERIFIED} (live put-back exited {rc} without nonce-bound verified two-pass stock readback, helper absence, and applied-session match)"
+                )
             return rc if rc != 0 else 2
 
         return self._spawn_exclusive_job(
             mode=effective_mode,
             family=effective_family,
             action="putback" if live else "putback-selftest",
-            cli_args=cli_args,
+            cli_args=base_cli_args,
             total_steps=total_steps,
             warnings=["Pulling camera battery for 10-15s also restores 100% factory stock (0 NAND writes)."],
             worker_fn=_run_putback,
+            recovery_nonce=recovery_nonce,
         )
 
 

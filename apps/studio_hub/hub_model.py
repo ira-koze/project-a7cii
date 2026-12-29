@@ -30,7 +30,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "44.3"
+APP_VERSION = "44.4"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -53,10 +53,14 @@ LAB_WAKE_HEAL_ENGINES = frozenset({
 
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
-SONY_SERVICE_PIDS = (0x0336, 0x02A9)
+SONY_SERVICE_PIDS = (0x0336,)
 SONY_STUCK_SERVICE_PID = 0x096F
 
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+MAX_LAST_APPLIED_BYTES = 256 * 1024
+MAX_LAST_APPLIED_STEPS = 256
+PUTBACK_APPLY_LEVELS = frozenset({5, 13, 16, 19, 37})
+DESIGN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 PLAN_RE = re.compile(r"Plan \([^)]+\):\s*(\d+)\s+steps\b")
 STEP_OF_RE = re.compile(r"Step\s+(\d+)\s+of\s+(\d+)\s*:\s*(.+)")
 STEP_PLAN_RE = re.compile(r"^\s*Step\s+(\d+):\s+L(\d+)\s+(\S+)")
@@ -2489,7 +2493,7 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
     elif action == "telemetry":
         argv.extend(["--telemetry", "all", "--go"])
     elif action == "putback":
-        argv.append("--putback")
+        argv.extend(["--putback", "--go"])
 
     return argv
 
@@ -2513,8 +2517,10 @@ def format_cli_commands(
             argv = ["--putback-last", "--go"]
         else:
             # Preserve full configuration flags (--lab-ff60p-2f, Lab engines, Frontier opt-ins,
-            # --no-wake-heal, and --no-* toggles) so put-back matches the selected suite plan.
+            # --no-wake-heal, and --no-* toggles) plus --go so live put-back matches the selected suite plan.
             argv = build_cli_args(cfg, action="putback", include_wake_heal_flag=True)
+            if "--go" not in argv:
+                argv.append("--go")
 
     ps_joined = " ".join(argv)
     sh_joined = " ".join(shlex.quote(tok) for tok in argv)
@@ -3424,11 +3430,92 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
     }
 
 
+def _has_symlink_between(target: Path, root: Path) -> bool:
+    """Return True if target or any intermediate directory up to (and including) root is a symlink/junction."""
+    cur = target
+    while True:
+        if is_symlink_or_junction(cur):
+            return True
+        if cur == root or cur.parent == cur:
+            break
+        cur = cur.parent
+    return is_symlink_or_junction(root)
+
+
+def _reject_manifest_json_constant(val: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant not allowed in manifest: {val}")
+
+
+def validate_last_applied_suite_data(data: Any) -> dict[str, Any] | None:
+    """Strictly validate last_applied_suite.json schema: non-empty list of valid [level, design(, sha256)] with no duplicates."""
+    if not isinstance(data, dict):
+        return None
+    mode = data.get("mode")
+    if not isinstance(mode, str) or not mode.strip():
+        return None
+    family = data.get("family")
+    if family not in ("NTSC", "PAL"):
+        return None
+    steps = data.get("steps")
+    if not isinstance(steps, list) or not (1 <= len(steps) <= MAX_LAST_APPLIED_STEPS):
+        return None
+    seen_pairs: set[tuple[int, str]] = set()
+    seen_designs: set[str] = set()
+    for item in steps:
+        if not isinstance(item, (list, tuple)) or len(item) not in (2, 3):
+            return None
+        lv = item[0]
+        design = item[1]
+        if isinstance(lv, bool) or not isinstance(lv, int) or lv not in PUTBACK_APPLY_LEVELS:
+            return None
+        if not isinstance(design, str) or ".." in design or not DESIGN_NAME_RE.fullmatch(design):
+            return None
+        if len(item) == 3:
+            sha = item[2]
+            if not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+                return None
+        pair = (lv, design)
+        if pair in seen_pairs or design in seen_designs:
+            return None
+        seen_pairs.add(pair)
+        seen_designs.add(design)
+    return data
+
+
+def load_last_applied_suite_manifest(path: Path | None, root: Path | None = None) -> dict[str, Any] | None:
+    """Safely load and schema-validate last_applied_suite.json (bounded read, no NaN/Infinity, no symlinks/junctions)."""
+    if path is None:
+        return None
+    p = Path(path)
+    if root is not None:
+        if _has_symlink_between(p, Path(root)):
+            return None
+    else:
+        if is_symlink_or_junction(p) or is_symlink_or_junction(p.parent):
+            return None
+        if p.parent.name == "camera_private" and is_symlink_or_junction(p.parent.parent):
+            return None
+    if not p.is_file():
+        return None
+    try:
+        with p.open("rb") as fh:
+            raw = fh.read(MAX_LAST_APPLIED_BYTES + 1)
+    except OSError:
+        return None
+    if len(raw) > MAX_LAST_APPLIED_BYTES:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"), parse_constant=_reject_manifest_json_constant)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return None
+    return validate_last_applied_suite_data(data)
+
+
 def find_last_applied_suite_manifest(tools: Mapping[str, Path | None] | None = None) -> Path | None:
-    """Locate session-local camera_private/last_applied_suite.json when a workspace suite script is present."""
+    """Locate session-local windows/camera_private/last_applied_suite.json, rejecting symlinks/junctions."""
     if tools is not None:
         suite_script = tools.get("suite_script")
-        if suite_script is None:
+        if suite_script is None or is_symlink_or_junction(suite_script):
             return None
     else:
         suite_script = None
@@ -3445,12 +3532,30 @@ def find_last_applied_suite_manifest(tools: Mapping[str, Path | None] | None = N
         repo_root.parent / "a7cii-open-gate-kit-v1",
         repo_root.parent / "a7cii-open-gate-test",
     ]
+    seen: set[Path] = set()
     for up in candidates:
         if up is None:
             continue
+        if is_symlink_or_junction(up):
+            continue
+        if up.parent.name == "tools" and is_symlink_or_junction(up.parent):
+            continue
+        try:
+            resolved_up = up.resolve(strict=True)
+        except OSError:
+            continue
+        if resolved_up in seen:
+            continue
+        seen.add(resolved_up)
         cand = up / "windows" / "camera_private" / "last_applied_suite.json"
-        if cand.is_file() and not is_symlink_or_junction(cand):
-            return cand
+        if _has_symlink_between(cand, up) or not cand.is_file():
+            continue
+        try:
+            if not cand.resolve(strict=True).is_relative_to(resolved_up):
+                continue
+        except OSError:
+            continue
+        return cand
     return None
 
 
