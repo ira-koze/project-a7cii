@@ -76,6 +76,10 @@ static const u32 RAWV_ALIASES[RAWV_NROWS] = { 1462u, 1463u, 1464u, 1465u, 1466u,
 #endif
 #endif
 #include "ux_toast_bus.h"
+#include "fsys_sd_common.h"
+#ifndef HOST_TEST
+#include "scope_dmm_yield.h"
+#endif
 
 #define RAWV_WORKER_STOPPED   0u
 #define RAWV_WORKER_STARTING  1u
@@ -323,6 +327,7 @@ static void notify_leaf_sid(void) {
 struct rawv_fsys_api {
     fsys_get_drive_letter_t get_drive_letter;
     fsys_get_mount_drives_t get_mount_drives;
+    fsys_cmn_findfirst_fn_t find_first;
     fsys_mkdir_t            mkdir_fn;
     fsys_open_t             open_fn;
     fsys_write_t            write_fn;
@@ -330,60 +335,55 @@ struct rawv_fsys_api {
     fsys_close_t            close_fn;
 };
 
-__attribute__((noinline))
 static int rawv_fsys_resolve(struct rawv_fsys_api *api) {
     static const char s_gdl[]   = "Fsys_GetDriveLetter";
     static const char s_gmd[]   = "Fsys_GetMountDrives";
+    static const char s_ff[]    = "Fsys_FindFirst";
     static const char s_mkdir[] = "Fsys_Mkdir";
     static const char s_open[]  = "Fsys_Open";
     static const char s_write[] = "Fsys_Write";
     static const char s_flush[] = "Fsys_Flush";
     static const char s_close[] = "Fsys_Close";
-    if (!dlsym_ready()) return 0;
+    int rt_ok = dlsym_ready();
+    if (!rt_ok) return 0;
     dlsym_t dl = APPFW_FN(dlsym_t, APPFW_DLSYM);
     api->get_drive_letter = (fsys_get_drive_letter_t)dl(0, s_gdl);
     api->get_mount_drives = (fsys_get_mount_drives_t)dl(0, s_gmd);
+    api->find_first       = (fsys_cmn_findfirst_fn_t)dl(0, s_ff);
     api->mkdir_fn         = (fsys_mkdir_t)dl(0, s_mkdir);
     api->open_fn          = (fsys_open_t)dl(0, s_open);
     api->write_fn         = (fsys_write_t)dl(0, s_write);
     api->flush_fn         = (fsys_flush_t)dl(0, s_flush);
     api->close_fn         = (fsys_close_t)dl(0, s_close);
-    /* Verified Ver. 2.01 appFw.so PLT fallbacks (guarded by br x17 == 0xD61F0220) */
-    if (!api->get_drive_letter && *(const volatile u32 *)(H.base + 0x0165d660ULL + 12ULL) == 0xD61F0220u)
-        api->get_drive_letter = (fsys_get_drive_letter_t)(H.base + 0x0165d660ULL);
-    if (!api->mkdir_fn && *(const volatile u32 *)(H.base + 0x0165e080ULL + 12ULL) == 0xD61F0220u)
-        api->mkdir_fn = (fsys_mkdir_t)(H.base + 0x0165e080ULL);
-    if (!api->open_fn && *(const volatile u32 *)(H.base + 0x0165e3f0ULL + 12ULL) == 0xD61F0220u)
-        api->open_fn = (fsys_open_t)(H.base + 0x0165e3f0ULL);
-    if (!api->write_fn && *(const volatile u32 *)(H.base + 0x0165db20ULL + 12ULL) == 0xD61F0220u)
-        api->write_fn = (fsys_write_t)(H.base + 0x0165db20ULL);
-    if (!api->close_fn && *(const volatile u32 *)(H.base + 0x0165fa20ULL + 12ULL) == 0xD61F0220u)
-        api->close_fn = (fsys_close_t)(H.base + 0x0165fa20ULL);
-    return (api->get_drive_letter && api->mkdir_fn && api->open_fn &&
-            api->write_fn && api->close_fn) ? 1 : 0;
+    /* Verified Ver. 2.01 appFw.so PLT fallbacks (guarded by BOTH GOT != 0 AND br x17 == 0xD61F0220) */
+    if (!api->get_drive_letter)
+        api->get_drive_letter = (fsys_get_drive_letter_t)fsys_cmn_plt_fallback(H.base, rt_ok, FSYS_V201_PLT_GET_DRV, FSYS_V201_GOT_GET_DRV);
+    if (!api->find_first)
+        api->find_first = (fsys_cmn_findfirst_fn_t)fsys_cmn_plt_fallback(H.base, rt_ok, FSYS_V201_PLT_FIND_FIRST, FSYS_V201_GOT_FIND_FIRST);
+    if (!api->mkdir_fn)
+        api->mkdir_fn = (fsys_mkdir_t)fsys_cmn_plt_fallback(H.base, rt_ok, FSYS_V201_PLT_MKDIR, FSYS_V201_GOT_MKDIR);
+    if (!api->open_fn)
+        api->open_fn = (fsys_open_t)fsys_cmn_plt_fallback(H.base, rt_ok, FSYS_V201_PLT_OPEN, FSYS_V201_GOT_OPEN);
+    if (!api->write_fn)
+        api->write_fn = (fsys_write_t)fsys_cmn_plt_fallback(H.base, rt_ok, FSYS_V201_PLT_WRITE, FSYS_V201_GOT_WRITE);
+    if (!api->close_fn)
+        api->close_fn = (fsys_close_t)fsys_cmn_plt_fallback(H.base, rt_ok, FSYS_V201_PLT_CLOSE, FSYS_V201_GOT_CLOSE);
+    return (api->mkdir_fn && api->open_fn && api->write_fn && api->close_fn) ? 1 : 0;
 }
 
 static char rawv_fsys_sd_drive(const struct rawv_fsys_api *api) {
-    /* Verified Ver. 2.01: MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), also probe /dev/mmca, /dev/mmcb, etc. */
-    u32 mask = api->get_mount_drives ? api->get_mount_drives() : 0u;
-    int have_mask = api->get_mount_drives ? 1 : 0;
-    char d = rawv_fsys_probe_removable(api->get_drive_letter, mask, have_mask);
-    if (d != '\0') return d;
-    if (dlsym_ready()) {
-        int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
-        for (u32 s = 0u; s < 3u; ++s) {
-            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-            char sdev[22];
-            for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
-            sdev[21] = '\0';
-            if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
-            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-            if (mtype != 3u && mtype != 9u && !rawv_fsys_is_removable_dev(sdev)) continue;
-            char sdrv = rawv_fsys_validate_sd_drive((int)sl[0x19u], mask, slot_chk);
-            if (sdrv != '\0') return sdrv;
-        }
+    /* Canonical Wave 45 3-Tier Zero-NAND SD Resolver (/nondev/rm2 'C', /dev/mmca..nvme, Tier 3 FindFirst) */
+    static const u32 G_MSLOT[2] = { 0xB002B000u, 0x9103E000u }; /* adrp x0, #0x7e5d000; add x0, x0, #0xf8 */
+    const volatile fsys_u8 *mslots = (const volatile fsys_u8 *)0;
+    if (H.base >= 0x10000ULL && prologue_ok(H.base, FSYS_V201_GETTER_MEDIA_SLOTS, G_MSLOT, 2u)) {
+        mslots = (const volatile fsys_u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF);
     }
-    return '\0';
+    return fsys_resolve_sd_drive_v45_ff(
+        (fsys_cmn_getdrv_fn_t)api->get_drive_letter,
+        (fsys_cmn_getmnt_fn_t)api->get_mount_drives,
+        mslots,
+        api->find_first
+    );
 }
 
 struct rawv_file_out {
@@ -585,20 +585,27 @@ static int rawv_cp_mbox_io(volatile struct rawv_data *d, int write_cmd, struct r
     static const char s_devmem[] __attribute__((aligned(8))) = "/dev/mem";
     struct rawv_sc_io io;
     if (!resolve_sencore(find_sencore_base(d), &io)) return 0;
+    int yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
     u32 hdl = 0u;
     u64 phys = io.alloc(4096u, &hdl);
     if (!phys || (phys & 0x3fULL) || phys < 0x400000000ULL || phys + 4096ULL > 0x500000000ULL) {
         if (phys) io.free_(hdl);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return 0;
     }
     i64 mfd = rv_sc(RV_NR_OPENAT, RV_AT_FDCWD, (i64)(u64)s_devmem, 2L | 0x101000L, 0, 0, 0);
-    if (mfd < 0) { io.free_(hdl); return 0; }
+    if (mfd < 0) {
+        io.free_(hdl);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
+        return 0;
+    }
     u64 lead   = phys & 0xfffULL;
     u64 maplen = (lead + 4096ULL + 0xfffULL) & ~0xfffULL;
     i64 mp = rv_sc(RV_NR_MMAP, 0, (i64)maplen, 3L, 1L, mfd, (i64)(phys - lead));
     if ((mp & 0xfffL) != 0 || (u64)mp >= 0xfffffffffffff000ULL) {
         (void)rv_sc(RV_NR_CLOSE, mfd, 0, 0, 0, 0, 0);
         io.free_(hdl);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return 0;
     }
     volatile u8 *buf = (volatile u8 *)(u64)(mp + (i64)lead);
@@ -641,6 +648,7 @@ static int rawv_cp_mbox_io(volatile struct rawv_data *d, int write_cmd, struct r
     (void)rv_sc(RV_NR_MUNMAP, mp, (i64)maplen, 0, 0, 0, 0);
     (void)rv_sc(RV_NR_CLOSE, mfd, 0, 0, 0, 0, 0);
     io.free_(hdl);
+    if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
     return ok;
 }
 
@@ -654,20 +662,27 @@ static int rawv_pcidma_pull_frame(volatile struct rawv_data *d, i64 pcidma_fd,
     if (!resolve_sencore(find_sencore_base(d), &io)) return 0;
 
     const u32 slab_sz = 61440u;
+    int yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
     u32 hdl = 0u;
     u64 ap_phys = io.alloc(slab_sz, &hdl);
     if (!ap_phys || (ap_phys & 0x3fULL) || ap_phys < 0x400000000ULL || ap_phys + (u64)slab_sz > 0x500000000ULL) {
         if (ap_phys) io.free_(hdl);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return 0;
     }
     i64 mfd = rv_sc(RV_NR_OPENAT, RV_AT_FDCWD, (i64)(u64)s_devmem, 2L | 0x101000L, 0, 0, 0);
-    if (mfd < 0) { io.free_(hdl); return 0; }
+    if (mfd < 0) {
+        io.free_(hdl);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
+        return 0;
+    }
     u64 lead   = ap_phys & 0xfffULL;
     u64 maplen = (lead + (u64)slab_sz + 0xfffULL) & ~0xfffULL;
     i64 mp = rv_sc(RV_NR_MMAP, 0, (i64)maplen, 3L, 1L, mfd, (i64)(ap_phys - lead));
     if ((mp & 0xfffL) != 0 || (u64)mp >= 0xfffffffffffff000ULL) {
         (void)rv_sc(RV_NR_CLOSE, mfd, 0, 0, 0, 0, 0);
         io.free_(hdl);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return 0;
     }
     const volatile u8 *slab = (const volatile u8 *)(u64)(mp + (i64)lead);
@@ -697,6 +712,7 @@ static int rawv_pcidma_pull_frame(volatile struct rawv_data *d, i64 pcidma_fd,
     (void)rv_sc(RV_NR_MUNMAP, mp, (i64)maplen, 0, 0, 0, 0);
     (void)rv_sc(RV_NR_CLOSE, mfd, 0, 0, 0, 0, 0);
     io.free_(hdl);
+    if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
     return ok;
 }
 static int rawv_write_mlv_preamble(struct rawv_file_out *fo, u32 mode, u32 width, u32 height,
@@ -1170,7 +1186,9 @@ u32 rawv_commit(u32 alias) {
     __atomic_store_n(&d->req_mode, idx, __ATOMIC_RELEASE);
 
     if (idx == RAWV_MODE_OFF) {
-        if (__atomic_load_n(&d->cp_armed, __ATOMIC_ACQUIRE) != 0u) {
+        /* Only disarm synchronously on UI thread if worker is stopped; active worker disarms on its own thread! */
+        if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == RAWV_WORKER_STOPPED &&
+            __atomic_load_n(&d->cp_armed, __ATOMIC_ACQUIRE) != 0u) {
             struct rawv_cp_mbox zmb;
             rawv_zero(&zmb, sizeof(zmb));
             (void)rawv_cp_mbox_io(d, 3, &zmb);

@@ -26,10 +26,14 @@
 #define PILOT_MARKER_FN pilot_fx30_v1_marker
 #define PILOT_ON_MOUNT_FN pilot_fx30_v1_on_mount
 #define PILOT_GET_API_FN pilot_fx30_get_api
+#define PILOT_BOOT_GUARD_HOLD_FN pilot_fx30_boot_guard_hold
+#define PILOT_BOOT_GUARD_RELEASE_FN pilot_fx30_boot_guard_release
 #define PILOT_MODULE_MODEL_FN pilot_module_model_fx30
 #define PILOT_MARKER_SYMBOL "pilot_fx30_v1_marker"
 #define PILOT_ON_MOUNT_SYMBOL "pilot_fx30_v1_on_mount"
 #define PILOT_GET_API_SYMBOL "pilot_fx30_get_api"
+#define PILOT_BOOT_GUARD_HOLD_SYMBOL "pilot_fx30_boot_guard_hold"
+#define PILOT_BOOT_GUARD_RELEASE_SYMBOL "pilot_fx30_boot_guard_release"
 #define PILOT_MODULE_MODEL_SYMBOL "pilot_module_model_fx30"
 
 #elif defined(PILOT_MODEL_A7C2)
@@ -42,10 +46,14 @@
 #define PILOT_MARKER_FN pilot_a7c2_v1_marker
 #define PILOT_ON_MOUNT_FN pilot_a7c2_v1_on_mount
 #define PILOT_GET_API_FN pilot_a7c2_get_api
+#define PILOT_BOOT_GUARD_HOLD_FN pilot_a7c2_boot_guard_hold
+#define PILOT_BOOT_GUARD_RELEASE_FN pilot_a7c2_boot_guard_release
 #define PILOT_MODULE_MODEL_FN pilot_module_model_a7c2
 #define PILOT_MARKER_SYMBOL "pilot_a7c2_v1_marker"
 #define PILOT_ON_MOUNT_SYMBOL "pilot_a7c2_v1_on_mount"
 #define PILOT_GET_API_SYMBOL "pilot_a7c2_get_api"
+#define PILOT_BOOT_GUARD_HOLD_SYMBOL "pilot_a7c2_boot_guard_hold"
+#define PILOT_BOOT_GUARD_RELEASE_SYMBOL "pilot_a7c2_boot_guard_release"
 #define PILOT_MODULE_MODEL_SYMBOL "pilot_module_model_a7c2"
 
 #else
@@ -59,10 +67,14 @@
 #define PILOT_MARKER_FN pilot_a6700_v1_marker
 #define PILOT_ON_MOUNT_FN pilot_a6700_v1_on_mount
 #define PILOT_GET_API_FN pilot_a6700_get_api
+#define PILOT_BOOT_GUARD_HOLD_FN pilot_a6700_boot_guard_hold
+#define PILOT_BOOT_GUARD_RELEASE_FN pilot_a6700_boot_guard_release
 #define PILOT_MODULE_MODEL_FN pilot_module_model_a6700
 #define PILOT_MARKER_SYMBOL "pilot_a6700_v1_marker"
 #define PILOT_ON_MOUNT_SYMBOL "pilot_a6700_v1_on_mount"
 #define PILOT_GET_API_SYMBOL "pilot_a6700_get_api"
+#define PILOT_BOOT_GUARD_HOLD_SYMBOL "pilot_a6700_boot_guard_hold"
+#define PILOT_BOOT_GUARD_RELEASE_SYMBOL "pilot_a6700_boot_guard_release"
 #define PILOT_MODULE_MODEL_SYMBOL "pilot_module_model_a6700"
 
 #endif

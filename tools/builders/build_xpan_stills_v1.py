@@ -876,6 +876,7 @@ def run_host_unit_tests():
         peer_hdr_p = _src_file("wave24_frontier_peer.h")
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_custom_crop.h").write_text(_src_file("xpan_custom_crop.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
+        (td / "fsys_sd_common.h").write_text(_src_file("fsys_sd_common.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "xpan_stills_block.c").write_text(blk_src, encoding="utf8", newline="\n")
         (td / "test_xpan_stills_v1.c").write_text(test_src, encoding="utf8", newline="\n")
@@ -1239,6 +1240,7 @@ def compile_and_audit_pic_block(block_rows):
         peer_hdr_p = _src_file("wave24_frontier_peer.h")
         (td / "wave24_frontier_peer.h").write_text(peer_hdr_p.read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_custom_crop.h").write_text(_src_file("xpan_custom_crop.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
+        (td / "fsys_sd_common.h").write_text(_src_file("fsys_sd_common.h").read_text(encoding="utf8"), encoding="utf8", newline="\n")
         (td / "xpan_stills_block.c").write_text(src_txt, encoding="utf8", newline="\n")
         (td / "xpan_stills_pool.h").write_text(pool_txt, encoding="ascii", newline="\n")
         (td / "link.ld").write_text(

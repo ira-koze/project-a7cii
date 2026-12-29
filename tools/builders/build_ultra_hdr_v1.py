@@ -70,7 +70,8 @@ SO_SIZE_CAP  = 65520
 LEAF_VA      = 0x05A12048
 LEAF_DIDX    = 0x0175
 LEAF_GRP     = 370
-LEAF_SID     = 0x060D
+LEAF_SID     = 0x060D      # Stock donor SID (collided with raw_video_c2_v1)
+PATCHED_SID  = 0x065F      # Wave 45 verified 100% free SID (0 stock leaves in 0x051C1858, 0 peer builders)
 LEAF_PARENT  = 0x05A5A658  # cont cid=0x0173 (vis4c=0, vis4e=0)
 ROWS_BASE    = 0x05A5CE68
 ALIASES      = [1289, 1290, 1291, 1292, 1293, 1294]
@@ -381,13 +382,17 @@ def build_sites(labels):
     assert appfw.u32(LEAF_VA + 0x54) == 8
     assert appfw.relative[LEAF_VA + 0x58] == ROWS_BASE
     assert appfw.u32(LEAF_VA + 0x60) == 0x02004628 and appfw.u32(LEAF_VA + 0x64) == LEAF_SID
+    for _li in range(1425):
+        _lva = appfw.relative.get(0x051C1858 + 16 * _li + 8, 0)
+        if _lva:
+            assert appfw.u32(_lva + 0x64) != PATCHED_SID, f'Stock leaf 0x{_li:x} uses PATCHED_SID 0x{PATCHED_SID:04x}!'
 
     guards_d = [
         (LEAF_VA + 0x04, 0, appfw.at(LEAF_VA + 0x04, 4), b"", LEAF_VA + 0x04 - RW_DELTA),
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 8), b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x20, 0, appfw.at(LEAF_VA + 0x20, 4), b"", LEAF_VA + 0x20 - RW_DELTA),
         (LEAF_VA + 0x28, 0, appfw.at(LEAF_VA + 0x28, 2), b"", LEAF_VA + 0x28 - RW_DELTA),
-        (LEAF_VA + 0x64, 0, appfw.at(LEAF_VA + 0x64, 4), b"", LEAF_VA + 0x64 - RW_DELTA),
+        (LEAF_VA + 0x68, 0, appfw.at(LEAF_VA + 0x68, 8), b"", LEAF_VA + 0x68 - RW_DELTA),
         (LEAF_VA + 0x90, 0, appfw.at(LEAF_VA + 0x90, 4), b"", LEAF_VA + 0x90 - RW_DELTA),
     ]
     row_sites = []
@@ -400,7 +405,9 @@ def build_sites(labels):
         assert appfw.u16(rva + 0x32) == 0
         assert appfw.u32(rva + 0x60) == i and appfw.u32(rva + 0x64) == LEAF_SID
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
+        guards_d.append((rva + 0x60, 0, appfw.at(rva + 0x60, 4), b"", rva + 0x60 - RW_DELTA))
         row_sites.append((rva + 0x32, 1, b"\x00\x00", struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
+        row_sites.append((rva + 0x64, 1, struct.pack("<I", LEAF_SID), struct.pack("<I", PATCHED_SID), rva + 0x64 - RW_DELTA))
         # Clear stale donor icon ID at row+0x48 so every row renders crisp iconless text
         ob_ic = appfw.at(rva + 0x48, 4)
         nb_ic = struct.pack("<I", 0xFFFFFFFF)
@@ -419,8 +426,8 @@ def build_sites(labels):
     leaf_sites = [
         (LEAF_VA + 0x24, 1, struct.pack("<I", 0x000000F0), struct.pack("<I", 0x000004B7), LEAF_VA + 0x24 - RW_DELTA),
         (LEAF_VA + 0x54, 1, struct.pack("<I", 8),          struct.pack("<I", len(ALIASES)), LEAF_VA + 0x54 - RW_DELTA),
-        (LEAF_VA + 0x60, 1, struct.pack("<I", 0x02004628), struct.pack("<I", 0xFFFFFFFF), LEAF_VA + 0x60 - RW_DELTA),
-        (LEAF_VA + 0x3E, 1, b"\x00\x00",                   struct.pack("<H", 1),          LEAF_VA + 0x3E - RW_DELTA),
+        (LEAF_VA + 0x60, 1, struct.pack("<II", 0x02004628, LEAF_SID), struct.pack("<II", 0xFFFFFFFF, PATCHED_SID), LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x3E, 1, b"\x00\x00",                             struct.pack("<H", 1),                        LEAF_VA + 0x3E - RW_DELTA),
     ]
     for va, _, ob, nb, _ in leaf_sites + row_sites:
         assert appfw.at(va, len(ob)) == ob and ob != nb
@@ -538,7 +545,7 @@ def main():
         pb_s0, pb_ds, ptrs = build_sites(labels)
 
         for fn in ("ultra_hdr_core.h", "ultra_hdr_block.c", "ultra_hdr_loader.c",
-                   "ux_toast_bus.h", "test_ultra_hdr_v1.c"):
+                   "fsys_sd_common.h", "ux_toast_bus.h", "test_ultra_hdr_v1.c"):
             txt = _find_src(fn).read_text(encoding="utf-8")
             audit_clean_and_zero_nvram(txt, fn)
             (td / fn).write_text(txt, encoding="utf-8", newline="\n")

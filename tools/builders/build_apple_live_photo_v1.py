@@ -51,7 +51,7 @@ LIBOBJ_P    = _paths.LIBOBJ
 LIBFSYS_P   = UNP_LIB_DIR / "libInfraFsys.so"
 LIBSC_P     = UNP_LIB_DIR / "libsencore.so"
 
-STAGE_ROOT = REPO_ROOT / ".build_work" / "build_apple_live_photo_v1"
+STAGE_ROOT = _paths.work_dir("build_apple_live_photo_v1")
 STAGE_HLP  = STAGE_ROOT / "helper"
 STAGE_PP   = STAGE_ROOT / "helper_pp"
 STAGE_C2   = STAGE_ROOT / "helper_c2"

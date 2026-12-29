@@ -611,7 +611,7 @@ def write_scalar_ref_tu(dst: Path):
 
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("ghost_overlay_core.h", "ghost_overlay_neon.c", "ghost_overlay_block.c",
-               "ghost_overlay_loader.c", "ux_toast_bus.h", "natv_card_bus.h", "scope_dmm_yield.h", "test_ghost_overlay_v1.c"):
+               "ghost_overlay_loader.c", "ux_toast_bus.h", "natv_card_bus.h", "scope_dmm_yield.h", "fsys_sd_common.h", "test_ghost_overlay_v1.c"):
         txt = _find_src(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")

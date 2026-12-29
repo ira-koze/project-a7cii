@@ -63,7 +63,7 @@ python -B pilot-ap/tools/stage_sd_cinemalab.py --profile flagship-ntsc --out-sd 
 python -B pilot-ap/tools/stage_sd_cinemalab.py --verify-sd <SD_DRIVE_ROOT>
 ```
 
-Confirm `--verify-sd` prints `PASS: Verified staged Cinema Lab SD card ... (0 CP NAND writes)`. Do **NOT** insert the SD card into the camera until Step 5 succeeds.
+Confirm `--verify-sd` prints `PASS: Verified staged Cinema Lab SD card ... (0 CP NAND writes)`.
 
 ---
 
@@ -107,6 +107,30 @@ Confirm output shows:
 - `WBI2 hdr : VALID_WBI2_HEADER (512 B, ...)`
 
 **Keep a copy of `<SAFE_PC_FOLDER>/a7c2_stock_backup_201` on two drives (e.g. PC + USB stick)!**
+
+---
+
+## 3.5. Mandatory Zero-NAND Live Silicon & Physical `TRASH` Button Rehearsal (`--rehearse-ram`)
+
+Before ever touching internal NAND, insert your verified SD card into the camera and run **`--rehearse-ram`** over your normal Project a7C II USB Service Mode connection (`0` NAND bytes written, `0` `/usr` remounts, `90 s` USB timeout protection):
+
+```powershell
+# Pass A: Normal rehearsal (do NOT hold TRASH) — verifies live Fsys SD 'C:/pilot/' + .boot_guard round-trip
+python -B pilot-ap/tools/pilot_ap_flasher.py `
+  --rehearse-ram --json `
+  --pilot-dso pilot-ap/dist/a7c2-pilot-ap-pkg/pilot_a7c2.so `
+  --sd-dir <SD_DRIVE_ROOT>
+
+# Pass B: Physical Safe-Mode escape drill — HOLD DOWN the camera's physical TRASH (C2) button while running:
+python -B pilot-ap/tools/pilot_ap_flasher.py `
+  --rehearse-ram --json `
+  --pilot-dso pilot-ap/dist/a7c2-pilot-ap-pkg/pilot_a7c2.so
+```
+
+Confirm:
+- Pass A reports `"nand_writes": 0`, `"fsys_ok": 1`, `"sd_drive": "C"`, `"boot_guard_roundtrip": "PASS"`, and `"safe_mode_key_held": "NONE"`.
+- Pass B (while holding `TRASH`) reports `"safe_mode_key_held": "TRASH/C2"` and `"safe_mode_would_abort_modules": 1` — proving **Fail-Safe 3B works physically on your exact camera body** before a single byte of NAND is flashed!
+- Remove the SD card again before running Step 4 (`--install`).
 
 ---
 

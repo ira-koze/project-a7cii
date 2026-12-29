@@ -67,7 +67,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 112-builder DAG covering all 160 unique CUSTOM_PINS designs (388/388 pins).
+# Authoritative 115-builder DAG covering all 163 unique CUSTOM_PINS designs (393/393 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -139,7 +139,7 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_sd_speed_unlock_v1.py", ["sd_speed_unlock_c2_v1"]),
     (1, "build_digital_slate_v1.py", ["digital_slate_c2_v1"]),
     (1, "build_lcd_d65_cal_v1.py", ["lcd_d65_cal_c2_v1"]),
-    (1, "build_precap_timeshift_v1.py", ["precap_timeshift_c2_v1"]),
+    (1, "build_precap_timeshift_v1.py", ["precap_ts_cp_c2_v1", "precap_timeshift_c2_v1"]),
     (1, "build_evf_auto_debounce_v1.py", ["evf_auto_debounce_cave_c2_v1", "evf_auto_debounce_c2_v1"]),
     (1, "build_af_spot_custom_v1.py", ["af_spot_custom_cp_c2_v1", "af_spot_custom_reticle_c2_v1", "af_spot_custom_c2_v1"]),
     (1, "build_cinema_textures_v1.py", ["cinema_textures_c2_v1"]),
@@ -211,6 +211,9 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_midi_fiz_v1.py", ["midi_fiz_c2_v1"]),
     # Wave 44 — Opt-In Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide)
     (1, "build_instax_print_v1.py", ["instax_print_c2_v1"]),
+    # Wave 45 — /tmp_wbshd RAM Super-Loader & Standalone Opt-In BKID Sanitizer (--heal-bkid)
+    (1, "build_super_loader_v1.py", ["super_loader_c2_v1"]),
+    (1, "build_heal_bkid_v1.py", ["heal_bkid_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [

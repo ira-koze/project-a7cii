@@ -82,7 +82,13 @@ typedef long long          wg_i64;
 /* =========================================================================
  * Pure-Integer Freestanding Memory & String Primitives (0 libc, 0 FP)
  * ========================================================================= */
-static inline void wgal_zero(void *p, wg_u32 n) {
+#ifndef HOST_TEST
+#define WGAL_FN_NOINLINE static __attribute__((noinline, unused))
+#else
+#define WGAL_FN_NOINLINE static inline
+#endif
+
+WGAL_FN_NOINLINE void wgal_zero(void *p, wg_u32 n) {
     wg_u8 *b = (wg_u8 *)p;
     for (wg_u32 i = 0u; i < n; ++i) b[i] = 0u;
 }
@@ -92,7 +98,7 @@ static inline void wgal_secure_zero(void *p, wg_u32 n) {
     for (wg_u32 i = 0u; i < n; ++i) b[i] = 0u;
 }
 
-static inline void wgal_copy(void *dst, const void *src, wg_u32 n) {
+WGAL_FN_NOINLINE void wgal_copy(void *dst, const void *src, wg_u32 n) {
     wg_u8 *d = (wg_u8 *)dst;
     const wg_u8 *s = (const wg_u8 *)src;
     for (wg_u32 i = 0u; i < n; ++i) d[i] = s[i];
@@ -131,7 +137,7 @@ static inline wg_u32 wgal_app_ch(char *dst, wg_u32 pos, wg_u32 cap, char c) {
     return pos;
 }
 
-static inline wg_u32 wgal_app_mem(char *dst, wg_u32 pos, wg_u32 cap, const char *s, wg_u32 slen) {
+WGAL_FN_NOINLINE wg_u32 wgal_app_mem(char *dst, wg_u32 pos, wg_u32 cap, const char *s, wg_u32 slen) {
     if (cap == 0u) return 0u;
     if (!s) {
         if (pos < cap) dst[pos] = '\0';
@@ -144,12 +150,12 @@ static inline wg_u32 wgal_app_mem(char *dst, wg_u32 pos, wg_u32 cap, const char 
     return pos;
 }
 
-static inline wg_u32 wgal_app_str(char *dst, wg_u32 pos, wg_u32 cap, const char *s) {
+WGAL_FN_NOINLINE wg_u32 wgal_app_str(char *dst, wg_u32 pos, wg_u32 cap, const char *s) {
     if (!s) return wgal_app_mem(dst, pos, cap, "", 0u);
     return wgal_app_mem(dst, pos, cap, s, wgal_strlen(s));
 }
 
-static inline wg_u32 wgal_app_u64(char *dst, wg_u32 pos, wg_u32 cap, wg_u64 v) {
+WGAL_FN_NOINLINE wg_u32 wgal_app_u64(char *dst, wg_u32 pos, wg_u32 cap, wg_u64 v) {
     char tmp[24];
     wg_u32 k = 0u;
     do {
@@ -554,7 +560,7 @@ static inline char wgal_fsys_validate_drive(int ra, int rb, wg_u32 mount_mask, i
 /* =========================================================================
  * XSS-Safe JSON & HTML Escaping
  * ========================================================================= */
-static inline wg_u32 wgal_json_append_escaped(char *dst, wg_u32 pos, wg_u32 cap, const char *s) {
+WGAL_FN_NOINLINE wg_u32 wgal_json_append_escaped(char *dst, wg_u32 pos, wg_u32 cap, const char *s) {
     if (!s) return pos;
     for (wg_u32 i = 0u; s[i] != '\0'; ++i) {
         wg_u8 c = (wg_u8)s[i];

@@ -63,6 +63,7 @@ static const u32 WGAL_ALIASES[WGAL_NROWS] = { 1496u, 1497u, 1498u, 1499u, 1500u,
 #endif
 
 #include "ux_toast_bus.h"
+#include "fsys_sd_common.h"
 #include "natv_card_bus.h"
 
 #define UX_SRC_WGAL           44u
@@ -701,37 +702,17 @@ static int wg_resolve_sd_root(volatile struct wgal_data *d, char *out_drv, char 
     posix_root[0] = '\0';
     wg_fsys_init(d);
     if (d->fsys_avail) {
-        /* Verified Ver. 2.01 libInfraFsys.so: MBR SDHC/SDXC mounts at /dev/mmcaa (dev_idx 14), NOT /dev/mmca! */
-        static const char devs[17][16] = {
-            "/nondev/rm2", "/nondev/rm1", "/nondev/rm3",
-            "/dev/mmcaa", "/dev/mmca", "/dev/mmcab", "/dev/mmcac", "/dev/mmcad",
-            "/dev/mmcba", "/dev/mmcb", "/dev/mmcbb", "/dev/mmcbc", "/dev/mmcbd",
-            "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
-        };
-        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
-        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
-        int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-        char drv = '\0';
-        for (u32 i = 0u; i < 17u; ++i) {
-            char cand = wgal_fsys_validate_one(gdl(devs[i]), mask, have_mask);
-            if (cand != '\0') { drv = cand; break; }
-        }
+        const volatile u8 *mslots = (const volatile u8 *)0;
 #ifndef HOST_TEST
-        if (drv == '\0' && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-            int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
-            for (u32 s = 0u; s < 3u; ++s) {
-                const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-                char sdev[22];
-                for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
-                sdev[21] = '\0';
-                if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
-                u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-                if (mtype != 3u && mtype != 9u && !wgal_fsys_is_removable_dev(sdev)) continue;
-                char sdrv = wgal_fsys_validate_one((int)sl[0x19u], mask, slot_chk);
-                if (sdrv != '\0') { drv = sdrv; break; }
-            }
+        if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+            mslots = (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF);
         }
 #endif
+        char drv = fsys_resolve_sd_drive_v45_ff(
+            (fsys_cmn_getdrv_fn_t)d->fsys_fn[1],
+            (fsys_cmn_getmnt_fn_t)d->fsys_fn[0],
+            mslots,
+            (fsys_cmn_findfirst_fn_t)d->fsys_fn[2]);
         d->fsys_drv = (u32)(u8)drv;
         if (drv == '\0') {
             d->err = WGAL_ERR_NO_SD;

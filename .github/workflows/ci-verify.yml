@@ -103,6 +103,13 @@ jobs:
       - name: Verify Wave 40 macOS Apple Silicon (aarch64-macos Mach-O) HOST_TEST guard
         run: python3 -B tools/tests/test_macos_macho_compile.py
 
+      - name: Verify Wave 45 /tmp_wbshd RAM Super-Loader & Session Framing Suite
+        run: python3 -B tools/tests/test_super_loader.py
+
+      - name: Verify Wave 45 Clean-Room Ver. 2.01 Multi-Build Relocation Engine
+        run: python3 -B tests/test_relocate_build_profile.py
+
+
       - name: Verify Wave 32 Offline Storyboard .CLGR Reference Converter
         run: |
           python3 -B tools/prep_storyboard_ref.py \
@@ -757,6 +764,13 @@ jobs:
           compile_and_run test_instax_ble_v1 \
             "${REPO_ROOT}/tools/tests/test_instax_ble_v1.c"
 
+          # Wave 45 Native Clean-Room C Test Suites (+2 -> 66/66 total incl. 2 pilot-ap C suites)
+          compile_and_run test_fsys_sd_common \
+            "${REPO_ROOT}/tools/tests/test_fsys_sd_common.c"
+
+          compile_and_run test_heal_bkid_v1 \
+            "${REPO_ROOT}/tools/tests/test_heal_bkid_v1.c"
+
           # Additional Verified Clean-Room Core, Resolver, Playback & Utility C Suites (+12 -> 64/64 total)
           compile_and_run test_cineei_stubs_v4 \
             "${REPO_ROOT}/tools/src/cineei_logic.c" \
@@ -835,7 +849,7 @@ jobs:
 
           python3 -B -c 'import json, pathlib, sys; c = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); assert "cp" not in c and c.get("cp_patching_allowed") is False; print("PASS: pilot-ap strict AP-only policy guard")' "${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json"
 
-          echo "ALL 64/64 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 66/66 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

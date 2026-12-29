@@ -367,12 +367,13 @@ int main(void) {
     u32 h28_apsc = fh_calc_hyperfocal_mm(28u, 80u, 1u);
     CHECK(h28_apsc >= 5180u && h28_apsc <= 5210u, "28mm f/8 APS-C hyperfocal == ~5.19m exact");
 
-    /* Commit Row 5 (alias 2637) #1 -> IMMEDIATELY executes Snap Focus 2.5m! */
+    /* Commit Row 5 (alias 2637) #1 -> IMMEDIATELY executes Snap Focus 2.5m and unlatches fh_get() -> FH_NROWS (0x250E)! */
+    CHECK(fh_get() != FH_ROW_AFLOCK_TOGGLE, "Sony 0x01B5A3A0 pre-commit #1 allows Row 5");
     fh_set(FH_ROW_AFLOCK_TOGGLE);
     CHECK(fh_get() == FH_ROW_AFLOCK_TOGGLE, "staged get == Row 5");
     CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_2_5M && g_fh_host_data.latch == 0u,
           "Row 5 commit #1 IMMEDIATELY engages Snap Focus 2.5m!");
-    CHECK(fh_get() == FH_ROW_AFLOCK_TOGGLE, "committed get == Row 5");
+    CHECK(fh_get() == FH_NROWS, "Wave 45: Row 5 unlatches fh_get() -> FH_NROWS (0x250E) so re-click & Off never skip fh_commit()!");
     CHECK(strcmp(g_host_last_toast, "SNAP 2.5M \xC2\xB7 PRESS AGAIN TO CYCLE") == 0,
           "Toast == SNAP 2.5M · PRESS AGAIN TO CYCLE");
 
@@ -386,8 +387,11 @@ int main(void) {
           g_host_sample.dist_mm >= 2400u && g_host_sample.dist_mm <= 2600u,
           "1st Row 5 commit converged cleanly to 2.5m band!");
 
-    /* Cycle #2 -> 5.0m */
+    /* Cycle #2 -> 5.0m (simulating Sony appFw.so 0x01B5A3A0 + 0x01B6BBEC pre-commit gate!) */
+    CHECK(fh_get() != FH_ROW_AFLOCK_TOGGLE, "Sony 0x01B5A3A0 pre-commit #2 allows Row 5 re-select");
+    fh_set(FH_ROW_AFLOCK_TOGGLE);
     CHECK(fh_commit(2637u) == 1u && g_fh_host_data.snap_preset == FH_SNAP_5_0M, "Row 5 cycle #2 -> Snap 5.0m");
+    CHECK(fh_get() == FH_NROWS && fh_get() != FH_ROW_OFF, "Row 5 cycle #2 stays unlatched & allows Row 0 Off too");
     CHECK(strcmp(g_host_last_toast, "SNAP 5.0M \xC2\xB7 PRESS AGAIN TO CYCLE") == 0,
           "Toast == SNAP 5.0M · PRESS AGAIN TO CYCLE");
 
@@ -595,6 +599,8 @@ int main(void) {
         CHECK(g_fh_host_data.latch == 1u && g_fh_host_data.snap_preset == FH_SNAP_OFF &&
               g_fh_host_natv.card.prog_cur == 5u && strstr((const char *)g_fh_host_natv.card.title, "AF-LOCK") != NULL,
               "[RIGHT] -> AF-LOCK (5/5)!");
+        CHECK(strcmp(g_host_last_toast, "AF-LOCK LATCHED * [L/R] SNAP") == 0,
+              "Wave 45: pure 7-bit ASCII toast AF-LOCK LATCHED * [L/R] SNAP (0 mojibake!)");
 
         /* [LEFT] from AF-LOCK -> HYP (4/5), then [CTR] re-snaps */
         (void)natv_push_action(&g_fh_host_natv, NATV_SRC_FOCUS_HOLD, NATV_KEY_LEFT);

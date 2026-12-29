@@ -162,14 +162,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
         self.assertEqual(body_health["bridge_version"], "3.2.0")
-        self.assertEqual(body_health["suite_version"], "44.4")
+        self.assertEqual(body_health["suite_version"], "45.0")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "44.4")
+        self.assertEqual(data["suite_version"], "45.0")
         self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
@@ -238,7 +238,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertTrue(body["valid"])
         self.assertTrue(body["wake_heal_active"])
-        self.assertEqual(body["total_steps"], 69)
+        self.assertEqual(body["total_steps"], 70)
         self.assertEqual(body["cli_args"], ["--mode", "multi", "--lab-ff60p-2f", "--go"])
 
         # Flagship NTSC with --no-wake-heal: 1 fewer step
@@ -281,14 +281,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         st_af, b_af = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_allfps": True, "action": "go"})
         self.assertEqual(st_af, 200)
         self.assertTrue(b_af["wake_heal_active"])
-        self.assertEqual(b_af["total_steps"], 63)
+        self.assertEqual(b_af["total_steps"], 64)
         self.assertIn("--lab-allfps", b_af["cli_args"])
         self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in b_af["warnings"]))
 
         # Wave 27/28/30 Silicon Lab modes with default-ON Lab Wake-Heal & scope120p
         st_og30, b_og30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_og30p_4k": True, "action": "go"})
         self.assertEqual(st_og30, 200)
-        self.assertEqual(b_og30["total_steps"], 62)
+        self.assertEqual(b_og30["total_steps"], 63)
 
         # Wave 35-37 opt-in --bt-a2dp, --lab-58k-50p & frontier flags over Bridge /api/plan
         st_a2dp, b_a2dp = self._req("POST", "/api/plan", body={"mode": "multi", "lab_ff60p_2f": True, "bt_a2dp": True, "action": "go"})
@@ -325,7 +325,7 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
             },
         )
         self.assertEqual(st_max, 200)
-        self.assertEqual(b_max["total_steps"], 88)
+        self.assertEqual(b_max["total_steps"], 89)
         for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--instax-print", "--arcade"):
             self.assertIn(fl, b_max["cli_args"])
 
@@ -337,14 +337,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         st_58k, b_58k = self._req("POST", "/api/plan", body={"mode": "menus-only", "pal": True, "lab_58k_50p": True, "action": "go"})
         self.assertEqual(st_58k, 200)
         self.assertTrue(b_58k["wake_heal_active"])
-        self.assertEqual(b_58k["total_steps"], 64)
+        self.assertEqual(b_58k["total_steps"], 65)
         self.assertIn("--pal", b_58k["cli_args"])
         self.assertIn("--lab-58k-50p", b_58k["cli_args"])
         self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
 
         st_sc30, b_sc30 = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_scope30p_12b": True, "action": "go"})
         self.assertEqual(st_sc30, 200)
-        self.assertEqual(b_sc30["total_steps"], 62)
+        self.assertEqual(b_sc30["total_steps"], 63)
         self.assertIn("--lab-scope30p-12b", b_sc30["cli_args"])
         self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in b_sc30["warnings"]))
 

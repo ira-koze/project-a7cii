@@ -380,10 +380,8 @@ static void uhdr_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
 }
 
 static u64 uhdr_fsys_plt_fallback(u32 plt_off, u32 got_off) {
-    if (plt_off == 0u || H.base < 0x10000ULL) return 0ULL;
-    if (*(const volatile u32 *)(H.base + (u64)plt_off + 12ULL) != 0xD61F0220u) return 0ULL;
-    if (*(const volatile u64 *)(H.base + (u64)got_off) < 0x10000ULL) return 0ULL;
-    return H.base + (u64)plt_off;
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+    return (u64)fsys_cmn_plt_fallback(H.base, rdy, (u64)plt_off, (u64)got_off);
 }
 
 /* Resolve Sony Ver. 2.01 libInfraFsys.so symbols once via dlsym(0, "Fsys_*") + verified appFw.so PLT fallbacks */
@@ -989,31 +987,52 @@ static int uhdr_finalize_pair_paths(volatile struct uhdr_data *d, u32 is_fsys, u
     return 1;
 }
 
-/* Scan mounted removable SD ONLY via Sony libInfraFsys.so (strictly /dev/mmcaa..mssdadp1 -> 0 NAND!) */
+static int uhdr_probe_dcim_offstack_cb(char drv, void *vctx) {
+    volatile struct uhdr_data *d = (volatile struct uhdr_data *)vctx;
+    if (!d || d->fn_fsys_find_first < 0x10000ULL || drv < 'A' || drv > 'Z') return 0;
+    fsys_find_first_t p_ff = (fsys_find_first_t)d->fn_fsys_find_first;
+    u8 *fctx = (u8 *)(void *)d->scan_buf.fsys_find_ctx;
+    for (u32 i = 0u; i < 64u; ++i) fctx[i] = 0u;
+    char pat[12];
+    pat[0] = drv; pat[1] = ':'; pat[2] = '/'; pat[3] = 'D';
+    pat[4] = 'C'; pat[5] = 'I'; pat[6] = 'M'; pat[7] = '\0';
+    if (p_ff(pat, FSYS_FIND_ATTR_ALL, fctx) == 0 && (fctx[0x26u] & 0x10u) != 0u) return 1;
+    pat[7] = '/'; pat[8] = '*'; pat[9] = '\0';
+    return (p_ff(pat, FSYS_FIND_ATTR_ALL, fctx) == 0) ? 1 : 0;
+}
+
+/* Wave 45 canonical 3-Tier zero-NAND SD resolver + multi-slot scan via libInfraFsys.so */
 __attribute__((noinline))
 static int uhdr_find_newest_pair_fsys(volatile struct uhdr_data *d, u32 mode, int *out_sd_found) {
     *out_sd_found = 0;
     if (d->fn_fsys_get_drive_letter < 0x10000ULL) return 0;
 
     char cand_drvs[8];
+    u32 n_cand = 0u;
     fsys_get_mount_drives_t p_gmd = (d->fn_fsys_get_mount_drives >= 0x10000ULL)
         ? (fsys_get_mount_drives_t)d->fn_fsys_get_mount_drives : (fsys_get_mount_drives_t)0;
-    u32 n_cand = uhdr_collect_sd_drives((fsys_get_drive_letter_t)d->fn_fsys_get_drive_letter, p_gmd, cand_drvs);
+    const volatile u8 *slots = (const volatile u8 *)0;
 #ifndef HOST_TEST
-    if (n_cand == 0u && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-        u32 smsk = p_gmd ? p_gmd() : 0x03FFFFFFu;
-        if (smsk == 0u) smsk = 0x03FFFFFFu;
-        for (u32 s = 0u; s < 3u && n_cand < 8u; ++s) {
-            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-            if (sl[0x04u] == '/' && sl[0x05u] == 'd' && sl[0x09u] == 'n' && sl[0x0au] == 'f') continue;
-            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-            if (mtype != 3u && mtype != 9u) continue;
-            char ch = uh_upper((char)sl[0x19u]);
-            if (ch >= 'A' && ch <= 'Z' && ((smsk >> (u32)(ch - 'A')) & 1u) != 0u) cand_drvs[n_cand++] = ch;
-        }
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        slots = (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF);
     }
 #endif
-    /* Strict 0-NAND fail-closed: NEVER scan arbitrary Fsys_GetMountDrives() bits (may include /dev/nflasha*)! */
+    char primary = fsys_resolve_sd_drive_v45(
+        (fsys_cmn_getdrv_fn_t)d->fn_fsys_get_drive_letter,
+        (fsys_cmn_getmnt_fn_t)p_gmd,
+        slots,
+        uhdr_probe_dcim_offstack_cb,
+        (void *)d);
+    if (primary != '\0') {
+        cand_drvs[n_cand++] = primary;
+    }
+    char extra_drvs[8];
+    u32 n_extra = uhdr_collect_sd_drives((fsys_get_drive_letter_t)d->fn_fsys_get_drive_letter, p_gmd, extra_drvs);
+    for (u32 ei = 0u; ei < n_extra && n_cand < 8u; ++ei) {
+        int seen = 0;
+        for (u32 k = 0u; k < n_cand; ++k) if (cand_drvs[k] == extra_drvs[ei]) seen = 1;
+        if (!seen) cand_drvs[n_cand++] = extra_drvs[ei];
+    }
     if (n_cand == 0u) return 0;
 
     void *ctx = (void *)d->scan_buf.fsys_find_ctx;

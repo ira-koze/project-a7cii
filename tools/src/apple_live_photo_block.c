@@ -478,20 +478,26 @@ static void alp_fsys_init(volatile struct alp_data *d) {
         "Fsys_Flush\0"          "Fsys_FlushVolume\0"    "Fsys_Mkdir\0"
         "Fsys_Rename\0"         "Fsys_Remove\0";
     static const u32 plt_offs[14] = {
-        0u, 0x0165d660u, 0x0165d610u, 0x0165f550u,
-        0x0165e3f0u, 0x0165fa20u, 0x0165dcc0u, 0x0165db20u,
-        0x0165e460u, 0u, 0u, 0x0165e080u, 0x0165f880u, 0x0165da00u
+        0u,
+        (u32)FSYS_V201_PLT_GET_DRV,    (u32)FSYS_V201_PLT_FIND_FIRST, (u32)FSYS_V201_PLT_FIND_NEXT,
+        (u32)FSYS_V201_PLT_OPEN,       (u32)FSYS_V201_PLT_CLOSE,      (u32)FSYS_V201_PLT_READ,
+        (u32)FSYS_V201_PLT_WRITE,      (u32)FSYS_V201_PLT_SEEK,       0u, 0u,
+        (u32)FSYS_V201_PLT_MKDIR,      (u32)FSYS_V201_PLT_RENAME,     (u32)FSYS_V201_PLT_REMOVE
     };
+    static const u32 got_offs[14] = {
+        0u,
+        (u32)FSYS_V201_GOT_GET_DRV,    (u32)FSYS_V201_GOT_FIND_FIRST, (u32)FSYS_V201_GOT_FIND_NEXT,
+        (u32)FSYS_V201_GOT_OPEN,       (u32)FSYS_V201_GOT_CLOSE,      (u32)FSYS_V201_GOT_READ,
+        (u32)FSYS_V201_GOT_WRITE,      (u32)FSYS_V201_GOT_SEEK,       0u, 0u,
+        (u32)FSYS_V201_GOT_MKDIR,      (u32)FSYS_V201_GOT_RENAME,     (u32)FSYS_V201_GOT_REMOVE
+    };
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
     for (u32 i = 0u; i < 14u; i++) {
-        d->fsys_fn[i] = alp_safe_dlsym(alp_zstr_nth(syms_z, i));
-    }
-    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-        for (u32 i = 1u; i < 14u; i++) {
-            if (!d->fsys_fn[i] && plt_offs[i] != 0u &&
-                *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
-                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
-            }
+        void *fn = alp_safe_dlsym(alp_zstr_nth(syms_z, i));
+        if (!fn && plt_offs[i] != 0u) {
+            fn = fsys_cmn_plt_fallback(H.base, rdy, (u64)plt_offs[i], (u64)got_offs[i]);
         }
+        d->fsys_fn[i] = fn;
     }
     d->fsys_avail = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
                      d->fsys_fn[4] && d->fsys_fn[5] && d->fsys_fn[6] && d->fsys_fn[7] &&
@@ -503,24 +509,15 @@ __attribute__((noinline))
 static const char *alp_find_dcim_root(volatile struct alp_data *d) {
     alp_fsys_init(d);
     if (d->fsys_avail) {
-        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
-        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
-        int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-        char drv = alp_fsys_probe_removable(gdl, mask, have_mask);
-        if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-            int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
-            for (u32 s = 0u; s < 3u; ++s) {
-                const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-                char sdev[22];
-                for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
-                sdev[21] = '\0';
-                if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
-                u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-                if (mtype != 3u && mtype != 9u && !alp_fsys_is_removable_dev(sdev)) continue;
-                char sdrv = alp_fsys_validate_one((int)sl[0x19u], mask, slot_chk);
-                if (sdrv != 0) { drv = sdrv; break; }
-            }
-        }
+        int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+        const volatile u8 *slots = rdy
+            ? (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF)
+            : (const volatile u8 *)0;
+        char drv = fsys_resolve_sd_drive_v45_ff(
+            (fsys_cmn_getdrv_fn_t)d->fsys_fn[1],
+            (fsys_cmn_getmnt_fn_t)d->fsys_fn[0],
+            slots,
+            (fsys_cmn_findfirst_fn_t)d->fsys_fn[2]);
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) return (const char *)0; /* FAIL CLOSED: 0 NAND! */
         d->dcim_root_buf[0] = drv; d->dcim_root_buf[1] = ':'; d->dcim_root_buf[2] = '/';

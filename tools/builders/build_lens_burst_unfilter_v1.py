@@ -104,7 +104,9 @@ PEER_RESERVED_LEAVES = (
 CP_DMA_REGIONS = (
     (0x01211300, 64),  # +0x17 = 0x01211317 cp_Mount_IsModelIdFiltered bypass (0=stock, 2=unfilt)
     (0x01B1AD00, 64),  # +0x1D = 0x01B1AD1D cp_Mount_IsModelIdFiltered active flag
-    (0x01AC56C0, 64),  # +0x16..+0x17 = 0x01AC56D6..0x01AC56D7 E-Shutter Hi+ ms (r6=0 only!)
+    (0x00115900, 64),  # Wave 45 zero-BKID volatile BOOT RAM shadow burst pointer table + ms
+    (0x004A0340, 64),  # +0x38..+0x3F = 0x004A0378 CaptureUtilityCommon Hi+ movw/movt r0
+    (0x004A0400, 64),  # +0x0A..+0x11 = 0x004A040A CaptureUtilityCommon Hi+ movw/movt r0
 )
 
 # Disassembly-Proven Ver. 2.01 appFw.so, libObj.so, libsencore.so VAs
@@ -253,8 +255,11 @@ def verify_cpapp_ver201_proofs():
     assert cp_at(0x00A9902A, 16) == bytes.fromhex("4af61d50c0f2b11000787047014611f8")
     assert cp_at(0x01211317, 1)  == b"\x00"
 
-    # 2. Verify CaptureUtilityCommon_GetContInterval & burst pointer table @ 0x0110F588
+    # 2. Verify CaptureUtilityCommon_GetContInterval, movw/movt r0 @ 0x004A0378/0x004A040A, & zero Cave @ 0x00115900
     assert cp_at(0x004A0264, 16) == bytes.fromhex("f0b503af4df804bd044694f8b80b38b9")
+    assert cp_at(0x004A0378, 8)  == bytes.fromhex("4ff28850c0f21010")
+    assert cp_at(0x004A040A, 8)  == bytes.fromhex("4ff28850c0f21010")
+    assert cp_at(0x00115900, 64) == b"\x00" * 64
     ptrs = struct.unpack("<8I", cp_at(0x0110F588, 32))
     assert ptrs == (
         0x01AC56D6, 0x01AC56D7,  # r6=0: Electronic Shutter Hi+ (r5=0,1) -- TARGET
@@ -979,7 +984,7 @@ def main():
             "cp_mount_filtered_flag": "0x01b1ad1d",
             "CaptureUtilityCommon_GetContInterval": "cpapp:0x004a0264",
             "cp_burst_ptr_table": "cpapp:0x0110f588",
-            "cp_eshutter_hi_plus_ms": "0x01ac56d6..0x01ac56d7 (r6=0 only; r6=1..3 Mech/EFCS/Flash 0x01ac56e6..0x01ac5707 untouched)",
+            "cp_eshutter_hi_plus_shadow": "0x00115900 volatile BOOT RAM shadow table + 0x004a0378/0x004a040a movw/movt redirect (ZERO touches to BKID 0x01ac5644..0x01ac5743; r6=1..3 Mech/EFCS/Flash untouched)",
             "imx710_12bit_cont_0x00a100": "cpapp:0x00dea214 (HMAX=488, VMAX=4894 -> 33.170 ms / 30.15 fps raw ceiling)",
             "imx710_14bit_still_0x00a000": "cpapp:0x00dea1fc (HMAX=1042, VMAX=4894 -> 70.827 ms / 14.12 fps raw ceiling)",
         },

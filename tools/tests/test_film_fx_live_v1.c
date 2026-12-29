@@ -950,6 +950,27 @@ int main(void) {
     test_runtime_engine_and_coexistence();
     test_wave40_halfres_and_bench();
 
+    /* Wave 45: Cold-boot Open Gate (g_og_mode==0xFF unqueried, PRC valid_h==180, cp_og_mode==1) -> FULL 3:2 [0..480)! */
+    {
+        reset_mock_env();
+        g_sysmode = 3u;
+        g_src_h = 180u;
+        g_og_mode = 0xFFu;
+        g_ffx_host_data.cp_og_mode = 1u;
+        g_ffx_host_data.preset = (u32)LH_PRESET_HALATION_800T;
+        struct ffx_worker_io wio; memset(&wio, 0, sizeof(wio));
+        struct ffx_scratch *wsc = ffx_host_scratch_alloc();
+        CHECK(wsc != NULL, "Wave 45 cp_og_mode scratch alloc");
+        if (wsc) {
+            lh_init(&wsc->lh, 0x35A7C201u);
+            (void)ffx_worker_step(&wio, wsc);
+            ffx_dmm_release(&wio);
+            CHECK(g_ffx_host_data.active_y0 == 0u && g_ffx_host_data.active_h == 480u,
+                  "Wave 45: cp_og_mode == 1u fallback maps Movie 180p PRC to full 3:2 [0..480)!");
+            ffx_host_scratch_free(wsc);
+        }
+    }
+
     if (g_fail == 0) {
         printf("ALL %d LIVE FILM FX UNIT ASSERTIONS PASSED!\n", g_pass);
         return 0;

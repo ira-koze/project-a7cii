@@ -61,6 +61,7 @@ static const u32 GHOST_ALIASES[7] = { 2751u, 2748u, 2749u, 2740u, 2741u, 2742u, 
 #include "ux_toast_bus.h"
 #include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
+#include "fsys_sd_common.h"
 
 #define GHOST_WORKER_STOPPED     0u
 #define GHOST_WORKER_STARTING    1u
@@ -103,8 +104,8 @@ static const u32 GHOST_ALIASES[7] = { 2751u, 2748u, 2749u, 2740u, 2741u, 2742u, 
 #define GHOST_PEER_SCOPE_LEAF_VA 0x05A196D0UL
 #define GHOST_PEER_SCOPE_MAGIC   0x504F4353u /* 'SCOP' */
 #define GHOST_PEER_OG_LEAF_VA    0x05A43BC8UL
-#define GHOST_PEER_OG_MAGIC_N    0x4E4D474Fu /* 'OGMN' */
-#define GHOST_PEER_OG_MAGIC_P    0x504D474Fu /* 'OGMP' */
+#define GHOST_PEER_OG_MAGIC_N    0x4E474F4Du /* 'MOGN' */
+#define GHOST_PEER_OG_MAGIC_P    0x50474F4Du /* 'MOGP' */
 #define GHOST_PEER_FF60_LEAF_VA  0x05AA80B0UL
 #define GHOST_PEER_FF60_MAGIC    0x50303646u /* 'F60P' */
 #define GHOST_CP_OG_REG_BASE     0x00115780u /* 64B-aligned RO CP OG_MODE_REG_CP */
@@ -398,20 +399,9 @@ static u32 gh_is_scope_fullfield_mode(u32 scope_mode) {
 static __attribute__((used, noinline))
 char ghost_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
     if (!fn_gdl) return 0;
-    u32 msk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
-    if (msk == 0u) return 0;
-    static const char k_devs[] =
-        "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0"
-        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
-        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
-        "/dev/mmcca\0/dev/mmcc\0/dev/mssdadp0\0/dev/mssdadp1\0";
-    for (const char *p = k_devs; *p; ) {
-        int drv = fn_gdl(p);
-        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
-        if (drv >= 'A' && drv <= 'Z' && ((msk >> (u32)(drv - 'A')) & 1u) != 0u) return (char)drv;
-        while (*p++) {}
-    }
-    return 0;
+    if (fn_gmd && fn_gmd() == 0u) return 0;
+    return fsys_resolve_sd_drive_v45(fn_gdl, fn_gmd, (const volatile u8 *)0,
+                                     (fsys_cmn_probe_dcim_fn_t)0, (void *)0);
 }
 
 #ifndef HOST_TEST
@@ -499,21 +489,20 @@ static int resolve_sd_drive_letter(void) {
     if (!fn_gd && plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV)) {
         fn_gd = APPFW_FN(fsys_getdrv_t, APPFW_FSYS_GETDRV);
     }
-    char drv = ghost_probe_sd_drive(fn_gd, fn_gmd);
-    if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-        u32 smsk = fn_gmd ? fn_gmd() : 0x03FFFFFFu;
-        if (smsk == 0u) smsk = 0x03FFFFFFu;
-        for (u32 s = 0u; s < 3u; ++s) {
-            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-            if (sl[0x04u] == '/' && sl[0x05u] == 'd' && sl[0x09u] == 'n' && sl[0x0au] == 'f') continue;
-            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-            if (mtype != 3u && mtype != 9u) continue;
-            int c = (int)sl[0x19u];
-            if (c >= 'a' && c <= 'z') c -= ('a' - 'A');
-            if (c >= 'A' && c <= 'Z' && ((smsk >> (u32)(c - 'A')) & 1u) != 0u) { drv = (char)c; break; }
-        }
+    const volatile u8 *slots = (H.base >= 0x10000ULL &&
+        *(const volatile u32 *)(H.base + FSYS_V201_GETTER_MEDIA_SLOTS) == 0xd002af80u)
+        ? (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF)
+        : (const volatile u8 *)0;
+    fsys_cmn_findfirst_fn_t fn_ff = (fsys_cmn_findfirst_fn_t)0;
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        static const char s_ff[] = "Fsys_FindFirst";
+        fn_ff = (fsys_cmn_findfirst_fn_t)APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, s_ff);
     }
-    return (int)(u8)drv;
+    if (!fn_ff) {
+        fn_ff = (fsys_cmn_findfirst_fn_t)fsys_cmn_plt_fallback(
+            H.base, 1, FSYS_V201_PLT_FIND_FIRST, FSYS_V201_GOT_FIND_FIRST);
+    }
+    return (int)(u8)fsys_resolve_sd_drive_v45_ff(fn_gd, fn_gmd, slots, fn_ff);
 }
 
 static u32 read_sysmode(void) {
@@ -579,8 +568,12 @@ static u32 probe_peer_og_mode(void) {
             h32[1] == 1u && h64[1] == H.base && blk + (u64)h32[6] == fn_va) {
             u64 dp = h64[2];
             if (dp >= 0x10000ULL && (dp & 0xfffULL) == 0ULL) {
-                u32 og = __atomic_load_n(&((const volatile u32 *)dp)[3], __ATOMIC_ACQUIRE);
-                if (og >= 1u && og <= 6u) return og;
+                const volatile u32 *dw = (const volatile u32 *)dp;
+                if (__atomic_load_n(&dw[1], __ATOMIC_ACQUIRE) != 0u ||
+                    __atomic_load_n(&dw[2], __ATOMIC_ACQUIRE) != 0u) {
+                    u32 og = __atomic_load_n(&dw[3], __ATOMIC_ACQUIRE);
+                    if (og <= 6u) return og;
+                }
             }
         }
     }

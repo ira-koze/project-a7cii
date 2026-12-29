@@ -942,10 +942,36 @@ BRIDGE_EXPORT int a7cii_bridge_run_profile(const PilotApi *api,
     return all_ok;
 }
 
+typedef void (*bridge_boot_guard_fn)(const char *module_name);
+
+struct bridge_worker_job {
+    const PilotApi *api;
+    bridge_boot_guard_fn release_fn;
+};
+
+static bridge_boot_guard_fn resolve_boot_guard_fn(const char *sym_name)
+{
+    void *sym = dlsym(RTLD_DEFAULT, sym_name);
+    bridge_boot_guard_fn fn = NULL;
+    if (sym && sizeof(fn) == sizeof(sym)) {
+        memcpy(&fn, &sym, sizeof(fn));
+    }
+    return fn;
+}
+
 static void *bridge_worker_thread(void *opaque)
 {
-    const PilotApi *api = (const PilotApi *)opaque;
-    (void)a7cii_bridge_run_profile(api, 0, NULL);
+    struct bridge_worker_job *job = (struct bridge_worker_job *)opaque;
+    const PilotApi *api = job ? job->api : NULL;
+    bridge_boot_guard_fn release_fn = job ? job->release_fn : NULL;
+    free(job);
+
+    if (api) {
+        (void)a7cii_bridge_run_profile(api, 0, NULL);
+    }
+    if (release_fn) {
+        release_fn("project_a7cii_bridge.so");
+    }
     return NULL;
 }
 
@@ -960,8 +986,30 @@ PilotStatus pilot_module_init(const PilotApi *api)
         return PILOT_STATUS_UNSUPPORTED;
     }
 
+    struct bridge_worker_job *job = (struct bridge_worker_job *)malloc(sizeof(*job));
+    if (!job) {
+        bridge_log(api, "project_a7cii_bridge: worker job allocation failed");
+        return PILOT_STATUS_SYSTEM;
+    }
+    bridge_boot_guard_fn hold_fn = resolve_boot_guard_fn(PILOT_BOOT_GUARD_HOLD_SYMBOL);
+    bridge_boot_guard_fn release_fn = resolve_boot_guard_fn(PILOT_BOOT_GUARD_RELEASE_SYMBOL);
+    job->api = api;
+    job->release_fn = hold_fn ? release_fn : NULL;
+
+    /* Hold .boot_guard synchronously BEFORE returning from pilot_module_init so the
+     * 10s settle countdown waits until s01..s69 finish applying! */
+    if (hold_fn && release_fn) {
+        hold_fn("project_a7cii_bridge.so");
+    } else {
+        job->release_fn = NULL;
+    }
+
     pthread_t th;
-    if (pthread_create(&th, NULL, bridge_worker_thread, (void *)api) != 0) {
+    if (pthread_create(&th, NULL, bridge_worker_thread, job) != 0) {
+        if (job->release_fn) {
+            job->release_fn("project_a7cii_bridge.so");
+        }
+        free(job);
         bridge_log(api, "project_a7cii_bridge: pthread_create failed");
         return PILOT_STATUS_SYSTEM;
     }

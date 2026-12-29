@@ -26,6 +26,13 @@
 #define WAVE33_ULTRA_HDR_CORE_H
 
 #include <stdint.h>
+#if (defined(_WIN32) || defined(__x86_64__)) && !defined(HOST_TEST)
+#define HOST_TEST 1
+#include "fsys_sd_common.h"
+#undef HOST_TEST
+#else
+#include "fsys_sd_common.h"
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -328,7 +335,8 @@ static inline int uhdr_is_camera_dcim_dir(const char *name) {
         uh_streq_ci(name, "104CDNG")  ||
         uh_streq_ci(name, "103RAWN")  ||
         uh_streq_ci(name, "102MOTN")  ||
-        uh_streq_ci(name, "101CLEAN")) return 0;
+        uh_streq_ci(name, "101CLEAN") ||
+        uh_streq_ci(name, "106AUDIO")) return 0;
     /* Also exclude 7-char mod prefixes if ever padded (e.g. 105UHDR0) or suffix check */
     if ((uh_upper(name[3]) == 'U' && uh_upper(name[4]) == 'H' && uh_upper(name[5]) == 'D' && uh_upper(name[6]) == 'R') ||
         (uh_upper(name[3]) == 'C' && uh_upper(name[4]) == 'D' && uh_upper(name[5]) == 'N' && uh_upper(name[6]) == 'G') ||

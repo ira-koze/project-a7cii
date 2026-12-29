@@ -55,7 +55,8 @@ DATA_WORDS = 24
 LEAF_VA       = 0x05A534F0
 LEAF_MID      = 0x042F      # didx in 0x51c1858 & CK_TABLE
 LEAF_GRP      = 1058        # grp in 0x7602f70 (native!) & 0x7603030
-LEAF_SID      = 0x07F2
+LEAF_SID      = 0x07F2  # Stock donor SID (shared w/ frame_guides Leaf 2 0x05a53430)
+PATCHED_SID   = 0x0644  # Wave 45 verified 100% free SID (0 stock leaves in 0x051C1858, 0 peer builders)
 
 EV_DONOR_LEAF = 0x05A04720  # Dead en9=0 event donor (didx=0x19a, 34 shooting screens)
 EV_TREE_OLD   = 401         # 0x191 in 0x3de0518 & 0x7603030
@@ -415,8 +416,7 @@ def build_sites(labels):
         row_plan.append((a, 0x32, struct.pack("<H", 1)))
         cur_ord, cur_sid = struct.unpack_from("<II", r, 0x60)
         assert cur_sid == LEAF_SID
-        if cur_ord != idx:
-            row_plan.append((a, 0x60, struct.pack("<I", idx)))
+        row_plan.append((a, 0x60, struct.pack("<II", idx, PATCHED_SID)))
 
     row_sites = []
     for a, off, new_b in row_plan:
@@ -441,6 +441,7 @@ def build_sites(labels):
     leaf_sites = [
         (LEAF_VA + 0x18, 1, appfw.at(LEAF_VA + 0x18, 8), struct.pack("<II", EV_ON, EV_OFF), LEAF_VA + 0x18 - RW_DELTA),
         (LEAF_VA + 0x24, 1, appfw.at(LEAF_VA + 0x24, 4), struct.pack("<I", 0x000000D4),     LEAF_VA + 0x24 - RW_DELTA),
+        (LEAF_VA + 0x64, 1, struct.pack("<I", LEAF_SID), struct.pack("<I", PATCHED_SID),    LEAF_VA + 0x64 - RW_DELTA),
         (LEAF_VA + 0x3E, 1, appfw.at(LEAF_VA + 0x3E, 2), struct.pack("<H", 1),              LEAF_VA + 0x3E - RW_DELTA),
     ]
     for va, _, ob, nb, _ in leaf_sites:
@@ -451,7 +452,8 @@ def build_sites(labels):
     guards_d.extend([
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 8),  b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x20, 0, appfw.at(LEAF_VA + 0x20, 4),  b"", LEAF_VA + 0x20 - RW_DELTA),
-        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 16), b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 4),  b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x68, 0, appfw.at(LEAF_VA + 0x68, 8),  b"", LEAF_VA + 0x68 - RW_DELTA),
     ])
     guards_d.sort(key=lambda x: x[0])
 
@@ -922,7 +924,7 @@ def main():
             "leaf_va": hex(LEAF_VA),
             "didx": hex(LEAF_MID),
             "group": LEAF_GRP,
-            "sid": hex(LEAF_SID),
+            "sid": hex(PATCHED_SID),
             "screen_main": "0x02e1",
             "screen_ck": "0x00d4",
             "rows": [

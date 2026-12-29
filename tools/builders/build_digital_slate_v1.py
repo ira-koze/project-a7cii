@@ -602,6 +602,7 @@ def compile_and_audit_pic(td: Path, pool_h: Path):
     (td / "ux_toast_bus.h").write_text(src_ux, encoding="utf-8", newline="\n")
     (td / "natv_card_bus.h").write_text(src_natv, encoding="utf-8", newline="\n")
     (td / "wave24_frontier_peer.h").write_text(src_peer, encoding="utf-8", newline="\n")
+    (td / "fsys_sd_common.h").write_text(_src_file("fsys_sd_common.h").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     (td / "digital_slate_pool.h").write_text(pool_h.read_text(encoding="ascii"), encoding="ascii", newline="\n")
 
     # Step A: Host C unit test + real JSON schema verification via Python json.loads!

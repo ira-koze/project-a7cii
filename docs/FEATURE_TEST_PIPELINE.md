@@ -2,7 +2,7 @@
 
 # Camera verification guide
 
-Use this v44.4 test plan to distinguish observations on a physical **Sony a7C II, firmware 2.01**, from software checks. If you want to set up a normal session, follow [Studio Hub setup](SETUP.md).
+Use this v45.0 test plan to distinguish observations on a physical **Sony a7C II, firmware 2.01**, from software checks. If you want to set up a normal session, follow [Studio Hub setup](SETUP.md).
 
 > [!WARNING]
 > Back up the card and read the [safety policy](../SECURITY.md) before testing. Stop on any failed check. Removing the battery clears temporary code, while native camera settings and card files can remain. The optional Pilot workflow changes internal storage and carries additional risks.
@@ -23,7 +23,7 @@ Record the mode and actual result, including failures. Remove identifiers, paths
 
 The following **9 recently promoted modules** (out of **`27` total Proven on Real Silicon**) were physically confirmed on Sony ILCE-7CM2 Ver. `2.01` hardware:
 
-| Module | Feature | `v44.4` Status | What to Spot-Check in Wave 44 |
+| Module | Feature | `v45.0` Status | What to Spot-Check in Wave 44 |
 | --- | --- | :---: | --- |
 | `shutter_sound_c2_v1` | **Electronic Shutter Sound & Row 6 `Dial Switch SFX`** *(Promoted in `v41.0`!)* | **PROVEN** | *Done — real e-shutter capture + Dial Switch SFX confirmed on silicon!* |
 | `evf_auto_debounce_c2_v1` | **EVF Auto & Debounce** (`Auto:1/2` 500 ms) | **PROVEN** | *Done — no re-test needed.* |
@@ -244,7 +244,7 @@ Pull the battery for **10 seconds** for a clean cold boot, return dial to **Stil
 & $PY -B "$REPO\tools\apply_a7cii_suite.py" --mode multi --imola-master --bt-mic --bt-a2dp --bt-earbud-mic --field-triggers --vintage-lens --wifi-gallery --apple-live-photo --face-af-burst --melanin-lab --af-pro --usb-mic --qr-labs --srt-monitor --anamorphic-ibis --tc-jamsync --freed-vp --midi-fiz --instax-print --unfilter-lens --arcade-optin --unlock-lang --go
 ```
 
-*(Verify offline first anytime by replacing `--go` with `--strict-pins --selftest` — confirms all `91/91` steps and `388` SHA-256 pins with `0` USB traffic. Note: `--lab-raw-video` is also wired into `G04` as item #14 and tested cleanly in Session 3 Test 3B so its CP hook stays isolated!)*
+*(Verify offline first anytime by replacing `--go` with `--strict-pins --selftest` — confirms all `91/91` steps and `393` SHA-256 pins with `0` USB traffic. Note: `--lab-raw-video` is also wired into `G04` as item #14 and tested cleanly in Session 3 Test 3B so its CP hook stays isolated!)*
 
 ### Unified Wave 44 Menu Locations — All 18 Frontier Modules Inside `Cinema Lab: Frontier` (`G04`)!
 
@@ -338,7 +338,7 @@ No more hunting through buried Sony submenus or pinning items manually to My Men
   - Run **Row 1: `Probe USB-C Audio`** FIRST (100% read-only) → enable **Row 2 (`48kHz Stereo`)** / **Row 3 (`Dual-Mono Safety -6dB`)** → confirm Wave 41 **live stereo L/R bottom audio strip with `-6 dB` safety tick** → press **`[MENU]`** to minimize to **`USB-C 48K`** corner pill → return to **Row 0: `Off`**.
 
 - [ ] **6. `--qr-labs` (`Cinema Lab: Frontier → QR Labs & TC Sync`)**
-  - Run **Row 5: `QR Self-Test (Loopback)`** → generate a sync QR with Studio Hub `v44.4` or `& $PY -B "$REPO\tools\qr_labs_gen.py" --tc now --slate 05/11/03 --preset SLOG3 --format svg --out slate_sync.svg` → select **Row 1: `Scan QR: Sync TC & Config`** and confirm Wave 41 **optical Scanner reticle + live lock meter** (`[MENU]` exit) → test **Rows 2–4** (`Show Crew QR`) and press **`[L/R]`** to cycle Timecode / Slate / Wi-Fi / Recipe QR cards live → return to **Row 0: `Off`**.
+  - Run **Row 5: `QR Self-Test (Loopback)`** → generate a sync QR with Studio Hub `v45.0` or `& $PY -B "$REPO\tools\qr_labs_gen.py" --tc now --slate 05/11/03 --preset SLOG3 --format svg --out slate_sync.svg` → select **Row 1: `Scan QR: Sync TC & Config`** and confirm Wave 41 **optical Scanner reticle + live lock meter** (`[MENU]` exit) → test **Rows 2–4** (`Show Crew QR`) and press **`[L/R]`** to cycle Timecode / Slate / Wi-Fi / Recipe QR cards live → return to **Row 0: `Off`**.
 
 - [ ] **7. `--srt-monitor` (`Cinema Lab: Frontier → SRT Director Stream`)**
   - Connect camera & laptop/phone to 5 GHz Wi-Fi → run **Row 5 (`Self-Test Loopback`)** & **Row 1 (`Probe SRT + Wi-Fi IP`)** → enable **Row 2 / 3 / 4** → verify Wave 41 **scannable `NATV` V2 QR pairing card** (`srt://<ip>:9000` + HTTP `:8089` PIN), press **`[CENTER]`** for live loopback test, press **`[MENU]`** to minimize to **`SRT LIVE :9000`** corner pill while streaming continues → return to **Row 0: `Off`**.
@@ -447,7 +447,7 @@ Read [`pilot-ap/FIRST_USER_PREFLIGHT_GUIDE.md`](../pilot-ap/FIRST_USER_PREFLIGHT
 <summary>Show the results format</summary>
 
 ```markdown
-### Real-Silicon Test Report — Sony ILCE-7CM2 Ver. 2.01 (`v44.4`)
+### Real-Silicon Test Report — Sony ILCE-7CM2 Ver. 2.01 (`v45.0`)
 
 - **Region / Lens / SD Card:** (e.g., NTSC/PAL, FE 24mm f/1.4 GM, V60/V90 SDXC)
 - **Session 1 — Wave 43 & 42 Headline Tests (`68` Steps NTSC / `69` PAL; G04 auto-hidden = 0 blank rows):**
@@ -479,7 +479,7 @@ Read [`pilot-ap/FIRST_USER_PREFLIGHT_GUIDE.md`](../pilot-ap/FIRST_USER_PREFLIGHT
 - **Session 3 (Isolated Lab Silicon Video Modes):**
   - `--lab-58k-50p` / `--lab-raw-video` / `--lab-6k30p-scope` / `--lab-og1080-120p` / `--lab-sq240p`: PASS / FAIL / SKIPPED
 - **Session 4 (WebUSB + `pilot-ap` 10/10 Offline & `--preflight-only` 0-NAND Check):** PASS / SKIPPED
-- **Attachments:** `--telemetry all --go` (or Studio Hub `v44.4` Privacy-Scrubbed Diagnostics ZIP), phone clips/photos, sample SD files.
+- **Attachments:** `--telemetry all --go` (or Studio Hub `v45.0` Privacy-Scrubbed Diagnostics ZIP), phone clips/photos, sample SD files.
 ```
 
 </details>

@@ -1,22 +1,22 @@
 /*
- * lens_burst_unfilter_block.c -- Wave 33 Deliverable 3: Opt-In 3rd-Party Lens
+ * lens_burst_unfilter_block.c -- Wave 45 Zero-BKID Opt-In 3rd-Party Lens
  *                                Protocol Unfilter (0xC000) + 12-Bit E-Shutter
  *                                Burst Uncap (`lens_burst_unfilter_c2_v1`)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01) -- ARMv8.0-A Cortex-A53
  *
- * Freestanding AArch64 PIC runtime block (Levels 36/37/38, 0 B AP RX cave, 0 B CP RX cave,
+ * Freestanding AArch64 PIC runtime block (Levels 36/37/38, 0 B AP RX cave, 0 BKID RAM touches,
  * 0 NVRAM, 0 NAND, 0 paid licenses, 0 ADRP, 0 ARMv8.1 LSE, 0 FP/SIMD regs, lock-free get()).
  *
- * Drives 3 strictly fenced 64-byte CP RAM cache lines via coherent `libsencore.so`
- * `sen_dma_transfer` + `sen_control_cache_cp` with readback verification and rollback:
- *   - Line A: `0x01211300` (+0x17 = `0x01211317`, `cp_Mount_IsModelIdFiltered` bypass)
- *   - Line B: `0x01B1AD00` (+0x1D = `0x01B1AD1D`, `cp_Mount_IsModelIdFiltered` active flag)
- *   - Line C: `0x01AC56C0` (+0x16..+0x17 = `0x01AC56D6..0x01AC56D7`, E-Shutter Hi+ ms)
+ * Drives 5 strictly fenced 64-byte CP RAM cache lines via coherent `libsencore.so`
+ * `sen_dma_transfer` + `sen_control_cache_cp` (+ UIPC ICIALLUIS+BPIALLIS CP I-cache flush)
+ * with readback verification and automatic rollback:
+ *   - Line A : `0x01211300` (+0x17 = `0x01211317`, `cp_Mount_IsModelIdFiltered` bypass)
+ *   - Line B : `0x01B1AD00` (+0x1D = `0x01B1AD1D`, `cp_Mount_IsModelIdFiltered` active flag)
+ *   - Cave   : `0x00115900` (64 B unbacked volatile BOOT RAM shadow burst pointer table + ms)
+ *   - Line T1: `0x004A0340` (+0x38..+0x3F = `0x004A0378`, `CaptureUtilityCommon` Hi+ load #1)
+ *   - Line T2: `0x004A0400` (+0x0A..+0x11 = `0x004A040A`, `CaptureUtilityCommon` Hi+ load #2)
  *
- * Exclusive Ver. 2.01 Donor Leaf:
- *   - `0x05AA7030` (`didx=0x03B8`, `grp=939 < 1425`, `sid=0x379E->0x050B`, sole parent
- *     `0x05AB9DF0` `vis4c=0, vis4e=0`, 5 native rows `0x05A61A20..0x05A61D00`,
- *     aliases `2967..2971`, Row 0 plain `"Off"`).
+ * ZERO reads or writes to `0x01AC5644..0x01AC5743` (User-Backup BKID 0x000300AF) ever!
  *
  * SPDX-License-Identifier: GPL-3.0-only
  */
@@ -49,6 +49,32 @@ struct lbu_label_slot {
 
 #define LBU_DMM_RETRIES       8u
 #define LBU_DMM_RETRY_NS      15000000L
+
+/* Proven Wake-Heal / Anamorphic-IBIS CP L1 I-Cache + Branch Predictor Flush Constants */
+#define LBU_CP_UIPC_HDL_VA    0x01A7EAACu
+#define LBU_CP_UIPC_FN_OFF    0x14u
+#define LBU_CP_UIPC_STOCK_FN  0x00BEF5C3u
+#define LBU_CP_COLD_CAVE_VA   0x00C2FF00u
+#define LBU_CP_RECEIPT_VA     0x00117380u
+#define LBU_CP_RAM_LO         0x00108000u
+#define LBU_CP_RAM_HI         0x10000000u
+
+static const u32 LBU_ICACHE_STUB[14] = {
+    0xE3A01000u, /* mov  r1, #0                              */
+    0xF57FF04Fu, /* dsb  sy                                  */
+    0xEE071F11u, /* mcr  p15, #0, r1, c7, c1, #0 (ICIALLUIS) */
+    0xEE071FD1u, /* mcr  p15, #0, r1, c7, c1, #6 (BPIALLIS)  */
+    0xF57FF04Fu, /* dsb  sy                                  */
+    0xF57FF06Fu, /* isb  sy                                  */
+    0xE59F2010u, /* ldr  r2, [pc, #0x10] -> receipt VA       */
+    0xE5923000u, /* ldr  r3, [r2]                            */
+    0xE2833001u, /* add  r3, r3, #1                          */
+    0xE5823000u, /* str  r3, [r2]                            */
+    0xE59F2004u, /* ldr  r2, [pc, #0x04] -> stock UIPC fn    */
+    0xE12FFF12u, /* bx   r2                                  */
+    LBU_CP_RECEIPT_VA,
+    LBU_CP_UIPC_STOCK_FN
+};
 
 #define LBU_NR_OPENAT         56L
 #define LBU_NR_CLOSE          57L
@@ -108,7 +134,9 @@ struct lbu_data {
     volatile u32 rollback_cnt;   /* +0x40 */
     volatile u32 dma_reads;      /* +0x44 */
     volatile u32 dma_writes;     /* +0x48 */
-    volatile u32 reserved[5];    /* +0x4c..+0x5f */
+    volatile u32 hook_installed; /* +0x4c */
+    volatile u32 icache_flushes; /* +0x50 */
+    volatile u32 reserved[3];    /* +0x54..+0x5f */
     lbu_state_t  st;             /* +0x60 */
     u64          libsencore_base;
     u64          rec[LBU_NLABELS * 2u];
@@ -144,6 +172,10 @@ static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
     register long x3 __asm__("x3") = d, x4 __asm__("x4") = e, x5 __asm__("x5") = f;
     __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory", "cc");
     return x0;
+}
+
+static inline u32 lbu_rd32_le(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8u) | ((u32)p[2] << 16u) | ((u32)p[3] << 24u);
 }
 
 static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
@@ -285,8 +317,8 @@ struct lbu_hw_ctx {
     volatile u8     *buf;
 };
 
-static int hw_read_line(void *vctx, u64 cp_addr, u8 out64[64]) {
-    struct lbu_hw_ctx *c = (struct lbu_hw_ctx *)vctx;
+static int hw_read_line_raw(struct lbu_hw_ctx *c, u64 cp_addr, u8 out64[64]) {
+    if (cp_addr + 64ULL > LBU_FORBIDDEN_BKID_LO && cp_addr < LBU_FORBIDDEN_BKID_HI) return 0;
     c->io.ccache(0, cp_addr, 64u);
     if (c->io.xfer(0u, cp_addr, c->phys, 64u) != 0u) return 0;
     __asm__ volatile("dsb sy" ::: "memory");
@@ -295,14 +327,13 @@ static int hw_read_line(void *vctx, u64 cp_addr, u8 out64[64]) {
     return 1;
 }
 
-static int hw_write_line_verify(void *vctx, u64 cp_addr, const u8 in64[64]) {
-    struct lbu_hw_ctx *c = (struct lbu_hw_ctx *)vctx;
+static int hw_write_line_verify_raw(struct lbu_hw_ctx *c, u64 cp_addr, const u8 in64[64]) {
+    if (cp_addr + 64ULL > LBU_FORBIDDEN_BKID_LO && cp_addr < LBU_FORBIDDEN_BKID_HI) return 0;
     for (u32 i = 0u; i < 64u; i++) c->buf[i] = in64[i];
     __asm__ volatile("dsb sy" ::: "memory");
     if (c->io.xfer(1u, c->phys, cp_addr, 64u) != 0u) return 0;
     c->io.ccache(1, cp_addr, 64u);
 
-    /* Coherent readback verify into phys + 0x80 */
     for (u32 i = 0u; i < 64u; i++) c->buf[0x80u + i] = (u8)(~in64[i]);
     __asm__ volatile("dsb sy" ::: "memory");
     c->io.ccache(0, cp_addr, 64u);
@@ -314,16 +345,120 @@ static int hw_write_line_verify(void *vctx, u64 cp_addr, const u8 in64[64]) {
     return 1;
 }
 
+static int hw_read_line(void *vctx, u64 cp_addr, u8 out64[64]) {
+    if (!lbu_cp_line_allowed(cp_addr)) return 0;
+    return hw_read_line_raw((struct lbu_hw_ctx *)vctx, cp_addr, out64);
+}
+
+static int hw_write_line_verify(void *vctx, u64 cp_addr, const u8 in64[64]) {
+    if (!lbu_cp_line_allowed(cp_addr)) return 0;
+    return hw_write_line_verify_raw((struct lbu_hw_ctx *)vctx, cp_addr, in64);
+}
+
+/* Raw 32-bit DMA peek/poke (ZERO ccache(0) mid-swap) for proven Wake-Heal UIPC I-cache flush */
+static int hw_peek_raw32(struct lbu_hw_ctx *c, u32 addr, u32 *out) {
+    if ((addr & 3u) != 0u || addr < LBU_CP_RAM_LO || (u64)addr + 4ULL > LBU_CP_RAM_HI) return 0;
+    u64 lo = (u64)addr & ~63ULL;
+    if (lo + 64ULL > LBU_FORBIDDEN_BKID_LO && lo < LBU_FORBIDDEN_BKID_HI) return 0;
+    if (c->io.xfer(0u, lo, c->phys, 64u) != 0u) return 0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    u32 off = (u32)((u64)addr - lo);
+    u8 b[4];
+    for (u32 i = 0u; i < 4u; i++) b[i] = c->buf[off + i];
+    *out = lbu_rd32_le(b);
+    return 1;
+}
+
+static int hw_poke_raw32(struct lbu_hw_ctx *c, u32 addr, u32 val) {
+    if ((addr & 3u) != 0u || addr < LBU_CP_RAM_LO || (u64)addr + 4ULL > LBU_CP_RAM_HI) return 0;
+    u64 lo = (u64)addr & ~63ULL;
+    if (lo + 64ULL > LBU_FORBIDDEN_BKID_LO && lo < LBU_FORBIDDEN_BKID_HI) return 0;
+    if (c->io.xfer(0u, lo, c->phys, 64u) != 0u) return 0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    u32 off = (u32)((u64)addr - lo);
+    u8 b[4];
+    lbu_wr32_le(b, val);
+    for (u32 i = 0u; i < 4u; i++) c->buf[off + i] = b[i];
+    __asm__ volatile("dsb sy" ::: "memory");
+    if (c->io.xfer(1u, c->phys, lo, 64u) != 0u) return 0;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return 1;
+}
+
+/* Best-effort CP L1 I-Cache + Branch Predictor Flush (ICIALLUIS+BPIALLIS via UIPC receipt) */
+static void hw_flush_cp_icache(void *vctx) {
+    struct lbu_hw_ctx *c = (struct lbu_hw_ctx *)vctx;
+    u8 line64[64], zeros[64], stub64[64];
+    for (u32 i = 0u; i < 64u; i++) zeros[i] = 0u;
+
+    if (!hw_read_line_raw(c, (u64)LBU_CP_UIPC_HDL_VA & ~63ULL, line64)) return;
+    u32 uipc_node = lbu_rd32_le(line64 + (LBU_CP_UIPC_HDL_VA & 63u));
+    if ((uipc_node & 3u) || uipc_node < LBU_CP_RAM_LO || uipc_node + 0x20u >= LBU_CP_RAM_HI) return;
+
+    u32 fn_slot = uipc_node + LBU_CP_UIPC_FN_OFF;
+    u64 fn_line = (u64)fn_slot & ~63ULL;
+    u32 fn_off  = fn_slot & 63u;
+    if (fn_off + 4u > 64u) return;
+    if (!hw_read_line_raw(c, fn_line, line64)) return;
+    if (lbu_rd32_le(line64 + fn_off) != LBU_CP_UIPC_STOCK_FN) return;
+
+    if (!hw_read_line_raw(c, LBU_CP_COLD_CAVE_VA, line64)) return;
+    if (!lbu_is_zero64(line64)) return;
+
+    for (u32 i = 0u; i < 64u; i++) stub64[i] = 0u;
+    for (u32 i = 0u; i < 14u; i++) lbu_wr32_le(stub64 + i * 4u, LBU_ICACHE_STUB[i]);
+    if (!hw_write_line_verify_raw(c, LBU_CP_COLD_CAVE_VA, stub64)) {
+        (void)hw_write_line_verify_raw(c, LBU_CP_COLD_CAVE_VA, zeros);
+        return;
+    }
+
+    if (!hw_read_line_raw(c, LBU_CP_RECEIPT_VA, line64)) {
+        (void)hw_write_line_verify_raw(c, LBU_CP_COLD_CAVE_VA, zeros);
+        return;
+    }
+    u32 r_before = lbu_rd32_le(line64);
+
+    u32 rp_rb = 0u;
+    if (hw_poke_raw32(c, fn_slot, LBU_CP_COLD_CAVE_VA) &&
+        hw_peek_raw32(c, fn_slot, &rp_rb) && rp_rb == LBU_CP_COLD_CAVE_VA) {
+        if (c->io.ccache(1, fn_line, 64u) == 0) {
+            (void)c->io.ccache(0, LBU_CP_RECEIPT_VA, 64u);
+            for (u32 poll = 0u; poll < 4u; poll++) {
+                if (hw_read_line_raw(c, LBU_CP_RECEIPT_VA, line64) && lbu_rd32_le(line64) > r_before) {
+                    break;
+                }
+            }
+        }
+    }
+
+    int rest_ok = hw_poke_raw32(c, fn_slot, LBU_CP_UIPC_STOCK_FN);
+    (void)c->io.ccache(1, fn_line, 64u);
+    u32 final_rb = 0u;
+    int rest_verified = (rest_ok && hw_peek_raw32(c, fn_slot, &final_rb) && final_rb == LBU_CP_UIPC_STOCK_FN) ? 1 : 0;
+    if (!rest_verified && hw_read_line_raw(c, fn_line, line64)) {
+        lbu_wr32_le(line64 + fn_off, LBU_CP_UIPC_STOCK_FN);
+        if (hw_write_line_verify_raw(c, fn_line, line64) &&
+            hw_peek_raw32(c, fn_slot, &final_rb) && final_rb == LBU_CP_UIPC_STOCK_FN) {
+            rest_verified = 1;
+        }
+    }
+    if (rest_verified) {
+        (void)hw_write_line_verify_raw(c, LBU_CP_COLD_CAVE_VA, zeros);
+    }
+}
+
 static void sync_telemetry(volatile struct lbu_data *d) {
-    d->cur_mode      = d->st.cur_mode;
-    d->ok_cnt        = d->st.ok_cnt;
-    d->fail_cnt      = d->st.fail_cnt;
-    d->snap_valid    = d->st.snap_valid;
-    d->saved_packed  = d->st.saved_packed;
-    d->active_packed = d->st.active_packed;
-    d->rollback_cnt  = d->st.rollback_cnt;
-    d->dma_reads     = d->st.dma_reads;
-    d->dma_writes    = d->st.dma_writes;
+    d->cur_mode       = d->st.cur_mode;
+    d->ok_cnt         = d->st.ok_cnt;
+    d->fail_cnt       = d->st.fail_cnt;
+    d->snap_valid     = d->st.snap_valid;
+    d->saved_packed   = d->st.saved_packed;
+    d->active_packed  = d->st.active_packed;
+    d->rollback_cnt   = d->st.rollback_cnt;
+    d->dma_reads      = d->st.dma_reads;
+    d->dma_writes     = d->st.dma_writes;
+    d->hook_installed = d->st.hook_installed;
+    d->icache_flushes = d->st.icache_flushes;
 }
 
 __attribute__((noinline))
@@ -381,6 +516,7 @@ static u32 lbu_apply_hw(u32 mode) {
     lbu_dma_ops_t ops;
     ops.read_line         = hw_read_line;
     ops.write_line_verify = hw_write_line_verify;
+    ops.flush_icache      = hw_flush_cp_icache;
 
     err = lbu_apply_tx(&d->st, mode, &ops, &ctx);
     sync_telemetry(d);
@@ -580,7 +716,7 @@ __attribute__((section(".text.6putback"), used))
 void lbu_putback(void) {
     volatile struct lbu_data *d = DATA();
     d->putback_cnt++;
-    if (!d->snap_valid || d->cur_mode == LBU_MODE_OFF) {
+    if (!d->snap_valid || (d->cur_mode == LBU_MODE_OFF && d->hook_installed == 0u)) {
         d->cur_mode    = LBU_MODE_OFF;
         d->st.cur_mode = LBU_MODE_OFF;
         return;

@@ -905,7 +905,7 @@ static void test_wave40_fsys_and_singlemode_og(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(ghost_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-          g_w40_fsys_probes == 17u && g_w40_fsys_nand_probes == 0u,
+          g_w40_fsys_probes == 31u && g_w40_fsys_nand_probes == 0u,
           "W40 NAND-only (/dev/nflasha15 mounted) fails closed (drv==0, 0 NAND probes!)");
 
     /* Single-mode cold-boot Open Gate (OG_MODE_REG_CP==0 + CP LINE_A==0, src_h==180) -> full 0..480 flush! */

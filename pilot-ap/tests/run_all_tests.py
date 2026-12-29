@@ -789,7 +789,45 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
     r_p23 = run([py, "-B", "-c", p23_probe], expect_rc=0)
     assert "P2_3_OK" in r_p23.stdout, f"P2-3 probe failed: {r_p23.stdout}"
 
-    print("  GATE 8 PASS: Mock torture (8a-8i) + real-99.96MB --pilot-cli stub + H-2/P2-3 fail-closed hardening (8j) ALL passed.")
+    # 8k: Wave 45 --rehearse-ram (0 NAND writes, staged SD verification + tamper rejection + 90s timeout check)
+    assert int(getattr(__import__("sys").modules.get("pilot_ap_flasher") or __import__("importlib.util").util.module_from_spec(__import__("importlib.util").util.spec_from_file_location("_pf", flasher)), "PILOT_USB_TIMEOUT_MS", 90_000)) == 90_000
+    rehearse_sd = stub_dir / "rehearse_sd"
+    shutil.copytree(ROOT / "dist" / "a7c2-pilot-ap-pkg" / "sd_card_root", rehearse_sd, dirs_exist_ok=True)
+    set_stub_state(90)
+    r_reh = run(
+        stub_flasher_cmd + [
+            "--rehearse-ram", "--json",
+            "--map", str(real_map),
+            "--writer", str(writer_so),
+            "--pilot-dso", str(pilot_so),
+            "--sd-dir", str(rehearse_sd),
+            "--pilot-cli", str(stub_cli),
+        ],
+        expect_rc=0,
+    )
+    j_reh = json.loads(r_reh.stdout)
+    assert j_reh["rehearse_ok"] is True and j_reh["nand_writes"] == 0 and j_reh["cp_nand_writes"] == 0
+    assert j_reh["sd_verification"]["sd_verified"] is True
+    # Tampering project_a7cii_bridge.so on SD MUST fail closed in --rehearse-ram with 0 NAND writes!
+    tampered_bridge = rehearse_sd / "pilot" / "modules" / "project_a7cii_bridge.so"
+    tb_raw = bytearray(tampered_bridge.read_bytes())
+    tb_raw[-1] ^= 0xFF
+    tampered_bridge.write_bytes(bytes(tb_raw))
+    r_reh_bad = run(
+        stub_flasher_cmd + [
+            "--rehearse-ram", "--json",
+            "--map", str(real_map),
+            "--writer", str(writer_so),
+            "--pilot-dso", str(pilot_so),
+            "--sd-dir", str(rehearse_sd),
+            "--pilot-cli", str(stub_cli),
+        ],
+        expect_rc=1,
+    )
+    j_reh_bad = json.loads(r_reh_bad.stdout)
+    assert j_reh_bad.get("ok") is False and j_reh_bad.get("nand_writes") == 0
+
+    print("  GATE 8 PASS: Mock torture (8a-8i) + real-99.96MB --pilot-cli stub + H-2/P2-3 + --rehearse-ram (8k) ALL passed.")
 
 
 def gate9_macos_macho_compile_sweep(py: str) -> None:
@@ -802,6 +840,7 @@ def gate9_macos_macho_compile_sweep(py: str) -> None:
     targets = [
         ("pilot_elf_preflight.c", ROOT / "patch" / "pilot_elf_preflight.c", ["-DPILOT_MODEL_A7C2"]),
         ("pilot_safemode.c", ROOT / "patch" / "pilot_safemode.c", ["-DPILOT_MODEL_A7C2"]),
+        ("pilot_rehearse.c", ROOT / "patch" / "pilot_rehearse.c", ["-DPILOT_MODEL_A7C2"]),
         ("pilot_ap_flash.c", ROOT / "patch" / "pilot_ap_flash.c", []),
         ("project_a7cii_bridge.c", ROOT / "modules" / "project_a7cii_bridge" / "project_a7cii_bridge.c", ["-DPILOT_MODEL_A7C2"]),
         ("test_elf_preflight_host.c", ROOT / "tests" / "test_elf_preflight_host.c", []),

@@ -156,6 +156,7 @@ static const u32 SHUTTER_ALIASES[SHUTTER_NROWS] = {
 #endif
 
 #include "ux_toast_bus.h"
+#include "fsys_sd_common.h"
 
 /* Fresh dedicated UXMB source ID (31 = HWCTRL, 32 = SWIPE; 33 = SHUTTER_SOUND) */
 #define UX_SRC_SHUTTER_SOUND     33u
@@ -275,7 +276,7 @@ _Static_assert(__builtin_offsetof(struct shutter_data, cp_registered) == 0x34u, 
 _Static_assert(__builtin_offsetof(struct shutter_data, dmm_cp_handle) == 0x38u, "dw[14] dmm_cp_handle");
 _Static_assert(sizeof(struct shutter_data) <= 4096u, "shutter_data must fit inside 4096 B page");
 
-static inline int sh_is_removable_sd_dev(const char *s) {
+__attribute__((unused)) static inline int sh_is_removable_sd_dev(const char *s) {
     if (!s) return 0;
     if (s[0] == '/' && s[1] == 'n' && s[2] == 'o' && s[3] == 'n' && s[4] == 'd' &&
         s[5] == 'e' && s[6] == 'v' && s[7] == '/' && s[8] == 'r' && s[9] == 'm' &&
@@ -288,7 +289,7 @@ static inline int sh_is_removable_sd_dev(const char *s) {
     return 0;
 }
 
-static inline char sh_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
+__attribute__((unused)) static inline char sh_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mask) {
     char c = (char)(raw_letter & 0xFF);
     if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
     if (c < 'A' || c > 'Z') return '\0';
@@ -296,7 +297,7 @@ static inline char sh_norm_sd_drive(int raw_letter, u32 mount_mask, int have_mas
     return c;
 }
 
-static inline const char *sh_zstr_nth(const char *tbl, u32 idx) {
+__attribute__((unused)) static inline const char *sh_zstr_nth(const char *tbl, u32 idx) {
     while (idx > 0u) { while (*tbl != '\0') tbl++; tbl++; idx--; }
     return tbl;
 }
@@ -305,37 +306,13 @@ static inline const char *sh_zstr_nth(const char *tbl, u32 idx) {
 static inline char sh_fsys_probe_sd_drive(sh_fsys_get_drive_letter_t get_drv,
                                           sh_fsys_get_mount_drives_t get_mask,
                                           const volatile u8 *media_slots_3x70) {
-    static const char sd_devs_z[] =
-        "/nondev/rm2\0"   "/nondev/rm1\0"   "/nondev/rm3\0"
-        "/dev/mmcaa\0"    "/dev/mmca\0"     "/dev/mmcab\0"    "/dev/mmcac\0"    "/dev/mmcad\0"
-        "/dev/mmcba\0"    "/dev/mmcb\0"     "/dev/mmcbb\0"    "/dev/mmcbc\0"    "/dev/mmcbd\0"
-        "/dev/mmcca\0"    "/dev/mmcc\0"     "/dev/mssdadp0\0" "/dev/mssdadp1\0";
-    if (!get_drv) return '\0';
-    int have_mask = get_mask ? 1 : 0;
-    u32 mask = have_mask ? get_mask() : 0u;
-    for (u32 i = 0u; i < 17u; i++) {
-        char drv = sh_norm_sd_drive(get_drv(sh_zstr_nth(sd_devs_z, i)), mask, have_mask);
-        if (drv != '\0') return drv;
-    }
-    if (media_slots_3x70) {
-        int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
-        for (u32 s = 0u; s < 3u; s++) {
-            const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
-            char sdev[24];
-            for (u32 j = 0u; j < 21u; j++) {
-                sdev[j] = (char)ent[4u + j];
-                if (sdev[j] == '\0') break;
-            }
-            sdev[21] = '\0';
-            if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
-            u32 mtype = (u32)ent[0x1cu] | ((u32)ent[0x1du] << 8u) |
-                        ((u32)ent[0x1eu] << 16u) | ((u32)ent[0x1fu] << 24u);
-            if (mtype != 3u && mtype != 9u && !sh_is_removable_sd_dev(sdev)) continue;
-            char sdrv = sh_norm_sd_drive((int)ent[0x19u], mask, slot_chk);
-            if (sdrv != '\0') return sdrv;
-        }
-    }
-    return '\0';
+    if (!get_drv && !media_slots_3x70) return '\0';
+    return fsys_resolve_sd_drive_v45(
+        (fsys_cmn_getdrv_fn_t)get_drv,
+        (fsys_cmn_getmnt_fn_t)get_mask,
+        media_slots_3x70,
+        (fsys_cmn_probe_dcim_fn_t)0,
+        (void *)0);
 }
 
 #ifndef HOST_TEST

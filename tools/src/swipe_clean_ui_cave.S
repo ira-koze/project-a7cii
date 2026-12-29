@@ -41,6 +41,7 @@
 .equ UX_ACCENT_TEAL,         1
 .equ UX_ACCENT_SLATE,        4
 .equ UX_HINT_DUR_MS,         1400
+.equ EV_SHOW_LEFT_020F,      0x020F010A
 
 .global cave_start
 .global cave_code_start
@@ -49,6 +50,7 @@
 .global tramp_hide_left
 .global tramp_show_right
 .global tramp_show_left
+.global tramp_movie_020f
 
 cave_start:
     .word   SWCU_MAGIC
@@ -66,6 +68,18 @@ tramp_show_right:
     b       swipe_common
 tramp_show_left:
     mov     w17, #3
+    b       swipe_common
+
+/* Movie (scr0132_0002), S&Q (scr0132_0003) & EVF (scr7151_0002) shared 0x01AC66F0
+ * base-controller 0x020F0000 dispatch @ 0x01AC6A7C (frame=[sp,#0x30], x19=this, x1=&ev, w2=ev_id) */
+tramp_movie_020f:
+    ldr     w9, lit_ev_020f010a
+    sub     w9, w2, w9
+    cmp     w9, #3
+    b.hi    .Lpass_base_020f
+    adr     x10, tbl_020f_map
+    ldrb    w17, [x10, w9, uxtw]
+    orr     w17, w17, #0x8000
 
 swipe_common:
     /* 1. PIC appFw_base -> x12 (0 ADRP) */
@@ -122,7 +136,7 @@ swipe_common:
     add     x13, x12, x9
     ldr     w9, [x16, #8]
     add     x10, x12, x9
-    lsr     w11, w17, #8
+    ubfx    w11, w17, #8, #3
     cbz     w11, .Ldisp_ok
     add     x10, x10, #0x28
 .Ldisp_ok:
@@ -379,10 +393,15 @@ volatile_set_disp_mode:
     ret     x16
 
 .Lconsume:
+    tbz     w17, #15, .Lconsume_direct
+    ldr     x19, [sp, #0x10]
+    ldp     x29, x30, [sp], #0x30
+.Lconsume_direct:
     mov     w0, #1
     ret
 
 .Lpass_stock:
+    tbnz    w17, #15, .Lpass_base_020f
     stp     x29, x30, [sp, #-0x40]!
     and     w9, w17, #3
     adr     x10, .Lps_tbl
@@ -393,6 +412,16 @@ volatile_set_disp_mode:
     b       target_hide_left_cont
     b       target_show_right_cont
     b       target_show_left_cont
+
+.Lpass_base_020f:
+    ldr     x0, [x19, #0x80]
+    cbz     x0, .Lbase_020f_null
+    b       target_base_020f_cont
+.Lbase_020f_null:
+    ldr     x19, [sp, #0x10]
+    mov     w0, #0
+    ldp     x29, x30, [sp], #0x30
+    ret
 
 .Lh_clean_toast:
     adr     x10, str_clean
@@ -482,6 +511,7 @@ lit_prm_ff0_off:     .word APPFW_PRM_NOTIFY_FF0
 lit_prop_flush_off:  .word APPFW_PROP_FLUSH_OFF
 lit_cpw_inst_off:    .word APPFW_CPW_INST_OFF
 lit_prol_lock:       .word 0xA9B97BFD
+lit_ev_020f010a:     .word EV_SHOW_LEFT_020F
 
 prm_tbl:
     .word 0x07E81B50; .hword 0x0F3B; .byte 0x00, 0x00
@@ -493,6 +523,7 @@ prm_tbl:
     .word 0x07EF5E48; .hword 0x22F5; .byte 0x00, 0x00
 
 tbl_1a61:            .byte 1, 3, 5, 4, 6, 7, 7, 7
+tbl_020f_map:        .byte 3, 1, 2, 0
 str_again:           .asciz "SONY OFF \xC2\xB7 SWIPE 2X"
 str_clean:           .asciz "CLEAN VIEW \xC2\xB7 SWIPE SHOW"
 str_hud:             .asciz "HUD ON \xC2\xB7 SWIPE SONY"

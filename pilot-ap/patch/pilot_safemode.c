@@ -49,6 +49,8 @@
 
 static int g_pilot_shutting_down = 0;
 static int g_settle_pending = 0;
+static int g_boot_guard_hold_count = 0;
+static uint32_t g_boot_guard_max_hold_ms = PILOT_BOOT_GUARD_MAX_HOLD_MS;
 
 #ifdef PILOT_SAFEMODE_HOST_TEST
 static const char *g_test_hw_key = 0;
@@ -59,10 +61,19 @@ void pilot_safemode_set_test_hw_key(const char *key_name)
     g_test_hw_key = key_name;
 }
 
+void pilot_safemode_set_test_max_hold_ms(uint32_t max_hold_ms)
+{
+    __atomic_store_n(&g_boot_guard_max_hold_ms,
+                     max_hold_ms ? max_hold_ms : PILOT_BOOT_GUARD_MAX_HOLD_MS,
+                     __ATOMIC_RELEASE);
+}
+
 void pilot_safemode_reset_test_state(void)
 {
     __atomic_store_n(&g_pilot_shutting_down, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_settle_pending, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_boot_guard_hold_count, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_boot_guard_max_hold_ms, PILOT_BOOT_GUARD_MAX_HOLD_MS, __ATOMIC_RELEASE);
     g_test_hw_key = 0;
     g_test_boot_guard_clears = 0;
 }
@@ -339,6 +350,31 @@ int pilot_boot_guard_is_settle_pending(void)
     return __atomic_load_n(&g_settle_pending, __ATOMIC_ACQUIRE);
 }
 
+int pilot_boot_guard_get_hold_count(void)
+{
+    return __atomic_load_n(&g_boot_guard_hold_count, __ATOMIC_ACQUIRE);
+}
+
+__attribute__((visibility("default"), used))
+void PILOT_BOOT_GUARD_HOLD_FN(const char *module_name)
+{
+    (void)module_name;
+    __atomic_add_fetch(&g_boot_guard_hold_count, 1, __ATOMIC_ACQ_REL);
+}
+
+__attribute__((visibility("default"), used))
+void PILOT_BOOT_GUARD_RELEASE_FN(const char *module_name)
+{
+    (void)module_name;
+    int cur = __atomic_load_n(&g_boot_guard_hold_count, __ATOMIC_ACQUIRE);
+    while (cur > 0) {
+        if (__atomic_compare_exchange_n(&g_boot_guard_hold_count, &cur, cur - 1, 0,
+                                        __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            break;
+        }
+    }
+}
+
 #ifndef _WIN32
 struct pilot_settle_job {
     uint32_t settle_ms;
@@ -351,6 +387,37 @@ static void *pilot_boot_guard_settle_thread(void *opaque)
     free(job);
 
     uint32_t step_ms = (remaining < 500u) ? 10u : 250u;
+    uint32_t max_hold_ms = __atomic_load_n(&g_boot_guard_max_hold_ms, __ATOMIC_ACQUIRE);
+    uint32_t hold_waited_ms = 0u;
+
+    /* Phase 1: Keep .boot_guard ARMED while any async module worker (e.g. project_a7cii_bridge
+     * applying s01..s69 after wait_for_camera_ready) still holds a boot-guard reference! */
+    while (__atomic_load_n(&g_boot_guard_hold_count, __ATOMIC_ACQUIRE) > 0) {
+        if (__atomic_load_n(&g_pilot_shutting_down, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&g_settle_pending, 0, __ATOMIC_RELEASE);
+            return 0;
+        }
+        if (hold_waited_ms >= max_hold_ms) {
+            const char *tmsg = "Pilot boot_guard hold timeout; keeping .boot_guard armed\n";
+            (void)pilot_log_append(tmsg, strlen(tmsg), 0);
+            __atomic_store_n(&g_settle_pending, 0, __ATOMIC_RELEASE);
+            return 0;
+        }
+        uint32_t rem_hold = max_hold_ms - hold_waited_ms;
+        uint32_t slice = rem_hold < step_ms ? rem_hold : step_ms;
+        struct timespec ts;
+        ts.tv_sec = (time_t)(slice / 1000u);
+        ts.tv_nsec = (long)(slice % 1000u) * 1000000L;
+        while (nanosleep(&ts, &ts) == -1 && errno == EINTR) {
+            if (__atomic_load_n(&g_pilot_shutting_down, __ATOMIC_ACQUIRE)) {
+                __atomic_store_n(&g_settle_pending, 0, __ATOMIC_RELEASE);
+                return 0;
+            }
+        }
+        hold_waited_ms += slice;
+    }
+
+    /* Phase 2: Full post-apply survival window (10s on camera) AFTER all async workers finish! */
     while (remaining > 0u) {
         if (__atomic_load_n(&g_pilot_shutting_down, __ATOMIC_ACQUIRE)) {
             __atomic_store_n(&g_settle_pending, 0, __ATOMIC_RELEASE);

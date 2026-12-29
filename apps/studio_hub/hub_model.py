@@ -30,13 +30,13 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "44.4"
+APP_VERSION = "45.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 388  # Wave 44 unified pin set (388 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 393  # Wave 45 unified pin set (393 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 243
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -971,10 +971,10 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         category="color_stills",
         label="Native CP Pre-Capture Timeshift (0.3s–1.0s)",
         short_label="Pre-Capture Ring",
-        description="Native 500-node volatile RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers).",
-        hw_tag="AP / L37",
-        ram_impact="+1 step · ~22 KB",
-        step_weight=1,
+        description="Zero-BKID volatile CP hook + 500-node RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero BKID writes, zero conflict with Sleepers).",
+        hw_tag="CP + L37",
+        ram_impact="+2 steps · ~34 KB",
+        step_weight=2,
     ),
     ModuleToggleSpec(
         key="cinema_textures",
@@ -2264,6 +2264,7 @@ def _append_cinema_lab_tail(
     if "lcd_d65_cal" not in d:
         raw.append((37, "lcd_d65_cal_c2_v1", "LCD", "monitoring_optics", "Rear LCD D65 Studio & Warm Cinema Calibration (Slot #17)"))
     if "precap_timeshift" not in d and not cfg.precap:
+        raw.append((16, "precap_ts_cp_c2_v1", "CP", "color_stills", "Wave 45 Zero-BKID Pre-Capture Timeshift CP Hook (0x00115880, 0 BKID touches)"))
         raw.append((37, "precap_timeshift_c2_v1", "AP", "color_stills", "Native CP Pre-Capture Timeshift 0.3s..1.0s RAM Ring (Slot #18)"))
     if "evf_auto_debounce" not in d:
         raw.append((19, "evf_auto_debounce_cave_c2_v1", "AP", "ergonomics", "EVF Auto:1/Auto:2 500ms Anti-Chest Debounce AP RX Cave"))

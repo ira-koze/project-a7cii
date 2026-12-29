@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v44.4",
+  "generated_for_release": "v45.0",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -1318,6 +1318,6 @@
       "shipped_in": "v35.0"
     }
   ],
-  "release": "v44.4",
+  "release": "v45.0",
   "updated": "2026-12-29"
 }

@@ -12,8 +12,8 @@ android {
         applicationId = "org.a7ciiresearch.loader"
         minSdk = 26
         targetSdk = 35
-        versionCode = 444
-        versionName = "44.4"
+        versionCode = 450
+        versionName = "45.0"
     }
 
     buildTypes {

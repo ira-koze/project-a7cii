@@ -497,7 +497,6 @@ static void arcade_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms)
 __attribute__((noinline))
 static void hw_set_cp_widget_hidden(volatile struct arcade_data *d, u32 hide) {
     if (hide != 0u) {
-        if (__atomic_load_n(&d->cp_widget_hidden, __ATOMIC_ACQUIRE) != 0u) return;
         if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u ||
             __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST) == ARCADE_MODE_OFF ||
             __atomic_load_n(&d->phase, __ATOMIC_SEQ_CST) != ARCADE_PHASE_ACTIVE) {
@@ -506,6 +505,20 @@ static void hw_set_cp_widget_hidden(volatile struct arcade_data *d, u32 hide) {
         if (!camera_runtime_ready()) return;
         if (!prologue_ok(H.base, APPFW_CPW_INST, G_CPW_INST, 4u) ||
             !prologue_ok(H.base, APPFW_CPW_HIDE, G_CPW_HIDE, 4u)) {
+            return;
+        }
+        /* Wave 45 Photo 1 fix: Sony's async Menu->LiveView layout transition
+         * (hide_cp_widget_by_upper_layer_screen_layout) calls hideCpWidget(mgr, 0)
+         * right after MENU closes, resetting *(mgr + 0x50) to 0 and exposing
+         * 180.0 / F1.6 / ISO 3200 over MINI-DOOM 3D. Re-assert hideCpWidget(mgr, 1)
+         * whenever *(mgr + 0x50) drops back to 0 while Arcade is ACTIVE! */
+        if (__atomic_load_n(&d->cp_widget_hidden, __ATOMIC_ACQUIRE) != 0u) {
+            void *mgr = APPFW_FN(cpw_inst_t, APPFW_CPW_INST)();
+            if ((u64)mgr >= 0x10000ULL &&
+                *(const volatile u32 *)((const volatile u8 *)mgr + 0x50u) == 0u) {
+                d->cp_widget_orig = 0u;
+                APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 1u);
+            }
             return;
         }
         u32 exp = 0u;
@@ -519,10 +532,14 @@ static void hw_set_cp_widget_hidden(volatile struct arcade_data *d, u32 hide) {
             return;
         }
         u32 orig = *(const volatile u32 *)((const volatile u8 *)mgr + 0x50u);
-        d->cp_widget_orig = orig;
-        if (orig == 0u) {
-            APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 1u);
+        /* If entering from MENU (armed_ticks > 0) while LiveView DISP (PRM 0x0F3B @ 0x07E81B50)
+         * is NOT NO_INFO(1)/MON_OFF(6), orig==1 was transient from MENU -> record orig=0! */
+        if (orig != 0u && d->armed_ticks > 0u) {
+            u32 lv_disp = *(const volatile u32 *)(H.base + 0x07E81B50ULL);
+            if (lv_disp != 1u && lv_disp != 6u) orig = 0u;
         }
+        d->cp_widget_orig = orig;
+        APPFW_FN(cpw_hide_t, APPFW_CPW_HIDE)(mgr, 1u);
         /* Race guard: if Arcade exited concurrently while hiding, immediately restore! */
         if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) != 0u ||
             __atomic_load_n(&d->mode, __ATOMIC_SEQ_CST) == ARCADE_MODE_OFF ||

@@ -563,11 +563,7 @@ struct rs_sd_file {
 };
 
 static void *rs_plt_fallback(u64 plt_off, u64 got_off) {
-    if (!rs_cetus_ready() || plt_off == 0ULL || got_off == 0ULL) return (void *)0;
-    const volatile u32 *p = (const volatile u32 *)(H.base + plt_off);
-    if (p[3] != 0xD61F0220u) return (void *)0;
-    if (*(const volatile u64 *)(H.base + got_off) < 0x10000ULL) return (void *)0;
-    return (void *)(H.base + plt_off);
+    return fsys_cmn_plt_fallback(H.base, rs_cetus_ready(), plt_off, got_off);
 }
 
 __attribute__((noinline))

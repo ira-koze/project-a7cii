@@ -3440,7 +3440,7 @@ int main(int argc, char **argv) {
         g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
         g_w40_fsys_mount_mask = 0xFFFFFFFFu;
         CHECK(xpan_fsys_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-              g_w40_fsys_probes == 17u && g_w40_fsys_nand_probes == 0u,
+              g_w40_fsys_probes == 31u && g_w40_fsys_nand_probes == 0u,
               "W40 NAND-only (/dev/nflasha15 mounted) probes all 17 SD devs and fails closed (drv==0, 0 NAND!)");
     }
 

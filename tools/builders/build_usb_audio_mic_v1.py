@@ -55,7 +55,7 @@ LIBOBJ_P   = _paths.LIBOBJ
 LIBSC_P    = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "lib" / "libsencore.so"
 KMOD_DIR   = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked" / "kmod"
 
-STAGE_ROOT = REPO_ROOT / ".build_work" / "build_usb_audio_mic_v1"
+STAGE_ROOT = _paths.work_dir("build_usb_audio_mic_v1")
 STAGE_HLP  = STAGE_ROOT / "helper"
 STAGE_PP   = STAGE_ROOT / "helper_pp"
 STAGE_C2   = STAGE_ROOT / "helper_c2"

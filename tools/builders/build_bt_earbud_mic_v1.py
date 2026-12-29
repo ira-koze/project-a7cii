@@ -52,7 +52,7 @@ NFLASH15_P  = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" 
 LIBBSA_P    = NFLASH15_P / "lib" / "libbsa.so"
 BSASRV_P    = NFLASH15_P / "bin" / "bsa_server"
 
-STAGE_ROOT  = REPO_ROOT / ".build_work" / "build_bt_earbud_mic_v1"
+STAGE_ROOT  = _paths.work_dir("build_bt_earbud_mic_v1")
 STAGE_HLP   = STAGE_ROOT / "helper"
 STAGE_PP    = STAGE_ROOT / "helper_pp"
 STAGE_C2    = STAGE_ROOT / "helper_c2"

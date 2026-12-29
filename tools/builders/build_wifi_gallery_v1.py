@@ -255,7 +255,7 @@ def verify_source_invariants():
             assert tok not in low, f"Forbidden token {tok!r} in {fname}!"
         assert '"/tmp/' not in txt, f"Forbidden NAND /tmp/ write path in {fname}!"
     blk = (COMMON_DIR / "wifi_gallery_block.c").read_text(encoding="utf-8")
-    assert '"/dev/mmca"' in blk and '"/dev/mmcb"' in blk, "Missing strict /dev/mmca & /dev/mmcb Fsys check!"
+    assert "fsys_sd_common.h" in blk, "Missing canonical fsys_sd_common.h SD resolver include!"
     assert "APPFW_DLSYM_GOT" in blk, "Missing APPFW_DLSYM_GOT guard!"
     assert "HttpOnly; SameSite=Strict" in blk, "Missing HttpOnly; SameSite=Strict cookie flags!"
     assert "X-Gallery-Pin" in blk, "Missing X-Gallery-Pin auth header!"
@@ -572,7 +572,7 @@ SECTIONS {
         bin_p = td / "blk.bin"
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon",
-             "-mgeneral-regs-only", "-std=gnu11", "-Oz",
+             "-mgeneral-regs-only", "-std=gnu11", "-Oz", "-ffunction-sections", "-fdata-sections",
              "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
              "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
@@ -582,7 +582,7 @@ SECTIONS {
         audit_obj_zero_abs_relocs(obj_p)
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
-             f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
+             f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", "-Wl,--gc-sections", str(obj_p), "-o", str(elf_p)])
         run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_p), str(bin_p)])
 
         eb = elf_p.read_bytes()

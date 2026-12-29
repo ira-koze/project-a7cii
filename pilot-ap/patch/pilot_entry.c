@@ -270,8 +270,38 @@ void PILOT_ON_MOUNT_FN(
     pilot_runtime_log("Pilot mount worker creation failed\n");
 }
 
-static int drive_has_card(const struct pilot_fsys_api *fsys, char drive_letter)
+typedef int (*pilot_get_drv_by_dev_fn)(const char *dev_path);
+
+static unsigned int resolve_forbidden_nand_drive_mask(void)
 {
+    void *sym = dlsym(RTLD_DEFAULT, "Fsys_GetDriveLetter");
+    pilot_get_drv_by_dev_fn get_drv = 0;
+    if (!sym || sizeof(get_drv) != sizeof(sym)) return 0u;
+    memcpy(&get_drv, &sym, sizeof(get_drv));
+
+    static const char *const nand_devs[7] = {
+        "/dev/nflasha15", "/dev/nflasha23", "/dev/nflasha24",
+        "/dev/nflasha25", "/dev/nflasha27", "/dev/nflasha28", "/dev/nflasha29"
+    };
+    unsigned int mask = 0u;
+    for (size_t i = 0; i < 7u; ++i) {
+        int raw = get_drv(nand_devs[i]);
+        char c = (char)(raw & 0xFF);
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (c >= 'A' && c <= 'Z') mask |= (1u << (unsigned int)(c - 'A'));
+    }
+    return mask;
+}
+
+static int drive_has_card(const struct pilot_fsys_api *fsys,
+                          char drive_letter,
+                          unsigned int nand_mask)
+{
+    char up = (drive_letter >= 'a' && drive_letter <= 'z')
+        ? (char)(drive_letter - 'a' + 'A') : drive_letter;
+    if (up < 'A' || up > 'Z') return 0;
+    if (((nand_mask >> (unsigned int)(up - 'A')) & 1u) != 0u) return 0;
+
     char path[32];
     struct stat info;
     snprintf(path, sizeof(path), "%c:/pilot", drive_letter);
@@ -292,7 +322,8 @@ static void *pilot_worker(void *unused)
 
     const struct timespec initial_delay = {0, 200000000l};
     const struct timespec poll_delay = {0, 250000000l};
-    static const char candidates[] = "BXACDE";
+    /* ILCE-7CM2 Ver. 2.01 mounts SD at 'C' (/nondev/rm2); check 'C' first! */
+    static const char candidates[] = "CBXADE";
 
     (void)nanosleep(&initial_delay, 0);
     for (unsigned int round = 0; round < 240u; ++round) {
@@ -307,6 +338,7 @@ static void *pilot_worker(void *unused)
                 memcpy(&fsys_mkdir, &mkdir_symbol, sizeof(fsys_mkdir));
 
             if (fsys_mkdir) {
+                unsigned int nand_mask = resolve_forbidden_nand_drive_mask();
                 for (size_t i = 0; candidates[i] != '\0'; ++i) {
                     char drive = candidates[i];
                     unsigned int index = drive_index(drive);
@@ -315,7 +347,7 @@ static void *pilot_worker(void *unused)
                     pthread_mutex_unlock(&card_state_lock);
                     if (state != 0) continue;
 
-                    if (!drive_has_card(&fsys, drive)) continue;
+                    if (!drive_has_card(&fsys, drive, nand_mask)) continue;
 
                     pthread_mutex_lock(&card_state_lock);
                     if (card_worker_state[index] != 0) {

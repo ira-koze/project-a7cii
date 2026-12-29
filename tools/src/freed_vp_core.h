@@ -13,6 +13,14 @@
 #ifndef WAVE43_FREED_VP_CORE_H
 #define WAVE43_FREED_VP_CORE_H
 
+#if (defined(_WIN32) || defined(__x86_64__)) && !defined(HOST_TEST)
+#define HOST_TEST 1
+#include "fsys_sd_common.h"
+#undef HOST_TEST
+#else
+#include "fsys_sd_common.h"
+#endif
+
 #include "natv_card_bus.h"
 
 typedef __UINT8_TYPE__   fvp_u8;

@@ -131,32 +131,20 @@ static const ai_u8 ANIBIS_PATCH_BW_4B[4] = {
     0x78u, 0xF1u, 0x21u, 0xBAu
 };
 
-/* Verified 52-byte (< 64 B) Fail-Closed Thumb-2 Per-Axis Hook @ 0x00c2ff40..0x00c2ff73:
+/* Verified 56-byte (< 64 B) Zero-Clobber Fail-Closed Thumb-2 Per-Axis Hook @ 0x00c2ff40..0x00c2ff77:
  *   Inputs: r0 = axis (0=Pitch, 1=Yaw), r1 = temp, r2 = uint16_t *out
  *   Reads pure-data mailbox @ 0x001158C0: +0x00 magic ('ABIS'), +0x04 gain_ax0, +0x06 gain_ax1.
- *   Position-independent internal PC-relative branches; falls back to exact stock 0x1B35
- *   if axis > 1, magic != 'ABIS', or gain[axis] == 0. Clobbers ONLY {r0, r1, r3, ip}. */
-#define ANIBIS_THUMB_HOOK_LEN 52u
+ *   Preserves {r1, r3, r4} on stack and NEVER touches r12/ip, making register preservation
+ *   100% ABI-identical to stock 0x00ab7afa (`movw r0,#0x1b35; strh r0,[r2]; movs r0,#1; bx lr`)! */
+#define ANIBIS_THUMB_HOOK_LEN 56u
 static const ai_u8 ANIBIS_THUMB_HOOK_52B[ANIBIS_THUMB_HOOK_LEN] = {
-    0x01u, 0x28u,                         /* 0x00: cmp    r0, #1                    */
-    0x12u, 0xD8u,                         /* 0x02: bhi.n  #0xc2ff6a (fallback)      */
-    0x45u, 0xF6u, 0xC0u, 0x03u,           /* 0x04: movw   r3, #0x58c0               */
-    0xC0u, 0xF2u, 0x11u, 0x03u,           /* 0x08: movt   r3, #0x0011               */
-    0xD3u, 0xF8u, 0x00u, 0xC0u,           /* 0x0c: ldr.w  ip, [r3]                  */
-    0x44u, 0xF2u, 0x41u, 0x21u,           /* 0x10: movw   r1, #0x4241               */
-    0xC5u, 0xF2u, 0x49u, 0x31u,           /* 0x14: movt   r1, #0x5349               */
-    0x8Cu, 0x45u,                         /* 0x18: cmp    ip, r1                    */
-    0x06u, 0xD1u,                         /* 0x1a: bne.n  #0xc2ff6a (fallback)      */
-    0x04u, 0x33u,                         /* 0x1c: adds   r3, #4                    */
-    0x33u, 0xF8u, 0x10u, 0x10u,           /* 0x1e: ldrh.w r1, [r3, r0, lsl #1]      */
-    0x11u, 0xB1u,                         /* 0x22: cbz    r1, #0xc2ff6a (fallback)  */
-    0x11u, 0x80u,                         /* 0x24: strh   r1, [r2]                  */
-    0x01u, 0x20u,                         /* 0x26: movs   r0, #1                    */
-    0x70u, 0x47u,                         /* 0x28: bx     lr                        */
-    0x41u, 0xF6u, 0x35u, 0x30u,           /* 0x2a: movw   r0, #0x1b35 (stock)       */
-    0x10u, 0x80u,                         /* 0x2e: strh   r0, [r2]                  */
-    0x01u, 0x20u,                         /* 0x30: movs   r0, #1                    */
-    0x70u, 0x47u                          /* 0x32: bx     lr                        */
+    0x01u, 0x28u, 0x14u, 0xD8u, 0x1Au, 0xB4u, 0x45u, 0xF6u,
+    0xC0u, 0x03u, 0xC0u, 0xF2u, 0x11u, 0x03u, 0x1Cu, 0x68u,
+    0x44u, 0xF2u, 0x41u, 0x21u, 0xC5u, 0xF2u, 0x49u, 0x31u,
+    0x8Cu, 0x42u, 0x07u, 0xD1u, 0x04u, 0x33u, 0x33u, 0xF8u,
+    0x10u, 0x00u, 0x18u, 0xB1u, 0x1Au, 0xBCu, 0x10u, 0x80u,
+    0x01u, 0x20u, 0x70u, 0x47u, 0x1Au, 0xBCu, 0x41u, 0xF6u,
+    0x35u, 0x30u, 0x10u, 0x80u, 0x01u, 0x20u, 0x70u, 0x47u
 };
 
 /* Proven 56-byte ARMv7 ICIALLUIS + BPIALLIS + Hardware Receipt Stub @ 0x00c2ff00 */

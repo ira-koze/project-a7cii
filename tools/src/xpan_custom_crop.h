@@ -169,6 +169,7 @@ static int xpan_calc_crop_xmp_rect_ppm(u32 crop_idx,
     return 1;
 }
 
+#ifdef HOST_TEST
 __attribute__((noinline))
 static u32 xpan_format_xmp_sidecar(char *out, u32 cap, u32 crop_idx, const char *film_roll_tag) {
     if (!out || cap < 768u || crop_idx == 0u || crop_idx >= XPAN_CROP_COUNT) return 0u;
@@ -213,7 +214,7 @@ static u32 xpan_format_xmp_sidecar(char *out, u32 cap, u32 crop_idx, const char 
 }
 
 __attribute__((noinline))
-static char xpan_fsys_validate_drive(int mmca_ret, int mmcb_ret, u32 mount_mask) {
+static inline char xpan_fsys_validate_drive(int mmca_ret, int mmcb_ret, u32 mount_mask) {
     int cands[2] = { mmca_ret, mmcb_ret };
     for (u32 i = 0u; i < 2u; i++) {
         int ch = cands[i];
@@ -222,6 +223,7 @@ static char xpan_fsys_validate_drive(int mmca_ret, int mmcb_ret, u32 mount_mask)
     }
     return 0;
 }
+#endif /* HOST_TEST */
 
 __attribute__((noinline))
 static const char *xpan_fsys_basename_only(const char *path) {

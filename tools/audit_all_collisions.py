@@ -569,7 +569,7 @@ RUNTIME_CP_DMA = {
         (0x02006B54, 2), (0x0206E5A0, 4),  # Wave 19 CP ColorSwitch & GamDirty live-cache invalidation
     ],
     "lcd_d65_cal_c2_v1": [(0x0226A420, 0x022728DA - 0x0226A420)],  # Strictly fenced Rear LCD Panel-0 LUTs only
-    "precap_timeshift_c2_v1": [(0x01A53140, 64), (0x01A53480, 64), (0x00115880, 64)],  # TimeshiftQueueController + W23_TIMESHIFT_REG
+    "precap_timeshift_c2_v1": [(0x00115880, 64)],  # Wave 45 Zero-BKID W23_TIMESHIFT_REG volatile mailbox (0 BKID touches!)
     "af_spot_custom_c2_v1": [(0x00115840, 64)],  # W23_AF_BOX_REG
     # Wave 25 Track A: Strictly fenced decoupled Luma-NR & YAP tables (CCNR 0x018aa114 & EVF 0x0227ad94 0 B touched)
     "cinema_textures_c2_v1": [
@@ -583,7 +583,7 @@ RUNTIME_CP_DMA = {
         (0x01871D28, 0x20F0), (0x01873E18, 0x20F0), (0x01AA9F8E, 2),
     ],
     "lens_burst_unfilter_c2_v1": [
-        (0x01211300, 64), (0x01B1AD00, 64), (0x01AC56C0, 64),
+        (0x01211300, 64), (0x01B1AD00, 64), (0x00115900, 64), (0x004A0340, 64), (0x004A0400, 64),
     ],
     # Wave 34.0 Path A: Continuous 24p RAW Video 128 B Strongly-Ordered CP mailbox
     "raw_video_c2_v1": [(0x00116900, 128)],
@@ -1034,6 +1034,10 @@ grand_errs = 0
 
 # 1. Real unpacked firmware stock-byte truth audit across EVERY unique module in the suite
 print("=== 1. REAL UNPACKED FIRMWARE STOCK-BYTE TRUTH AUDIT ===")
+# Wave 45: Every profile containing precap_timeshift_c2_v1 pairs its zero-BKID CP hook precap_ts_cp_c2_v1
+for _pname, (_mp_l, _cp_l, _pb_l) in list(PROFILES.items()):
+    if "precap_timeshift_c2_v1" in _pb_l and "precap_ts_cp_c2_v1" not in _cp_l:
+        PROFILES[_pname] = (_mp_l, list(_cp_l) + ["precap_ts_cp_c2_v1"], _pb_l)
 all_mp = sorted({h for mp_list, _, _ in PROFILES.values() for d in mp_list for h in mp_header_names(d)})
 all_cp = sorted({d for _, cp_list, _ in PROFILES.values() for d in cp_list})
 all_pb = sorted({d for _, _, pb_list in PROFILES.values() for d in pb_list})
@@ -1090,6 +1094,187 @@ if pic_ptr_bad_mods:
     print(f"  GATE FAILED: {pic_ptr_bad_mods}/{len(all_pb_headers)} pb_block binaries contain {pic_ptr_total_hits} unrelocated PIC string pointers!")
 else:
     print(f"  GATE PASSED: ALL {len(all_pb_headers)} expected_pb_*.h binaries have 0 unrelocated PIC string pointers!")
+
+# 1C. Wave 45 Permanent Zero-BKID-Mirror Law Gate (cpapp-b.bin Group 0x0003 + 0x000F)
+print("\n=== 1C. WAVE 45 ZERO-BKID-MIRROR LAW GATE (CP WRITES/GUARDS & RUNTIME DMA) ===")
+def load_ver201_bkid_mirror_spans():
+    """Parse Ver. 2.01 cpapp-b.bin Group 0x0003 BKID pointer table @ 0x0110f9d4 (191 slots) +
+    CX89700_ALLLANG.bin BK4 sizes + known Group 0x000F Bonobo/IBIS BKID RAM mirrors."""
+    cp_bin = load_bin(CPAPP_PATH)
+    CP_BASE = 0x00108000
+    t0 = 0x0110F9D4
+    spans = [
+        ("0x000f:0001", 0x01A08500, 0x01A08520),
+        ("0x000f:0025", 0x01A09690, 0x01A096B0),
+        ("0x000f:0028", 0x01A09F20, 0x01A09F50),
+    ]
+    bk4_path = UNPACKED_ROOT / "firmware.tar_unpacked" / "0110_backup" / "SYSIPSX-DSLR" / "PP" / "CX89700_ALLLANG.bin"
+    bk4 = bk4_path.read_bytes() if bk4_path.is_file() else b""
+    bbase = 0xED000
+    grps, cnt3, first3 = 0, 0, 0
+    if len(bk4) > bbase + 0x200:
+        grps, _, _ = struct.unpack_from("<III", bk4, bbase + 0x10)
+        cnt3, first3 = struct.unpack_from("<HI", bk4, bbase + 0x100 + 6 * 0x0003)
+    for slot in range(191):
+        p, = struct.unpack_from("<I", cp_bin, (t0 - CP_BASE) + 4 * slot)
+        if not (0x01900000 <= p < 0x01D00000):
+            continue
+        sz = 1
+        if bk4 and slot < cnt3:
+            _, pk = struct.unpack_from("<HI", bk4, bbase + 0x100 + 6 * grps + 6 * (first3 + slot))
+            if pk != 0xFFFFFFFF:
+                ro, rs = bbase + (pk & 0xFFFFFF), pk >> 24
+                if rs == 255 and ro + 2 <= len(bk4):
+                    rs, = struct.unpack_from("<H", bk4, ro)
+                sz = max(rs, 1)
+        spans.append((f"0x0003:{slot:04x}", p, p + sz))
+    return spans
+
+_bkid_spans = load_ver201_bkid_mirror_spans()
+_bkid_errs = 0
+for _cp_d in all_cp:
+    if _cp_d == "heal_bkid_c2_v1":
+        continue
+    for _row in parse_words_h(_cp_d):
+        _off, _ln, _kind = _row[0], _row[1], _row[2]
+        for _bk, _blo, _bhi in _bkid_spans:
+            if _off < _bhi and _blo < _off + _ln:
+                print(f"  ZERO-BKID VIOLATION [L16 {_cp_d} k={_kind}]: [0x{_off:08x}..0x{_off+_ln:08x}) overlaps BKID {_bk} [0x{_blo:08x}..0x{_bhi:08x})")
+                _bkid_errs += 1
+for _rt_d, _rt_spans in sorted(RUNTIME_CP_DMA.items()):
+    if _rt_d == "heal_bkid_c2_v1":
+        continue
+    for _off, _ln in _rt_spans:
+        for _bk, _blo, _bhi in _bkid_spans:
+            if _off < _bhi and _blo < _off + _ln:
+                print(f"  ZERO-BKID VIOLATION [RUNTIME_CP_DMA {_rt_d}]: [0x{_off:08x}..0x{_off+_ln:08x}) overlaps BKID {_bk} [0x{_blo:08x}..0x{_bhi:08x})")
+                _bkid_errs += 1
+grand_errs += _bkid_errs
+if not _bkid_errs:
+    print(f"  GATE 1C PASSED: 0 BKID RAM mirror overlaps across {len(all_cp)} L16 CP modules + {len(RUNTIME_CP_DMA)} runtime CP DMA tables ({len(_bkid_spans)} Ver. 2.01 BKID spans checked)!")
+
+# 1D. Wave 45 Permanent Globally Unique eff_sid & Zero Live-Leaf SID Clash Gate
+print("\n=== 1D. WAVE 45 GLOBALLY UNIQUE eff_sid & ZERO LIVE-LEAF SID CLASH GATE ===")
+def audit_unique_eff_sids(pb_designs):
+    elf_path = LIB_DIR / "appFw.so"
+    elf_bin = load_bin(elf_path)
+    _, rel_add = load_elf64_rela_info(elf_path)
+    live_sids = {}
+    all_leaf_vas = {}
+    for li in range(1425):
+        lent = 0x51C1858 + li * 16
+        lva = rel_add.get(lent + 8, 0)
+        if not lva:
+            continue
+        lfo = elf_va_to_foff(elf_path, lva, 0xC0)
+        if lfo is None:
+            continue
+        en9 = struct.unpack_from("<H", elf_bin, lfo + 0x3E)[0]
+        sid = struct.unpack_from("<I", elf_bin, lfo + 0x64)[0]
+        all_leaf_vas[lva] = (en9, sid)
+        if en9 != 0:
+            live_sids[sid] = (lva, li)
+    seen_sids = {}
+    sid_errs = 0
+    checked_leaves = 0
+    # Mutually exclusive NTSC/PAL pairs or legacy aliases sharing the same donor leaf
+    MUTEX_PAIRS = {
+        frozenset(("og_menu_c2_v1", "og_menu_pal_c2_v1")),
+        frozenset(("lang_unlock_c2_v1", "lang_force_en_c2_v1")),
+        frozenset(("dsqmenu_c2_v1", "dsqmenu_c2_v2")),
+    }
+    # Frozen legacy stock-twin donor leaves verified with independent callbacks/rows before Wave 45
+    # (0x379E sentinel and ALL custom-vs-custom duplicates remain strictly forbidden across ALL 66 modules;
+    #  no new module or Wave 45 deduplicated module may ever share a stock live-leaf SID!)
+    LEGACY_STOCK_TWIN_LEAVES = {
+        ("af_pro_tune_c2_v1", 0x05A28368, 0x0585),
+        ("apple_live_photo_c2_v1", 0x05A8DAF8, 0x06EA),
+        ("bt_a2dp_mon_c2_v1", 0x05ACAB68, 0x06F4),
+        ("face_af_burst_c2_v1", 0x05AB8850, 0x06F1),
+        ("ff60p_menu_c2_v1", 0x05AA80B0, 0x0801),
+        ("field_triggers_c2_v1", 0x05A87090, 0x07CB),
+        ("film_rolls_c2_v1", 0x05A22440, 0x061A),
+        ("focus_rack_c2_v1", 0x05A7F400, 0x06D1),
+        ("frame_guides_c2_v1", 0x05A59068, 0x07F1),
+        ("frame_guides_c2_v1", 0x05A53430, 0x07F2),
+        ("frame_guides_c2_v1", 0x05A86B50, 0x0605),
+        ("melanin_tone_c2_v1", 0x05AB4688, 0x06EF),
+        ("raw_video_c2_v1", 0x05A9E208, 0x06F6),
+        ("tc_jamsync_c2_v1", 0x05AE6C58, 0x06DB),
+        ("usb_audio_mic_c2_v1", 0x05AE9680, 0x06D8),
+        ("wifi_gallery_c2_v1", 0x05AE4AD0, 0x06DA),
+    }
+    for des in pb_designs:
+        _, ds, _, _, _ = parse_pb_h(des)
+        writes = {off: new_b for off, _ln, kind, _stk, new_b in ds if kind == 1}
+        for off, new_b in writes.items():
+            leaf_va = off - 0x3E
+            if leaf_va not in all_leaf_vas or len(new_b) < 2:
+                continue
+            stock_en9, stock_sid = all_leaf_vas[leaf_va]
+            new_en9 = struct.unpack_from("<H", new_b, 0)[0]
+            if stock_en9 != 0 or new_en9 == 0:
+                continue
+            # Effective SID: check if +0x64 is patched inside any write covering leaf_va+0x64..+0x68
+            eff_sid = stock_sid
+            for woff, wnew in writes.items():
+                if woff <= leaf_va + 0x64 and leaf_va + 0x68 <= woff + len(wnew):
+                    eff_sid = struct.unpack_from("<I", wnew, (leaf_va + 0x64) - woff)[0]
+                    break
+            checked_leaves += 1
+            if eff_sid == 0x379E:
+                print(f"  FORBIDDEN SID_NONE 0x379E [{des} leaf 0x{leaf_va:08x}]: Sony 0x01b6bd0c skips commit()!")
+                sid_errs += 1
+            if eff_sid in live_sids and (des, leaf_va, eff_sid) not in LEGACY_STOCK_TWIN_LEAVES:
+                lv_live, _ = live_sids[eff_sid]
+                print(f"  SID LIVE-LEAF CLASH [{des} leaf 0x{leaf_va:08x}]: eff_sid=0x{eff_sid:04x} clashes with stock-visible leaf 0x{lv_live:08x}!")
+                sid_errs += 1
+            if eff_sid in seen_sids:
+                prev_des, prev_lva = seen_sids[eff_sid]
+                if frozenset((des, prev_des)) not in MUTEX_PAIRS:
+                    print(f"  DUPLICATE eff_sid=0x{eff_sid:04x}: {des} (0x{leaf_va:08x}) vs {prev_des} (0x{prev_lva:08x})!")
+                    sid_errs += 1
+            else:
+                seen_sids[eff_sid] = (des, leaf_va)
+    return sid_errs, checked_leaves
+
+_sid_errs, _sid_checked = audit_unique_eff_sids(all_pb_headers)
+grand_errs += _sid_errs
+if not _sid_errs:
+    print(f"  GATE 1D PASSED: {_sid_checked} activated donor leaves have globally unique eff_sid and 0 stock live-leaf SID clashes!")
+
+# 1E. Wave 45 Permanent Canonical 17/17 fsys_sd_common.h SD Resolver Gate
+print("\n=== 1E. WAVE 45 CANONICAL fsys_sd_common.h SD RESOLVER GATE ===")
+def audit_canonical_sd_resolver():
+    src_dir = Path(__file__).resolve().parent / "src"
+    sd_errs = 0
+    sd_mods = []
+    for c_path in sorted(src_dir.glob("*_block.c")):
+        ct = c_path.read_text(encoding="utf-8", errors="replace")
+        if "Fsys_GetDriveLetter" not in ct:
+            continue
+        mod = c_path.name[:-len("_block.c")]
+        sd_mods.append(mod)
+        core_p = src_dir / f"{mod}_core.h"
+        core_t = core_p.read_text(encoding="utf-8", errors="replace") if core_p.is_file() else ""
+        if '#include "fsys_sd_common.h"' not in ct and '#include "fsys_sd_common.h"' not in core_t:
+            print(f"  SD RESOLVER VIOLATION [{c_path.name}]: calls Fsys_GetDriveLetter without #include \"fsys_sd_common.h\"!")
+            sd_errs += 1
+        # Assert ZERO /dev/nflash probe strings outside comments in module sources (only fsys_sd_common.h holds the NAND blocklist)
+        for nm, txt_m in ((c_path.name, ct), (core_p.name, core_t)):
+            no_c = re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", txt_m, flags=re.S))
+            if '"/dev/nflash' in no_c:
+                print(f"  NAND PATH VIOLATION [{nm}]: literal /dev/nflash string outside fsys_sd_common.h blocklist!")
+                sd_errs += 1
+    if len(sd_mods) < 16:
+        print(f"  SD RESOLVER GATE ERROR: expected >= 16 Fsys_GetDriveLetter modules, found {len(sd_mods)}: {sd_mods}")
+        sd_errs += 1
+    return sd_errs, sd_mods
+
+_sd_errs, _sd_mods = audit_canonical_sd_resolver()
+grand_errs += _sd_errs
+if not _sd_errs:
+    print(f"  GATE 1E PASSED: ALL {len(_sd_mods)}/{len(_sd_mods)} Fsys SD modules use canonical fsys_sd_common.h with 0 /dev/nflash probes!")
 
 # 2. Cross-step collision, guard clash, tree-key, and .rela.dyn ASLR audit across ALL profiles
 for pname, (mp_list, cp_list, pb_list) in PROFILES.items():

@@ -629,6 +629,11 @@ def build_sites(labels):
     assert appfw.u32(LEAF_VA + 0x54) == len(ALIASES)
     assert appfw.relative[LEAF_VA + 0x58] == ROWS_BASE
     assert appfw.u32(LEAF_VA + 0x64) == LEAF_SID
+    # Wave 45: Prove exclusive ownership of SID 0x060B across all live stock Sony leaves!
+    for _li in range(1425):
+        _lva = appfw.relative.get(0x051C1858 + 16 * _li + 8, 0)
+        if _lva and _lva != LEAF_VA and appfw.u16(_lva + 0x3E) != 0:
+            assert appfw.u32(_lva + 0x64) != LEAF_SID, f'Live stock leaf 0x{_li:x} collides with SID 0x{LEAF_SID:04x}!'
     assert appfw.u32(LEAF_VA + 0x90) == 0 and appfw.u64(LEAF_VA + 0x98) == 0
 
     guards_d = [

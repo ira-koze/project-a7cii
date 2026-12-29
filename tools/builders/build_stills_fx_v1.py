@@ -638,6 +638,7 @@ def compile_pic_block(pool_h: Path, block_rows):
         td = Path(td_s)
         for fn in ("stills_fx_core.h", "stills_fx_core.c", "stills_fx_hot.c", "stills_fx_block.c"):
             (td / fn).write_bytes(_paths.find_file(fn).read_bytes())
+        (td / "fsys_sd_common.h").write_bytes((_paths.find_file("fsys_sd_common.h")).read_bytes())
         (td / "ux_toast_bus.h").write_bytes((_paths.find_file("ux_toast_bus.h")).read_bytes())
         (td / "stills_fx_pool.h").write_bytes(pool_h.read_bytes())
         (td / "link.ld").write_text(
@@ -661,7 +662,7 @@ def compile_pic_block(pool_h: Path, block_rows):
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
             "-fno-strict-aliasing",
             "-fPIE", "-fvisibility=hidden", "-ffixed-x18",
-            "-fno-asynchronous-unwind-tables",
+            "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-fno-jump-tables",
             "-ffunction-sections", "-fdata-sections",
             "-Wall", "-Wextra", "-Werror",
         ]
@@ -979,8 +980,8 @@ def audit_qemu_invariants():
     f0 = src.index("static int sfx_write_clean_file_raw(")
     f1 = src.index("#else", f0)
     fbody = src[f0:f1]
-    assert "sfx_probe_sd_drive(" in fbody and "if (!drv) return 0;" in fbody, \
-        "sfx_write_clean_file_raw() must strictly gate on sfx_probe_sd_drive and fail closed on drv==0!"
+    assert ("fsys_resolve_sd_drive_v45(" in fbody or "fsys_resolve_sd_drive_v45_ff(" in fbody) and "if (!drv) return 0;" in fbody, \
+        "sfx_write_clean_file_raw() must strictly gate on fsys_resolve_sd_drive_v45 and fail closed on drv==0!"
     assert "APPFW_DLSYM_GOT" in src, "sfx_get_dlsym() must guard unloaded APPFW_DLSYM_GOT!"
     print("  QEMU invariants PASSED: 0 pb_block writes, Stills-only guard, strict 0-NAND /dev/mmcaa..mssdadp1 + DLSYM_GOT guards")
 
@@ -1174,7 +1175,7 @@ def main():
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
         "-ffunction-sections", "-fdata-sections",
         "-fno-stack-protector", "-fno-builtin", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
+        "-fno-jump-tables", "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
     loader_c = _paths.find_file("stills_fx_loader.c")

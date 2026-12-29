@@ -399,7 +399,13 @@ def main() -> int:
         pilot_dso,
         max_bytes=MAX_STAGE_BYTES,
         expected_soname="pilot.so",
-        required_exports=("pilot_a7c2_v1_marker", "pilot_a7c2_v1_on_mount", "pilot_a7c2_get_api"),
+        required_exports=(
+            "pilot_a7c2_v1_marker",
+            "pilot_a7c2_v1_on_mount",
+            "pilot_a7c2_get_api",
+            "pilot_a7c2_boot_guard_hold",
+            "pilot_a7c2_boot_guard_release",
+        ),
         forbidden_exports=("pilot_a6700_v1_marker", "pilot_a6700_v1_on_mount", "pilot_fx30_v1_marker", "pilot_fx30_v1_on_mount"),
         check_glibc_225=True,
     )
@@ -473,6 +479,40 @@ def main() -> int:
     )
     print(f"Built project_a7cii_bridge.so: {bridge_audit['size_bytes']} B, sha256={bridge_audit['sha256'][:16]}..., glibc={bridge_audit['glibc_versions']}")
 
+    # 3b. Cross-compile pilot_rehearse_a7c2.so (0-NAND RAM Rehearsal & TRASH/C2 Safe-Mode Button Drill DSO)
+    rehearse_so = build_dir / "pilot_rehearse_a7c2.so"
+    run_cmd([
+        py, "-B", "-m", "ziglang", "cc",
+        "-target", "aarch64-linux-gnu.2.25",
+        "-mcpu=cortex_a53",
+        "-std=c11", "-Os", "-g0", "-fPIC", "-fvisibility=hidden",
+        "-fno-stack-protector", "-ffunction-sections", "-fdata-sections",
+        "-fno-asynchronous-unwind-tables",
+        "-Wall", "-Wextra", "-Werror",
+        "-DPILOT_MODEL_A7C2",
+        "-shared",
+        "-Wl,-soname,libJit.so",
+        "-Wl,-z,max-page-size=4096",
+        "-Wl,-z,common-page-size=4096",
+        "-Wl,--no-undefined",
+        "-Wl,--gc-sections",
+        "-Wl,-s",
+        "-Wl,--build-id=none",
+        "-o", str(rehearse_so),
+        str(ROOT / "patch" / "pilot_rehearse.c"),
+        str(build_dir / "pilot_fsys.o"),
+        str(build_dir / "pilot_time.o"),
+        str(build_dir / "pilot_safemode.o"),
+        "-ldl", "-lpthread",
+    ])
+    rehearse_audit = audit_elf_aarch64(
+        rehearse_so,
+        max_bytes=MAX_STAGE_BYTES,
+        required_exports=("pilot_rehearse_a7c2_v1",),
+        check_glibc_225=True,
+    )
+    print(f"Built pilot_rehearse_a7c2.so: {rehearse_audit['size_bytes']} B (<= {MAX_STAGE_BYTES} B), sha256={rehearse_audit['sha256'][:16]}..., glibc={rehearse_audit['glibc_versions']}")
+
     # 4. Assemble offline installation & rollback package (0 camera touches)
     out_dir = args.out_dir
     if out_dir.exists():
@@ -483,6 +523,7 @@ def main() -> int:
 
     shutil.copy2(pilot_dso, out_dir / "pilot_a7c2.so")
     shutil.copy2(flash_so, out_dir / "pilot_ap_flash_a7c2.so")
+    shutil.copy2(rehearse_so, out_dir / "pilot_rehearse_a7c2.so")
     shutil.copy2(bridge_so, sd_mod_dir / "project_a7cii_bridge.so")
 
     # Encode binary AP plan (PILOTAP1) via upstream prepare_ap.py
@@ -579,6 +620,7 @@ def main() -> int:
         "artifacts": {
             "pilot_a7c2.so": dso_audit,
             "pilot_ap_flash_a7c2.so": flash_audit,
+            "pilot_rehearse_a7c2.so": rehearse_audit,
             "project_a7cii_bridge.so": bridge_audit,
             "ap_plan.bin": {"size_bytes": len(ap_plan), "sha256": sha256_bytes(ap_plan)},
         },

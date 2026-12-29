@@ -556,7 +556,7 @@ def build_sites(labels):
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("raw_stack_core.h", "raw_stack_ps_merge.h", "raw_stack_neon.c", "raw_stack_block.c",
                "raw_hdr_merge_core.h", "raw_hdr_merge_core.c",
-               "raw_stack_loader.c", "ux_toast_bus.h", "natv_card_bus.h", "test_raw_stack_v1.c"):
+               "raw_stack_loader.c", "fsys_sd_common.h", "ux_toast_bus.h", "natv_card_bus.h", "test_raw_stack_v1.c"):
         txt = _paths.find_file(fn, extra_dirs=LOCAL_EXTRA_DIRS).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")

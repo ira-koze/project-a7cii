@@ -50,7 +50,10 @@ HOOK_HIDE_R = 0x020E1078  # scr0132_0001_controller HIDE_ICON_RIGHT (Event 0x020
 HOOK_HIDE_L = 0x020E0FFC  # scr0132_0001_controller HIDE_ICON_LEFT  (Event 0x020F010B)
 HOOK_SHOW_R = 0x020E0E60  # scr0132_0001_controller SHOW_ICON_RIGHT (Event 0x020F010C)
 HOOK_SHOW_L = 0x020E0DE4  # scr0132_0001_controller SHOW_ICON_LEFT  (Event 0x020F010A)
-STOCK_PROLOGUE_U32 = 0xA9BC7BFD  # stp x29, x30, [sp, #-0x40]!
+HOOK_BASE_020F      = 0x01AC6A7C  # Base 0x01AC66F0 0x020F0000 dispatch (Movie/S&Q/EVF 0x020F010A..010D)
+HOOK_BASE_020F_CONT = 0x01AC67D4  # Base 0x01AC66F0 sub-controller vtable tail-call
+STOCK_PROLOGUE_U32  = 0xA9BC7BFD  # stp x29, x30, [sp, #-0x40]!
+STOCK_BASE_020F_U32 = 0xF9404260  # ldr x0, [x19, #0x80]
 
 LSE_PREFIXES = (
     "cas", "casp", "swp",
@@ -136,6 +139,7 @@ PROVIDE(target_hide_right_cont = 0x{HOOK_HIDE_R + 4:x});
 PROVIDE(target_hide_left_cont  = 0x{HOOK_HIDE_L + 4:x});
 PROVIDE(target_show_right_cont = 0x{HOOK_SHOW_R + 4:x});
 PROVIDE(target_show_left_cont  = 0x{HOOK_SHOW_L + 4:x});
+PROVIDE(target_base_020f_cont  = 0x{HOOK_BASE_020F_CONT:x});
 SECTIONS {{
     . = 0x{CAVE_VA:x};
     .text : {{ *(.text*) }}
@@ -157,6 +161,7 @@ SECTIONS {{
         want = {
             "cave_start", "cave_code_start", "cave_code_end",
             "tramp_hide_right", "tramp_hide_left", "tramp_show_right", "tramp_show_left",
+            "tramp_movie_020f",
         }
         syms = {}
         for i in range(e_shnum):
@@ -183,6 +188,9 @@ def build_mp_sites(appfw: bytes, avcam: bytes, cave_bytes: bytes, syms: dict):
                      ("SHOW_R", HOOK_SHOW_R), ("SHOW_L", HOOK_SHOW_L)):
         got = struct.unpack_from("<I", appfw, va)[0]
         assert got == STOCK_PROLOGUE_U32, f"Unexpected {name} @ 0x{va:x}: 0x{got:08x} != 0x{STOCK_PROLOGUE_U32:08x}"
+    got_b020f = struct.unpack_from("<I", appfw, HOOK_BASE_020F)[0]
+    assert got_b020f == STOCK_BASE_020F_U32, f"Unexpected BASE_020F @ 0x{HOOK_BASE_020F:x}: 0x{got_b020f:08x}"
+    assert struct.unpack_from("<I", appfw, HOOK_BASE_020F_CONT)[0] == 0xF9400003, "Unexpected 0x01AC67D4"
     for name, va, exp in (
         ("PRM_LOCK",       0x02E06CC0, 0xA9B97BFD),
         ("PRM_UNLOCK",     0x02E068CC, 0xA9B97BFD),
@@ -211,6 +219,8 @@ def build_mp_sites(appfw: bytes, avcam: bytes, cave_bytes: bytes, syms: dict):
         (HOOK_HIDE_L + 4, 0, appfw[HOOK_HIDE_L + 4 : HOOK_HIDE_L + 20], b""),
         (HOOK_SHOW_R + 4, 0, appfw[HOOK_SHOW_R + 4 : HOOK_SHOW_R + 20], b""),
         (HOOK_SHOW_L + 4, 0, appfw[HOOK_SHOW_L + 4 : HOOK_SHOW_L + 20], b""),
+        # Context guard around Movie/S&Q/EVF base controller 0x020F0000 dispatch
+        (HOOK_BASE_020F + 4, 0, appfw[HOOK_BASE_020F + 4 : HOOK_BASE_020F + 20], b""),
     ]
     # Ordered apply: write cave bytes FIRST, then patch the 4 entry branches LAST!
     for off in range(0, len(cave_bytes), 16):
@@ -222,6 +232,7 @@ def build_mp_sites(appfw: bytes, avcam: bytes, cave_bytes: bytes, syms: dict):
     mp_lm.append((HOOK_HIDE_L, 1, appfw[HOOK_HIDE_L : HOOK_HIDE_L + 4], enc_b_a64(HOOK_HIDE_L, syms["tramp_hide_left"])))
     mp_lm.append((HOOK_SHOW_R, 1, appfw[HOOK_SHOW_R : HOOK_SHOW_R + 4], enc_b_a64(HOOK_SHOW_R, syms["tramp_show_right"])))
     mp_lm.append((HOOK_SHOW_L, 1, appfw[HOOK_SHOW_L : HOOK_SHOW_L + 4], enc_b_a64(HOOK_SHOW_L, syms["tramp_show_left"])))
+    mp_lm.append((HOOK_BASE_020F, 1, appfw[HOOK_BASE_020F : HOOK_BASE_020F + 4], enc_b_a64(HOOK_BASE_020F, syms["tramp_movie_020f"])))
 
     # Self-overlap & stock-byte verification
     seen = set()
@@ -287,6 +298,7 @@ def main():
             f"#define SWCU_TRAMP_HIDE_L 0x{syms['tramp_hide_left']:x}UL\n"
             f"#define SWCU_TRAMP_SHOW_R 0x{syms['tramp_show_right']:x}UL\n"
             f"#define SWCU_TRAMP_SHOW_L 0x{syms['tramp_show_left']:x}UL\n"
+            f"#define SWCU_TRAMP_MOVIE_020F 0x{syms['tramp_movie_020f']:x}UL\n"
             f"static const unsigned char SWCU_CAVE_BYTES[{len(cave_bytes)}] = {{ {hx(cave_bytes)} }};\n",
             encoding="ascii",
         )
@@ -333,7 +345,7 @@ def main():
 
     des_doc = {
         "design": DESIGN, "build": "a7c2_201", "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "title": "Wave 32.3: Smart Progressive Horizontal Touch-Swipe Clean UI (scr0132_0001_controller)",
+        "title": "Wave 45: Smart Progressive Horizontal Touch-Swipe Clean UI (Stills + Movie/S&Q/EVF 0x01AC6A7C)",
         "generated_by": "build_swipe_clean_ui_v1.py", "library": "appFw.so", "levels": [18, 19, 20],
         "nvram_writes": 0, "nand_writes": 0, "cp_patches": 0, "avcam_writes": 0,
         "rx_cave": {
@@ -342,7 +354,8 @@ def main():
             "tramp_hide_left":  hex(syms["tramp_hide_left"]),
             "tramp_show_right": hex(syms["tramp_show_right"]),
             "tramp_show_left":  hex(syms["tramp_show_left"]),
-            "hooks": [hex(HOOK_HIDE_R), hex(HOOK_HIDE_L), hex(HOOK_SHOW_R), hex(HOOK_SHOW_L)],
+            "tramp_movie_020f": hex(syms["tramp_movie_020f"]),
+            "hooks": [hex(HOOK_HIDE_R), hex(HOOK_HIDE_L), hex(HOOK_SHOW_R), hex(HOOK_SHOW_L), hex(HOOK_BASE_020F)],
         },
     }
     (STAGE_DIR / f"{DESIGN}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
@@ -364,6 +377,7 @@ def main():
         ("hook_hide_l_b", enc_b_a64(HOOK_HIDE_L, syms["tramp_hide_left"])),
         ("hook_show_r_b", enc_b_a64(HOOK_SHOW_R, syms["tramp_show_right"])),
         ("hook_show_l_b", enc_b_a64(HOOK_SHOW_L, syms["tramp_show_left"])),
+        ("hook_base_020f_b", enc_b_a64(HOOK_BASE_020F, syms["tramp_movie_020f"])),
     ]
     pins = {}
     for lv in (18, 19, 20):

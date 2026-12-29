@@ -1,21 +1,24 @@
 /*
- * precap_timeshift_block.c — Wave 24 G4: Native CP Pre-Capture Timeshift (`precap_timeshift_c2_v1`)
- *                            Freestanding PIC AArch64 runtime block (Levels 36/37/38, 0 B RX cave, 0 NVRAM)
+ * precap_timeshift_block.c — Wave 45 Zero-BKID-Mirror Native CP Pre-Capture Timeshift (`precap_timeshift_c2_v1`)
+ *                            Freestanding PIC AArch64 runtime block (Levels 36/37/38, 0 B RX cave, 0 NVRAM, 0 BKID)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
+ * Companion L16/L17 CP .text hook: `precap_cp_c2_v1` (`precap_timeshift_cp.S`)
  *
  * Drives Sony's live 500-node CP RAM ring (`TimeshiftQueueController` @ 0x01a444f4 / 0x01a45c70)
- * strictly via volatile 64-byte cache-line-aligned `sen_dma_transfer` RMW + `sen_control_cache_cp`:
- *   - Line A: 0x01a53140 (+0x3c = 0x01a5317c timeshift_enable)
- *   - Line B: 0x01a53480 (+0x14 = 0x01a53494 bit 4 queue-route gate; +0x15..+0x17 = 0x01a53495..0x01a53497)
- *   - Line C: 0x00115880 (64 B BOOT RAM shadow register W23_TIMESHIFT_REG, magic 'TSFT')
+ * strictly via volatile 64-byte cache-line-aligned `sen_dma_transfer` RMW + `sen_control_cache_cp`
+ * wrapped in the `DMYL` (`scope_dmm_yield`) cooperative DMM Unit 0x192 handshake:
+ *   - Line A: 0x01a53140 (+0x3c = 0x01a5317c unbacked .bss timeshift_enable, 0 BKID overlap)
+ *   - Line B: 0x00115880 (64 B unbacked BOOT RAM `'TSFT'` mailbox W23_TIMESHIFT_REG, 0 BKID overlap)
  *
- * Ver. 2.01 Disassembly-Proven Bitfields (`is_timeshift_capture` @ 0x0b370fa, `TIMESHIFT_SETTING` @ 0x04b51d0, `TimeshiftQueueCfg` @ 0x0b11d4c):
- *   - 0x01a53494: bit 4 (0x10) = master TimeshiftQueue routing gate (`0x00b37108` -> sets `[cap+0xd8f]=1` -> `frame[0x66e8]=2` so S1/AF-ON frames stay in RAM ring instead of saving directly to SD! Bits 0/1/7 stay 0.)
- *   - 0x01a53495: bit 0 (0x01) = enable, bit 4 (0x10) = S1, bit 5 (0x20) = AF-ON, bit 6 (0x40) = S1|AF-ON
- *   - 0x01a53496: 1 = time-window mode (sets [obj+0x18] = dur_10ms * 10 ms; 2000 ticks/ms @ 0x047a376)
- *   - 0x01a53497: duration in 10 ms units (30 = 0.3s, 50 = 0.5s, 100 = 1.0s)
+ * Wave 45 Issue #17 Fixes:
+ *   1. ZERO reads or writes to `0x01a533a4..0x01a53723` (`0x01a53494..0x01a53497`, User-Backup BKID mirror)
+ *      ever again — eliminates NVRAM persistence of `0x11` across battery pulls!
+ *   2. ZERO runtime `dmm_alloc` / `/dev/mem` / `sen_dma_transfer` calls in `precap_worker_step` on S1, S2,
+ *      or AF-ON edges or periodic polling ticks — eliminates the S1 CaptureManager DMM collision freeze!
+ *   3. `precap_apply_cp_state` / `precap_apply_hw` ONLY runs on menu commit, mode/shutter/drive transition,
+ *      or Level 38 `precap_putback` teardown, and always acquires/releases `DMYL` (`scope_dmm_yield`).
  *
- * Strict Safety: 0 NVRAM, 0 NAND, 0 ADRP, 0 ARMv8.1 LSE, exact stock snapshot & restore on Off & L38 Put-Back.
+ * Strict Safety: 0 NVRAM, 0 BKID, 0 NAND, 0 ADRP, 0 ARMv8.1 LSE, exact stock snapshot & restore on Off & L38 Put-Back.
  */
 
 #ifndef HOST_TEST
@@ -54,19 +57,19 @@ struct precap_label_slot {
 #include "precap_timeshift_pool.h"
 #endif
 #include "ux_toast_bus.h"
+#include "scope_dmm_yield.h"
 
 #define PRECAP_MAGIC        0x54465354u /* 'TSFT' */
 #define PRECAP_NCHOICES     5u
 
-#define CP_LINE_EN_ADDR     0x01A53140UL /* +0x3c = 0x01a5317c */
+#define CP_LINE_EN_ADDR     0x01A53140UL /* +0x3c = 0x01a5317c (unbacked .bss, 0 BKID overlap!) */
 #define CP_LINE_EN_OFF      0x3Cu
-#define CP_LINE_CFG_ADDR    0x01A53480UL /* +0x14 = 0x01a53494, +0x15..+0x17 = 0x01a53495..0x01a53497 */
-#define CP_LINE_GATE_OFF    0x14u        /* 0x01a53494: bit 4 (0x10) = is_timeshift_capture gate @ 0x0b370fa */
-#define CP_LINE_CFG_OFF     0x15u
-#define CP_GATE_BIT_QUEUE   0x10u
-#define CP_SHADOW_ADDR      0x00115880UL /* W23_TIMESHIFT_REG (64 B BOOT RAM) */
-#define CP_LINE_TSQ0_ADDR   0x01A45C40UL /* +0x3c = 0x01a45c7c TimeshiftQueueController.q_count */
-#define CP_LINE_TSQ1_ADDR   0x01A45C80UL /* +0x0c = fsm_state, +0x20 = seq_resets, +0x2c = is_s2_rec */
+#define CP_GATE_BIT_QUEUE   0x10u        /* mailbox +0x10 (0x00115890): bit 4 queue-route gate */
+#define CP_SHADOW_ADDR      0x00115880UL /* W23_TIMESHIFT_REG (64 B unbacked BOOT RAM `'TSFT'` mailbox) */
+
+/* Forbidden User-Backup BKID mirror window (0x01a533a4..0x01a53723): hard fence against accidental touch! */
+#define CP_FORBIDDEN_BKID_LO 0x01A533A4UL
+#define CP_FORBIDDEN_BKID_HI 0x01A53724UL
 
 #define PRECAP_ERR_OK       0u
 #define PRECAP_ERR_ALIAS    1u
@@ -105,7 +108,7 @@ struct precap_preset {
 
 /* Presets: 0=Off, 1=0.3s S1, 2=0.5s S1, 3=1.0s S1, 4=0.5s AF-ON */
 static const struct precap_preset PRECAP_PRESETS[PRECAP_NCHOICES] = {
-    { 0u, 0x00u, 0u,   0u }, /* 0: Off (restores exact stock snapshot) */
+    { 0u, 0x00u, 0u,   0u }, /* 0: Off (clears 'TSFT' mailbox + restores exact stock 0x01a5317c) */
     { 1u, 0x11u, 1u,  30u }, /* 1: 0.3s S1  (enable|S1, time mode, 300 ms) */
     { 1u, 0x11u, 1u,  50u }, /* 2: 0.5s S1  (enable|S1, time mode, 500 ms) */
     { 1u, 0x11u, 1u, 100u }, /* 3: 1.0s S1  (enable|S1, time mode, 1000 ms) */
@@ -119,7 +122,7 @@ struct hdr {
     u32 e_avail, e_get, e_set, e_commit, rows, nrows;
     u32 e_cond;
     u32 e_putback; /* +0x34: invoked by reclaim_pb_loader.c on Level 38 Put-Back */
-    u32 e_worker;  /* +0x38: lazy armed-only S1/AF-ON live buffering feedback worker */
+    u32 e_worker;  /* +0x38: lazy armed-only S1/AF-ON live buffering feedback worker (0 DMA!) */
     u32 pad;       /* +0x3c */
 };
 _Static_assert(sizeof(struct hdr) == 0x40u, "hdr must be 64 bytes");
@@ -128,7 +131,7 @@ _Static_assert(__builtin_offsetof(struct hdr, e_worker)  == 0x38u, "hdr.e_worker
 
 /*
  * First 6 u32 words match readcheck.c / reclaim_pb_loader.c telemetry verbatim.
- * Extended 16 words (-DPB_DATA_WORDS=16) expose exact snapshot, active preset, DMA counts, and toast count.
+ * Extended 24 words (-DPB_DATA_WORDS=24) preserve exact telemetry ABI layout.
  */
 struct data {
     volatile u32 staged;
@@ -142,20 +145,20 @@ struct data {
     volatile u32 ok_cnt;
     volatile u32 fail_cnt;
     volatile u32 snap_valid;
-    volatile u32 saved_packed;   /* byte0=saved_en, byte1..3=saved_01a53495..97 */
-    volatile u32 active_packed;  /* byte0=cur_en,   byte1..3=cur_01a53495..97 */
+    volatile u32 saved_packed;   /* byte0=saved_01a5317c, byte1..3=0 (0 BKID bytes ever read!) */
+    volatile u32 active_packed;  /* byte0=cur_en, byte1..3=cur_mailbox_trig..dur */
     volatile u32 busy;
     volatile u32 toast_sent;
     volatile u32 putback_cnt;
-    /* Issue #17 read-only S1/S2/AF-ON + SD Still-Write + live CP Timeshift probe (dw[16..23]) */
+    /* Zero-DMA S1/S2/AF-ON + SD Still-Write + cached mailbox telemetry (dw[16..23]) */
     volatile u32 s1_edges;       /* dw[16]: rising edges of S1 Half-Press (0x000001F1) */
     volatile u32 s2_edges;       /* dw[17]: rising edges of S2 Full-Press (0x000000A7) */
     volatile u32 afon_edges;     /* dw[18]: rising edges of AF-ON (0x0F000004) */
     volatile u32 still_wr_edges; /* dw[19]: rising edges of PRM media_still_writing_state_slot1 */
-    volatile u32 cp_live_packed; /* dw[20]: live sen_dma_transfer readback pack4(en,trig,mode,dur) */
-    volatile u32 diag_flags;     /* dw[21]: b0=s1,b1=s2,b2=afon,b3=wr,b4=esh,b5=cont,b6=cp_armed,b8..15=still_stat,b16=cp_ok,b24..31=cp_live_94 */
-    volatile u32 ts_q_state;     /* dw[22]: (q_count&0xFFFF) | ((fsm_state&0xFF)<<16) | ((is_s2_rec&0xFF)<<24) */
-    volatile u32 ts_q_stats;     /* dw[23]: (peak_q_count&0xFFFF) | ((seq_resets&0xFF)<<16) | ((saved_gate_94&0xFF)<<24) */
+    volatile u32 cp_live_packed; /* dw[20]: last verified mailbox pack4(en,trig,mode,dur) */
+    volatile u32 diag_flags;     /* dw[21]: b0=s1,b1=s2,b2=afon,b3=wr,b4=esh,b5=cont,b6=cp_armed,b8..15=still_stat,b16=cp_ok,b24..31=mb_gate */
+    volatile u32 ts_q_state;     /* dw[22]: reserved 0 (no runtime DMM/DMA polling!) */
+    volatile u32 ts_q_stats;     /* dw[23]: dmyl_yield_acquires count */
     u64 libsencore_base;
     u64 libobj_base;
     volatile u32 shutdown;
@@ -170,12 +173,12 @@ struct data {
     volatile u32 prev_s2_held;
     volatile u32 prev_afon_held;
     volatile u32 prev_still_wr;
-    volatile u32 cp_probe_ticks;
+    volatile u32 cp_probe_ticks; /* unused (kept 0: runtime CP polling removed for Issue #17) */
     volatile u32 cp_probe_ok;
-    volatile u32 cp_armed;       /* 1 while CP RAM actually holds armed Timeshift bytes (gated on Stills+E-Shutter+Cont!) */
-    volatile u32 saved_gate_94;  /* exact stock Ver. 2.01 byte at 0x01a53494 */
-    volatile u32 cp_live_94;     /* live readback of 0x01a53494 */
-    volatile u32 peak_q_count;   /* high-water mark of TimeshiftQueueController.q_count */
+    volatile u32 cp_armed;       /* 1 while 'TSFT' mailbox + 0x01a5317c are armed in CP RAM */
+    volatile u32 saved_gate_94;  /* always 0 (0x01a53494 is never read or written!) */
+    volatile u32 cp_live_94;     /* active mailbox gate byte (0x10 when armed, 0 when disarmed) */
+    volatile u32 dmyl_acquires;  /* count of successful DMYL yield handshakes */
     u64 rec_labels[2u * PRECAP_NLABELS];
 };
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB page");
@@ -192,6 +195,13 @@ static u32 precap_pack4(u8 en, u8 t, u8 m, u8 d) {
     return (u32)en | ((u32)t << 8u) | ((u32)m << 16u) | ((u32)d << 24u);
 }
 
+static int precap_cp_addr_allowed(u64 cp_addr) {
+    if (cp_addr + 64UL > CP_FORBIDDEN_BKID_LO && cp_addr < CP_FORBIDDEN_BKID_HI) {
+        return 0;
+    }
+    return (cp_addr == CP_LINE_EN_ADDR || cp_addr == CP_SHADOW_ADDR) ? 1 : 0;
+}
+
 static int precap_should_arm_cp(u32 mode, u32 sysmode, u32 rec_active, u32 eshutter, u32 cont_drive) {
     /* Issue #17 safety gate: CP S1INFO (0x004b52fa) fires IPC 0x4038 regardless of Drive Mode,
      * while is_timeshift_capture (0x00b370fa) ONLY routes Continuous E-Shutter modes {1, 0x1a, 0x21}
@@ -199,20 +209,19 @@ static int precap_should_arm_cp(u32 mode, u32 sysmode, u32 rec_active, u32 eshut
     return (mode != 0u && mode < PRECAP_NCHOICES && sysmode == 2u && rec_active == 0u && eshutter != 0u && cont_drive != 0u) ? 1 : 0;
 }
 
-static void precap_target_bytes(u32 mode, u32 saved_packed, u32 saved_gate_94, u8 *out_en, u8 *out_gate_94, u8 out_cfg[3]) {
+static void precap_target_bytes(u32 mode, u32 saved_packed, u8 *out_en, u8 *out_gate, u8 out_cfg[3]) {
     if (mode == 0u || mode >= PRECAP_NCHOICES) {
-        *out_en      = (u8)(saved_packed & 0xFFu);
-        *out_gate_94 = (u8)(saved_gate_94 & 0xFFu);
-        out_cfg[0]   = (u8)((saved_packed >> 8u) & 0xFFu);
-        out_cfg[1]   = (u8)((saved_packed >> 16u) & 0xFFu);
-        out_cfg[2]   = (u8)((saved_packed >> 24u) & 0xFFu);
+        *out_en    = (u8)(saved_packed & 0xFFu);
+        *out_gate  = 0u;
+        out_cfg[0] = 0u;
+        out_cfg[1] = 0u;
+        out_cfg[2] = 0u;
     } else {
-        *out_en      = PRECAP_PRESETS[mode].en;
-        /* Set ONLY bit 4 (0x10 = is_timeshift_capture gate @ 0x0b37108); preserve all other stock bits of 0x01a53494! */
-        *out_gate_94 = (u8)((saved_gate_94 & 0xFFu) | CP_GATE_BIT_QUEUE);
-        out_cfg[0]   = PRECAP_PRESETS[mode].trig;
-        out_cfg[1]   = PRECAP_PRESETS[mode].mode;
-        out_cfg[2]   = PRECAP_PRESETS[mode].dur_10ms;
+        *out_en    = PRECAP_PRESETS[mode].en;
+        *out_gate  = CP_GATE_BIT_QUEUE;
+        out_cfg[0] = PRECAP_PRESETS[mode].trig;
+        out_cfg[1] = PRECAP_PRESETS[mode].mode;
+        out_cfg[2] = PRECAP_PRESETS[mode].dur_10ms;
     }
 }
 
@@ -251,8 +260,7 @@ __attribute__((unused)) static inline u32 precap_toast_accent(u32 mode) {
     return (mode == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_TEAL;
 }
 
-/* Ver. 2.01 fused REC active classifier across 0x07E54C20 (master), 0x07E54C38 (procam), 0x07E54C60 (slot1).
- * 0=STANDBY, 1=START_PROC, 2=REC/DELAY, 3=RECORDING, 4=STOP_PROC -> only 1..3 block Pre-Capture! */
+/* Ver. 2.01 fused REC active classifier across 0x07E54C20 (master), 0x07E54C38 (procam), 0x07E54C60 (slot1). */
 static u32 precap_is_rec_active(u32 master, u32 procam, u32 slot1) {
     if ((master >= 1u && master <= 3u) ||
         (procam >= 1u && procam <= 3u) ||
@@ -262,15 +270,12 @@ static u32 precap_is_rec_active(u32 master, u32 procam, u32 slot1) {
     return 0u;
 }
 
-/* Ver. 2.01 1-based PRM Electronic Shutter detector:
- *   - 0x07E6F200 (EXTERN_VAL_SILENT_SHUTTER_MODE): 0=INVALID, 1=OFF, 2=ON
- *   - 0x07E6F220 (EXTERN_VAL_SHUTTER_TYPE):        0=INVALID, 1=AUTO, 2=MECHA, 3=ELEC */
+/* Ver. 2.01 1-based PRM Electronic Shutter detector */
 static u32 precap_is_eshutter_active(u32 silent_prm, u32 sh_type_prm) {
     return (silent_prm == 2u || sh_type_prm == 3u) ? 1u : 0u;
 }
 
-/* Ver. 2.01 PRM_setting_menu_drive_mode (0x02867BE4 -> 0x07E6ECE8, leaf 0x059E38C8):
- *   - 0 = Single Shooting; 1 = Continuous Shooting (Lo/Mid/Hi/Hi+); 2..4 = legacy Cont; 5..16 = Timer/Bracket */
+/* Ver. 2.01 PRM_setting_menu_drive_mode (1..4 = Continuous Shooting) */
 static u32 precap_is_cont_drive(u32 drive_mode_prm) {
     return (drive_mode_prm >= 1u && drive_mode_prm <= 4u) ? 1u : 0u;
 }
@@ -303,7 +308,7 @@ static u32 precap_resolve_scrmgr_top_sid(const volatile u64 *view9,
     return 0x4b7u;
 }
 
-/* Pure read-only binary search over Ver. 2.01 libObj.so InfraInput tables (0 locks!) */
+/* Pure read-only binary search over Ver. 2.01 libObj.so InfraInput tables (0 locks, 0 DMA!) */
 static u32 precap_infra_key_held_ro(u64 cfg_tbl, u32 n_keys, u64 cache_tbl, u32 key_code) {
     if (cfg_tbl < 0x10000ULL || cache_tbl < 0x10000ULL || n_keys == 0u || n_keys > 2048u) return 0u;
     i32 lo = 0;
@@ -346,79 +351,104 @@ static const char *precap_commit_toast(u32 mode, u32 sysmode, u32 eshutter_on, u
     return precap_toast_text(mode);
 }
 
-/* Pure transactional state machine shared identically between HOST_TEST and AArch64 target */
+/* Pure transactional state machine shared identically between HOST_TEST and AArch64 target.
+ * STRICT ZERO-BKID GUARANTEE: ONLY touches CP_LINE_EN_ADDR (0x01a53140) and CP_SHADOW_ADDR (0x00115880)! */
 struct precap_dma_ops {
     int (*read_line)(void *ctx, u64 cp_addr, u8 out64[64]);
     int (*write_line_verify)(void *ctx, u64 cp_addr, const u8 in64[64]);
 };
 
+static inline void precap_wr32_le(u8 *dst, u32 v) {
+    dst[0] = (u8)(v & 0xFFu);
+    dst[1] = (u8)((v >> 8u) & 0xFFu);
+    dst[2] = (u8)((v >> 16u) & 0xFFu);
+    dst[3] = (u8)((v >> 24u) & 0xFFu);
+}
+
 static u32 precap_apply_cp_tx(volatile struct data *d, u32 hw_mode, const struct precap_dma_ops *ops, void *ctx) {
     if (hw_mode >= PRECAP_NCHOICES) return PRECAP_ERR_ALIAS;
     u8 line_en[64];
-    u8 line_cfg[64];
     u8 line_sh[64];
 
-    if (!ops->read_line(ctx, CP_LINE_EN_ADDR, line_en))   return PRECAP_ERR_DMA_RD;
-    if (!ops->read_line(ctx, CP_LINE_CFG_ADDR, line_cfg)) return PRECAP_ERR_DMA_RD;
+    if (!precap_cp_addr_allowed(CP_LINE_EN_ADDR) || !precap_cp_addr_allowed(CP_SHADOW_ADDR)) {
+        return PRECAP_ERR_VERIFY;
+    }
+    if (!ops->read_line(ctx, CP_LINE_EN_ADDR, line_en)) return PRECAP_ERR_DMA_RD;
 
-    /* Snapshot exact stock Ver. 2.01 bytes (0x01a5317c + 0x01a53494..0x01a53497) on first transition */
+    /* Snapshot exact stock Ver. 2.01 unbacked .bss byte (0x01a5317c) on first transition.
+     * NEVER reads or writes 0x01a53480 (BKID 0x00030072 / 0x000300af)! */
     if (!d->snap_valid) {
-        d->saved_gate_94 = (u32)line_cfg[CP_LINE_GATE_OFF];
-        d->saved_packed = precap_pack4(
-            line_en[CP_LINE_EN_OFF],
-            line_cfg[CP_LINE_CFG_OFF + 0u],
-            line_cfg[CP_LINE_CFG_OFF + 1u],
-            line_cfg[CP_LINE_CFG_OFF + 2u]
-        );
-        d->snap_valid = 1u;
+        d->saved_gate_94 = 0u;
+        d->saved_packed  = precap_pack4(line_en[CP_LINE_EN_OFF], 0u, 0u, 0u);
+        d->snap_valid    = 1u;
     }
 
-    u8 want_en = 0u, want_gate_94 = 0u;
+    u8 orig_en = line_en[CP_LINE_EN_OFF];
+    u8 want_en = 0u, want_gate = 0u;
     u8 want_cfg[3] = { 0u, 0u, 0u };
-    precap_target_bytes(hw_mode, d->saved_packed, d->saved_gate_94, &want_en, &want_gate_94, want_cfg);
+    precap_target_bytes(hw_mode, d->saved_packed, &want_en, &want_gate, want_cfg);
 
-    /* Preserve all other 63 bytes of Line A and 60 bytes of Line B */
-    line_en[CP_LINE_EN_OFF]        = want_en;
-    line_cfg[CP_LINE_GATE_OFF]     = want_gate_94;
-    line_cfg[CP_LINE_CFG_OFF + 0u] = want_cfg[0];
-    line_cfg[CP_LINE_CFG_OFF + 1u] = want_cfg[1];
-    line_cfg[CP_LINE_CFG_OFF + 2u] = want_cfg[2];
+    /* Preserve all other 63 bytes of Line A (0x01a53140..0x01a5317f) */
+    line_en[CP_LINE_EN_OFF] = want_en;
 
-    /* Build 64-byte volatile BOOT RAM shadow register @ 0x00115880 (all-zero when disarmed for bit-exact stock CP RAM!) */
+    /* Build 64-byte volatile BOOT RAM 'TSFT' mailbox @ 0x00115880 (all-zero when disarmed for 100% stock CP RAM!) */
     for (u32 i = 0u; i < 64u; i++) line_sh[i] = 0u;
     if (hw_mode != 0u) {
         u32 sh_seq = d->ok_cnt + 1u;
-        u32 *sh32  = (u32 *)line_sh;
-        sh32[0] = PRECAP_MAGIC;
-        sh32[1] = hw_mode;
-        sh32[2] = precap_pack4(want_en, want_cfg[0], want_cfg[1], want_cfg[2]);
-        sh32[3] = sh_seq;
-        sh32[4] = (u32)want_gate_94;
+        precap_wr32_le(line_sh + 0x00u, PRECAP_MAGIC);
+        precap_wr32_le(line_sh + 0x04u, hw_mode);
+        precap_wr32_le(line_sh + 0x08u, precap_pack4(want_en, want_cfg[0], want_cfg[1], want_cfg[2]));
+        precap_wr32_le(line_sh + 0x0Cu, sh_seq);
+        precap_wr32_le(line_sh + 0x10u, precap_pack4(want_gate, want_cfg[0], want_cfg[1], want_cfg[2]));
     }
 
     if (hw_mode != 0u) {
-        /* ARM order: write CFG (0x01a53494 bit 4 gate + trig|mode|dur) FIRST, then EN=1 SECOND! */
-        if (!ops->write_line_verify(ctx, CP_LINE_CFG_ADDR, line_cfg)) return PRECAP_ERR_DMA_WR;
-        if (!ops->write_line_verify(ctx, CP_LINE_EN_ADDR, line_en))   return PRECAP_ERR_DMA_WR;
+        /* ARM order: populate 'TSFT' mailbox @ 0x00115880 FIRST, then set 0x01a5317c = 1 SECOND!
+         * If the second DMA fails, clear the 'TSFT' mailbox so CP never observes half-armed state. */
+        if (!ops->write_line_verify(ctx, CP_SHADOW_ADDR, line_sh)) return PRECAP_ERR_DMA_WR;
+        if (!ops->write_line_verify(ctx, CP_LINE_EN_ADDR, line_en)) {
+            u8 zero_sh[64];
+            for (u32 i = 0u; i < 64u; i++) zero_sh[i] = 0u;
+            (void)ops->write_line_verify(ctx, CP_SHADOW_ADDR, zero_sh);
+            return PRECAP_ERR_DMA_WR;
+        }
     } else {
-        /* DISARM order: restore EN FIRST, then restore CFG (+0x14..+0x17) SECOND! */
-        if (!ops->write_line_verify(ctx, CP_LINE_EN_ADDR, line_en))   return PRECAP_ERR_DMA_WR;
-        if (!ops->write_line_verify(ctx, CP_LINE_CFG_ADDR, line_cfg)) return PRECAP_ERR_DMA_WR;
+        /* DISARM order: restore 0x01a5317c FIRST, then zero 'TSFT' mailbox @ 0x00115880 SECOND! */
+        if (!ops->write_line_verify(ctx, CP_LINE_EN_ADDR, line_en)) return PRECAP_ERR_DMA_WR;
+        if (!ops->write_line_verify(ctx, CP_SHADOW_ADDR, line_sh)) {
+            line_en[CP_LINE_EN_OFF] = orig_en;
+            (void)ops->write_line_verify(ctx, CP_LINE_EN_ADDR, line_en);
+            return PRECAP_ERR_DMA_WR;
+        }
     }
-    if (!ops->write_line_verify(ctx, CP_SHADOW_ADDR, line_sh)) return PRECAP_ERR_DMA_WR;
 
     d->cp_armed       = (hw_mode != 0u) ? 1u : 0u;
     d->active_packed  = precap_pack4(want_en, want_cfg[0], want_cfg[1], want_cfg[2]);
     d->cp_live_packed = d->active_packed;
-    d->cp_live_94     = (u32)want_gate_94;
+    d->cp_live_94     = (u32)want_gate;
     d->cp_probe_ok    = 1u;
     d->ok_cnt++;
     return PRECAP_ERR_OK;
 }
 
 #ifdef HOST_TEST
+/* DMYL-wrapped CP state applier exercised directly by HOST_TEST */
+static u32 precap_apply_cp_state(volatile struct data *d, u32 hw_mode, u64 appfw_base,
+                                 const struct precap_dma_ops *ops, void *ctx) {
+    int yielded = scope_dmm_yield_acquire((sdy_u64)appfw_base);
+    if (yielded) {
+        d->dmyl_acquires++;
+        d->ts_q_stats = d->dmyl_acquires;
+    }
+    u32 err = precap_apply_cp_tx(d, hw_mode, ops, ctx);
+    if (yielded) {
+        scope_dmm_yield_release((sdy_u64)appfw_base);
+    }
+    return err;
+}
+
 static u32 precap_apply_tx(volatile struct data *d, u32 mode, const struct precap_dma_ops *ops, void *ctx) {
-    u32 err = precap_apply_cp_tx(d, mode, ops, ctx);
+    u32 err = precap_apply_cp_state(d, mode, 0x100000ULL, ops, ctx);
     if (err == PRECAP_ERR_OK) d->cur_mode = mode;
     return err;
 }
@@ -587,6 +617,7 @@ struct hw_dma_ctx {
 };
 
 static int hw_read_line(void *vctx, u64 cp_addr, u8 out64[64]) {
+    if (!precap_cp_addr_allowed(cp_addr)) return 0;
     struct hw_dma_ctx *c = (struct hw_dma_ctx *)vctx;
     c->io.ccache(0, cp_addr, 64u);
     if (c->io.xfer(0u, cp_addr, c->phys, 64u) != 0u) return 0;
@@ -596,6 +627,7 @@ static int hw_read_line(void *vctx, u64 cp_addr, u8 out64[64]) {
 }
 
 static int hw_write_line_verify(void *vctx, u64 cp_addr, const u8 in64[64]) {
+    if (!precap_cp_addr_allowed(cp_addr)) return 0;
     struct hw_dma_ctx *c = (struct hw_dma_ctx *)vctx;
     for (u32 i = 0u; i < 64u; i++) c->buf[i] = in64[i];
     __asm__ volatile("dsb sy" ::: "memory");
@@ -614,11 +646,18 @@ static int hw_write_line_verify(void *vctx, u64 cp_addr, const u8 in64[64]) {
     return 1;
 }
 
-static u32 precap_apply_hw(u32 mode) {
+/* Ephemeral DMYL-guarded DMM session: ONLY invoked on menu commit, mode/shutter/drive change, or L38 teardown! */
+static u32 precap_apply_hw(u32 hw_mode) {
     static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
     volatile struct data *d = DATA();
     struct sc_io io;
     if (!resolve_sencore(find_sencore_base(), &io)) return PRECAP_ERR_SENCORE;
+
+    int yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
+    if (yielded) {
+        d->dmyl_acquires++;
+        d->ts_q_stats = d->dmyl_acquires;
+    }
 
     u32 handle = 0u;
     u64 phys = 0UL;
@@ -631,12 +670,14 @@ static u32 precap_apply_hw(u32 mode) {
     }
     if (!phys || (phys & 0x3fUL) || phys < 0x400000000UL || phys + 4096UL > 0x500000000UL) {
         if (phys) io.free_(handle);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return PRECAP_ERR_DMM;
     }
 
     long fd = sc3(56, -100, (long)s_mem, 2 | 0x101000); /* O_RDWR | O_SYNC */
     if (fd < 0) {
         io.free_(handle);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return PRECAP_ERR_DMA_RD;
     }
     u64 lead   = phys & 0xfffUL;
@@ -645,6 +686,7 @@ static u32 precap_apply_hw(u32 mode) {
     if ((mp & 0xfffL) != 0 || (u64)mp >= 0xfffffffffffff000UL) {
         sc1(57, fd);
         io.free_(handle);
+        if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
         return PRECAP_ERR_DMA_RD;
     }
 
@@ -655,11 +697,12 @@ static u32 precap_apply_hw(u32 mode) {
     struct precap_dma_ops ops;
     ops.read_line         = hw_read_line;
     ops.write_line_verify = hw_write_line_verify;
-    u32 err = precap_apply_cp_tx(d, mode, &ops, &ctx);
+    u32 err = precap_apply_cp_tx(d, hw_mode, &ops, &ctx);
 
     sc2(215, mp, (long)maplen);
     sc1(57, fd);
     io.free_(handle);
+    if (yielded) scope_dmm_yield_release((sdy_u64)H.base);
     return err;
 }
 
@@ -716,62 +759,6 @@ static u32 read_still_stat(void) {
     if (H.base < 0x10000UL) return 0u;
     if (!prologue_ok(H.base, APPFW_STILL_STAT_FN, G_STILL_STAT, 5u)) return 0u;
     return (u32)*(const volatile u8 *)(H.base + APPFW_STILL_STAT_OFF);
-}
-
-__attribute__((noinline))
-static void precap_probe_cp_ro(volatile struct data *d) {
-    static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
-    if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
-    struct sc_io io;
-    if (resolve_sencore(find_sencore_base(), &io)) {
-        u32 handle = 0u;
-        u64 phys = io.alloc(4096u, &handle);
-        if (phys && (phys & 0x3fUL) == 0UL && phys >= 0x400000000UL && phys + 4096UL <= 0x500000000UL) {
-            long fd = sc3(56, -100, (long)s_mem, 0 | 0x101000); /* O_RDONLY | O_SYNC */
-            if (fd >= 0) {
-                u64 lead   = phys & 0xfffUL;
-                u64 maplen = (lead + 4096UL + 0xfffUL) & ~0xfffUL;
-                long mp = sc6(222, 0, (long)maplen, 1, 1, fd, (long)(phys - lead)); /* PROT_READ */
-                if ((mp & 0xfffL) == 0 && (u64)mp < 0xfffffffffffff000UL) {
-                    struct hw_dma_ctx ctx;
-                    ctx.io   = io;
-                    ctx.phys = phys;
-                    ctx.buf  = (volatile u8 *)(mp + (long)lead);
-                    u8 line_en[64], line_cfg[64], line_tsq0[64], line_tsq1[64];
-                    if (hw_read_line(&ctx, CP_LINE_EN_ADDR, line_en) &&
-                        hw_read_line(&ctx, CP_LINE_CFG_ADDR, line_cfg)) {
-                        d->cp_live_94 = (u32)line_cfg[CP_LINE_GATE_OFF];
-                        d->cp_live_packed = precap_pack4(
-                            line_en[CP_LINE_EN_OFF],
-                            line_cfg[CP_LINE_CFG_OFF + 0u],
-                            line_cfg[CP_LINE_CFG_OFF + 1u],
-                            line_cfg[CP_LINE_CFG_OFF + 2u]
-                        );
-                        d->cp_probe_ok = 1u;
-                    }
-                    if (hw_read_line(&ctx, CP_LINE_TSQ0_ADDR, line_tsq0) &&
-                        hw_read_line(&ctx, CP_LINE_TSQ1_ADDR, line_tsq1)) {
-                        u32 q_cnt = (u32)line_tsq0[0x3cu] | ((u32)line_tsq0[0x3du] << 8u)
-                                  | ((u32)line_tsq0[0x3eu] << 16u) | ((u32)line_tsq0[0x3fu] << 24u);
-                        u32 fsm   = (u32)line_tsq1[0x0cu] | ((u32)line_tsq1[0x0du] << 8u)
-                                  | ((u32)line_tsq1[0x0eu] << 16u) | ((u32)line_tsq1[0x0fu] << 24u);
-                        u32 rst   = (u32)line_tsq1[0x20u] | ((u32)line_tsq1[0x21u] << 8u)
-                                  | ((u32)line_tsq1[0x22u] << 16u) | ((u32)line_tsq1[0x23u] << 24u);
-                        u32 s2rec = (u32)line_tsq1[0x2cu];
-                        if (q_cnt > d->peak_q_count) d->peak_q_count = q_cnt;
-                        d->ts_q_state = (q_cnt & 0xFFFFu) | ((fsm & 0xFFu) << 16u) | ((s2rec & 0xFFu) << 24u);
-                        d->ts_q_stats = (d->peak_q_count & 0xFFFFu) | ((rst & 0xFFu) << 16u) | ((d->saved_gate_94 & 0xFFu) << 24u);
-                    }
-                    sc2(215, mp, (long)maplen);
-                }
-                sc1(57, fd);
-            }
-            io.free_(handle);
-        } else if (phys) {
-            io.free_(handle);
-        }
-    }
-    __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
 }
 
 __attribute__((noinline))
@@ -1076,7 +1063,7 @@ void *precap_worker_main(void *arg) {
     d->prev_still_wr  = 0u;
     d->cp_probe_ticks = 0u;
     while (precap_worker_step(d)) {
-        /* polls read-only InfraInput S1 / S2 / AF-ON + Still-Write while Pre-Capture is armed */
+        /* polls 100% read-only AP process RAM for S1 / S2 / AF-ON + mode gate (ZERO dmm_alloc / DMA!) */
     }
     d->prev_trig_held = 0u;
     d->hold_ticks     = 0u;
@@ -1093,9 +1080,9 @@ extern u32  precap_host_cont_drive(void);
 extern u32  precap_host_still_writing(void);
 extern u32  precap_host_still_stat(void);
 extern u32  precap_host_key_held(u32 key_code);
-extern void precap_host_probe_cp(volatile struct data *d);
 extern void precap_host_redraw(void);
 extern void precap_host_sleep_ms(u32 ms);
+extern u32  precap_host_sync_cp(volatile struct data *d, u32 hw_mode);
 static u32  read_sysmode(void) { return precap_host_sysmode(); }
 static u32  read_rec_active(void) { return precap_host_rec_active(); }
 static u32  read_active_sid(void) { return precap_host_active_sid(); }
@@ -1104,8 +1091,6 @@ static u32  read_cont_drive_active(void) { return precap_host_cont_drive(); }
 static u32  read_still_writing(void) { return precap_host_still_writing(); }
 static u32  read_still_stat(void) { return precap_host_still_stat(); }
 static u32  read_phy_key_held(volatile struct data *d, u32 kc) { (void)d; return precap_host_key_held(kc); }
-extern u32  precap_host_sync_cp(volatile struct data *d, u32 hw_mode);
-static void precap_probe_cp_ro(volatile struct data *d) { precap_host_probe_cp(d); }
 static void precap_sync_cp_arm(volatile struct data *d, u32 hw_mode) { (void)precap_host_sync_cp(d, hw_mode); }
 static void trigger_osd_redraw(void) { precap_host_redraw(); }
 static void sleep_ms(u32 ms) { precap_host_sleep_ms(ms); }
@@ -1116,6 +1101,8 @@ static int  precap_post_ux_toast(u32 prio, u32 accent, u32 dur_ms, const char *m
 #endif /* HOST_TEST */
 
 /* Shared live S1 / AF-ON buffering monitor tick (target + HOST_TEST identical!).
+ * Issue #17 Fix: ZERO dmm_alloc / /dev/mem / sen_dma_transfer calls on S1, S2, AF-ON, or periodic ticks!
+ * CP DMA ONLY runs via DMYL-guarded precap_sync_cp_arm when want_arm != d->cp_armed (mode/shutter/drive change).
  * Returns 1 while armed, 0 on Off or L38 shutdown so the lazy worker exits cleanly. */
 static int precap_worker_step(volatile struct data *d) {
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) {
@@ -1140,27 +1127,21 @@ static int precap_worker_step(volatile struct data *d) {
     u32 esh_now  = read_eshutter_active();
     u32 cont_now = read_cont_drive_active();
 
-    /* Dynamic CP arming safety gate: keep CP 0x01a53495 disarmed whenever not in Stills+E-Shutter+Cont! */
+    /* Dynamic CP arming safety gate: keep CP 'TSFT' mailbox disarmed whenever not in Stills+E-Shutter+Cont!
+     * Note: want_arm depends ONLY on (mode, sm, rec, esh_now, cont_now) — NEVER on S1/S2/AF-ON! */
     u32 want_arm = (u32)precap_should_arm_cp(mode, sm, rec, esh_now, cont_now);
     if (want_arm != d->cp_armed) {
         precap_sync_cp_arm(d, want_arm ? mode : 0u);
     }
 
-    int edge = 0;
-    if (s1_now   && !d->prev_s1_held)   { d->s1_edges++;       edge = 1; }
-    if (s2_now   && !d->prev_s2_held)   { d->s2_edges++;       edge = 1; }
-    if (afon_now && !d->prev_afon_held) { d->afon_edges++;     edge = 1; }
-    if (wr_now   && !d->prev_still_wr)  { d->still_wr_edges++; edge = 1; }
+    if (s1_now   && !d->prev_s1_held)   { d->s1_edges++; }
+    if (s2_now   && !d->prev_s2_held)   { d->s2_edges++; }
+    if (afon_now && !d->prev_afon_held) { d->afon_edges++; }
+    if (wr_now   && !d->prev_still_wr)  { d->still_wr_edges++; }
     d->prev_s1_held   = s1_now;
     d->prev_s2_held   = s2_now;
     d->prev_afon_held = afon_now;
     d->prev_still_wr  = wr_now;
-
-    d->cp_probe_ticks++;
-    if (edge || d->cp_probe_ticks >= 50u) {
-        d->cp_probe_ticks = 0u;
-        precap_probe_cp_ro(d);
-    }
 
     d->diag_flags = (s1_now   ? 1u  : 0u)
                   | (s2_now   ? 2u  : 0u)

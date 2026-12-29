@@ -553,7 +553,7 @@ static void request_appfw_redraw(void) {
 static void hwctrl_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     if (H.base >= 0x10000ULL) {
         if (ux_post_toast(H.base, UX_SRC_HWCTRL, prio, accent, dur_ms,
-                          UX_TF_REPLACE_SRC, msg)) {
+                          UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg)) {
             request_appfw_redraw();
         }
     }
@@ -994,13 +994,21 @@ u32 hwctrl_cond(void) {
     return 1u; /* 1 = VISIBLE */
 }
 
-/* 100% Lock-Free Menu Getter (0 svc, 0 bl, 0 blr — verified by Capstone!) */
+/* 100% Lock-Free Menu Getter (0 svc, 0 bl, 0 blr — verified by Capstone!).
+ * Wave 45: Under exclusive SID 0x060B, returns HWCTRL_NROWS (8u -> 0x01B5A3A0 returns 0x250E
+ * unlatched!) on live camera UI whenever unstaged so clicking Row 0 (Tally LED -> Front Tally)
+ * or Row 1 (Bokeh Shutter >= 1/1000 s) on boot or repeatedly NEVER skips hwctrl_commit()! */
 __attribute__((used, noinline))
 u32 hwctrl_get(void) {
     volatile struct hwctrl_data *d = DATA();
     d->gets++;
     u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
     if (st >= 1u && st <= HWCTRL_NROWS) return st - 1u;
+#ifndef HOST_TEST
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) >= 0x10000ULL) {
+        return HWCTRL_NROWS;
+    }
+#endif
     u32 last = d->last;
     return (last < HWCTRL_NROWS) ? last : 0u;
 }

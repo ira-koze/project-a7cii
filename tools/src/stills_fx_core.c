@@ -32,16 +32,7 @@ static inline void sfx_cpu_relax(void) {
 }
 
 __attribute__((noinline)) static void sfx_memset_u8(sfx_u8 *dst, sfx_u8 v, sfx_u32 n) {
-    sfx_u32 i = 0u;
-#ifdef __ARM_NEON
-    uint8x16_t vv = vdupq_n_u8(v);
-    for (; i + 64u <= n; i += 64u) {
-        vst1q_u8(dst + i +  0u, vv); vst1q_u8(dst + i + 16u, vv);
-        vst1q_u8(dst + i + 32u, vv); vst1q_u8(dst + i + 48u, vv);
-    }
-    for (; i + 16u <= n; i += 16u) vst1q_u8(dst + i, vv);
-#endif
-    for (; i < n; i++) dst[i] = v;
+    for (sfx_u32 i = 0u; i < n; i++) dst[i] = v;
 }
 
 static inline void sfx_memzero(void *dst, sfx_u32 n) {
@@ -53,15 +44,8 @@ __attribute__((noinline)) static void sfx_memcpy(void *dst, const void *src, sfx
     const sfx_u8 *s = (const sfx_u8 *)src;
     sfx_u32 i = 0u;
 #ifdef __ARM_NEON
-    for (; i + 64u <= n; i += 64u) {
-        uint8x16_t v0 = vld1q_u8(s + i +  0u); uint8x16_t v1 = vld1q_u8(s + i + 16u);
-        uint8x16_t v2 = vld1q_u8(s + i + 32u); uint8x16_t v3 = vld1q_u8(s + i + 48u);
-        vst1q_u8(d + i +  0u, v0); vst1q_u8(d + i + 16u, v1);
-        vst1q_u8(d + i + 32u, v2); vst1q_u8(d + i + 48u, v3);
-    }
     for (; i + 16u <= n; i += 16u) vst1q_u8(d + i, vld1q_u8(s + i));
 #endif
-    for (; i + 8u <= n; i += 8u) *(sfx_u64_a *)(d + i) = *(const sfx_u64_a *)(s + i);
     for (; i < n; i++) d[i] = s[i];
 }
 
@@ -785,7 +769,7 @@ static inline int sfx_is_native_422(const struct sfx_jpeg_dec *d) {
     return (d->ncomp == 3u && d->h_max == 2u && d->v_max == 1u);
 }
 
-static inline void sfx_dezigzag_sparse(const sfx_s16 zz[64], sfx_u64 nz, sfx_s16 nat[64]) {
+__attribute__((noinline)) static void sfx_dezigzag_sparse(const sfx_s16 zz[64], sfx_u64 nz, sfx_s16 nat[64]) {
     sfx_memzero(nat, 128u);
     nat[0] = zz[0];
     sfx_u64 m = nz & ~1ULL;
@@ -1244,15 +1228,8 @@ __attribute__((noinline)) static void sfx_halation_prep_buf(
         sfx_u32 any_hi = 0u, hx = 0u;
 
         while (hx < hw) {
-#ifdef __ARM_NEON
-            if (hx + 8u <= hw && (hx * 2u + 16u) <= width) {
-                uint8x8x2_t ypair = vld2_u8(yp + hx * 2u);
-                if (vmaxv_u8(vhadd_u8(ypair.val[0], ypair.val[1])) <= (sfx_u8)hi_thr) {
-                    vst1q_u16(hp + hx, vdupq_n_u16(0u));
-                    hx += 8u;
-                    continue;
-                }
-            }
+#if 0
+            (void)0;
 #endif
             sfx_u32 x0 = hx * 2u, x1 = (x0 + 1u < width) ? (x0 + 1u) : x0;
             sfx_u32 ym = ((sfx_u32)yp[x0] + (sfx_u32)yp[x1]) >> 1;
@@ -1294,7 +1271,7 @@ __attribute__((noinline)) static void sfx_halation_prep_buf(
     }
 }
 
-static inline const sfx_u16 *sfx_hal_row_ptr(
+__attribute__((noinline)) static const sfx_u16 *sfx_hal_row_ptr(
     const sfx_u16 *prev_h, const sfx_u16 *cur_h, const sfx_u16 *next_h,
     sfx_u32 h_stride, int rel)
 {
@@ -1303,7 +1280,7 @@ static inline const sfx_u16 *sfx_hal_row_ptr(
     return cur_h + (sfx_u32)rel * h_stride;
 }
 
-static inline sfx_u8 sfx_hal_row_any(
+__attribute__((noinline)) static sfx_u8 sfx_hal_row_any(
     const sfx_u8 prev_any[SFX_STRIP_H], const sfx_u8 cur_any[SFX_STRIP_H],
     const sfx_u8 next_any[SFX_STRIP_H], int rel)
 {
@@ -1389,7 +1366,7 @@ __attribute__((noinline)) static void sfx_800t_halo_only_inplace(
         const sfx_u16 *src_h = sfx_hal_row_ptr(prev_h, cur_h, next_h, h_stride, dy);
         sfx_u32 wt = (dy <= vrad) ? (sfx_u32)(vrad + 1 - ((dy < 0) ? -dy : dy)) : 0u;
         int in_l = (dy <= 0), in_r = (dy >= 1);
-#ifdef __ARM_NEON
+#if 0 /* compact bit-exact integer accumulator (-550 B for Wave 45 L37 budget) */
         uint16x4_t vwt = vdup_n_u16((sfx_u16)wt);
         for (sfx_u32 hx = 0u; hx < h_stride; hx += 8u) {
             uint16x8_t sv = vld1q_u16(src_h + hx);
@@ -1418,7 +1395,7 @@ __attribute__((noinline)) static void sfx_800t_halo_only_inplace(
     }
 
     for (sfx_u32 r = 0u; r < SFX_STRIP_H; r++) {
-#ifdef __ARM_NEON
+#if 0 /* compact bit-exact integer accumulator (-550 B for Wave 45 L37 budget) */
         uint32x4_t vinv = vdupq_n_u32(inv_wsum);
         for (sfx_u32 hx = 0u; hx < h_stride; hx += 8u) {
             uint32x4_t p0 = vmulq_u32(vld1q_u32(v_acc_t + hx),      vinv);
@@ -1433,7 +1410,7 @@ __attribute__((noinline)) static void sfx_800t_halo_only_inplace(
             const sfx_u16 *h_add_l = need_s_upd ? sfx_hal_row_ptr(prev_h, cur_h, next_h, h_stride, (int)r + 1) : 0;
             const sfx_u16 *h_sub_l = need_s_upd ? sfx_hal_row_ptr(prev_h, cur_h, next_h, h_stride, (int)r - vrad) : 0;
             const sfx_u16 *h_add_r = need_s_upd ? sfx_hal_row_ptr(prev_h, cur_h, next_h, h_stride, (int)r + vrad + 2) : 0;
-#ifdef __ARM_NEON
+#if 0 /* compact bit-exact integer accumulator (-550 B for Wave 45 L37 budget) */
             for (sfx_u32 i = 0u; i < h_stride; i += 8u) {
                 uint32x4_t sl0 = vld1q_u32(v_acc_sl + i), sl1 = vld1q_u32(v_acc_sl + i + 4u);
                 uint32x4_t sr0 = vld1q_u32(v_acc_sr + i), sr1 = vld1q_u32(v_acc_sr + i + 4u);
@@ -1718,7 +1695,7 @@ __attribute__((noinline)) static void sfx_anam_filter_row(
 #endif
 }
 
-static inline sfx_u32 sfx_anam_map_row(sfx_u32 yd, sfx_u32 y_top, sfx_u32 h_act, sfx_u32 height) {
+__attribute__((noinline)) static sfx_u32 sfx_anam_map_row(sfx_u32 yd, sfx_u32 y_top, sfx_u32 h_act, sfx_u32 height) {
     sfx_u64 num = ((sfx_u64)(yd - y_top) * 2ULL + 1ULL) * (sfx_u64)height * 128ULL;
     sfx_u32 s_fp = (sfx_u32)(num / (sfx_u64)h_act);
     if (s_fp < 128u) s_fp = 128u;
@@ -1829,7 +1806,7 @@ struct sfx_worker_arg {
     sfx_u32 wid;
 };
 
-static inline int sfx_try_acq(volatile sfx_u32 *lk) {
+__attribute__((noinline)) static int sfx_try_acq(volatile sfx_u32 *lk) {
     sfx_u32 exp = 0u;
     return __atomic_compare_exchange_n(lk, &exp, 1u, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);
 }

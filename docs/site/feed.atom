@@ -6,13 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-29T04:15:00Z</updated>
+  <updated>2026-12-29T16:15:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
 
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v45.0</id>
+    <title>Project a7C II v45.0 — Zero-BKID CP Stability, /tmp_wbshd RAM Super-Loader, 17/17 Canonical SD Resolver, 3:2 Open-Gate Compositor &amp; Pilot-AP --rehearse-ram</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v45.0" rel="alternate" type="text/html"/>
+    <updated>2026-12-29T16:15:00Z</updated>
+    <published>2026-12-29T16:15:00Z</published>
+    <category term="release"/>
+    <category term="wave-45"/>
+    <summary type="text">Wave 45 architecture, stability and workflow release (v45.0, 393/393 bit-exact cross-OS SHA-256 pins, 66 GCC -Werror C test suites, 0 NAND writes in default volatile RAM tier): enforces the permanent Zero-BKID-Mirror Law across all 38 L16 CP modules + 15 runtime CP DMA tables (migrating Pre-Capture Time-Shift to paired volatile CP hook precap_ts_cp_c2_v1 @ 0x00115880 and Lens Burst Unfilter to zero-BKID CP hooks, plus standalone opt-in --heal-bkid repair utility); adds the /tmp_wbshd pure-RAM Multi-Step Super-Loader (super_loader_c2_v1, 1 single dlopen and 98% less nflasha6 wear, with --legacy-step-by-step fallback) and session-scoped identity caching + hardened USB timeouts; unifies all 17 SD-touching modules onto canonical zero-NAND 3-tier fsys_sd_common.h (fixing Pro Audio Lab 1 kHz tone &amp; LTC /DCIM/106AUDIO, deduplicating all active menu SIDs with 0 0x379E commit-skip sentinels, fixing Focus Hold Snap Focus NATV cycling, and eliminating Pro Audio passive strip key hijacks); delivers zero-bleed Arcade &amp; Movie Clean Double-Swipe full-frame 3:2 Open-Gate compositing and Fn battery-corner clearance; hardens optional Pilot-AP with 90 s atomic flash timeout, async .boot_guard hold, pre-mutation WBI2 invalidation, and zero-NAND --rehearse-ram live rehearsal (10/10 aerospace gates); and adds the local Ver. 2.01 multi-build relocation engine (tools/relocate_build_profile.py) plus Bonobo Mode 1 sub-pixel IBIS, RAW Video 1f Probe, and /tmp_bt SCO probe upgrades.</summary>
+  </entry>
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.4</id>
     <title>Project a7C II v44.4 — Formal Put-Back Recovery Verification, 69/69 Per-Row SHA-256 Readback Pins &amp; Cross-Stack Identity Hardening</title>

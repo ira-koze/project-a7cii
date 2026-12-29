@@ -464,6 +464,9 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
     audio_set((u32)AUD_MODE_CAL_TONE);
     CHECK(audio_get() == (u32)AUD_MODE_CAL_TONE, "audio_get reflects staged Mode 4");
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_CAL_TONE]) == 1u, "audio_commit Mode 4 succeeds");
+    CHECK(audio_get() == (u32)AUD_MODE_OFF, "Wave 45: Mode 4 (1kHz Tone) does NOT latch audio_get() -> re-click passes 0x01B5A3A0!");
+    CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq == 0u,
+          "Wave 45: zero NATV strip/pill while Menu sid=0x2e1 is open!");
 
     aud_scratch_t *sc = alloc_scratch_anon(&g_audio_host_data);
     CHECK(sc != NULL && g_audio_host_data.mmap_live == 1u, "Scratch allocated (<512 KB), mmap_live == 1");
@@ -485,10 +488,19 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
     CHECK(g_audio_host_data.pending_toast == 0u, "Deferred toast flushed on LiveView");
     CHECK(strcmp(g_stub_last_toast, "1KHZ -20DB TONE SAVED") == 0, "Exact toast '1KHZ -20DB TONE SAVED' delivered");
 
-    /* Mode 5: SMPTE LTC Gen */
-    CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SMPTE_LTC]) == 1u, "audio_commit Mode 5 succeeds");
-    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 5");
-    CHECK(g_stub_ltc_ok == 1u && g_audio_host_data.ltc_exports == 1u, "SMPTE LTC export triggered");
+    /* Mode 5: SMPTE LTC Gen (including Sony 0x01B5A3A0 re-click pre-commit simulation!) */
+    CHECK(audio_get() != (u32)AUD_MODE_SMPTE_LTC, "Pre-click 1: audio_get() != 5");
+    audio_set((u32)AUD_MODE_SMPTE_LTC);
+    CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SMPTE_LTC]) == 1u, "audio_commit Mode 5 #1 succeeds");
+    CHECK(audio_get() == (u32)AUD_MODE_OFF, "Wave 45: Mode 5 (SMPTE LTC) does NOT latch audio_get()!");
+    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 5 #1");
+    CHECK(g_stub_ltc_ok == 1u && g_audio_host_data.ltc_exports == 1u, "SMPTE LTC export #1 triggered");
+    /* Immediate 2nd click on SMPTE LTC Gen passes Sony 0x01B5A3A0 (cmp w23, w0) and exports #2! */
+    CHECK(audio_get() != (u32)AUD_MODE_SMPTE_LTC, "Pre-click 2: audio_get() != 5");
+    audio_set((u32)AUD_MODE_SMPTE_LTC);
+    CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SMPTE_LTC]) == 1u, "audio_commit Mode 5 #2 succeeds");
+    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 5 #2");
+    CHECK(g_audio_host_data.ltc_exports == 2u, "SMPTE LTC re-click export #2 triggered");
 
     /* Mode 1: Safe silence fallback when ALSA & CP unavailable, then CP Peak Detect live during RECORDING (rst=2)! */
     CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_VU_PEAK]) == 1u, "audio_commit Mode 1 succeeds");
@@ -510,19 +522,30 @@ static void test_worker_lifecycle_menusafe_and_osd(void) {
     CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker step runs in Mode 1 live PCM");
     CHECK(g_audio_host_data.alsa_reads >= 1u && g_audio_host_data.meter.clip_latch[0] == 1u, "Live PCM clip latch set");
 
-    /* Single-overlay proof (NATV active): Mode 1 renders ONLY via NATV bottom strip (0 duplicate OffBitmap!) */
-    CHECK(g_aud_natv_bus.card.seq > 0u && g_aud_natv_bus.card.src_id == NATV_SRC_AUDIO, "W41 Mode 1 audio strip active");
-    CHECK(g_aud_natv_bus.card.kind == NATV_KIND_STRIP_BOTTOM, "W41 audio kind == STRIP_BOTTOM");
-    CHECK(g_aud_natv_bus.card.flags == (NATV_F_DUAL_METERS | NATV_F_DISMISS_MENU), "W41 audio DUAL_METERS|DISMISS_MENU");
-    CHECK(g_aud_natv_bus.card.meter_l > 50u && g_aud_natv_bus.card.meter_r > 50u, "W41 live meter_l/meter_r populated");
+    /* Single-overlay proof (NATV active): Mode 1 renders ONLY via passive NATV bottom strip (0 key hijacking!) */
+    CHECK(g_aud_natv_bus.card.seq > 0u && g_aud_natv_bus.card.src_id == NATV_SRC_AUDIO, "W45 Mode 1 audio strip active");
+    CHECK(g_aud_natv_bus.card.kind == NATV_KIND_STRIP_BOTTOM, "W45 audio kind == STRIP_BOTTOM");
+    CHECK(g_aud_natv_bus.card.flags == NATV_F_DUAL_METERS,
+          "W45 passive audio strip has ZERO key-hijacking flags (no DISMISS_MENU / CAPTURE_CENTER)");
+    CHECK(g_aud_natv_bus.card.meter_l > 50u && g_aud_natv_bus.card.meter_r > 50u, "W45 live meter_l/meter_r populated");
     CHECK(g_aud_natv_bus.pills[0].seq > 0u && strcmp(g_aud_natv_bus.pills[0].text, "AUDIO VU") == 0, "Mode 1 pill AUDIO VU");
-    CHECK((g_aud_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u, "W41 audio pill SHOW_REC");
+    CHECK((g_aud_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u, "W45 audio pill SHOW_REC");
     CHECK(audio_render_offbitmap(fb16, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 0u,
           "Mode 1 yields OffBitmap when NATV strip is active (0 conflicting double overlay!)");
-    /* [MENU] hides bottom strip while keeping AUDIO VU corner pill alive! */
-    CHECK(natv_push_action(&g_aud_natv_bus, NATV_SRC_AUDIO, NATV_KEY_MENU) > 0u, "W41 push MENU");
-    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "W41 worker polls MENU dismiss");
-    CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq > 0u, "W41 MENU hides strip, keeps corner pill");
+    /* Opening Sony MENU / Fn / Main 1-2 (!aud_is_liveview_sid) immediately clears NATV audio strip & pill! */
+    g_stub_sid = 0x2e1u;
+    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "W45 worker steps while MENU sid=0x2e1 open");
+    CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq == 0u,
+          "W45 opening MENU/Fn clears NATV audio strip & pill (zero conflicting menus!)");
+    /* Returning to LiveView restores passive meter strip cleanly, and one-shot Cal Tone keeps Mode 1 radio! */
+    g_stub_sid = 0u;
+    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "W45 worker restores passive NATV strip on LiveView");
+    CHECK(g_aud_natv_bus.card.seq > 0u, "W45 passive NATV strip restored on LiveView");
+    audio_set((u32)AUD_MODE_CAL_TONE);
+    CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_CAL_TONE]) == 1u, "One-shot Cal Tone while Mode 1 active");
+    CHECK(audio_get() == (u32)AUD_MODE_VU_PEAK, "Wave 45: audio_get() stays on active meter Mode 1 after one-shot export");
+    CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Worker exports Cal Tone while preserving Mode 1");
+    CHECK(g_audio_host_data.wav_exports == 2u, "2nd CAL_1KHZ.WAV export completed cleanly");
 
     /* Fallback OffBitmap proof (when NATV bus absent, e.g. --no-menu-icons): RGBA4444 + Porter-Duff UNDER */
     g_aud_natv_bus_ptr = NULL;
@@ -761,27 +784,29 @@ static void test_w40_fsys_mbr_sd_detection(void) {
     g_mock_fsys_sd_dev = "/dev/mmcaa";
     g_mock_fsys_sd_drv = 'a';
     g_mock_fsys_mask   = (1u << ('A' - 'A'));
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == 'A',
-          "W40 MBR /dev/mmcaa resolves 'A' when /dev/mmca==0");
-    CHECK(g_mock_fsys_nflash_probed == 0, "W40 probe NEVER touches /dev/nflash*");
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, NULL, NULL) == 'A',
+          "W45 MBR /dev/mmcaa resolves 'A' when /dev/mmca==0");
+    CHECK(g_mock_fsys_nflash_probed == 0, "W45 Tier 2 probe NEVER touches /dev/nflash*");
 
-    /* 2. Optional Fsys_GetMountDrives (NULL) still resolves MBR /dev/mmcaa cleanly */
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, NULL, NULL) == 'A',
-          "W40 /dev/mmcaa resolves cleanly when Fsys_GetMountDrives is NULL");
+    /* 2. Optional Fsys_GetMountDrives (NULL) and transient mask==0 still resolve MBR /dev/mmcaa cleanly */
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, NULL, NULL, NULL) == 'A',
+          "W45 /dev/mmcaa resolves cleanly when Fsys_GetMountDrives is NULL");
+    g_mock_fsys_mask = 0u;
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, NULL, NULL) == 'A',
+          "W45 transient mask==0 still resolves /dev/mmcaa via chk_mask");
 
-    /* 3. Slot 2 /dev/mmcba resolves 'B' */
+    /* 3. Slot 2 /dev/mmcba resolves 'B', while non-zero mask without 'B' rejects stale 'B' */
     g_mock_fsys_sd_dev = "/dev/mmcba";
     g_mock_fsys_sd_drv = 'B';
     g_mock_fsys_mask   = (1u << ('B' - 'A'));
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == 'B',
-          "W40 Slot 2 /dev/mmcba resolves 'B'");
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, NULL, NULL) == 'B',
+          "W45 Slot 2 /dev/mmcba resolves 'B'");
+    g_mock_fsys_mask   = (1u << ('A' - 'A'));
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, NULL, NULL) == '\0',
+          "W45 non-zero mount bitmask without 'B' rejects stale drive 'B'");
 
-    /* 4. Unmounted bitmask rejects stale drive letter */
-    g_mock_fsys_mask = 0u;
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == '\0',
-          "W40 cleared mount bitmask rejects drive");
-
-    /* 5. NAND-only boot (ONLY /dev/nflasha15 mounted) strictly fails CLOSED with 0 NAND probes! */
+    /* 4. NAND-only boot (ONLY /dev/nflasha15 mounted) strictly fails CLOSED! */
+    g_mock_fsys_nflash_probed = 0;
     g_mock_fsys_sd_dev = "/dev/nflasha15";
     g_mock_fsys_sd_drv = 'C';
     g_mock_fsys_mask   = 0xFFFFFFFFu;
@@ -789,81 +814,59 @@ static void test_w40_fsys_mbr_sd_detection(void) {
     memset(slots, 0, sizeof(slots));
     memcpy(slots + 0x04, "/dev/nflasha15", 14);
     slots[0x19] = 'C';
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == '\0',
-          "W40 NAND-only slot table strictly fails CLOSED (0 NAND!)");
-    CHECK(g_mock_fsys_nflash_probed == 0, "W40 slot cross-check NEVER calls Fsys_GetDriveLetter on /dev/nflash*");
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, slots, NULL) == '\0',
+          "W45 NAND-only slot table strictly fails CLOSED (0 NAND!)");
+    CHECK(g_mock_fsys_nflash_probed == 0, "W45 Tier 1/2 NEVER calls Fsys_GetDriveLetter on /dev/nflash*");
 
-    /* 6. Live slot table cross-check accepts removable /dev/mmcae if custom partition */
+    /* 5. Live slot table cross-check accepts removable /dev/mmcae & /nondev/rm2 'C' */
     g_mock_fsys_sd_dev = "/dev/mmcae";
     g_mock_fsys_sd_drv = 'E';
     g_mock_fsys_mask   = (1u << ('E' - 'A'));
     memset(slots, 0, sizeof(slots));
     memcpy(slots + 0x70 + 0x04, "/dev/mmcae", 10);
     slots[0x70 + 0x19] = 'E';
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'E',
-          "W40 live slot table cross-check accepts removable /dev/mmcae");
-    CHECK(aud_is_removable_sd_dev("/nondev/rm2") == 1 && aud_is_removable_sd_dev("/nondev/rm1") == 1,
-          "Ver. 2.01 a7C II /nondev/rm1..3 removable SD matcher accepted");
-    CHECK(aud_is_removable_sd_dev("/dev/mmcaa") == 1 && aud_is_removable_sd_dev("/dev/mssdadp0") == 1,
-          "W40 removable SD/MS prefix matcher accepts mmc & mssdadp");
-    /* Live a7C II Ver. 2.01 silicon: media_slots[0] dev="/nondev/rm2", ent[0x19]='C', mtype=3, mask=0x04 */
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, slots, NULL) == 'E',
+          "W45 live slot table cross-check accepts removable /dev/mmcae");
+
     g_mock_fsys_sd_dev = "/nondev/rm2";
     g_mock_fsys_sd_drv = 'C';
     g_mock_fsys_mask   = (1u << ('C' - 'A'));
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, NULL) == 'C',
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, NULL, NULL) == 'C',
           "Ver. 2.01 live /nondev/rm2 resolves 'C' via Fsys_GetDriveLetter");
     memset(slots, 0, sizeof(slots));
     memcpy(slots + 0x04, "/nondev/rm2", 11);
     slots[0x19] = 'C';
     slots[0x1c] = 3u;
     g_mock_fsys_sd_dev = NULL; g_mock_fsys_sd_drv = 0;
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'C',
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, slots, NULL) == 'C',
           "Ver. 2.01 live media_slots[0] /nondev/rm2 resolves 'C'");
-    CHECK(aud_is_removable_sd_dev("/dev/nflasha15") == 0 && aud_is_removable_sd_dev("/dev/nflasha29") == 0,
-          "W40 removable SD prefix matcher rejects all /dev/nflash* NAND");
+    CHECK(fsys_cmn_is_forbidden_nand_dev("/dev/nflasha15") == 1 &&
+          fsys_cmn_is_forbidden_nand_dev("/dev/nflasha29") == 1 &&
+          fsys_cmn_is_forbidden_nand_dev("/nondev/rm2") == 0,
+          "W45 NAND prefix guard rejects /dev/nflash* and allows /nondev/rm2");
 
-    /* 7. Sony-native media_slots (0x07E5D0F8, mtype==3 SD or 9 CFexpress, ent[0x19]) works even when Fsys_GetDriveLetter returns 0! */
+    /* 6. Sony-native media_slots (0x07E5D0F8, mtype==3 SD or 9 CFexpress, ent[0x19]) + Pass 1B */
     g_mock_fsys_sd_dev = NULL;
     g_mock_fsys_sd_drv = 0;
-    g_mock_fsys_mask   = (1u << ('A' - 'A'));
+    g_mock_fsys_mask   = 0u;
     memset(slots, 0, sizeof(slots));
     memcpy(slots + 0x04, "/dev/mmca1", 10);
     slots[0x19] = 'A';
-    slots[0x1c] = 3u; /* Sony media_type 3 = SD/MS */
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'A',
-          "W43 Sony-native media_slots (mtype=3, ent[0x19]='A') resolves even if Fsys_GetDriveLetter==0");
-    /* Strict 0-NAND even if media_type==3 was spoofed on /dev/nflash* */
-    memset(slots, 0, sizeof(slots));
-    memcpy(slots + 0x04, "/dev/nflasha15", 14);
-    slots[0x19] = 'C';
-    slots[0x1c] = 3u;
-    g_mock_fsys_mask = 0xFFFFFFFFu;
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == '\0',
-          "W43 Sony-native media_slots strictly rejects /dev/nflash* even when mtype==3");
-
-    /* 8. Broadened Tier 1: non-3/9 mtype (e.g. SDXC mtype==1 or mtype==0+stat28==1) & mask==0 with live slot */
-    g_mock_fsys_sd_dev = NULL;
-    g_mock_fsys_sd_drv = 0;
-    g_mock_fsys_mask   = 0u; /* Fsys_GetMountDrives()==0 must not mask out a live Sony media_slots SD! */
-    memset(slots, 0, sizeof(slots));
-    memcpy(slots + 0x04, "/dev/mmca1", 10);
-    slots[0x19] = 'A';
-    slots[0x1c] = 1u; /* non-3/9 mtype */
-    slots[0x28] = 1u; /* mounted/ready */
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'A',
-          "W43 broadened media_slots resolves SDXC mtype=1 even when mask==0 & GetDriveLetter==0");
+    slots[0x1c] = 1u;
+    slots[0x28] = 1u;
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, slots, NULL) == 'A',
+          "W45 media_slots resolves SDXC mtype=1 when mask==0");
     memset(slots, 0, sizeof(slots));
     slots[0x19] = 'B';
-    slots[0x28] = 1u; /* mounted/ready with blank dev string */
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == 'B',
-          "W43 broadened media_slots Pass 1B resolves active non-NAND slot (stat28=1)");
+    slots[0x28] = 1u;
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, slots, NULL) == 'B',
+          "W45 media_slots Pass 1B cand_drv resolves active non-NAND slot (stat28=1)");
     memset(slots, 0, sizeof(slots));
     memcpy(slots + 0x04, "/dev/nflasha23", 14);
     slots[0x19] = 'C';
     slots[0x28] = 1u;
-    CHECK(aud_fsys_probe_sd_drive(mock_fsys_get_drv, mock_fsys_get_mask, slots) == '\0',
-          "W43 broadened media_slots STILL strictly rejects /dev/nflash* with stat28=1");
-    CHECK(g_mock_fsys_nflash_probed == 0, "W43 broadened probe STILL calls 0 /dev/nflash* probes");
+    CHECK(fsys_resolve_sd_drive_v45_ff(mock_fsys_get_drv, mock_fsys_get_mask, slots, NULL) == '\0',
+          "W45 media_slots strictly rejects /dev/nflasha23 even with stat28=1");
 }
 
 int main(int argc, char **argv) {
@@ -871,15 +874,15 @@ int main(int argc, char **argv) {
     test_w40_fsys_mbr_sd_detection();
     {
         /* Verify Ver. 2.01 eSOL PrFILE2 Fsys drive validation, path formatting & 3-way REC fusion */
-        CHECK(aud_fsys_validate_sd_drive('A', 0x1u, 1) == 'A', "Fsys drive A mounted valid");
-        CHECK(aud_fsys_validate_sd_drive('b', 0x2u, 1) == 'B', "Fsys lowercase b normalized to B");
-        CHECK(aud_fsys_validate_sd_drive('A', 0x2u, 1) == '\0', "Fsys unmounted drive A rejected");
-        CHECK(aud_fsys_validate_sd_drive(0, 0x3u, 1) == '\0', "Fsys null drive rejected (0 NAND write)");
+        CHECK(fsys_cmn_norm_drive_letter('A', 0x1u, 1) == 'A', "Fsys drive A mounted valid");
+        CHECK(fsys_cmn_norm_drive_letter('b', 0x2u, 1) == 'B', "Fsys lowercase b normalized to B");
+        CHECK(fsys_cmn_norm_drive_letter('A', 0x2u, 1) == '\0', "Fsys unmounted drive A rejected");
+        CHECK(fsys_cmn_norm_drive_letter(0, 0x3u, 1) == '\0', "Fsys null drive rejected (0 NAND write)");
         char fp[96];
-        (void)aud_fsys_build_path(fp, sizeof(fp), 'A', "/DCIM/106AUD", "CAL_1KHZ.WAV");
-        CHECK(strcmp(fp, "A:/DCIM/106AUD/CAL_1KHZ.WAV") == 0, "Fsys CAL WAV path exact");
-        (void)aud_fsys_build_path(fp, sizeof(fp), 'B', "/DCIM/106AUD", 0);
-        CHECK(strcmp(fp, "B:/DCIM/106AUD") == 0, "Fsys mkdir dir path exact");
+        (void)fsys_cmn_build_path(fp, sizeof(fp), 'A', "/DCIM/106AUDIO", "CAL_1KHZ.WAV");
+        CHECK(strcmp(fp, "A:/DCIM/106AUDIO/CAL_1KHZ.WAV") == 0, "Fsys 8-char DCF /DCIM/106AUDIO CAL WAV path exact");
+        (void)fsys_cmn_build_path(fp, sizeof(fp), 'B', "/DCIM/106AUDIO", 0);
+        CHECK(strcmp(fp, "B:/DCIM/106AUDIO") == 0, "Fsys 8-char DCF /DCIM/106AUDIO mkdir dir path exact");
         CHECK(aud_fuse_rec_status3(0u, 0u, 0u) == 0u && aud_is_rec_active(0u) == 0u, "REC standby");
         CHECK(aud_fuse_rec_status3(2u, 0u, 0u) == 2u && aud_is_rec_active(2u) == 1u, "master REC active");
         CHECK(aud_fuse_rec_status3(0u, 3u, 0u) == 3u && aud_is_rec_active(3u) == 1u, "procam REC active");

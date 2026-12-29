@@ -20,7 +20,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "44.4"
+APP_VERSION = "45.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336,)
@@ -71,7 +71,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v44.4 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v45.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -206,7 +206,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("sd_speed_unlock", "--no-sd-unlock", "SD UHS-I / V30 / V60 / V90 Speed Class Unlock", "sd_speed_unlock_c2_v1 (L19): removes artificial V60/V90 card-class nag blocks for capable UHS-I V30+ cards while keeping C4/V10/FAT32 blocked."),
     ModuleToggleSpec("digital_slate", "--no-digital-slate", "Digital TC Slate + SD Speed Bench & Shutter-Close Guard", "digital_slate_c2_v1 (L37, Slot #16): clapper slate with live TC, 1 kHz beep, Sensor Hours/Thermal/Pitch JSON, SD Write Benchmark & 1-tap Shutter-Close guard."),
     ModuleToggleSpec("lcd_d65_cal", "--no-lcd-cal", "Rear LCD D65 Studio & Warm Cinema Calibration", "lcd_d65_cal_c2_v1 (L37, Slot #17): hardware 23-slot Rear LCD Panel-0 D65 & Warm Cinema calibration LUTs (EVF stays 100% stock)."),
-    ModuleToggleSpec("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s–1.0s)", "precap_timeshift_c2_v1 (L37, Slot #18): native 500-node volatile RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers)."),
+    ModuleToggleSpec("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s–1.0s)", "precap_ts_cp_c2_v1 (L16) + precap_timeshift_c2_v1 (L37, Slot #18): zero-BKID volatile CP hook + native 500-node RAM pre-capture ring buffer (0.3s–1.0s on S1/AF-ON, zero conflict with Sleepers).", step_weight=2),
     ModuleToggleSpec("evf_auto_debounce", "--no-evf-debounce", "EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock", "evf_auto_debounce_cave_c2_v1 (L19) + evf_auto_debounce_c2_v1 (L37, Slot #19): 500 ms EVF proximity debounce eliminates hip-level chest blackouts + LCD-Only Lock.", step_weight=2),
     ModuleToggleSpec("proxy_autogate", "--no-proxy-autogate", "Smart Proxy Auto-Gate + ExcMgr Resume Crash Guard", "proxy_autogate_c2_v1 (L19, 324 B cave): auto-mutes Proxy upstream in appFw.so on 100p/120p/240p/FF 4K 60p/Lab 2CORE while keeping 24p/25p play57proxy ON, plus ExcMgr INT_MIN Suspend-to-RAM resume guard."),
     ModuleToggleSpec("swipe_clean_ui", "--no-swipe-clean-ui", "2-Stage Touch-Swipe Clean UI", "swipe_clean_ui_c2_v1 (L19, 1,220 B cave): horizontal touch-swipe cleanly hides/restores Shooting Info, Sony CP widgets & Custom HUD in LiveView (0 NVRAM)."),
@@ -244,7 +244,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v44.4 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v45.0 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -593,7 +593,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v44.4 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v45.0 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":

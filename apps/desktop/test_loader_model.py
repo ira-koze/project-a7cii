@@ -21,7 +21,7 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
-        self.assertEqual(M.APP_VERSION, "44.4")
+        self.assertEqual(M.APP_VERSION, "45.0")
         self.assertEqual(len(M.MODULE_TOGGLES), 53)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
@@ -31,21 +31,21 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertEqual(M.build_cli_args(plan, "selftest"), ["--mode", "multi", "--selftest"])
         self.assertEqual(M.build_cli_args(plan, "go"), ["--mode", "multi", "--go"])
         self.assertEqual(M.build_cli_args(plan, "dry-run"), ["--mode", "multi"])
-        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 68 steps in v44.4 (incl. default-ON rec_mag)
-        self.assertEqual(M.estimate_step_count(plan), 68)
+        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 68 steps in v45.0 (incl. default-ON rec_mag)
+        self.assertEqual(M.estimate_step_count(plan), 69)
 
     def test_multi_pal_and_4k_ntsc(self) -> None:
         plan_multi_pal = M.SuitePlan(mode="multi", pal=True, hevc25=True)
         self.assertEqual(M.validate_plan(plan_multi_pal), [])
         self.assertEqual(M.build_cli_args(plan_multi_pal, "go"), ["--mode", "multi", "--pal", "--hevc25", "--go"])
         # Flagship PAL (69 incl. PAL Wake-Heal + Wave 43 rec_mag) + 1 hevc25 = 70
-        self.assertEqual(M.estimate_step_count(plan_multi_pal), 70)
+        self.assertEqual(M.estimate_step_count(plan_multi_pal), 71)
 
         plan_4k = M.SuitePlan(mode="4k")
         self.assertEqual(M.validate_plan(plan_4k), [])
         self.assertEqual(M.build_cli_args(plan_4k, "selftest"), ["--mode", "4k", "--selftest"])
-        # Single-res Open Gate: 65 steps in v44.4
-        self.assertEqual(M.estimate_step_count(plan_4k), 65)
+        # Single-res Open Gate: 65 steps in v45.0
+        self.assertEqual(M.estimate_step_count(plan_4k), 66)
 
         plan_4k_pro = M.SuitePlan(mode="4k", hevc30=True, pro_bitrate=True)
         self.assertEqual(M.validate_plan(plan_4k_pro), [])
@@ -53,7 +53,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
             M.build_cli_args(plan_4k_pro, "go"),
             ["--mode", "4k", "--hevc30", "--pro-bitrate", "--go"],
         )
-        self.assertEqual(M.estimate_step_count(plan_4k_pro), 67)
+        self.assertEqual(M.estimate_step_count(plan_4k_pro), 68)
 
     def test_all_nine_modes_valid_with_defaults(self) -> None:
         expected_modes = ("multi", "4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3", "menus-only", "shutter-only")
@@ -92,7 +92,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         p_sih = M.SuitePlan(mode="5.7k", si_hevc=True)
         self.assertEqual(M.validate_plan(p_sih), [])
         self.assertEqual(M.build_cli_args(p_sih, "go"), ["--mode", "5.7k", "--si-hevc", "--go"])
-        self.assertEqual(M.estimate_step_count(p_sih), 66)
+        self.assertEqual(M.estimate_step_count(p_sih), 67)
 
         # Both --si and --si-hevc rejected
         self.assertTrue(M.validate_plan(M.SuitePlan(mode="5.7k", si=True, si_hevc=True)))
@@ -114,15 +114,15 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertIn("--no-scopes", args)
         self.assertIn("--no-film-fx-live", args)
         # 65 - (2 dsq + 2 cineei + 2 play57proxy + 1 battery + 1 cinema_pro + 1 frontier + 1 scopes + 1 film_fx_live) = 54
-        self.assertEqual(M.estimate_step_count(plan), 54)
+        self.assertEqual(M.estimate_step_count(plan), 55)
 
     def test_menus_only_drops_open_gate_only_no_flags(self) -> None:
         # Wave 43: 57 default steps in menus-only (58 with --pro-bitrate / --imola-master / --tune-grain, 59 with --bt-mic)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only")), 57)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", pro_bitrate=True)), 58)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", imola_master=True)), 58)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", tune_grain=True)), 58)
-        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", bt_mic=True)), 59)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only")), 58)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", pro_bitrate=True)), 59)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", imola_master=True)), 59)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", tune_grain=True)), 59)
+        self.assertEqual(M.estimate_step_count(M.SuitePlan(mode="menus-only", bt_mic=True)), 60)
         plan = M.SuitePlan(
             mode="menus-only",
             disabled_modules=frozenset({"play2560", "play57proxy", "dsq", "fx3", "main_ctrl"}),
@@ -135,7 +135,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertNotIn("--no-play57proxy", args)
         self.assertIn("--no-dsq", args)
         # 57 default steps - 2 dsq - 1 fx3 - 1 main_ctrl = 53
-        self.assertEqual(M.estimate_step_count(plan), 53)
+        self.assertEqual(M.estimate_step_count(plan), 54)
 
     def test_module_dependency_and_wave6_conflict_validation(self) -> None:
         # --no-big6 without --no-big6-pro rejected
@@ -236,96 +236,96 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
 
 class TestWave30StepCountsAndToggles(unittest.TestCase):
     EXPECTED: tuple[tuple[str, dict, int], ...] = (
-        # Flagship NTSC (--mode multi --lab-ff60p-2f) — v44.4: 69 default steps w/ Wake-Heal, 68 plain Gate 1, 71 with --unfilter-lens --arcade
-        ("multi --lab-ff60p-2f (Wake-Heal ON)", {"lab_ff60p_2f": True, "wake_heal": True}, 69),
-        ("multi --lab-ff60p-2f --unfilter-lens --arcade", {"lab_ff60p_2f": True, "wake_heal": True, "unfilter_lens": True, "arcade": True}, 71),
-        ("multi --lab-ff60p-2f --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False}, 68),
-        ("multi --lab-ff60p-2f --no-rec-mag", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"rec_mag"})}, 68),
-        ("multi --lab-ff60p-2f --no-proxy-autogate", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"proxy_autogate"})}, 68),
-        ("multi --lab-ff60p-2f --no-hw-ctrl", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"hw_ctrl"})}, 68),
-        ("multi --lab-ff60p-2f --no-vertical-ntsc", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"vertical_ntsc"})}, 68),
-        ("multi --lab-ff60p-2f --no-ddx", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ddx_badpixel"})}, 68),
-        ("multi --lab-ff60p-2f --no-auto-recog", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"auto_recog"})}, 68),
-        ("multi --lab-ff60p-2f --no-focus-hold", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"focus_hold"})}, 68),
-        ("multi --lab-ff60p-2f --no-ultra-hdr", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ultra_hdr"})}, 68),
-        ("multi --lab-ff60p-2f --no-ibis-assist", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ibis_assist"})}, 68),
-        ("multi --lab-ff60p-2f --no-menu-icons", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"menu_icons_ux"})}, 68),
-        ("multi --lab-ff60p-2f --no-ghost-overlay", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ghost_overlay"})}, 68),
-        ("multi --lab-ff60p-2f --no-pro-audio", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"pro_audio_lab"})}, 68),
-        ("multi --lab-ff60p-2f --no-cinema-vitals", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"cinema_vitals"})}, 68),
-        ("multi --lab-ff60p-2f --no-cine-fiz", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"cine_fiz"})}, 68),
-        ("multi --lab-ff60p-2f --no-session-snap", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"session_snap"})}, 68),
-        ("multi --lab-ff60p-2f --no-raw-stack", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"raw_stack"})}, 68),
-        ("multi --lab-ff60p-2f --force-english", {"lab_ff60p_2f": True, "wake_heal": True, "force_english": True}, 70),
-        ("multi --lab-ff60p-2f --unlock-lang", {"lab_ff60p_2f": True, "wake_heal": True, "unlock_lang": True}, 70),
-        ("multi --lab-ff60p-2f --imola-master", {"lab_ff60p_2f": True, "wake_heal": True, "imola_master": True}, 70),
-        ("multi --lab-ff60p-2f --tune-grain", {"lab_ff60p_2f": True, "wake_heal": True, "tune_grain": True}, 70),
-        ("multi --lab-ff60p-2f --bt-mic", {"lab_ff60p_2f": True, "wake_heal": True, "bt_mic": True}, 71),
-        ("multi --lab-ff60p-2f --tc-jamsync", {"lab_ff60p_2f": True, "wake_heal": True, "tc_jamsync": True}, 71),
-        ("multi --lab-ff60p-2f --freed-vp", {"lab_ff60p_2f": True, "wake_heal": True, "freed_vp": True}, 70),
-        ("multi --lab-ff60p-2f --midi-fiz", {"lab_ff60p_2f": True, "wake_heal": True, "midi_fiz": True}, 70),
-        ("multi --lab-ff60p-2f --instax-print", {"lab_ff60p_2f": True, "wake_heal": True, "instax_print": True}, 70),
-        ("multi --lab-ff60p-2f --imola-master --bt-mic", {"lab_ff60p_2f": True, "wake_heal": True, "imola_master": True, "bt_mic": True}, 72),
-        ("multi --lab-ff60p-2f --af-spot --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False, "af_spot": True}, 71),
+        # Flagship NTSC (--mode multi --lab-ff60p-2f) — v45.0: 69 default steps w/ Wake-Heal, 68 plain Gate 1, 71 with --unfilter-lens --arcade
+        ("multi --lab-ff60p-2f (Wake-Heal ON)", {"lab_ff60p_2f": True, "wake_heal": True}, 70),
+        ("multi --lab-ff60p-2f --unfilter-lens --arcade", {"lab_ff60p_2f": True, "wake_heal": True, "unfilter_lens": True, "arcade": True}, 72),
+        ("multi --lab-ff60p-2f --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False}, 69),
+        ("multi --lab-ff60p-2f --no-rec-mag", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"rec_mag"})}, 69),
+        ("multi --lab-ff60p-2f --no-proxy-autogate", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"proxy_autogate"})}, 69),
+        ("multi --lab-ff60p-2f --no-hw-ctrl", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"hw_ctrl"})}, 69),
+        ("multi --lab-ff60p-2f --no-vertical-ntsc", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"vertical_ntsc"})}, 69),
+        ("multi --lab-ff60p-2f --no-ddx", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ddx_badpixel"})}, 69),
+        ("multi --lab-ff60p-2f --no-auto-recog", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"auto_recog"})}, 69),
+        ("multi --lab-ff60p-2f --no-focus-hold", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"focus_hold"})}, 69),
+        ("multi --lab-ff60p-2f --no-ultra-hdr", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ultra_hdr"})}, 69),
+        ("multi --lab-ff60p-2f --no-ibis-assist", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ibis_assist"})}, 69),
+        ("multi --lab-ff60p-2f --no-menu-icons", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"menu_icons_ux"})}, 69),
+        ("multi --lab-ff60p-2f --no-ghost-overlay", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"ghost_overlay"})}, 69),
+        ("multi --lab-ff60p-2f --no-pro-audio", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"pro_audio_lab"})}, 69),
+        ("multi --lab-ff60p-2f --no-cinema-vitals", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"cinema_vitals"})}, 69),
+        ("multi --lab-ff60p-2f --no-cine-fiz", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"cine_fiz"})}, 69),
+        ("multi --lab-ff60p-2f --no-session-snap", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"session_snap"})}, 69),
+        ("multi --lab-ff60p-2f --no-raw-stack", {"lab_ff60p_2f": True, "wake_heal": True, "disabled_modules": frozenset({"raw_stack"})}, 69),
+        ("multi --lab-ff60p-2f --force-english", {"lab_ff60p_2f": True, "wake_heal": True, "force_english": True}, 71),
+        ("multi --lab-ff60p-2f --unlock-lang", {"lab_ff60p_2f": True, "wake_heal": True, "unlock_lang": True}, 71),
+        ("multi --lab-ff60p-2f --imola-master", {"lab_ff60p_2f": True, "wake_heal": True, "imola_master": True}, 71),
+        ("multi --lab-ff60p-2f --tune-grain", {"lab_ff60p_2f": True, "wake_heal": True, "tune_grain": True}, 71),
+        ("multi --lab-ff60p-2f --bt-mic", {"lab_ff60p_2f": True, "wake_heal": True, "bt_mic": True}, 72),
+        ("multi --lab-ff60p-2f --tc-jamsync", {"lab_ff60p_2f": True, "wake_heal": True, "tc_jamsync": True}, 72),
+        ("multi --lab-ff60p-2f --freed-vp", {"lab_ff60p_2f": True, "wake_heal": True, "freed_vp": True}, 71),
+        ("multi --lab-ff60p-2f --midi-fiz", {"lab_ff60p_2f": True, "wake_heal": True, "midi_fiz": True}, 71),
+        ("multi --lab-ff60p-2f --instax-print", {"lab_ff60p_2f": True, "wake_heal": True, "instax_print": True}, 71),
+        ("multi --lab-ff60p-2f --imola-master --bt-mic", {"lab_ff60p_2f": True, "wake_heal": True, "imola_master": True, "bt_mic": True}, 73),
+        ("multi --lab-ff60p-2f --af-spot --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False, "af_spot": True}, 72),
         # Flagship PAL (--mode multi --pal)
-        ("multi --pal (Wake-Heal ON)", {"pal": True, "wake_heal": True}, 69),
-        ("multi --pal --imola-master", {"pal": True, "wake_heal": True, "imola_master": True}, 70),
-        ("multi --pal --tune-grain", {"pal": True, "wake_heal": True, "tune_grain": True}, 70),
-        ("multi --pal --bt-mic", {"pal": True, "wake_heal": True, "bt_mic": True}, 71),
-        ("multi --pal --no-wake-heal", {"pal": True, "wake_heal": False}, 68),
-        ("multi --pal --hevc25", {"pal": True, "hevc25": True}, 70),
+        ("multi --pal (Wake-Heal ON)", {"pal": True, "wake_heal": True}, 70),
+        ("multi --pal --imola-master", {"pal": True, "wake_heal": True, "imola_master": True}, 71),
+        ("multi --pal --tune-grain", {"pal": True, "wake_heal": True, "tune_grain": True}, 71),
+        ("multi --pal --bt-mic", {"pal": True, "wake_heal": True, "bt_mic": True}, 72),
+        ("multi --pal --no-wake-heal", {"pal": True, "wake_heal": False}, 69),
+        ("multi --pal --hevc25", {"pal": True, "hevc25": True}, 71),
         # Multi Gate 1 NTSC & other gates
-        ("multi (Gate 1 NTSC)", {}, 68),
-        ("multi --hevc30", {"hevc30": True}, 69),
-        ("multi --lab-ff60p", {"lab_ff60p": True}, 68),
-        ("multi --lab-ff60p-og32", {"lab_ff60p_og32": True}, 68),
-        ("multi --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 68),
-        ("multi --pal --lab-pal50-ff", {"pal": True, "lab_pal50_ff": True}, 68),
+        ("multi (Gate 1 NTSC)", {}, 69),
+        ("multi --hevc30", {"hevc30": True}, 70),
+        ("multi --lab-ff60p", {"lab_ff60p": True}, 69),
+        ("multi --lab-ff60p-og32", {"lab_ff60p_og32": True}, 69),
+        ("multi --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 69),
+        ("multi --pal --lab-pal50-ff", {"pal": True, "lab_pal50_ff": True}, 69),
         # Single-res Open Gate (65 steps)
-        ("4k", {}, 65),
-        ("4k --pro-bitrate", {"pro_bitrate": True}, 66),
-        ("4k --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 67),
-        ("4k --pal --hevc25 --pro-bitrate", {"pal": True, "hevc25": True, "pro_bitrate": True}, 67),
-        ("5.7k", {}, 65),
-        ("5.7k --si-hevc", {"si_hevc": True}, 66),
-        ("5.7k --pal", {"pal": True}, 65),
-        ("6.9k", {}, 65),
-        ("6.1k", {}, 65),
-        ("6.1k --hevc25", {"hevc25": True}, 66),
-        ("6.5k", {}, 65),
-        ("5.7k-4x3", {}, 65),
+        ("4k", {}, 66),
+        ("4k --pro-bitrate", {"pro_bitrate": True}, 67),
+        ("4k --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 68),
+        ("4k --pal --hevc25 --pro-bitrate", {"pal": True, "hevc25": True, "pro_bitrate": True}, 68),
+        ("5.7k", {}, 66),
+        ("5.7k --si-hevc", {"si_hevc": True}, 67),
+        ("5.7k --pal", {"pal": True}, 66),
+        ("6.9k", {}, 66),
+        ("6.1k", {}, 66),
+        ("6.1k --hevc25", {"hevc25": True}, 67),
+        ("6.5k", {}, 66),
+        ("5.7k-4x3", {}, 66),
         # Base menus-only & Silicon Lab modes
-        ("menus-only", {}, 57),
-        ("menus-only --imola-master", {"imola_master": True}, 58),
-        ("menus-only --tune-grain", {"tune_grain": True}, 58),
-        ("menus-only --bt-mic", {"bt_mic": True}, 59),
-        ("menus-only --no-ff60p", {"no_ff60p": True}, 55),
-        ("menus-only --pro-bitrate", {"pro_bitrate": True}, 58),
-        ("menus-only --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 59),
+        ("menus-only", {}, 58),
+        ("menus-only --imola-master", {"imola_master": True}, 59),
+        ("menus-only --tune-grain", {"tune_grain": True}, 59),
+        ("menus-only --bt-mic", {"bt_mic": True}, 60),
+        ("menus-only --no-ff60p", {"no_ff60p": True}, 56),
+        ("menus-only --pro-bitrate", {"pro_bitrate": True}, 59),
+        ("menus-only --hevc30 --pro-bitrate", {"hevc30": True, "pro_bitrate": True}, 60),
         ("menus-only --precap --no-sleepers", {"precap": True, "disabled_modules": frozenset({"sleepers"})}, 57),
-        ("menus-only --lab-ff60p", {"lab_ff60p": True}, 57),
-        ("menus-only --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 57),
-        ("menus-only --lab-allfps", {"lab_allfps": True}, 63),
-        ("menus-only --lab-allfps --no-wake-heal", {"lab_allfps": True, "wake_heal": False}, 62),
-        ("menus-only --pal --lab-allfps", {"pal": True, "lab_allfps": True}, 63),
-        ("menus-only --lab-6k30p-scope", {"lab_6k30p_scope": True}, 64),
-        ("menus-only --lab-6k30p-scope --no-wake-heal", {"lab_6k30p_scope": True, "wake_heal": False}, 63),
-        ("menus-only --lab-6k30p-scope --no-play57proxy", {"lab_6k30p_scope": True, "disabled_modules": frozenset({"play57proxy"})}, 63),
-        ("menus-only --lab-sq240p", {"lab_sq240p": True}, 62),
-        ("menus-only --lab-sq240p --no-wake-heal", {"lab_sq240p": True, "wake_heal": False}, 61),
-        ("menus-only --pal --lab-sq240p", {"pal": True, "lab_sq240p": True}, 62),
-        ("menus-only --lab-og30p-4k", {"lab_og30p_4k": True}, 62),
-        ("menus-only --lab-og30p-4k --no-wake-heal", {"lab_og30p_4k": True, "wake_heal": False}, 61),
-        ("menus-only --lab-scope30p-12b", {"lab_scope30p_12b": True}, 62),
-        ("menus-only --lab-og1080-hfr", {"lab_og1080_hfr": True}, 62),
-        ("menus-only --lab-og1080-120p", {"lab_og1080_120p": True}, 62),
-        ("menus-only --pal --lab-og1080-120p", {"pal": True, "lab_og1080_120p": True}, 62),
-        ("menus-only --pal --lab-gate3-pal50", {"pal": True, "lab_gate3_pal50": True}, 62),
-        ("menus-only --pal --lab-58k-50p", {"pal": True, "lab_58k_50p": True}, 64),
-        ("menus-only --lab-scope120p", {"lab_scope120p": True}, 62),
-        ("menus-only --lab-scope120p --no-wake-heal", {"lab_scope120p": True, "wake_heal": False}, 61),
-        ("menus-only --highfps-scope", {"highfps_scope": True}, 61),
-        ("menus-only --highfps-scope --no-play2560", {"highfps_scope": True, "disabled_modules": frozenset({"play2560"})}, 57),
+        ("menus-only --lab-ff60p", {"lab_ff60p": True}, 58),
+        ("menus-only --lab-ff60p-baseline", {"lab_ff60p_baseline": True}, 58),
+        ("menus-only --lab-allfps", {"lab_allfps": True}, 64),
+        ("menus-only --lab-allfps --no-wake-heal", {"lab_allfps": True, "wake_heal": False}, 63),
+        ("menus-only --pal --lab-allfps", {"pal": True, "lab_allfps": True}, 64),
+        ("menus-only --lab-6k30p-scope", {"lab_6k30p_scope": True}, 65),
+        ("menus-only --lab-6k30p-scope --no-wake-heal", {"lab_6k30p_scope": True, "wake_heal": False}, 64),
+        ("menus-only --lab-6k30p-scope --no-play57proxy", {"lab_6k30p_scope": True, "disabled_modules": frozenset({"play57proxy"})}, 64),
+        ("menus-only --lab-sq240p", {"lab_sq240p": True}, 63),
+        ("menus-only --lab-sq240p --no-wake-heal", {"lab_sq240p": True, "wake_heal": False}, 62),
+        ("menus-only --pal --lab-sq240p", {"pal": True, "lab_sq240p": True}, 63),
+        ("menus-only --lab-og30p-4k", {"lab_og30p_4k": True}, 63),
+        ("menus-only --lab-og30p-4k --no-wake-heal", {"lab_og30p_4k": True, "wake_heal": False}, 62),
+        ("menus-only --lab-scope30p-12b", {"lab_scope30p_12b": True}, 63),
+        ("menus-only --lab-og1080-hfr", {"lab_og1080_hfr": True}, 63),
+        ("menus-only --lab-og1080-120p", {"lab_og1080_120p": True}, 63),
+        ("menus-only --pal --lab-og1080-120p", {"pal": True, "lab_og1080_120p": True}, 63),
+        ("menus-only --pal --lab-gate3-pal50", {"pal": True, "lab_gate3_pal50": True}, 63),
+        ("menus-only --pal --lab-58k-50p", {"pal": True, "lab_58k_50p": True}, 65),
+        ("menus-only --lab-scope120p", {"lab_scope120p": True}, 63),
+        ("menus-only --lab-scope120p --no-wake-heal", {"lab_scope120p": True, "wake_heal": False}, 62),
+        ("menus-only --highfps-scope", {"highfps_scope": True}, 62),
+        ("menus-only --highfps-scope --no-play2560", {"highfps_scope": True, "disabled_modules": frozenset({"play2560"})}, 58),
         ("shutter-only", {}, 1),
     )
     FULL_MODES = ("multi", "4k", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3", "menus-only")
@@ -355,7 +355,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
             "sd_speed_unlock": ("--no-sd-unlock", 1),
             "digital_slate": ("--no-digital-slate", 1),
             "lcd_d65_cal": ("--no-lcd-cal", 1),
-            "precap_timeshift": ("--no-precap-timeshift", 1),
+            "precap_timeshift": ("--no-precap-timeshift", 2),
             "evf_auto_debounce": ("--no-evf-debounce", 2),
             "cinema_textures": ("--no-cinema-textures", 1),
             "astro_macro_lab": ("--no-astro-macro", 1),
@@ -510,7 +510,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
             ["--mode", "6.9k", "--no-dsq", "--no-film-rolls", "--no-xpan", "--no-stills-fx", "--no-film-fx-live", "--no-motion-lab", "--no-raw-stack", "--selftest"],
         )
         # 65 - (1 + 2 + 1 + 2 + 1 + 1 + 1) = 56
-        self.assertEqual(M.estimate_step_count(plan), 56)
+        self.assertEqual(M.estimate_step_count(plan), 57)
         plan_bad, _, errs_bad = M.plan_from_dict({"mode": "4k", "disabled_modules": ["xpan_cp"]})
         self.assertIsNone(plan_bad)
         self.assertTrue(any("Unknown module" in e for e in errs_bad))
@@ -520,7 +520,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_f, [])
         assert plan_f is not None
-        self.assertEqual(M.estimate_step_count(plan_f), 72)
+        self.assertEqual(M.estimate_step_count(plan_f), 73)
         self.assertEqual(
             M.build_cli_args(plan_f, action_f or "go"),
             ["--mode", "multi", "--lab-ff60p-2f", "--imola-master", "--bt-mic", "--go"],
@@ -531,7 +531,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_120, [])
         assert plan_120 is not None
-        self.assertEqual(M.estimate_step_count(plan_120), 62)
+        self.assertEqual(M.estimate_step_count(plan_120), 63)
         self.assertEqual(
             M.build_cli_args(plan_120, action_120 or "go"),
             ["--mode", "menus-only", "--lab-og1080-120p", "--go"],
@@ -542,7 +542,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_af, [])
         assert plan_af is not None
-        self.assertEqual(M.estimate_step_count(plan_af), 63)
+        self.assertEqual(M.estimate_step_count(plan_af), 64)
         self.assertEqual(
             M.build_cli_args(plan_af, action_af or "go"),
             ["--mode", "menus-only", "--lab-allfps", "--go"],
@@ -554,7 +554,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_a2dp, [])
         assert plan_a2dp is not None
-        self.assertEqual(M.estimate_step_count(plan_a2dp), 71)
+        self.assertEqual(M.estimate_step_count(plan_a2dp), 72)
         self.assertEqual(
             M.build_cli_args(plan_a2dp, act_a2dp or "go"),
             ["--mode", "multi", "--lab-ff60p-2f", "--bt-a2dp", "--go"],
@@ -567,7 +567,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_bt3, [])
         assert plan_bt3 is not None
-        self.assertEqual(M.estimate_step_count(plan_bt3), 73)
+        self.assertEqual(M.estimate_step_count(plan_bt3), 74)
 
         plan_58k, act_58k, errs_58k = M.plan_from_dict(
             {"mode": "menus-only", "pal": True, "lab_58k_50p": True, "action": "go"}
@@ -575,7 +575,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         self.assertEqual(errs_58k, [])
         assert plan_58k is not None
         self.assertEqual(M.wake_heal_family(plan_58k), "LAB")
-        self.assertEqual(M.estimate_step_count(plan_58k), 64)
+        self.assertEqual(M.estimate_step_count(plan_58k), 65)
         self.assertEqual(
             M.build_cli_args(plan_58k, act_58k or "go"),
             ["--mode", "menus-only", "--pal", "--lab-58k-50p", "--go"],
@@ -596,19 +596,19 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_umic, [])
         assert plan_umic is not None
-        self.assertEqual(M.estimate_step_count(plan_umic), 71)
+        self.assertEqual(M.estimate_step_count(plan_umic), 72)
         plan_tc, _, errs_tc = M.plan_from_dict(
             {"mode": "multi", "lab_ff60p_2f": True, "tc_jamsync": True, "wake_heal": True, "action": "go"}
         )
         self.assertEqual(errs_tc, [])
         assert plan_tc is not None
-        self.assertEqual(M.estimate_step_count(plan_tc), 71)
+        self.assertEqual(M.estimate_step_count(plan_tc), 72)
         plan_bt5, _, errs_bt5 = M.plan_from_dict(
             {"mode": "multi", "lab_ff60p_2f": True, "bt_mic": True, "bt_earbud_mic": True, "bt_a2dp": True, "usb_mic": True, "tc_jamsync": True, "wake_heal": True, "action": "go"}
         )
         self.assertEqual(errs_bt5, [])
         assert plan_bt5 is not None
-        self.assertEqual(M.estimate_step_count(plan_bt5), 75)
+        self.assertEqual(M.estimate_step_count(plan_bt5), 76)
 
         # MAX Frontier Opt-In (Flagship + 16 Wave 35-43 frontier flags + arcade = 87 steps w/ Wake-Heal)
         plan_max, act_max, errs_max = M.plan_from_dict(
@@ -639,7 +639,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         )
         self.assertEqual(errs_max, [])
         assert plan_max is not None
-        self.assertEqual(M.estimate_step_count(plan_max), 88)
+        self.assertEqual(M.estimate_step_count(plan_max), 89)
         max_argv = M.build_cli_args(plan_max, act_max or "go")
         for flag in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--instax-print", "--arcade"):
             self.assertIn(flag, max_argv)

@@ -694,7 +694,7 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(slate_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0);
-    CHECK(g_w40_fsys_probes == 30u && g_w40_fsys_nand_probes == 0u);
+    CHECK(g_w40_fsys_probes == 31u && g_w40_fsys_nand_probes == 0u);
 
     u8 slots[3 * 0x70];
     memset(slots, 0, sizeof(slots));

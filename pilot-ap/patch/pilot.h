@@ -169,6 +169,8 @@ typedef struct PilotApi {
 typedef PilotStatus (*PilotModuleInit)(const PilotApi *api);
 
 const PilotApi *PILOT_GET_API_FN(void);
+void PILOT_BOOT_GUARD_HOLD_FN(const char *module_name);
+void PILOT_BOOT_GUARD_RELEASE_FN(const char *module_name);
 
 /* Optional module model tag for cross-body isolation checks.
  * Compile the module with the same PILOT_MODEL_* macro as the framework. */

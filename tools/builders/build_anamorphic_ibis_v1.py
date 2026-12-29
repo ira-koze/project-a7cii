@@ -135,7 +135,7 @@ LEGACY_EXCL_CP_CAVE_HEADERS = {
     "expected_words_og_multi_cp_pal_c2_v1.h",
 }
 CP_THUMB_HOOK_52B   = bytes.fromhex(
-    "012812d845f6c003c0f21103d3f800c044f24121c5f249318c4506d1043333f8101011b111800120704741f63530108001207047"
+    "012814d81ab445f6c003c0f211031c6844f24121c5f249318c4207d1043333f8100018b11abc1080012070471abc41f63530108001207047"
 )
 # Both CXD90057 BIS DSP and External SPI Servo MCU callers of 0x00ab7afa:
 CP_CALLERS_00AB7AFA = (0x0041CE32, 0x0041CE3C, 0x00A6ACD8, 0x00A6ACE2)
@@ -298,11 +298,15 @@ def verify_ver201_cpapp_and_thumb2():
     assert sum(i.size for i in hk_ins) == len(CP_THUMB_HOOK_52B)
     assert hk_ins[0].mnemonic == "cmp" and hk_ins[-1].mnemonic == "bx" and hk_ins[-4].op_str == "r0, #0x1b35"
     # Verify every internal branch inside the 52 B Thumb-2 hook lands on the fallback movw r0, #0x1b35!
-    fb_va = CP_HOOK_CAVE_VA + 0x2A
+    fb_pop_va   = CP_HOOK_CAVE_VA + 0x2C
+    fb_nopop_va = CP_HOOK_CAVE_VA + 0x2E
     for ins in hk_ins:
-        if ins.mnemonic in ("bhi", "bne", "cbz"):
+        if ins.mnemonic == "bhi":
             tgt_tok = ins.op_str.split(",")[-1].strip().lstrip("#")
-            assert int(tgt_tok, 0) == fb_va, f"Unexpected branch target {ins.mnemonic} {ins.op_str}"
+            assert int(tgt_tok, 0) == fb_nopop_va, f"Unexpected bhi target {ins.op_str}"
+        elif ins.mnemonic in ("bne", "cbz"):
+            tgt_tok = ins.op_str.split(",")[-1].strip().lstrip("#")
+            assert int(tgt_tok, 0) == fb_pop_va, f"Unexpected {ins.mnemonic} target {ins.op_str}"
 
     # 6. Verify 0 collisions across ALL CP expected_words_*.h headers (mailbox+site across ALL;
     #    executable cave 0x00C2FD00..+64 across ALL active Wave 15-41 headers!)

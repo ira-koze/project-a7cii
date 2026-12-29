@@ -644,7 +644,7 @@ def build_sites(labels):
 
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("cinema_vitals_core.h", "cinema_vitals_block.c", "cinema_vitals_loader.c",
-               "ux_toast_bus.h", "scope_dmm_yield.h", "test_cinema_vitals_v1.c"):
+               "ux_toast_bus.h", "scope_dmm_yield.h", "fsys_sd_common.h", "test_cinema_vitals_v1.c"):
         txt = _find_src(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")

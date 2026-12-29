@@ -1675,6 +1675,9 @@ static int be_start_esco_stream(const struct btemic_bsa_api *api, struct btemic_
 #if !defined(HOST_TEST) && !defined(__APPLE__)
 __attribute__((section(".text.6worker"), used, noinline))
 #endif
+#ifndef HOST_TEST
+static void be_ensure_worker(volatile struct btemic_data *d);
+#endif
 void *btemic_worker_main(void *arg) {
     (void)arg;
     volatile struct btemic_data *d = D();
@@ -1849,6 +1852,12 @@ exit_worker:
     be_sync_hud(d);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, BE_WORKER_STOPPED, __ATOMIC_RELEASE);
+#ifndef HOST_TEST
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&d->req_mode, __ATOMIC_ACQUIRE) != BTEMIC_MODE_OFF) {
+        be_ensure_worker(d);
+    }
+#endif
     return (void *)0;
 }
 

@@ -818,7 +818,7 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     g_w40_fsys_scenario = 3; g_w40_fsys_probes = 0u; g_w40_fsys_nand_probes = 0u;
     g_w40_fsys_mount_mask = 0xFFFFFFFFu;
     CHECK(vitals_probe_sd_drive(w40_mock_gdl, w40_mock_gmd) == 0 &&
-          g_w40_fsys_probes == 30u && g_w40_fsys_nand_probes == 0u,
+          g_w40_fsys_probes == 31u && g_w40_fsys_nand_probes == 0u,
           "W40 NAND-only (/dev/nflasha15 mounted) fails closed (drv==0, 0 NAND probes!)");
 
     /* W43: Sony-native media_slots (0x07E5D0F8, /nondev/rm2 mtype==3) resolves SD even when Fsys_GetDriveLetter==0, rejects /dev/nflash*! */

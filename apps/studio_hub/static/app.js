@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v44.4 Client
+/* Project a7C II — Cinema Lab Studio Hub v45.0 Client
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -2227,7 +2227,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 388);
+        const expected = Number(ws.helpers_expected || 393);
         if (!needsSetup && state.activeJobKind !== "workspace_setup_run") {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -4676,7 +4676,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "44.4",
+    version: "45.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

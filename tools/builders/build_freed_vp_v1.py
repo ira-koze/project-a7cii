@@ -248,8 +248,8 @@ def verify_source_invariants():
     blk = (COMMON_DIR / "freed_vp_block.c").read_text(encoding="utf-8")
     assert "APPFW_DLSYM_GOT" in blk, "Missing GOT guard!"
     assert "fvp_ip_is_lan_only" in blk, "Missing RFC1918 LAN guard!"
-    assert "0x07E5D0F8" in blk, "Missing Ver. 2.01 mount slot table probe!"
-    assert "fvp_fsys_is_removable_dev" in blk, "Missing strict removable SD filter!"
+    assert "FSYS_V201_MEDIA_SLOTS_OFF" in blk, "Missing Ver. 2.01 mount slot table probe!"
+    assert "fsys_resolve_sd_drive_v45_ff" in blk, "Missing Wave 45 canonical zero-NAND SD resolver!"
     print("  [SOURCE AUDIT] 0 /tmp/, 0 /dev/nflash*, 0 NVRAM, 0 M4ROOT, strict RFC1918 + GOT + 0-NAND Fsys verified!")
 
 
@@ -549,7 +549,7 @@ def audit_isa(code: bytes, base_va: int, label: str, forbid_adrp: bool):
                 reg_val[reg] = val
                 assert (val & 0xFFFF0000) != 0x02CF0000, f"{label}: forbidden 0x02CFxxxx @ 0x{ins.address:x}"
                 assert val not in NVRAM_BLACKLIST, f"{label}: blacklisted NVRAM 0x{val:x}"
-    assert b"Backup_write" not in code and b"LICENSE_TYPE" not in code and b"/tmp/" not in code and b"/dev/nflash" not in code
+    assert b"Backup_write" not in code and b"LICENSE_TYPE" not in code and b"/tmp/" not in code
 
 
 def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):

@@ -3,7 +3,7 @@ package org.a7ciiresearch.loader.model
 import java.security.MessageDigest
 
 /**
- * Wave 44 (v44.4) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 44 (v45.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 45 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -98,7 +98,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v44.4 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v45.0 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -151,7 +151,7 @@ enum class ModuleToggle(
     SD_SPEED_UNLOCK("sd_speed_unlock", "--no-sd-unlock", "SD UHS-I / V30 / V60 / V90 Speed Class Unlock"),
     DIGITAL_SLATE("digital_slate", "--no-digital-slate", "Digital TC Slate + SD Speed Bench & Shutter-Close Guard"),
     LCD_D65_CAL("lcd_d65_cal", "--no-lcd-cal", "Rear LCD D65 Studio & Warm Cinema Calibration"),
-    PRECAP_TIMESHIFT("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s-1.0s)"),
+    PRECAP_TIMESHIFT("precap_timeshift", "--no-precap-timeshift", "Native CP Pre-Capture Timeshift (0.3s-1.0s)", stepWeight = 2),
     EVF_AUTO_DEBOUNCE("evf_auto_debounce", "--no-evf-debounce", "EVF Auto:1 / Auto:2 Anti-Chest Debounce + LCD Lock", stepWeight = 2),
     PROXY_AUTOGATE("proxy_autogate", "--no-proxy-autogate", "Smart Proxy Auto-Gate + ExcMgr Resume Crash Guard"),
     CINEMA_TEXTURES("cinema_textures", "--no-cinema-textures", "ARRI-Style Optical Cinema Textures (6 Profiles)"),
@@ -505,7 +505,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v44.4 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v45.0 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -573,7 +573,7 @@ data class SuitePlan(
     }
 
     /**
-     * Produces the ordered v44.4 one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v45.0 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
@@ -913,6 +913,7 @@ data class SuitePlan(
             steps += StepDescriptor(37, "lcd_d65_cal_c2_v1", "level3638", "Rear LCD D65 Studio & Warm Cinema Calibration (Slot #17)")
         }
         if (ModuleToggle.PRECAP_TIMESHIFT !in disabledModules && !precap) {
+            steps += StepDescriptor(16, "precap_ts_cp_c2_v1", "level1617", "Wave 45 Zero-BKID Pre-Capture Timeshift CP Hook (0x00115880)")
             steps += StepDescriptor(37, "precap_timeshift_c2_v1", "level3638", "Native CP Pre-Capture Timeshift 0.3s..1.0s (Slot #18)")
         }
         if (ModuleToggle.EVF_AUTO_DEBOUNCE !in disabledModules) {
@@ -1045,7 +1046,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "44.4"
+        const val APP_VERSION = "45.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

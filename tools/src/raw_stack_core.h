@@ -27,6 +27,14 @@
 #ifndef RAW_STACK_CORE_H
 #define RAW_STACK_CORE_H
 
+#if (defined(_WIN32) || defined(__x86_64__)) && !defined(HOST_TEST)
+#define HOST_TEST 1
+#include "fsys_sd_common.h"
+#undef HOST_TEST
+#else
+#include "fsys_sd_common.h"
+#endif
+
 typedef unsigned char      u8;
 typedef signed char        i8;
 typedef unsigned short     u16;
@@ -437,110 +445,23 @@ static inline int rs_str_pfx(const char *s, const char *p) {
 }
 
 static inline int rs_is_forbidden_nand_dev(const char *s) {
-    return rs_str_pfx(s, "/dev/nflash");
+    return fsys_cmn_is_forbidden_nand_dev(s);
 }
 
 static inline char rs_norm_sd_drive_mask(int raw_letter, u32 mount_mask, int chk_mask) {
-    char c = (char)(raw_letter & 0xFF);
-    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-    if (c < 'A' || c > 'Z') return 0;
-    if (chk_mask && ((mount_mask >> (u32)(c - 'A')) & 1u) == 0u) return 0;
-    return c;
+    return fsys_cmn_norm_drive_letter(raw_letter, mount_mask, chk_mask);
 }
 
-typedef int (*rs_fsys_getdrv_fn_t)(const char *dev);
-typedef u32 (*rs_fsys_getmnt_fn_t)(void);
-typedef int (*rs_fsys_probe_dcim_fn_t)(char drv, void *ctx);
+typedef fsys_cmn_getdrv_fn_t     rs_fsys_getdrv_fn_t;
+typedef fsys_cmn_getmnt_fn_t     rs_fsys_getmnt_fn_t;
+typedef fsys_cmn_probe_dcim_fn_t rs_fsys_probe_dcim_fn_t;
 
-/* Strict 0-NAND 3-Tier Ver. 2.01 SD Drive Resolver:
- *   Tier 1: Sony exec_mount media_slots (0x07E5D0F8, 3 x 0x70 B), skipping any /dev/nflash*
- *   Tier 2: Fsys_GetDriveLetter on /nondev/rm2..3 + all 28 removable /dev/ entries from m_deviceFileInfo
- *           (uses chk_mask = have_mask && mask != 0 so transient mask==0 never falsely rejects a seated SD!)
- *   Tier 3: Strict 0-NAND mounted-drive fallback -- masks out ALL 7 libInfraFsys.so /dev/nflasha* NAND
- *           drives (15,23,24,25,27,28,29) and verifies read-only X:/DCIM directory existence via probe_dcim. */
 static inline char rs_resolve_sd_drive_3tier(rs_fsys_getdrv_fn_t get_drv,
                                              rs_fsys_getmnt_fn_t get_mnt,
                                              const volatile u8 *media_slots,
                                              rs_fsys_probe_dcim_fn_t probe_dcim,
                                              void *probe_ctx) {
-    static const char rm_devs_z[] = "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0";
-    static const char sd_sufs_z[] =
-        "mmcaa\0" "mmca\0" "mmcab\0" "mmcac\0" "mmcad\0"
-        "mmcba\0" "mmcb\0" "mmcbb\0" "mmcbc\0" "mmcbd\0"
-        "mmcca\0" "mmcc\0" "mmccb\0" "mmccc\0" "mmccd\0"
-        "ms\0"    "mssdadp0\0" "mssdadp1\0"
-        "sda\0"   "sdb\0"  "sdc\0"   "sdd\0"
-        "sxs_blk0\0" "sxs_blk1\0" "usb_ext0\0" "nvme0n1\0" "nvme1n1\0" "nvme2n1\0";
-    static const char nand_sufs_z[] = "15\0" "23\0" "24\0" "25\0" "27\0" "28\0" "29\0";
-
-    int have_mask = (get_mnt != (rs_fsys_getmnt_fn_t)0) ? 1 : 0;
-    u32 mask      = have_mask ? get_mnt() : 0u;
-    int chk_mask  = (have_mask && mask != 0u) ? 1 : 0;
-    char drv = 0, cand_drv = 0;
-
-    if (media_slots) {
-        for (u32 s = 0u; s < 3u; s++) {
-            const volatile u8 *ent = media_slots + s * 0x70u;
-            char sdev[24];
-            for (u32 j = 0u; j < 21u; j++) {
-                sdev[j] = (char)ent[4u + j];
-                if (sdev[j] == '\0') break;
-            }
-            sdev[21] = '\0';
-            if (rs_is_forbidden_nand_dev(sdev)) continue;
-            char sd = rs_norm_sd_drive_mask((int)ent[0x19u], mask, chk_mask);
-            if (sd == 0) continue;
-            u32 mtype = (u32)ent[0x1cu] | ((u32)ent[0x1du] << 8u) |
-                        ((u32)ent[0x1eu] << 16u) | ((u32)ent[0x1fu] << 24u);
-            u32 st28  = (u32)ent[0x28u] | ((u32)ent[0x29u] << 8u) |
-                        ((u32)ent[0x2au] << 16u) | ((u32)ent[0x2bu] << 24u);
-            if (mtype == 3u || mtype == 9u || rs_str_pfx(sdev, "/nondev/rm") || rs_str_pfx(sdev, "/dev/mmc")) {
-                drv = sd;
-                break;
-            } else if (cand_drv == 0 && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
-                cand_drv = sd;
-            }
-        }
-    }
-
-    if (drv == 0 && get_drv) {
-        for (const char *p = rm_devs_z; *p && drv == 0; ) {
-            drv = rs_norm_sd_drive_mask(get_drv(p), mask, chk_mask);
-            while (*p++) {}
-        }
-        char devp[20];
-        devp[0] = '/'; devp[1] = 'd'; devp[2] = 'e'; devp[3] = 'v'; devp[4] = '/';
-        for (const char *p = sd_sufs_z; *p && drv == 0; ) {
-            u32 k = 0u;
-            while (p[k] && k < 14u) { devp[5u + k] = p[k]; k++; }
-            devp[5u + k] = '\0';
-            drv = rs_norm_sd_drive_mask(get_drv(devp), mask, chk_mask);
-            while (*p++) {}
-        }
-    }
-
-    if (drv == 0 && mask != 0u && get_drv && probe_dcim) {
-        u32 nand_mask = 0u;
-        char np[20];
-        const char *npfx = "/dev/nflasha";
-        for (u32 k = 0u; k < 12u; k++) np[k] = npfx[k];
-        for (const char *p = nand_sufs_z; *p; ) {
-            np[12] = p[0]; np[13] = p[1]; np[14] = '\0';
-            char nd = rs_norm_sd_drive_mask(get_drv(np), 0u, 0);
-            if (nd != 0) nand_mask |= (1u << (u32)(nd - 'A'));
-            while (*p++) {}
-        }
-        u32 rem = mask & ~nand_mask;
-        for (u32 b = 0u; b < 26u && drv == 0; b++) {
-            if (((rem >> b) & 1u) != 0u) {
-                char c = (char)('A' + b);
-                if (probe_dcim(c, probe_ctx)) drv = c;
-            }
-        }
-    }
-
-    if (drv == 0) drv = cand_drv;
-    return drv;
+    return fsys_resolve_sd_drive_v45(get_drv, get_mnt, media_slots, probe_dcim, probe_ctx);
 }
 
 #endif /* RAW_STACK_CORE_H */

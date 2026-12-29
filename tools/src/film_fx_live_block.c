@@ -106,6 +106,9 @@ struct ffx_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #define FFX_PEER_OG_MAGIC_PAL  0x50474F4Du /* 'MOGP' */
 #define FFX_PEER_FF60_LEAF_VA  0x05AA80B0UL
 #define FFX_PEER_FF60_MAGIC    0x50303646u /* 'F60P' */
+#define FFX_CP_OG_REG_BASE     0x00115780u /* 64B-aligned RO CP OG_MODE_REG_CP */
+#define FFX_CP_LINE_A_BASE     0x001f8f40u /* 64B-aligned RO CP LINE_A (single-mode OG fallback) */
+#define FFX_CP_LINE_A_OFF      0x0cu       /* 0x001f8f4c == 0 -> 3:2 Open Gate active! */
 
 /* 24 fps cinema grain cadence (1000 / 24 = 41.67 ms) */
 #define FFX_GRAIN_CADENCE_MS   41u
@@ -228,6 +231,7 @@ struct ffx_data {
     u32 cached_stride;
     u32 last_rendered_preset;
     u32 lc_dup_streak;
+    u32 cp_og_mode;
 
     u64 last_grain_ms;
     u64 scratch_ptr;        /* volatile pointer to lazy struct ffx_scratch (0 when unmapped) */
@@ -548,7 +552,12 @@ static u32 probe_peer_og_mode(void) {
     u32 e_avail = h32[6]; /* hdr.e_avail @ +0x18 */
     u64 dp = h64[2];      /* hdr.data    @ +0x10 */
     if (blk + (u64)e_avail != fn_va || dp < 0x10000ULL || (dp & 0xfffULL) != 0ULL) return 0u;
-    u32 m = __atomic_load_n(&((const volatile u32 *)dp)[3], __ATOMIC_ACQUIRE);
+    const volatile u32 *dw = (const volatile u32 *)dp;
+    /* Return 0xFF sentinel when og_menu has never been queried (gets==0 && commits==0)
+     * so cold-boot --mode multi / --mode single falls back to live CP OG_MODE_REG_CP! */
+    if (__atomic_load_n(&dw[1], __ATOMIC_ACQUIRE) == 0u &&
+        __atomic_load_n(&dw[2], __ATOMIC_ACQUIRE) == 0u) return 0xFFu;
+    u32 m = __atomic_load_n(&dw[3], __ATOMIC_ACQUIRE);
     return (m <= 6u) ? m : 0u;
 }
 
@@ -930,6 +939,28 @@ static u32 label_make(void) {
     return rc;
 }
 
+/* Sample RO CP OG_MODE_REG_CP (0x00115780) + single-mode CP LINE_A (0x001f8f4c) while DMM is held */
+static void ffx_refresh_cp_og_mode_ro(struct ffx_worker_io *io, volatile struct ffx_data *d) {
+    u8 og_raw[64];
+    if (ffx_cp_read_ro(io, FFX_CP_OG_REG_BASE, og_raw, 64u)) {
+        u32 ogw = ffx_rd32(og_raw);
+        if ((ogw & 0xFFFF0000u) == 0x4F470000u) {
+            u32 oi = ogw & 0xFFFFu;
+            d->cp_og_mode = (oi <= 6u) ? oi : 0u;
+        } else if (ogw == 0u) {
+            u8 la_raw[64];
+            if (ffx_cp_read_ro(io, FFX_CP_LINE_A_BASE, la_raw, 64u) &&
+                ffx_rd32(la_raw + FFX_CP_LINE_A_OFF) == 0u) {
+                d->cp_og_mode = 1u;
+            } else {
+                d->cp_og_mode = 0u;
+            }
+        } else {
+            d->cp_og_mode = 0u;
+        }
+    }
+}
+
 #else /* HOST_TEST stubs */
 extern struct ffx_data g_ffx_host_data;
 #define DATA() ((volatile struct ffx_data *)&g_ffx_host_data)
@@ -1021,6 +1052,9 @@ static int ffx_prc_read_chunk_ro(struct ffx_worker_io *io, const struct ffx_prc_
         return (ffx_host_devmem_read_ro(pd->y_phys + rel_off, dst, len) == 0) ? 1 : 0;
     }
     return 0;
+}
+static void ffx_refresh_cp_og_mode_ro(struct ffx_worker_io *io, volatile struct ffx_data *d) {
+    (void)io; (void)d;
 }
 #endif
 
@@ -1241,6 +1275,9 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
                 break;
             }
         }
+        if (cap_ok && sm == 3u) {
+            ffx_refresh_cp_og_mode_ro(io, d);
+        }
         if (cap_ok) {
             d->have_cached_uyvy = 1u;
             d->cached_src_h     = src_h;
@@ -1293,7 +1330,11 @@ static int ffx_worker_step(struct ffx_worker_io *io, struct ffx_scratch *sc) {
      *   Stills (sm==2) OR Open Gate Movie (og_mode in {1,2,6} / ff60_mode==2) OR src_h>=200 -> FULL [0..480)!
      *   2.4:1 CinemaScope Movie (og_mode in {3..5} / ff60_mode==3) -> [106..374)!
      *   Stock 16:9 Movie -> [60..420)! */
-    u32 og_mode   = (sm == 3u) ? probe_peer_og_mode() : 0u;
+    u32 og_mode   = 0u;
+    if (sm == 3u) {
+        u32 pog = probe_peer_og_mode();
+        og_mode = (pog == 0xFFu) ? d->cp_og_mode : pog;
+    }
     u32 ff60_mode = (sm == 3u) ? probe_peer_ff60p_mode() : 0u;
     u32 out_y0 = LH_ACTIVE_Y0;
     u32 out_h  = LH_ACTIVE_H;

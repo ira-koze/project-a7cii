@@ -369,21 +369,25 @@ __attribute__((noinline))
 static void vl_fsys_init(volatile struct vlens_data *d) {
     if (d->fsys_inited) return;
     dlsym_t sym = vl_get_dlsym();
-    if (sym) {
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+    if (sym || rdy) {
         static const char syms_z[] =
             "Fsys_GetMountDrives\0" "Fsys_GetDriveLetter\0"
             "Fsys_Open\0"           "Fsys_Close\0" "Fsys_Read\0";
         static const u32 plt_offs[5] = {
-            0u, 0x0165d660u, 0x0165e3f0u, 0x0165fa20u, 0x0165dcc0u
+            0u, (u32)FSYS_V201_PLT_GET_DRV, (u32)FSYS_V201_PLT_OPEN,
+            (u32)FSYS_V201_PLT_CLOSE, (u32)FSYS_V201_PLT_READ
+        };
+        static const u32 got_offs[5] = {
+            0u, (u32)FSYS_V201_GOT_GET_DRV, (u32)FSYS_V201_GOT_OPEN,
+            (u32)FSYS_V201_GOT_CLOSE, (u32)FSYS_V201_GOT_READ
         };
         for (u32 i = 0u; i < 5u; i++) {
-            d->fsys_fn[i] = sym((void *)0, vl_zstr_nth(syms_z, i));
-        }
-        for (u32 i = 1u; i < 5u; i++) {
-            if (!d->fsys_fn[i] && plt_offs[i] != 0u &&
-                *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
-                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
+            void *fn = sym ? sym((void *)0, vl_zstr_nth(syms_z, i)) : (void *)0;
+            if (!fn && plt_offs[i] != 0u) {
+                fn = fsys_cmn_plt_fallback(H.base, rdy, (u64)plt_offs[i], (u64)got_offs[i]);
             }
+            d->fsys_fn[i] = fn;
         }
     }
     u32 any_fsys = (d->fsys_fn[0] || d->fsys_fn[1] || d->fsys_fn[2] ||
@@ -404,24 +408,21 @@ static u32 vl_hw_read_lenses_cfg(volatile struct vlens_data *d, char *out_buf, u
         return 0u;
     }
     if (d->fsys_avail == 1u) {
-        int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
-        u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
-        int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-        char drv = vlens_fsys_probe_removable(gdl, mask, have_mask);
-        if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-            int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
-            for (u32 s = 0u; s < 3u; ++s) {
-                const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-                char sdev[22];
-                for (u32 j = 0u; j < 21u; ++j) sdev[j] = (char)sl[0x04u + j];
-                sdev[21] = '\0';
-                if (sdev[0] == '/' && sdev[1] == 'd' && sdev[5] == 'n' && sdev[6] == 'f') continue;
-                u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-                if (mtype != 3u && mtype != 9u && !vlens_fsys_is_removable_dev(sdev)) continue;
-                char sdrv = vlens_fsys_validate_one((int)sl[0x19u], mask, slot_chk);
-                if (sdrv != 0) { drv = sdrv; break; }
-            }
+        static const char s_ff[] = "Fsys_FindFirst";
+        int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+        dlsym_t sym = vl_get_dlsym();
+        void *ff = sym ? sym((void *)0, s_ff) : (void *)0;
+        if (!ff) {
+            ff = fsys_cmn_plt_fallback(H.base, rdy, FSYS_V201_PLT_FIND_FIRST, FSYS_V201_GOT_FIND_FIRST);
         }
+        const volatile u8 *slots = rdy
+            ? (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF)
+            : (const volatile u8 *)0;
+        char drv = fsys_resolve_sd_drive_v45_ff(
+            (fsys_cmn_getdrv_fn_t)d->fsys_fn[1],
+            (fsys_cmn_getmnt_fn_t)d->fsys_fn[0],
+            slots,
+            (fsys_cmn_findfirst_fn_t)ff);
         d->fsys_drv = (u32)(u8)drv;
         if (drv == 0) {
             /* FAIL CLOSED: 0 NAND, NEVER fallback to /mnt/sd* when libInfraFsys.so present! */

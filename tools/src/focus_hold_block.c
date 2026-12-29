@@ -181,6 +181,7 @@ struct fh_data {
     u32 natv_card_hidden;    /* 1 once user dismisses Snap strip with MENU (pill stays live) */
     u32 natv_last_seq;       /* last NATV action_seq consumed from menu_icons_ux */
     u32 natv_card_sig;       /* cached NATV bottom strip signature to avoid 20 Hz bus churn */
+    u32 ui_radio;            /* Wave 45: unlatched radio index (FH_NROWS -> 0x250E when Row 5 Snap active!) */
     u64 rec[FH_NLABELS * 2u];
 };
 _Static_assert(sizeof(struct fh_data) <= 4096u, "fh_data fits in 4096 B page");
@@ -884,7 +885,7 @@ static void fh_poll_natv_strip_keys(volatile struct fh_data *d, u32 shut) {
         if (next_latch != 0u) {
             fh_snap_restore_if_saved(d);
             d->snap_last_target_mm = 0u;
-            fh_emit_toast("AF-LOCK LATCHED Â· [L/R] SNAP", UX_PRIO_ACTION, UX_ACCENT_GOLD, FH_TOAST_STD_MS);
+            fh_emit_toast("AF-LOCK LATCHED * [L/R] SNAP", UX_PRIO_ACTION, UX_ACCENT_GOLD, FH_TOAST_STD_MS);
         } else {
             u32 fmm = 0u, apsc = 0u;
             u16 fno = 0u;
@@ -1230,14 +1231,27 @@ u32 fh_cond(void) {
     return 1u;
 }
 
+static int fh_live_ui_ready(void) {
+#ifdef HOST_TEST
+    return 1;
+#else
+    return camera_runtime_ready();
+#endif
+}
+
+/* 100% Lock-Free Menu Getter (0 svc, 0 bl, 0 blr).
+ * Wave 45: When Row 5 (Snap Focus / Lock) is committed on live camera UI, ui_radio is set to
+ * FH_NROWS (6u -> 0x01B5A3A0 returns 0x250E unlatched!) so re-clicking Row 5 ALWAYS runs
+ * fh_commit() to cycle 2.5m -> 5.0m -> Hyperfocal -> 1.5m -> AF-Lock -> 2.5m, AND clicking
+ * Row 0 (Off) ALSO runs fh_commit() to restore AF-C! */
 __attribute__((used, noinline))
 u32 fh_get(void) {
     volatile struct fh_data *d = DATA();
     d->gets++;
     u32 st = __atomic_load_n(&d->staged, __ATOMIC_ACQUIRE);
     if (st >= 1u && st <= FH_NROWS) return st - 1u;
-    u32 last = d->last;
-    return (last < FH_NROWS) ? last : 0u;
+    u32 r = __atomic_load_n(&d->ui_radio, __ATOMIC_ACQUIRE);
+    return (r <= FH_NROWS) ? r : 0u;
 }
 
 __attribute__((used, noinline))
@@ -1270,6 +1284,11 @@ u32 fh_commit(u32 alias) {
 
     u32 prev_last = d->last;
     d->last = idx;
+    if (idx == FH_ROW_AFLOCK_TOGGLE) {
+        __atomic_store_n(&d->ui_radio, fh_live_ui_ready() ? FH_NROWS : idx, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&d->ui_radio, idx, __ATOMIC_RELEASE);
+    }
     u32 need_worker = 0u;
     if (idx == FH_ROW_OFF) {
         __atomic_store_n(&d->mode,        FH_ROW_OFF,  __ATOMIC_RELEASE);

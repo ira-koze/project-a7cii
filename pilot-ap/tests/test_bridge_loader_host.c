@@ -594,6 +594,46 @@ int main(int argc, char **argv)
         CHECK(pilot_boot_guard_is_settle_pending() == 0, "settle thread stopped cleanly on shutdown");
         CHECK(sim_sd_find("X:/pilot/.boot_guard") >= 0,
               ".boot_guard NOT deleted when shutdown interrupts settle window");
+
+        /* Async worker hold keeps .boot_guard ARMED past settle_ms until released! */
+        init_sim_pilot_runtime();
+        CHECK(pilot_boot_guard_arm("project_a7cii_bridge.so", 0xCAFEBABE12345678ULL, 1u) == PILOT_STATUS_OK,
+              "arm .boot_guard before async hold test");
+        PILOT_BOOT_GUARD_HOLD_FN("project_a7cii_bridge.so");
+        CHECK(pilot_boot_guard_get_hold_count() == 1, "boot_guard hold refcount == 1");
+        pilot_boot_guard_start_settle(40u);
+        {
+            /* Wait 90 ms (> 2x settle_ms) while hold is still active: MUST stay ARMED! */
+            struct timespec ts = {0, 90000000l};
+            (void)nanosleep(&ts, NULL);
+        }
+        CHECK(sim_sd_find("X:/pilot/.boot_guard") >= 0,
+              ".boot_guard MUST remain armed while async bridge worker holds refcount");
+        PILOT_BOOT_GUARD_RELEASE_FN("project_a7cii_bridge.so");
+        CHECK(pilot_boot_guard_get_hold_count() == 0, "boot_guard hold refcount == 0 after release");
+        for (int t = 0; t < 50 && pilot_boot_guard_is_settle_pending(); ++t) {
+            struct timespec ts = {0, 10000000l};
+            (void)nanosleep(&ts, NULL);
+        }
+        CHECK(pilot_boot_guard_is_settle_pending() == 0, "settle completed after async hold release");
+        CHECK(sim_sd_find("X:/pilot/.boot_guard") < 0,
+              ".boot_guard deleted ONLY after async hold released + full settle elapsed");
+
+        /* Hung async worker exceeding max_hold_ms fails CLOSED (keeps .boot_guard ARMED!) */
+        init_sim_pilot_runtime();
+        pilot_safemode_set_test_max_hold_ms(50u);
+        CHECK(pilot_boot_guard_arm("hung_async_mod.so", 0xDEAD0000BEEF0001ULL, 1u) == PILOT_STATUS_OK,
+              "arm .boot_guard before hold-timeout test");
+        PILOT_BOOT_GUARD_HOLD_FN("hung_async_mod.so");
+        pilot_boot_guard_start_settle(30u);
+        for (int t = 0; t < 40 && pilot_boot_guard_is_settle_pending(); ++t) {
+            struct timespec ts = {0, 10000000l};
+            (void)nanosleep(&ts, NULL);
+        }
+        CHECK(pilot_boot_guard_is_settle_pending() == 0, "settle exited cleanly on hold timeout");
+        CHECK(sim_sd_find("X:/pilot/.boot_guard") >= 0,
+              ".boot_guard MUST stay armed when async worker exceeds max_hold_ms");
+        PILOT_BOOT_GUARD_RELEASE_FN("hung_async_mod.so");
     }
 
     /* 4. Live AArch64 DT_INIT_ARRAY step execution tests (under QEMU AArch64!) */

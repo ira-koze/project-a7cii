@@ -64,6 +64,8 @@ USB_PROBE_READS = 100
 WBI2_MAGIC = b"WBI2"
 WBI_VALID_SIZES = (512, 4096, 65536)
 MAX_STAGE_DSO_BYTES = 65_520
+PILOT_USB_TIMEOUT_MS = 90_000
+PILOT_CLI_SUBPROCESS_TIMEOUT_S = 240
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -582,17 +584,30 @@ class PilotCliTransport(CameraTransport):
         sess_completed = False
         with P.c.Session("pilot_ap_identity_gate", write=False, test="CT6") as sess:
             inner = service.connect(sess)
-            vid, pid = inner.getId()
-            cig.verify_service_device_id(vid, pid, stop_exc=RuntimeError)
-            P.R.service_session(
-                sess,
-                inner,
-                lambda cam: summary_box.append(
-                    cig.verify_camera_identity(sess, cam, P.R.read, RuntimeError, tag="pilot_ap_flasher")
-                ),
-                b"\x00" * 16,
-            )
-            sess_completed = True
+            prev_to = getattr(inner, "default_timeout", None)
+            if prev_to is not None:
+                try:
+                    inner.default_timeout = max(int(prev_to), PILOT_USB_TIMEOUT_MS)
+                except Exception:
+                    pass
+            try:
+                vid, pid = inner.getId()
+                cig.verify_service_device_id(vid, pid, stop_exc=RuntimeError)
+                P.R.service_session(
+                    sess,
+                    inner,
+                    lambda cam: summary_box.append(
+                        cig.verify_camera_identity(sess, cam, P.R.read, RuntimeError, tag="pilot_ap_flasher")
+                    ),
+                    b"\x00" * 16,
+                )
+                sess_completed = True
+            finally:
+                if prev_to is not None:
+                    try:
+                        inner.default_timeout = prev_to
+                    except Exception:
+                        pass
         if not sess_completed or not summary_box or summary_box[0].get("verified") is not True:
             raise RuntimeError("IDENTITY REFUSED: 5-partition SHA-256 identity gate did not complete; 0 NAND bytes written.")
         self._identity_gate_summary = summary_box[0]
@@ -634,7 +649,22 @@ class PilotCliTransport(CameraTransport):
         ]
         env = os.environ.copy()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+        env["PILOT_USB_TIMEOUT_MS"] = str(PILOT_USB_TIMEOUT_MS)
+        env["A7CII_USB_TIMEOUT_MS"] = str(PILOT_USB_TIMEOUT_MS)
+        try:
+            r = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                timeout=PILOT_CLI_SUBPROCESS_TIMEOUT_S,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"pilot-cli `flash {subcmd}` timed out after {PILOT_CLI_SUBPROCESS_TIMEOUT_S}s (fail-closed)"
+            ) from exc
         if r.returncode != 0:
             detail = (r.stderr or r.stdout or "").strip()
             raise RuntimeError(
@@ -1144,19 +1174,215 @@ def resolve_writer_path(explicit_writer: Path | None, pilot_dso: Path) -> Path:
     return ROOT / "dist" / "a7c2-pilot-ap-pkg" / "pilot_ap_flash_a7c2.so"
 
 
+def resolve_rehearse_path(explicit_rehearse: Path | None, pilot_dso: Path) -> Path:
+    if explicit_rehearse is not None:
+        return explicit_rehearse
+    sibling = pilot_dso.parent / "pilot_rehearse_a7c2.so"
+    if sibling.is_file():
+        return sibling
+    return ROOT / "dist" / "a7c2-pilot-ap-pkg" / "pilot_rehearse_a7c2.so"
+
+
+def verify_staged_sd_tree_offline(sd_root: Path) -> dict:
+    """Cryptographically verify a staged /pilot/ SD tree (modules.json + bridge ELF64 + step SHA-256s)."""
+    pilot_dir = sd_root / "pilot"
+    mod_json_path = pilot_dir / "modules.json"
+    if not mod_json_path.is_file():
+        raise RuntimeError(f"SD rehearsal FAILED: missing {mod_json_path}")
+    mj = json.loads(mod_json_path.read_text(encoding="utf-8"))
+    if mj.get("schema") != "pilot.modules.v2" or mj.get("model") != "a7c2" or mj.get("firmware") != EXPECTED_FIRMWARE:
+        raise RuntimeError(f"SD rehearsal FAILED: invalid modules.json metadata: {mj!r}")
+    if mj.get("require_sha256") is not True:
+        raise RuntimeError("SD rehearsal FAILED: modules.json must enforce require_sha256=true")
+    mods = mj.get("modules")
+    if not isinstance(mods, list) or not mods:
+        raise RuntimeError("SD rehearsal FAILED: modules.json has empty modules list")
+
+    verified_modules: list[str] = []
+    verified_steps = 0
+    for entry in mods:
+        if not isinstance(entry, dict) or entry.get("model") != "a7c2":
+            raise RuntimeError(f"SD rehearsal FAILED: foreign or malformed module entry: {entry!r}")
+        mname = str(entry.get("name", ""))
+        if not mname or "/" in mname or "\\" in mname or ".." in mname:
+            raise RuntimeError(f"SD rehearsal FAILED: unsafe module filename: {mname!r}")
+        mpath = pilot_dir / "modules" / mname
+        raw_mod = validate_aarch64_elf64_file(mpath, f"SD module {mname}", max_bytes=256 * 1024)
+        exp_sha = str(entry.get("sha256", "")).strip().lower()
+        if len(exp_sha) != 64 or sha256_bytes(raw_mod) != exp_sha:
+            raise RuntimeError(f"SD rehearsal FAILED: SHA-256 mismatch on {mpath}")
+        if b"pilot_module_model_a7c2\x00" not in raw_mod:
+            raise RuntimeError(f"SD rehearsal FAILED: {mname} missing pilot_module_model_a7c2 export tag")
+        verified_modules.append(mname)
+
+        stem = mname[:-3] if mname.endswith(".so") else mname
+        prof_path = pilot_dir / "modules" / stem / "profile.txt"
+        if prof_path.is_file():
+            for raw_line in prof_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#") or not line.startswith("step="):
+                    continue
+                parts = line[len("step="):].strip().split()
+                if len(parts) < 2:
+                    raise RuntimeError(f"SD rehearsal FAILED: malformed step line in profile.txt: {line!r}")
+                sname, ssha = parts[0], parts[1].lower()
+                if "/" in sname or "\\" in sname or ".." in sname:
+                    raise RuntimeError(f"SD rehearsal FAILED: unsafe step filename: {sname!r}")
+                spath = pilot_dir / "modules" / stem / sname
+                sbytes = validate_aarch64_elf64_file(spath, f"SD bridge step {sname}")
+                if len(ssha) != 64 or sha256_bytes(sbytes) != ssha:
+                    raise RuntimeError(f"SD rehearsal FAILED: step SHA-256 mismatch on {sname}")
+                verified_steps += 1
+
+    return {
+        "sd_verified": True,
+        "modules_verified": verified_modules,
+        "steps_verified": verified_steps,
+        "disable_marker": (pilot_dir / "disable").exists(),
+    }
+
+
+def run_live_ct6_ram_rehearsal(rehearse_dso: Path, *, _sim_driver=None) -> dict:
+    """Execute 0-NAND pilot_rehearse_a7c2.so in camera RAM over CT6 USB Service Mode."""
+    rehearse_bytes = validate_aarch64_elf64_file(rehearse_dso, "RAM rehearsal DSO (--rehearse-dso)")
+    rehearse_sha = sha256_bytes(rehearse_bytes)
+    cig = _import_camera_identity_gate()
+    ct6_dir = _find_ct6_dir()
+    if str(ct6_dir) not in sys.path:
+        sys.path.insert(0, str(ct6_dir))
+    import c2_level_run as P  # type: ignore
+    import ct1_stage2_service as service  # type: ignore
+
+    P.install()
+    P.c.use_pmca()
+    cig.install_identity_gate(P.R, P.c, service, service_required=(_sim_driver is None))
+    if _sim_driver is None:
+        msc, senser = service.libusb_devices()
+        if len(msc) + len(senser) != 1:
+            raise RuntimeError(
+                f"REHEARSE REFUSED (ambiguous Sony USB device count: {len(msc)} MSC + {len(senser)} Service): 0 NAND bytes written."
+            )
+        if len(msc) == 1:
+            cig.verify_msc_device_id(getattr(msc[0], "idVendor", None), getattr(msc[0], "idProduct", None), stop_exc=RuntimeError)
+        else:
+            cig.verify_service_device_id(getattr(senser[0], "idVendor", None), getattr(senser[0], "idProduct", None), stop_exc=RuntimeError)
+
+    sony_res_wire = b"../../tmp/Sony_Test_Result"
+    out_box: list[dict] = []
+    stop_box: list[str] = []
+    sess_cls = getattr(P.c, "JiritsuSession", P.c.Session)
+    with sess_cls("pilot_ap_rehearse_ram_0nand", write=(_sim_driver is None), test="CT6") as sess:
+        inner = _sim_driver if _sim_driver is not None else service.connect(sess)
+        prev_to = getattr(inner, "default_timeout", None)
+        if prev_to is not None:
+            try:
+                inner.default_timeout = max(int(prev_to), PILOT_USB_TIMEOUT_MS)
+            except Exception:
+                pass
+        try:
+            if _sim_driver is None and hasattr(inner, "getId"):
+                vid, pid = inner.getId()
+                cig.verify_service_device_id(vid, pid, stop_exc=RuntimeError)
+
+            def _body(cam) -> None:
+                # Allow reading & cleaning /tmp/Sony_Test_Result in addition to standard CT6 paths.
+                guard = P.R.GUARDS[-1]
+                allowed_paths = set(P.R.PATHS) | {sony_res_wire}
+                orig_rules = dict(guard.rules)
+                orig_rules[(P.c.PFUNC_ADJUST, 0x1001, P.R.SET_FILE_PATH)] = (
+                    "SET_FILE_PATH",
+                    lambda p: len(p) > 1 and p[:1] == b"\x00" and p[1:] in allowed_paths,
+                )
+                orig_rules[(P.c.PFUNC_ADJUST, 0x1001, P.R.SET_FILE2)] = (
+                    "SET_FILE2",
+                    lambda p: p[:3] == b"\x00\xff\x00" and p[3:] == rehearse_bytes and P.c.sha256(p[3:]) == rehearse_sha,
+                )
+                guard.rules = orig_rules
+                guard._big = len(rehearse_bytes) + 7
+                orig_send = P.c.ServiceGuard.send
+                allow_sony_del = [False]
+
+                def _rehearse_send(pFunc: int, data: bytes, oData=None):
+                    name = P.c.classify_service_packet(pFunc, data, guard.rules)
+                    if name == "FILE_DELETE2" and guard._path_set == sony_res_wire and allow_sony_del[0]:
+                        allow_sony_del[0] = False
+                        return orig_send(guard, pFunc, data, oData)
+                    return guard._prev_send(pFunc, data, oData)
+
+                guard._prev_send = guard.send
+                guard.send = _rehearse_send
+                guard._device.sendSenserPacket = _rehearse_send
+
+                id_rep = cig.verify_camera_identity(sess, cam, P.R.read, RuntimeError, tag="pilot_ap_rehearse_ram")
+                if P.R.read(cam, P.R.LIB_PATH)[0]:
+                    raise RuntimeError(
+                        f"{P.R.LIB_PATH.decode()} is already present on camera; refusing rehearsal (0 writes)."
+                    )
+                if P.R.read(cam, P.R.BUSY_PATH)[0]:
+                    raise RuntimeError("/tmp/jbusy is present on camera; refusing rehearsal (0 writes).")
+                if P.R.read(cam, sony_res_wire)[0]:
+                    allow_sony_del[0] = True
+                    P.R.select(cam, sony_res_wire)
+                    P.R.command(cam, P.R.FILE_DELETE2, b"\x00\xff")
+
+                out_meta: dict = {"library": rehearse_dso.name, "sha256": rehearse_sha, "library_sent": True}
+                P.R.select(cam, P.R.LIB_PATH)
+                st, _ = P.R.command(cam, P.R.SET_FILE2, b"\x00\xff\x00" + rehearse_bytes)
+                P.R.remove(sess, cam, out_meta)
+                if st != P.R.ST_OK or out_meta.get("library_on_camera_after") is not False:
+                    raise RuntimeError(
+                        f"RAM rehearsal helper load/remove failed (st={P.R.text(st)}, "
+                        f"still_present={out_meta.get('library_on_camera_after')}; 0 NAND writes)"
+                    )
+                ok_res, raw_res = P.R.read(cam, sony_res_wire)
+                if not ok_res or not raw_res:
+                    raise RuntimeError("RAM rehearsal helper returned no /tmp/Sony_Test_Result (0 NAND writes)")
+                allow_sony_del[0] = True
+                P.R.select(cam, sony_res_wire)
+                P.R.command(cam, P.R.FILE_DELETE2, b"\x00\xff")
+                parsed = parse_cli_payload(raw_res.decode("utf-8", errors="replace"), "rehearse-ram")
+                if int(parsed.get("nand_writes", -1)) != 0 or int(parsed.get("cp_nand_writes", -1)) != 0:
+                    raise RuntimeError(f"SAFETY VIOLATION in rehearse-ram payload: {parsed!r}")
+                out_box.append({
+                    "rehearse_ok": True,
+                    "mode": "rehearse-ram",
+                    "nand_writes": 0,
+                    "cp_nand_writes": 0,
+                    "rehearse_dso_sha256": rehearse_sha,
+                    "identity_gate_verified": bool(id_rep.get("verified")),
+                    "telemetry": parsed,
+                })
+
+            P.R.service_session(sess, inner, _body, rehearse_bytes)
+        except P.c.StopTest as exc:
+            stop_box.append(str(exc))
+            raise
+        finally:
+            if prev_to is not None:
+                try:
+                    inner.default_timeout = prev_to
+                except Exception:
+                    pass
+    if stop_box or not out_box:
+        raise RuntimeError(f"RAM rehearsal did not complete: {stop_box[0] if stop_box else 'no telemetry returned'}")
+    return out_box[0]
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Aerospace Zero-Brick AP-Only Pilot Flasher & Stock Rollback CLI (0 CP NAND writes)."
     )
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--preflight-only", action="store_true", help="100% read-only preflight + verified host backup (0 NAND writes)")
+    mode.add_argument("--rehearse-ram", action="store_true", help="Zero-NAND RAM rehearsal: verifies SD /pilot/ tree, .boot_guard & live TRASH/C2 safe-mode key (0 NAND writes)")
     mode.add_argument("--install", action="store_true", help="One-time AP-only install (requires verified host backup + --yes)")
     mode.add_argument("--rollback", action="store_true", help="1-click verified stock rollback from host backup (requires --yes)")
 
     ap.add_argument("--map", type=Path, default=ROOT / "targets" / "a7c2" / "patch.ap-only.json", help="Strict AP-only patch map")
     ap.add_argument("--writer", type=Path, default=None, help="Built aerospace pilot_ap_flash_a7c2.so writer DSO")
+    ap.add_argument("--rehearse-dso", type=Path, default=None, help="Built 0-NAND pilot_rehearse_a7c2.so rehearsal DSO")
     ap.add_argument("--pilot-dso", type=Path, default=ROOT / "dist" / "a7c2-pilot-ap-pkg" / "pilot_a7c2.so", help="Built pilot_a7c2.so")
-    ap.add_argument("--backup-dir", type=Path, required=True, help="Host PC backup directory for stock appFw.so & WBI2 header")
+    ap.add_argument("--sd-dir", type=Path, default=None, help="Optional staged SD card root directory to verify during --rehearse-ram")
+    ap.add_argument("--backup-dir", type=Path, default=None, help="Host PC backup directory for stock appFw.so & WBI2 header (required for preflight/install/rollback)")
     ap.add_argument(
         "--strategy",
         choices=("atomic-swap", "2stage-barrier"),
@@ -1178,7 +1404,11 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     cfg = load_and_audit_ap_map(args.map)
 
-    if args.mock_camera_dir is None and args.pilot_cli is None:
+    if not args.rehearse_ram and args.backup_dir is None:
+        print("FAIL: --backup-dir is required for --preflight-only, --install, and --rollback.", file=sys.stderr)
+        return 2
+
+    if not args.rehearse_ram and args.mock_camera_dir is None and args.pilot_cli is None:
         print(
             "FAIL: No transport selected. For real Sony ILCE-7CM2 Ver. 2.01 hardware, pass "
             "--pilot-cli <path/to/pilot.py> --writer <path/to/pilot_ap_flash_a7c2.so> "
@@ -1209,6 +1439,18 @@ def main(argv: list[str] | None = None) -> int:
 
     transport: CameraTransport | None = None
     try:
+        if args.rehearse_ram and args.mock_camera_dir is None and args.pilot_cli is None:
+            sd_check = verify_staged_sd_tree_offline(args.sd_dir) if args.sd_dir is not None else None
+            rehearse_dso = resolve_rehearse_path(args.rehearse_dso, args.pilot_dso)
+            report = run_live_ct6_ram_rehearsal(rehearse_dso)
+            if sd_check is not None:
+                report["host_sd_verification"] = sd_check
+            if args.json:
+                print(json.dumps(report, indent=2))
+            else:
+                print("PASS: pilot_ap_flasher [REHEARSE-RAM (0 NAND WRITES)]")
+            return 0
+
         if args.mock_camera_dir is not None:
             transport = MockCameraTransport(
                 args.mock_camera_dir,
@@ -1219,18 +1461,52 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             assert args.pilot_cli is not None
+            assert args.backup_dir is not None or args.rehearse_ram
             writer_path = resolve_writer_path(args.writer, args.pilot_dso)
             transport = PilotCliTransport(
                 pilot_cli=args.pilot_cli,
                 map_path=args.map,
                 writer_path=writer_path,
                 pilot_dso_path=args.pilot_dso,
-                backup_dir=args.backup_dir,
+                backup_dir=args.backup_dir or (ROOT / "build" / "rehearse_state"),
                 strategy=args.strategy,
                 transport_root=args.transport_root,
             )
 
-        if args.preflight_only:
+        if args.rehearse_ram:
+            rehearse_dso = resolve_rehearse_path(args.rehearse_dso, args.pilot_dso)
+            rehearse_bytes = validate_aarch64_elf64_file(rehearse_dso, "RAM rehearsal DSO (--rehearse-dso)")
+            identity_gate = transport.verify_identity_gate()
+            ident = transport.query_identity()
+            if ident.get("model") != EXPECTED_MODEL or ident.get("firmware") != EXPECTED_FIRMWARE:
+                raise RuntimeError(
+                    f"Rehearsal aborted: model/firmware mismatch ({ident.get('model')} Ver. {ident.get('firmware')})"
+                )
+            usb_probe = run_usb_stability_probe(transport)
+            battery_pct = transport.read_battery_pct()
+            if battery_pct < MIN_BATTERY_PCT:
+                raise RuntimeError(
+                    f"Battery too low for rehearsal: {battery_pct}% < {MIN_BATTERY_PCT}% (0 NAND bytes written)"
+                )
+            sd_target = args.sd_dir
+            if sd_target is None and args.mock_camera_dir is not None and (args.mock_camera_dir / "sd_card").is_dir():
+                sd_target = args.mock_camera_dir / "sd_card"
+            if sd_target is None:
+                raise RuntimeError("Offline/CLI --rehearse-ram requires --sd-dir <staged_sd_root> (0 NAND writes)")
+            sd_rep = verify_staged_sd_tree_offline(sd_target)
+            assert transport.nand_writes == 0, "BUG: --rehearse-ram must perform 0 NAND writes!"
+            report = {
+                "rehearse_ok": True,
+                "mode": "rehearse-ram",
+                "nand_writes": 0,
+                "cp_nand_writes": 0,
+                "rehearse_dso_sha256": sha256_bytes(rehearse_bytes),
+                "identity_gate_verified": bool(identity_gate.get("verified")),
+                "usb_probe": usb_probe,
+                "battery_pct": battery_pct,
+                "sd_verification": sd_rep,
+            }
+        elif args.preflight_only:
             report = run_preflight_gate(
                 transport,
                 cfg,
@@ -1297,7 +1573,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(report, indent=2))
         else:
-            mode_lbl = "PREFLIGHT-ONLY (0 NAND WRITES)" if args.preflight_only else ("INSTALL" if args.install else "ROLLBACK")
+            mode_lbl = (
+                "REHEARSE-RAM (0 NAND WRITES)"
+                if args.rehearse_ram
+                else ("PREFLIGHT-ONLY (0 NAND WRITES)" if args.preflight_only else ("INSTALL" if args.install else "ROLLBACK"))
+            )
             print(f"PASS: pilot_ap_flasher [{mode_lbl}]")
         return 0
     except Exception as exc:

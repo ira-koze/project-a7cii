@@ -118,6 +118,7 @@ PilotStatus pilot_fuse_append_state(enum pilot_fuse_state state,
 
 /* Triple-Fail-Safe Bootloader: .boot_guard crash counter + physical key escape */
 #define PILOT_BOOT_GUARD_SETTLE_MS 10000u
+#define PILOT_BOOT_GUARD_MAX_HOLD_MS 120000u
 
 struct pilot_boot_guard_info {
     int active;
@@ -137,6 +138,7 @@ PilotStatus pilot_boot_guard_clear(void);
 void pilot_boot_guard_start_settle(uint32_t settle_ms);
 void pilot_boot_guard_request_shutdown(void);
 int pilot_boot_guard_is_settle_pending(void);
+int pilot_boot_guard_get_hold_count(void);
 PilotStatus pilot_safe_mode_write_log(const char *reason,
                                       const char *offending_module,
                                       uint32_t crash_count,

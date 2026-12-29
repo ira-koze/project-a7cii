@@ -248,17 +248,32 @@ static int g_mock_gdl_calls = 0;
 static int g_mock_bad_dev_seen = 0;
 static int g_mock_open_cnt = 0;
 static int g_mock_close_cnt = 0;
+static int g_mock_dcim_drv = 0;
+static int g_mock_nand_io_seen = 0;
 static const u8 g_mock_jpg_payload[16] = {
     0xFF, 0xD8, 0xFF, 0xE0, 'W', 'G', 'A', 'L', 'F', 'S', 'Y', 'S', 'T', 'E', 0xFF, 0xD9
 };
 static u64 g_mock_seek_pos = 0ULL;
 
+static int mock_is_known_fsys_dev(const char *dev) {
+    if (!dev) return 0;
+    if (wgal_fsys_is_removable_dev(dev)) return 1;
+    if (strncmp(dev, "/dev/ms", 7u) == 0 || strncmp(dev, "/dev/sd", 7u) == 0 ||
+        strncmp(dev, "/dev/sxs_blk", 12u) == 0 || strcmp(dev, "/dev/usb_ext0") == 0 ||
+        strncmp(dev, "/dev/nvme", 9u) == 0) return 1;
+    return 0;
+}
+
 static u32 mock_fsys_get_mount_drives(void) { return g_mock_mount_mask; }
 static int mock_fsys_get_drive_letter(const char *dev) {
     g_mock_gdl_calls++;
-    if (!wgal_fsys_is_removable_dev(dev)) {
+    /* Tier 3 read-only NAND-drive exclusion lookup: return 'Z' so NAND bit is masked out! */
+    if (strncmp(dev, "/dev/nflasha", 12u) == 0) {
+        return 'Z';
+    }
+    if (!mock_is_known_fsys_dev(dev)) {
         g_mock_bad_dev_seen++;
-        return 'A'; /* Traps any forbidden non-MMC / NAND query! */
+        return 'A'; /* Traps any unexpected non-removable query! */
     }
     if (strcmp(dev, "/dev/mmcaa") == 0) return g_mock_mmcaa_drv;
     if (strcmp(dev, "/dev/mmca") == 0)  return g_mock_mmca_drv;
@@ -268,7 +283,14 @@ static int mock_fsys_get_drive_letter(const char *dev) {
 static int mock_fsys_find_first(const char *pat, u8 attr, void *ctx) {
     (void)attr;
     memset(ctx, 0, 0xC28u); /* Exact Ver. 2.01 Fsys_FindFirst 0xC28 memset! */
-    if (strstr(pat, ":/DCIM/*") != NULL) {
+    if (pat && pat[0] == 'Z') {
+        g_mock_nand_io_seen++;
+        return -1;
+    }
+    if (g_mock_dcim_drv == 0 || !pat || pat[0] != (char)g_mock_dcim_drv) {
+        return -1;
+    }
+    if (strstr(pat, ":/DCIM/*") != NULL || strcmp(pat + 1, ":/DCIM") == 0) {
         *(const char **)ctx = "100MSDCF";
         ((u8 *)ctx)[0x26] = 0x10u; /* DIR */
         return 0;
@@ -482,12 +504,13 @@ static void test_mock_fsys_zero_nand_and_menu(void) {
     CHK(wgal_fsys_is_removable_dev("/dev/mssdadp0") == 1, "mssdadp0 allowed");
     CHK(wgal_fsys_is_removable_dev("/dev/nflasha15") == 0 && wgal_fsys_is_removable_dev("/dev/nflasha1") == 0, "NAND nflash strictly blocked");
 
-    /* Case A: drv == 0 (no SD inserted) -> MUST FAIL CLOSED, never touch POSIX! */
+    /* Case A: drv == 0 (no SD inserted) -> MUST FAIL CLOSED, never touch POSIX or NAND 'Z'! */
     g_mock_mmcaa_drv = 0; g_mock_mmca_drv = 0; g_mock_mmcb_drv = 0; g_mock_mount_mask = 0xFFFFFFFFu;
+    g_mock_dcim_drv = 0; g_mock_nand_io_seen = 0;
     g_mock_gdl_calls = 0; g_mock_bad_dev_seen = 0;
     char drv = 0, proot[96];
     CHK(wg_resolve_sd_root(&d, &drv, proot) == 0 && drv == 0 && proot[0] == '\0', "Fsys drv==0 fails closed (0 POSIX fallback!)");
-    CHK(g_mock_gdl_calls == 17 && g_mock_bad_dev_seen == 0, "Fsys queried ONLY 17 removable SD/MMC/MS paths (0 NAND)");
+    CHK(g_mock_gdl_calls == 38 && g_mock_bad_dev_seen == 0 && g_mock_nand_io_seen == 0, "Fsys canonical 3-tier queried 31 removable + 7 NAND-mask paths with 0 NAND I/O");
 
     /* Case A2: Real-silicon MBR SDHC/SDXC (/dev/mmca==0, /dev/mmcaa=='A') resolves cleanly! */
     g_mock_mmcaa_drv = 'A'; g_mock_mmca_drv = 0; g_mock_mount_mask = (1u << 0u);
@@ -499,11 +522,15 @@ static void test_mock_fsys_zero_nand_and_menu(void) {
     d.fsys_fn[0] = (void *)(uintptr_t)mock_fsys_get_mount_drives;
 
     /* Case B: drv == 'E' but mount_mask bit 4 is 0 -> MUST FAIL CLOSED! */
-    g_mock_mmcaa_drv = 'E'; g_mock_mmca_drv = 0; g_mock_mount_mask = (1u << 0u);
+    g_mock_mmcaa_drv = 'E'; g_mock_mmca_drv = 0; g_mock_mount_mask = (1u << 0u); g_mock_dcim_drv = 0;
     CHK(wg_resolve_sd_root(&d, &drv, proot) == 0, "Fsys unmounted drive bit fails closed");
 
+    /* Case B2: Tier 3 fallback masks out NAND 'Z' and resolves mounted 'C' with C:/DCIM */
+    g_mock_mmcaa_drv = 0; g_mock_mount_mask = (1u << 25u) | (1u << 2u); g_mock_dcim_drv = 'C'; g_mock_nand_io_seen = 0;
+    CHK(wg_resolve_sd_root(&d, &drv, proot) == 1 && drv == 'C' && g_mock_nand_io_seen == 0, "Tier 3 masks out NAND 'Z' and resolves 'C'");
+
     /* Case C: drv == 'E' on /dev/mmcaa with valid mount_mask bit 4 -> lists & reads strictly via Fsys_* (<= 1 FD!) */
-    g_mock_mmcaa_drv = 'E'; g_mock_mount_mask = (1u << 4u);
+    g_mock_mmcaa_drv = 'E'; g_mock_mount_mask = (1u << 4u); g_mock_dcim_drv = 'E';
     g_mock_open_cnt = 0; g_mock_close_cnt = 0;
     u32 cnt = 0u;
     CHK(wg_sd_list_dir(&d, ws, WGAL_ROOT_DCIM, "", &cnt) == 0 && cnt == 1u && strcmp(ws->entries[0].name, "100MSDCF") == 0, "Fsys list /DCIM ok");

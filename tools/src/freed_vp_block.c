@@ -485,24 +485,27 @@ __attribute__((noinline))
 static void fvp_fsys_init(volatile struct fvp_data *d) {
     if (d->fsys_inited) return;
     dlsym_t sym = fvp_get_dlsym();
-    if (sym) {
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+    if (sym || rdy) {
         static const char syms_z[] =
             "Fsys_GetMountDrives\0" "Fsys_GetDriveLetter\0"
             "Fsys_Open\0"           "Fsys_Close\0"
             "Fsys_Read\0"           "Fsys_Write\0"
             "Fsys_Mkdir\0"          "Fsys_Flush\0";
         static const u32 plt_offs[8] = {
-            0u, 0x0165d660u, 0x0165e3f0u, 0x0165fa20u,
-            0x0165dcc0u, 0x0165db20u, 0x0165e080u, 0u
+            0u, (u32)FSYS_V201_PLT_GET_DRV, (u32)FSYS_V201_PLT_OPEN, (u32)FSYS_V201_PLT_CLOSE,
+            (u32)FSYS_V201_PLT_READ, (u32)FSYS_V201_PLT_WRITE, (u32)FSYS_V201_PLT_MKDIR, 0u
+        };
+        static const u32 got_offs[8] = {
+            0u, (u32)FSYS_V201_GOT_GET_DRV, (u32)FSYS_V201_GOT_OPEN, (u32)FSYS_V201_GOT_CLOSE,
+            (u32)FSYS_V201_GOT_READ, (u32)FSYS_V201_GOT_WRITE, (u32)FSYS_V201_GOT_MKDIR, 0u
         };
         for (u32 i = 0u; i < 8u; i++) {
-            d->fsys_fn[i] = sym((void *)0, fvp_zstr_nth(syms_z, i));
-        }
-        for (u32 i = 1u; i < 7u; i++) {
-            if (!d->fsys_fn[i] && plt_offs[i] != 0u &&
-                *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
-                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
+            void *fn = sym ? sym((void *)0, fvp_zstr_nth(syms_z, i)) : (void *)0;
+            if (!fn && plt_offs[i] != 0u) {
+                fn = fsys_cmn_plt_fallback(H.base, rdy, (u64)plt_offs[i], (u64)got_offs[i]);
             }
+            d->fsys_fn[i] = fn;
         }
     }
     u32 any_f = 0u;
@@ -513,45 +516,26 @@ static void fvp_fsys_init(volatile struct fvp_data *d) {
     d->fsys_inited = 1u;
 }
 
-/* Returns validated removable-SD drive letter ('A'..'Z'), or 0 (fail-closed, 0 NAND!). */
+/* Wave 45 canonical 3-Tier zero-NAND SD drive resolver (fsys_sd_common.h) */
 __attribute__((noinline))
 static char fvp_probe_sd_drive(volatile struct fvp_data *d) {
     fvp_fsys_init(d);
     if (d->fsys_avail != 1u) return 0;
-    int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
-    u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
-    int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-    char drv = fvp_fsys_probe_removable(gdl, mask, have_mask);
-    /* Fallback: Ver. 2.01 appFw.so mount slot table 0x07E5D0F8 (3 slots x 0x70 B), strictly non-NAND! */
-    if (drv == 0 && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-        int slot_chk_mask = (have_mask && mask != 0u) ? 1 : 0;
-        char cand = 0;
-        for (u32 s = 0u; s < 3u; s++) {
-            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-            char sdev[22];
-            for (u32 j = 0u; j < 21u; j++) {
-                sdev[j] = (char)sl[0x04u + j];
-                if (sdev[j] == '\0') break;
-            }
-            sdev[21] = '\0';
-            /* Reject internal NAND flash devices; allow Ver. 2.01 removable /nondev/rm1..3 & /dev/mmc* */
-            int is_forb = (sdev[0] == '/' && sdev[1] == 'd' && sdev[2] == 'e' && sdev[3] == 'v' &&
-                           sdev[4] == '/' && sdev[5] == 'n' && sdev[6] == 'f');
-            if (is_forb) continue;
-            char sdrv = fvp_fsys_validate_one((int)sl[0x19u], mask, slot_chk_mask);
-            if (sdrv == 0) continue;
-            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-            u32 st28  = *(const volatile u32 *)(sl + 0x28u);
-            if (mtype == 3u || mtype == 9u || fvp_fsys_is_removable_dev(sdev)) {
-                drv = sdrv;
-                break;
-            }
-            if (cand == 0 && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
-                cand = sdrv;
-            }
-        }
-        if (drv == 0) drv = cand;
+    static const char s_ff[] = "Fsys_FindFirst";
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+    dlsym_t sym = fvp_get_dlsym();
+    void *ff = sym ? sym((void *)0, s_ff) : (void *)0;
+    if (!ff) {
+        ff = fsys_cmn_plt_fallback(H.base, rdy, FSYS_V201_PLT_FIND_FIRST, FSYS_V201_GOT_FIND_FIRST);
     }
+    const volatile u8 *slots = rdy
+        ? (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF)
+        : (const volatile u8 *)0;
+    char drv = fsys_resolve_sd_drive_v45_ff(
+        (fsys_cmn_getdrv_fn_t)d->fsys_fn[1],
+        (fsys_cmn_getmnt_fn_t)d->fsys_fn[0],
+        slots,
+        (fsys_cmn_findfirst_fn_t)ff);
     d->fsys_drv = (u32)(u8)drv;
     return drv;
 }

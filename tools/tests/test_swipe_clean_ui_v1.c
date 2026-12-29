@@ -300,7 +300,7 @@ static u64 run_swipe_tramp(u8 *arena, u64 tramp_off, int *regs_ok, int *sp_ok) {
         "1:\n\t"
         : [sp0] "=&r"(sp_before), [sp1] "=&r"(sp_after), [cok] "=&r"(csave_ok)
         : [io] "r"(io), [fn] "r"(entry)
-        : "x0","x1","x2","x3","x4","x5","x6","x7","x9","x10","x11","x12","x13","x14","x15","x16","x17",
+        : "x0","x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17",
           "x19","x20","x21","x22","x23","x30","cc","memory"
     );
     *sp_ok = (sp_before == sp_after);
@@ -308,6 +308,67 @@ static u64 run_swipe_tramp(u8 *arena, u64 tramp_off, int *regs_ok, int *sp_ok) {
                 io[1] == save[1] && io[2] == save[2] && io[3] == save[3] &&
                 io[4] == save[4] && io[5] == save[5] && io[6] == save[6] && io[7] == save[7]);
     return io[0];
+}
+
+/* Simulate entering tramp_movie_020f from 0x01AC66F0 -> 0x01AC6A7C:
+ *   stp x29, x30, [sp, #-0x30]!; mov x29, sp; str x19, [sp, #0x10];
+ *   x19 = this_ptr, x1 = ev_ptr, w2 = ev_id. */
+__attribute__((noinline)) static u64 run_movie_base_020f_tramp(u8 *arena, void *this_ptr, void *ev_ptr, u32 ev_id,
+                                     int *regs_ok, int *sp_ok) {
+    u64 entry = (u64)(arena + SWCU_TRAMP_MOVIE_020F);
+    u64 args[4] = { (u64)this_ptr, (u64)ev_ptr, (u64)ev_id, entry };
+    u64 sp_before = 0, sp_after = 0, csave_ok = 0, ret_v = 0;
+    __asm__ volatile(
+        "mov x9, %[args]\n\t"
+        "mov x19, #0x191\n\t"
+        "mov x20, #0x202\n\t"
+        "mov x21, #0x212\n\t"
+        "mov x22, #0x222\n\t"
+        "mov x23, #0x232\n\t"
+        "mov %[sp0], sp\n\t"
+        "adr x30, 2f\n\t"
+        "stp x29, x30, [sp, #-0x30]!\n\t"
+        "mov x29, sp\n\t"
+        "str x19, [sp, #0x10]\n\t"
+        "ldp x19, x1, [x9, #0]\n\t"
+        "ldp x2, x10, [x9, #16]\n\t"
+        "br  x10\n\t"
+        "2:\n\t"
+        "mov %[rv], x0\n\t"
+        "mov %[sp1], sp\n\t"
+        "mov %[cok], #0\n\t"
+        "cmp x19, #0x191\n\t"
+        "b.ne 3f\n\t"
+        "cmp x20, #0x202\n\t"
+        "b.ne 3f\n\t"
+        "cmp x21, #0x212\n\t"
+        "b.ne 3f\n\t"
+        "cmp x22, #0x222\n\t"
+        "b.ne 3f\n\t"
+        "cmp x23, #0x232\n\t"
+        "b.ne 3f\n\t"
+        "mov %[cok], #1\n\t"
+        "3:\n\t"
+        : [sp0] "=&r"(sp_before), [sp1] "=&r"(sp_after),
+          [cok] "=&r"(csave_ok), [rv] "=&r"(ret_v)
+        : [args] "r"(args)
+        : "x0","x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17",
+          "x19","x20","x21","x22","x23","x30","cc","memory"
+    );
+    *sp_ok = (sp_before == sp_after);
+    *regs_ok = (csave_ok == 1u);
+    return ret_v;
+}
+
+/* Mock sub-controller vtable[+0x10] process_event(sub_this, ev_ptr, ev_id) */
+static u64 g_sub_last_this = 0, g_sub_last_ev = 0;
+static u32 g_sub_last_id = 0, g_sub_calls = 0;
+__attribute__((noinline)) static u32 mock_subctrl_process_event(void *sub_this, void *ev_ptr, u32 ev_id) {
+    g_sub_last_this = (u64)sub_this;
+    g_sub_last_ev   = (u64)ev_ptr;
+    g_sub_last_id   = ev_id;
+    g_sub_calls++;
+    return 0x20F0u | (ev_id & 0xFu);
 }
 
 static void emit_stock_cont_stub(u32 *p, u32 tag_val) {
@@ -401,6 +462,7 @@ static void test_real_aarch64_cave(void) {
 
     CHK(mprotect(arena + 0x01654000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "cave page RWX");
     CHK(mprotect(arena + 0x01793000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "cpwidget pages RWX");
+    CHK(mprotect(arena + 0x01AC6000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "base_020f page RWX");
     CHK(mprotect(arena + 0x020E0000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "hook pages RWX");
     CHK(mprotect(arena + 0x024CB000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "prop_flush page RWX");
     CHK(mprotect(arena + 0x02506000UL, 0x2000, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "prm notify pages RWX");
@@ -424,6 +486,15 @@ static void test_real_aarch64_cave(void) {
     emit_stock_cont_stub((u32 *)(arena + 0x020E1000UL), 0x1002u);
     emit_stock_cont_stub((u32 *)(arena + 0x020E0E64UL), 0x1003u);
     emit_stock_cont_stub((u32 *)(arena + 0x020E0DE8UL), 0x1004u);
+    /* Exact Ver. 2.01 0x01AC67D4 sub-controller tail-call sequence */
+    {
+        u32 *bcont = (u32 *)(arena + 0x01AC67D4UL);
+        bcont[0] = 0xF9400003u; /* ldr x3, [x0] */
+        bcont[1] = 0xF9400BF3u; /* ldr x19, [sp, #0x10] */
+        bcont[2] = 0xF9400863u; /* ldr x3, [x3, #0x10] */
+        bcont[3] = 0xA8C37BFDu; /* ldp x29, x30, [sp], #0x30 */
+        bcont[4] = 0xD61F0060u; /* br x3 */
+    }
 
     u32 *st_lock   = (u32 *)(arena + APPFW_PRM_LOCK_OFF);
     u32 *st_unlock = (u32 *)(arena + APPFW_PRM_UNLOCK_OFF);
@@ -499,6 +570,7 @@ static void test_real_aarch64_cave(void) {
 
     __builtin___clear_cache((char *)(arena + 0x01654000UL), (char *)(arena + 0x01656000UL));
     __builtin___clear_cache((char *)(arena + 0x01793000UL), (char *)(arena + 0x01795000UL));
+    __builtin___clear_cache((char *)(arena + 0x01AC6000UL), (char *)(arena + 0x01AC8000UL));
     __builtin___clear_cache((char *)(arena + 0x020E0000UL), (char *)(arena + 0x020E2000UL));
     __builtin___clear_cache((char *)(arena + 0x024CB000UL), (char *)(arena + 0x024CD000UL));
     __builtin___clear_cache((char *)(arena + 0x02506000UL), (char *)(arena + 0x02508000UL));
@@ -668,6 +740,64 @@ static void test_real_aarch64_cave(void) {
     r = run_swipe_tramp(arena, SWCU_TRAMP_SHOW_R, &rok, &sok);
     CHK(r == 0x1003u && rok && sok && *p_disp_mv == DISP_ALL_INFO && *p_vis_r == 1u && *p_saved == 0u,
         "A64 W41 (ov==0): 2nd Swipe Left restores Sony Movie DISP + Touch Icons cleanly!");
+
+    /* ---- Case H (Wave 45 Photo 4 Fix): Movie/S&Q/EVF Base Controller 0x01AC6A7C (0x020F010A..010D)! ---- */
+    {
+        u64 fake_vtbl[4] = { 0ULL, 0ULL, (u64)&mock_subctrl_process_event, 0ULL };
+        u64 fake_sub[2]  = { (u64)fake_vtbl, 0x55AAULL };
+        u8  fake_ctrl[0x100];
+        u32 fake_ev[4]   = { 0u, 0u, 0x020F010Du, 0u };
+        memset(fake_ctrl, 0, sizeof(fake_ctrl));
+        *(u64 *)(fake_ctrl + 0x80) = (u64)fake_sub;
+
+        *p_sm = 3u; *p_g183 = 0u; *p_sw_r = 1u; *p_sw_l = 1u; *p_vis_l = 1u; *p_vis_r = 1u;
+        *p_disp_mon = DISP_ALL_INFO; *p_disp_mv = DISP_ALL_INFO; *p_m_unif = DISP_ALL_INFO; *p_m_mv = DISP_ALL_INFO;
+        *p_1a61 = 1u; *p_saved = 0u; *p_mute = 0u; *p_ov = 1u; *p_dsb = 2u;
+        g_sub_calls = 0u;
+
+        /* 1st Movie Swipe Right (0x020F010D = HIDE_R) via 0x01AC6A7C */
+        r = run_movie_base_020f_tramp(arena, fake_ctrl, fake_ev, 0x020F010Du, &rok, &sok);
+        sl = find_latest_uxmb(bus);
+        CHK(r == 0x20FDu && rok && sok && g_sub_calls == 1u &&
+            g_sub_last_this == (u64)fake_sub && g_sub_last_ev == (u64)fake_ev && g_sub_last_id == 0x020F010Du &&
+            *p_disp_mv == DISP_NO_INFO && *p_disp_mon == DISP_NO_INFO && *p_1a61 == 3u &&
+            *p_vis_l == 0u && *p_vis_r == 0u && st_cpwh[10] == 1u && *p_mute == 0u &&
+            sl != NULL && strcmp(sl->text, "SONY OFF \xC2\xB7 SWIPE 2X") == 0,
+            "A64 W45 Movie 0x01AC6A7C: 1st Swipe Right (0x020F010D) hides ALL Movie DISP PRMs + Touch + CPW & forwards to [x19,#0x80]!");
+        consume_uxmb(bus);
+
+        /* 2nd Movie Swipe Right -> Stage 2 Clean Glass (consumes & pops [sp,#0x30] frame cleanly!) */
+        r = run_movie_base_020f_tramp(arena, fake_ctrl, fake_ev, 0x020F010Du, &rok, &sok);
+        sl = find_latest_uxmb(bus);
+        CHK(r == 1u && rok && sok && g_sub_calls == 1u && *p_mute == 1u && st_cpwh[10] == 1u &&
+            sl != NULL && strcmp(sl->text, "CLEAN VIEW \xC2\xB7 SWIPE SHOW") == 0,
+            "A64 W45 Movie 0x01AC6A7C: 2nd Swipe Right enters Clean Glass & pops 0x30 frame without calling sub-ctrl!");
+        consume_uxmb(bus);
+
+        /* 1st Movie Swipe Left (0x020F010C = SHOW_R) -> restores Cinema HUD */
+        r = run_movie_base_020f_tramp(arena, fake_ctrl, fake_ev, 0x020F010Cu, &rok, &sok);
+        CHK(r == 1u && rok && sok && g_sub_calls == 1u && *p_mute == 0u && *p_disp_mv == DISP_NO_INFO,
+            "A64 W45 Movie 0x01AC6A7C: 1st Swipe Left (0x020F010C) restores Cinema HUD");
+        consume_uxmb(bus);
+
+        /* 2nd Movie Swipe Left (0x020F010C = SHOW_R) -> restores Movie DISP=ALL_INFO + Touch Icons + hideCpWidget(0) */
+        r = run_movie_base_020f_tramp(arena, fake_ctrl, fake_ev, 0x020F010Cu, &rok, &sok);
+        CHK(r == 0x20FCu && rok && sok && g_sub_calls == 2u && g_sub_last_id == 0x020F010Cu &&
+            *p_disp_mv == DISP_ALL_INFO && *p_1a61 == 1u && *p_vis_l == 1u && *p_vis_r == 1u &&
+            st_cpwh[10] == 0u && *p_saved == 0u,
+            "A64 W45 Movie 0x01AC6A7C: 2nd Swipe Left restores ALL Movie DISP PRMs + Touch + hideCpWidget(0)!");
+
+        /* Unrelated 0x020F0001 event passes straight through untouched */
+        r = run_movie_base_020f_tramp(arena, fake_ctrl, fake_ev, 0x020F0001u, &rok, &sok);
+        CHK(r == 0x20F1u && rok && sok && g_sub_calls == 3u && g_sub_last_id == 0x020F0001u,
+            "A64 W45 Movie 0x01AC6A7C: non-swipe 0x020F0001 passes straight through untouched");
+
+        /* NULL [x19, #0x80] guard pops 0x30 frame cleanly and returns 0 */
+        *(u64 *)(fake_ctrl + 0x80) = 0ULL;
+        r = run_movie_base_020f_tramp(arena, fake_ctrl, fake_ev, 0x020F0001u, &rok, &sok);
+        CHK(r == 0u && rok && sok && g_sub_calls == 3u,
+            "A64 W45 Movie 0x01AC6A7C: NULL [x19,#0x80] safely pops 0x30 frame and returns 0");
+    }
 
     /* ---- Case E: Non-LiveView & xpan unloaded passthrough safety ---- */
     *p_sm = 4u; *p_mute = 1u;

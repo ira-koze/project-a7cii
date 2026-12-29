@@ -631,16 +631,22 @@ static void ix_fsys_init(volatile struct instax_data *d) {
         "Fsys_FindNext\0"       "Fsys_Open\0"           "Fsys_Close\0"
         "Fsys_Read\0"           "Fsys_Seek\0";
     static const u32 plt_offs[8] = {
-        0u, 0x0165d660u, 0x0165d610u, 0x0165f550u,
-        0x0165e3f0u, 0x0165fa20u, 0x0165dcc0u, 0x0165e460u
+        0u, (u32)FSYS_V201_PLT_GET_DRV, (u32)FSYS_V201_PLT_FIND_FIRST, (u32)FSYS_V201_PLT_FIND_NEXT,
+        (u32)FSYS_V201_PLT_OPEN, (u32)FSYS_V201_PLT_CLOSE, (u32)FSYS_V201_PLT_READ, (u32)FSYS_V201_PLT_SEEK
     };
+    static const u32 got_offs[8] = {
+        0u, (u32)FSYS_V201_GOT_GET_DRV, (u32)FSYS_V201_GOT_FIND_FIRST, (u32)FSYS_V201_GOT_FIND_NEXT,
+        (u32)FSYS_V201_GOT_OPEN, (u32)FSYS_V201_GOT_CLOSE, (u32)FSYS_V201_GOT_READ, (u32)FSYS_V201_GOT_SEEK
+    };
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
     dlsym_t dl = ix_get_dlsym();
-    if (dl) {
-        for (u32 i = 0u; i < 8u; i++) d->fsys_fn[i] = dl((void *)0, ix_zstr_nth(syms_z, i));
-        for (u32 i = 1u; i < 8u; i++) {
-            if (!d->fsys_fn[i] && *(const volatile u32 *)(H.base + (u64)plt_offs[i] + 12ULL) == 0xD61F0220u) {
-                d->fsys_fn[i] = (void *)(H.base + (u64)plt_offs[i]);
+    if (dl || rdy) {
+        for (u32 i = 0u; i < 8u; i++) {
+            void *fn = dl ? dl((void *)0, ix_zstr_nth(syms_z, i)) : (void *)0;
+            if (!fn && plt_offs[i] != 0u) {
+                fn = fsys_cmn_plt_fallback(H.base, rdy, (u64)plt_offs[i], (u64)got_offs[i]);
             }
+            d->fsys_fn[i] = fn;
         }
     }
     d->fsys_avail  = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
@@ -648,38 +654,18 @@ static void ix_fsys_init(volatile struct instax_data *d) {
     d->fsys_inited = 1u;
 }
 
-static char ix_fsys_validate_drv(int raw_drv, u32 mask, int use_mask) {
-    if (raw_drv >= 'a' && raw_drv <= 'z') raw_drv -= 32;
-    if (raw_drv < 'A' || raw_drv > 'Z') return '\0';
-    if (use_mask && ((mask & (1u << (u32)(raw_drv - 'A'))) == 0u)) return '\0';
-    return (char)raw_drv;
-}
-
 static char ix_resolve_sd_drv(volatile struct instax_data *d) {
     ix_fsys_init(d);
     if (!d->fsys_avail) return '\0';
-    static const char devs[11][16] = {
-        "/nondev/rm2", "/nondev/rm1", "/dev/mmcaa", "/dev/mmca", "/dev/mmcab",
-        "/dev/mmcba", "/dev/mmcb", "/dev/mmcca", "/dev/mmcc", "/dev/mssdadp0", "/dev/mssdadp1"
-    };
-    int have_mask = (d->fsys_fn[0] != (void *)0) ? 1 : 0;
-    u32 mask = have_mask ? ((u32 (*)(void))d->fsys_fn[0])() : 0u;
-    int (*gdl)(const char *) = (int (*)(const char *))d->fsys_fn[1];
-    char drv = '\0';
-    for (u32 i = 0u; i < 11u; i++) {
-        drv = ix_fsys_validate_drv(gdl(devs[i]), mask, have_mask);
-        if (drv != '\0') break;
-    }
-    if (drv == '\0' && H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
-        int slot_chk = (have_mask && mask != 0u) ? 1 : 0;
-        for (u32 s = 0u; s < 3u; s++) {
-            const volatile u8 *sl = (const volatile u8 *)(H.base + 0x07E5D0F8ULL + (u64)s * 0x70ULL);
-            u32 mtype = *(const volatile u32 *)(sl + 0x1cu);
-            if (mtype != 3u && mtype != 9u) continue;
-            drv = ix_fsys_validate_drv((int)sl[0x19u], mask, slot_chk);
-            if (drv != '\0') break;
-        }
-    }
+    int rdy = (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) ? 1 : 0;
+    const volatile u8 *slots = rdy
+        ? (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF)
+        : (const volatile u8 *)0;
+    char drv = fsys_resolve_sd_drive_v45_ff(
+        (fsys_cmn_getdrv_fn_t)d->fsys_fn[1],
+        (fsys_cmn_getmnt_fn_t)d->fsys_fn[0],
+        slots,
+        (fsys_cmn_findfirst_fn_t)d->fsys_fn[2]);
     d->fsys_drv = (u32)(u8)drv;
     return drv;
 }

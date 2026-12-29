@@ -86,7 +86,8 @@ SO_SIZE_CAP  = 65520
 LEAF_VA      = 0x05AA76F0
 LEAF_DIDX    = 0x03B5
 LEAF_GRP     = 936
-LEAF_SID     = 0x379E
+LEAF_SID     = 0x379E      # Stock Ver. 2.01 sentinel SID (collided with 500 stock leaves & skipped by 0x01B6BD0C!)
+PATCHED_SID  = 0x06C5      # Wave 45 verified 100% free SID (0 stock leaves in 0x051C1858, 0 peer builders)
 LEAF_PARENT  = 0x05ABA380  # sole parent cont cid=0x03B3 (vis4c=0, vis4e=0)
 ROWS_BASE    = 0x05A625A0  # first 8 of 11 native contiguous dead iconless rows (aliases 2950..2957)
 ALIASES      = [2950, 2951, 2952, 2953, 2954, 2955, 2956, 2957]
@@ -424,13 +425,18 @@ def build_sites(labels):
     assert appfw.u32(LEAF_VA + 0x54) == 11
     assert appfw.relative[LEAF_VA + 0x58] == ROWS_BASE
     assert appfw.u32(LEAF_VA + 0x60) == 0xFFFFFFFF and appfw.u32(LEAF_VA + 0x64) == LEAF_SID
+    for _li in range(1425):
+        _lva = appfw.relative.get(0x051C1858 + 16 * _li + 8, 0)
+        if _lva:
+            assert appfw.u32(_lva + 0x64) != PATCHED_SID, f'Stock leaf 0x{_li:x} uses PATCHED_SID 0x{PATCHED_SID:04x}!'
     assert appfw.u32(LEAF_VA + 0x90) == 0 and appfw.u64(LEAF_VA + 0x98) == 0 and appfw.u64(LEAF_VA + 0xA0) == 0
 
     guards_d = [
         (LEAF_VA + 0x04, 0, appfw.at(LEAF_VA + 0x04, 4),  b"", LEAF_VA + 0x04 - RW_DELTA),
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 16), b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x24, 0, appfw.at(LEAF_VA + 0x24, 6),  b"", LEAF_VA + 0x24 - RW_DELTA),
-        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 16), b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 4),  b"", LEAF_VA + 0x60 - RW_DELTA),
+        (LEAF_VA + 0x68, 0, appfw.at(LEAF_VA + 0x68, 8),  b"", LEAF_VA + 0x68 - RW_DELTA),
         (LEAF_VA + 0x90, 0, appfw.at(LEAF_VA + 0x90, 4),  b"", LEAF_VA + 0x90 - RW_DELTA),
     ]
     row_sites = []
@@ -445,7 +451,7 @@ def build_sites(labels):
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
         row_sites.append((rva + 0x32, 1, b"\x00\x00", struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
         ob_60 = appfw.at(rva + 0x60, 8)
-        nb_60 = struct.pack("<II", i, LEAF_SID)
+        nb_60 = struct.pack("<II", i, PATCHED_SID)
         assert ob_60 != nb_60
         row_sites.append((rva + 0x60, 1, ob_60, nb_60, rva + 0x60 - RW_DELTA))
 
@@ -462,7 +468,8 @@ def build_sites(labels):
     leaf_sites = [
         (LEAF_VA + 0x20, 1, struct.pack("<I", 0x000000B1), struct.pack("<I", 0x000002E1), LEAF_VA + 0x20 - RW_DELTA),
         (LEAF_VA + 0x54, 1, struct.pack("<I", 11),         struct.pack("<I", len(ALIASES)), LEAF_VA + 0x54 - RW_DELTA),
-        (LEAF_VA + 0x3E, 1, b"\x00\x00",                   struct.pack("<H", 1),          LEAF_VA + 0x3E - RW_DELTA),
+        (LEAF_VA + 0x64, 1, struct.pack("<I", LEAF_SID),   struct.pack("<I", PATCHED_SID),  LEAF_VA + 0x64 - RW_DELTA),
+        (LEAF_VA + 0x3E, 1, b"\x00\x00",                   struct.pack("<H", 1),            LEAF_VA + 0x3E - RW_DELTA),
     ]
     for va, _, ob, nb, _ in leaf_sites + row_sites:
         assert appfw.at(va, len(ob)) == ob and ob != nb
@@ -1042,6 +1049,7 @@ def main():
         "donor_didx": f"0x{LEAF_DIDX:04x}",
         "donor_grp": LEAF_GRP,
         "donor_sid": f"0x{LEAF_SID:04x}",
+        "patched_sid": f"0x{PATCHED_SID:04x}",
         "donor_parent_container_va": f"0x{LEAF_PARENT:08x}",
         "donor_parent_container_cid": "0x03b3",
         "donor_parent_vis4c": 0,

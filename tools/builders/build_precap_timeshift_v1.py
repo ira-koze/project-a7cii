@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
 build_precap_timeshift_v1.py — Build, Host-Test, WSL2-QEMU-Test, ARMv7-R CP Oracle-Prove,
-                               Capstone-Audit, Collision-Check & Stage
-                               Wave 24 G4: Native CP Pre-Capture Timeshift (`precap_timeshift_c2_v1`)
-                               (Levels 36/37/38 — 0 B RX cave, 0 NAND, 0 NVRAM!)
+                               Capstone-Audit, Collision-Check & Deploy Wave 45 Zero-BKID
+                               Native CP Pre-Capture Timeshift:
+                                 1. `precap_ts_cp_c2_v1`        (Levels 16 & 17 — `'TSFT'`-gated CP `.text` redirect)
+                                 2. `precap_timeshift_c2_v1` (Levels 36, 37 & 38 — DMYL-safe, 0 runtime S1 DMA, 0 BKID)
                                for Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01).
 """
 
@@ -18,6 +19,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -37,12 +39,27 @@ LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P    = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 CPAPP_P    = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 
-KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
-TEST_TOOLS = _paths.UPSTREAM_DIR / "windows" / "tools"
-HELPER     = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
-KIT_HELPER = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
-HELPER_PP  = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
-KIT_PP     = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+TEST_TOOLS   = _paths.UPSTREAM_DIR / "windows" / "tools"
+KIT_UPSTREAM = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
+HELPER       = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
+HELPER_C2    = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+HELPER_PP    = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+TEST_DESIGNS = TEST_TOOLS / "modding" / "designs"
+
+KIT_HELPER   = KIT_UPSTREAM / "camera_tests" / "CT6_memory_read_check" / "helper"
+KIT_C2       = KIT_UPSTREAM / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
+KIT_PP       = KIT_UPSTREAM / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
+KIT_DESIGNS  = KIT_UPSTREAM / "modding" / "designs"
+
+CP_BASE         = 0x00108000
+CP_DESIGN       = "precap_ts_cp_c2_v1"
+TSFT_CAVE_VA    = 0x00522370  # 40 B pure-zero RX .text linker veneer alignment cave
+TSFT_CAVE_LEN   = 0x28
+TSFT_ISCAP_VA   = 0x00B370FA  # 48 B in-place is_timeshift_capture
+TSFT_ISCAP_LEN  = 0x30
+TSFT_QCFG_VA    = 0x00B11D4C  # 44 B in-place TimeshiftQueueCfg tail
+TSFT_QCFG_LEN   = 0x2C
+TSFT_MAILBOX_VA = 0x00115880
 
 DESIGN     = "precap_timeshift_c2_v1"
 MAGIC      = 0x54465354  # 'TSFT'
@@ -80,11 +97,11 @@ APPFW_SH_SILENT_FN     = 0x28681AC
 APPFW_SH_SILENT_OFF    = 0x7E6F200
 APPFW_SH_TYPE_FN       = 0x28681D4
 APPFW_SH_TYPE_OFF      = 0x7E6F220
-APPFW_DRIVE_MODE_FN    = 0x2867BE4  # Ver. 2.01 PRM_setting_menu_drive_mode (leaf 0x059E38C8, 1=Continuous)
+APPFW_DRIVE_MODE_FN    = 0x2867BE4
 APPFW_DRIVE_MODE_OFF   = 0x7E6ECE8
-APPFW_STILL_WR_S1_FN   = 0x2861458  # Ver. 2.01 PRM media_still_writing_state_slot1
+APPFW_STILL_WR_S1_FN   = 0x2861458
 APPFW_STILL_WR_S1_OFF  = 0x7E66438
-APPFW_STILL_STAT_FN    = 0x285F248  # Ver. 2.01 PRM 0x180 still_image_shooting_status
+APPFW_STILL_STAT_FN    = 0x285F248
 APPFW_STILL_STAT_OFF   = 0x7E5D5F0
 APPFW_SCRMGR_PTR       = 0x75B1BB0
 APPFW_SCRMGR_GETID     = 0x1E4BA34
@@ -115,6 +132,7 @@ NVRAM_BLACKLIST = {
     0x36830A8, 0x250BB00, 0x26191E4, 0x2619264, 0x2619404,
     0x26199C8, 0x2619A3C, 0x2619AB0, 0x2619370, 0x1C00A04, 0x25704FC,
     0x165EB40, 0x165F290, 0x165F610, 0x35AA890, 0x35AA8A8,
+    0x01A53480, 0x01A53494, 0x01A53495, 0x01A53496, 0x01A53497,
 }
 LSE_PREFIXES = (
     "cas", "casp", "swp",
@@ -195,66 +213,305 @@ def fmt16(b: bytes) -> str:
 def fmt_u32(ws) -> str: return ", ".join(f"0x{w:08x}u" for w in ws)
 
 
-def verify_cp_timeshift_oracle():
-    """Concrete ARMv7-R simulation of Sony's real Ver. 2.01 TimeshiftQueueCfg (0x0b11d32)
-    using wave19_cp_oracle.ARMv7ROracleSim, proving exact 300ms/500ms/1000ms windows!"""
-    sys.path.insert(0, str(_paths.BUILDERS_DIR))
-    from cp_oracle import ARMv7ROracleSim, CP_BASE, RAM_END
+def enc_bl_t1(pc: int, target: int) -> bytes:
+    diff = target - (pc + 4)
+    assert -(1 << 24) <= diff < (1 << 24) and (diff & 1) == 0
+    s     = (diff >> 24) & 1
+    i1    = (diff >> 23) & 1
+    i2    = (diff >> 22) & 1
+    imm10 = (diff >> 12) & 0x3FF
+    imm11 = (diff >> 1)  & 0x7FF
+    j1    = (~i1 ^ s) & 1
+    j2    = (~i2 ^ s) & 1
+    hw1   = 0xF000 | (s << 10) | imm10
+    hw2   = 0xD000 | (j1 << 13) | (j2 << 11) | imm11
+    return struct.pack("<HH", hw1, hw2)
+
+
+def compile_thumb_cp_section(asm_src: Path, define_flag: str, sec_name: str, entry_sym: str,
+                             base_va: int, exact_len: int, extra_lds: str = ""):
+    with tempfile.TemporaryDirectory() as td_s:
+        td = Path(td_s)
+        obj = td / "cp_sec.o"
+        ld  = td / "cp_sec.ld"
+        elf = td / "cp_sec.elf"
+        bn  = td / "cp_sec.bin"
+        ld.write_text(f"""ENTRY({entry_sym})
+{extra_lds}
+SECTIONS {{
+    . = 0x{base_va:08x};
+    .text : {{ KEEP(*({sec_name})) *(.text*) *(.rodata*) }}
+    /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) *(.ARM.*) }}
+}}
+""", encoding="utf-8", newline="\n")
+        run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi",
+             "-mcpu=cortex_r5", "-mthumb", f"-D{define_flag}",
+             "-Wall", "-Wextra", "-Werror", "-c", str(asm_src), "-o", str(obj)])
+        run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "thumb-freestanding-eabi",
+             "-mcpu=cortex_r5", "-nostdlib", f"-Wl,-T,{ld}", "-Wl,--gc-sections",
+             "-Wl,--build-id=none", str(obj), "-o", str(elf)])
+        run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf), str(bn)])
+
+        eb = elf.read_bytes()
+        e_shoff, = struct.unpack_from("<I", eb, 0x20)
+        e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", eb, 0x2E)
+        shstr_off, = struct.unpack_from("<I", eb, e_shoff + e_shstr * e_shent + 16)
+        syms = {}
+        for i in range(e_shnum):
+            sh = e_shoff + i * e_shent
+            sh_name, sh_type, _, _, sh_off, sh_sz, sh_link = struct.unpack_from("<7I", eb, sh)
+            nm = eb[shstr_off + sh_name : eb.index(b"\x00", shstr_off + sh_name)].decode("ascii", "ignore")
+            if nm in (".data", ".bss", ".got"):
+                assert sh_sz == 0, f"Forbidden section {nm}: {sh_sz} B"
+            if sh_type == 2:
+                str_off, = struct.unpack_from("<I", eb, e_shoff + sh_link * e_shent + 16)
+                for so in range(sh_off, sh_off + sh_sz, 16):
+                    st_name, st_val, _, _, _, _ = struct.unpack_from("<IIIBBH", eb, so)
+                    snm = eb[str_off + st_name : eb.index(b"\x00", str_off + st_name)].decode("ascii", "ignore")
+                    if snm:
+                        syms[snm] = st_val & ~1
+        blob = bn.read_bytes()
+        assert len(blob) == exact_len, f"{sec_name}: expected {exact_len} B, got {len(blob)} B"
+        assert syms.get(entry_sym) == base_va, f"{entry_sym}: expected 0x{base_va:x}, got {syms.get(entry_sym)}"
+        return blob, syms
+
+
+def build_and_verify_precap_cp():
+    """Assemble `precap_timeshift_cp.S`, prove 100% cold-boot stock-0 & 'TSFT' mailbox behavior in
+    ARMv7-R CP Oracle (with 0x01a53494..97 untouched/ignored!), and build L16/L17 `precap_ts_cp_c2_v1`."""
+    print(f"=== Building Companion Level 16/17 CP Hook: {CP_DESIGN} ===")
+    from cp_oracle import ARMv7ROracleSim, RAM_END
 
     cp_bytes = CPAPP_P.read_bytes()
-    md = C.Cs(C.CS_ARCH_ARM, C.CS_MODE_THUMB)
-    ins_chk = list(md.disasm(cp_bytes[0x047a370 - CP_BASE : 0x047a38c - CP_BASE], 0x047a370))
-    assert any("mls" in i.mnemonic or "mla" in i.mnemonic or "mul" in i.mnemonic for i in ins_chk), \
-        f"Unexpected Timeshift_CheckNoNeedInstance @ 0x047a370: {[i.mnemonic for i in ins_chk]}"
+    asm_src  = _paths.find_file("precap_timeshift_cp.S")
+    mdt      = C.Cs(C.CS_ARCH_ARM, C.CS_MODE_THUMB)
 
-    base_ram = bytearray(RAM_END - CP_BASE)
-    base_ram[:len(cp_bytes)] = cp_bytes
+    # Verify cave is 100% zero in stock cpapp-b.bin
+    assert cp_bytes[TSFT_CAVE_VA - CP_BASE : TSFT_CAVE_VA - CP_BASE + TSFT_CAVE_LEN] == b"\x00" * TSFT_CAVE_LEN
 
-    # Run real Ver. 2.01 TimeshiftQueueCfg (0x0b11d32) for all 3 durations: 30->300ms, 50->500ms, 100->1000ms
-    sim_passed = 0
+    cave_blob, cave_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_CAVE", ".text.tsft_cave", "tsft_get_f1_r2", TSFT_CAVE_VA, TSFT_CAVE_LEN
+    )
+    fn_f1_r2 = cave_syms["tsft_get_f1_r2"]
+    fn_f1_r0 = cave_syms["tsft_get_f1_r0"]
+    assert fn_f1_r2 == 0x00522370 and fn_f1_r0 == 0x0052237A
+
+    iscap_blob, _ = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_IS_CAP", ".text.tsft_is_cap", "tsft_is_timeshift_capture",
+        TSFT_ISCAP_VA, TSFT_ISCAP_LEN, extra_lds=f"tsft_get_f1_r0 = 0x{fn_f1_r0 | 1:08x};"
+    )
+    assert iscap_blob[-2:] == bytes.fromhex("7047"), "tsft_is_timeshift_capture must end at stock 0x00b37128: bx lr"
+
+    qcfg_blob, _ = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_QCFG", ".text.tsft_qcfg", "tsft_queue_cfg",
+        TSFT_QCFG_VA, TSFT_QCFG_LEN
+    )
+
+    # Verify stock instructions at the 3 TIMESHIFT_SETTING / TIMESHIFT_S1INFO call sites
+    bl_sites = [
+        (0x004B51D8, bytes.fromhex("96f8f100"), enc_bl_t1(0x004B51D8, fn_f1_r0), f"bl #0x{fn_f1_r0:x}"),
+        (0x004B5304, bytes.fromhex("9af8f120"), enc_bl_t1(0x004B5304, fn_f1_r2), f"bl #0x{fn_f1_r2:x}"),
+        (0x004B555A, bytes.fromhex("90f8f100"), enc_bl_t1(0x004B555A, fn_f1_r0), f"bl #0x{fn_f1_r0:x}"),
+    ]
+    for sva, old4, new4, want_dis in bl_sites:
+        assert cp_bytes[sva - CP_BASE : sva - CP_BASE + 4] == old4, f"Stock mismatch @ 0x{sva:x}"
+        ins = list(mdt.disasm(new4, sva))
+        assert len(ins) == 1 and f"{ins[0].mnemonic} {ins[0].op_str}" == want_dis
+
+    # Build aligned 4-byte ram_words (CAVE FIRST, then code patches LAST for atomic L16 apply / L17 putback!)
+    mod_cp = bytearray(cp_bytes)
+    mod_cp[TSFT_CAVE_VA  - CP_BASE : TSFT_CAVE_VA  - CP_BASE + TSFT_CAVE_LEN]  = cave_blob
+    mod_cp[TSFT_ISCAP_VA - CP_BASE : TSFT_ISCAP_VA - CP_BASE + TSFT_ISCAP_LEN] = iscap_blob
+    mod_cp[TSFT_QCFG_VA  - CP_BASE : TSFT_QCFG_VA  - CP_BASE + TSFT_QCFG_LEN]  = qcfg_blob
+    for sva, _, new4, _ in bl_sites:
+        mod_cp[sva - CP_BASE : sva - CP_BASE + 4] = new4
+
+    patch_windows = [
+        (TSFT_CAVE_VA,  TSFT_CAVE_VA  + TSFT_CAVE_LEN),   # Cave FIRST!
+        (TSFT_ISCAP_VA & ~3, (TSFT_ISCAP_VA + TSFT_ISCAP_LEN + 3) & ~3),
+        (TSFT_QCFG_VA  & ~3, (TSFT_QCFG_VA  + TSFT_QCFG_LEN  + 3) & ~3),
+        (0x004B51D8, 0x004B51DC),
+        (0x004B5304, 0x004B5308),
+        (0x004B5558, 0x004B5560),
+    ]
+    cp_words = []
+    seen_vas = set()
+    for w_lo, w_hi in patch_windows:
+        for wva in range(w_lo, w_hi, 4):
+            ow = cp_bytes[wva - CP_BASE : wva - CP_BASE + 4]
+            nw = bytes(mod_cp[wva - CP_BASE : wva - CP_BASE + 4])
+            if ow != nw:
+                assert wva not in seen_vas
+                seen_vas.add(wva)
+                cp_words.append((wva, ow, nw))
+
+    cp_guards = [
+        (0x00522360, cp_bytes[0x00522360 - CP_BASE : 0x00522370 - CP_BASE]),
+        (0x00522398, cp_bytes[0x00522398 - CP_BASE : 0x005223A8 - CP_BASE]),
+        (0x00B370E8, cp_bytes[0x00B370E8 - CP_BASE : 0x00B370F8 - CP_BASE]),
+        (0x00B37128, cp_bytes[0x00B37128 - CP_BASE : 0x00B37138 - CP_BASE]),
+        (0x00B11D3C, cp_bytes[0x00B11D3C - CP_BASE : 0x00B11D4C - CP_BASE]),
+        (0x00B11D78, cp_bytes[0x00B11D78 - CP_BASE : 0x00B11D88 - CP_BASE]),
+        (0x004B51C8, cp_bytes[0x004B51C8 - CP_BASE : 0x004B51D8 - CP_BASE]),
+        (0x004B51DC, cp_bytes[0x004B51DC - CP_BASE : 0x004B51EC - CP_BASE]),
+        (0x004B52F4, cp_bytes[0x004B52F4 - CP_BASE : 0x004B5304 - CP_BASE]),
+        (0x004B5308, cp_bytes[0x004B5308 - CP_BASE : 0x004B5318 - CP_BASE]),
+        (0x004B5548, cp_bytes[0x004B5548 - CP_BASE : 0x004B5558 - CP_BASE]),
+        (0x004B5560, cp_bytes[0x004B5560 - CP_BASE : 0x004B5570 - CP_BASE]),
+    ]
+    for gva, gb in cp_guards:
+        assert (gva & 3) == 0 and len(gb) == 16
+        for wva, _, _ in cp_words:
+            assert not (gva < wva + 4 and wva < gva + len(gb)), f"CP guard 0x{gva:x} overlaps write 0x{wva:x}"
+            assert not (0x01A533A4 <= wva < 0x01A538E4), f"Forbidden BKID write 0x{wva:x}"
+        assert not (0x01A533A4 < gva + 16 and gva < 0x01A538E4), f"Forbidden BKID guard 0x{gva:x}"
+
+    # Cross-check zero CP collisions against ALL deployed expected_words_*.h!
+    word_re  = re.compile(r"\{\s*0x([0-9a-fA-F]+)\s*,\s*\{[^}]*\}\s*,\s*\{[^}]*\}\s*\}")
+    guard_re = re.compile(r"\{\s*0x([0-9a-fA-F]+)\s*,\s*(\d+)\s*,\s*\{[^}]*\}\s*\}")
+    ours_w = {b for wva, _, _ in cp_words for b in range(wva, wva + 4)}
+    ours_g = {b for gva, gb in cp_guards for b in range(gva, gva + len(gb))}
+    for hp in sorted(HELPER.glob("expected_words_*.h")):
+        if hp.name == f"expected_words_{CP_DESIGN}.h":
+            continue
+        htxt = hp.read_text(encoding="utf-8", errors="replace")
+        mw = re.search(r"ram_words\[\]\s*=\s*\{(.*?)\n\};", htxt, re.S)
+        if mw:
+            for m in word_re.finditer(mw.group(1)):
+                ova = int(m.group(1), 16)
+                for b in range(ova, ova + 4):
+                    assert b not in ours_w and b not in ours_g, f"CP collision with {hp.name} write 0x{ova:x}"
+        mg = re.search(r"ram_guards\[\]\s*=\s*\{(.*?)\n\};", htxt, re.S)
+        if mg:
+            for m in guard_re.finditer(mg.group(1)):
+                ova, oln = int(m.group(1), 16), int(m.group(2))
+                for b in range(ova, ova + oln):
+                    assert b not in ours_w, f"CP guard collision with {hp.name} guard 0x{ova:x}"
+
+    # ARMv7-R CP Oracle Proofs on patched CP RAM image!
+    patched_ram = bytearray(RAM_END - CP_BASE)
+    patched_ram[:len(mod_cp)] = mod_cp
+
+    # Oracle Proof A: Cold boot / disarmed ('TSFT' == 0), EVEN WHEN 0x01a53494..97 holds poisoned NVRAM residue!
+    sim_cold = ARMv7ROracleSim(bytearray(patched_ram))
+    sim_cold.write_bytes_raw(0x01A53494, bytes([0x10, 0x11, 0x01, 50]))  # Poison BKID RAM to prove 100% ignored!
+    obj_va = 0x01A444F4
+    sim_cold.write_bytes_raw(obj_va, b"\x00" * 0x40)
+    sim_cold.call(0x00B11D32 | 1, r0=obj_va, max_steps=500)
+    assert sim_cold.read_u32(obj_va + 0x14) == 1 and sim_cold.read_u32(obj_va + 0x18) == 0, \
+        "Cold-boot TimeshiftQueueCfg must return 100% stock (cnt=1, ms=0) even if BKID 0x01a53494..97 is poisoned!"
+    for cm in (0, 1, 0x1A, 0x21):
+        assert sim_cold.call(0x00B370FA | 1, r0=cm, max_steps=200) == 0, \
+            f"Cold-boot is_timeshift_capture(mode={cm}) must return 0!"
+    assert sim_cold.call(fn_f1_r0 | 1, r0=0xDEADBEEF) == 0
+
+    # Oracle Proof B: Armed 'TSFT' mailbox @ 0x00115880 while 0x01a53494..97 == 0x00000000 untouched stock!
     for dur_cs, exp_ms in [(30, 300), (50, 500), (100, 1000)]:
-        sim = ARMv7ROracleSim(bytearray(base_ram))
-        obj_va = 0x01A444F4
+        sim = ARMv7ROracleSim(bytearray(patched_ram))
+        assert sim.read_u32(0x01A53494) == 0, "Stock 0x01a53494..97 must start 0"
+        mb = struct.pack("<5I", MAGIC, 2, 1 | (0x11 << 8) | (1 << 16) | (dur_cs << 24), 1,
+                         0x10 | (0x11 << 8) | (1 << 16) | (dur_cs << 24))
+        sim.write_bytes_raw(TSFT_MAILBOX_VA, mb.ljust(64, b"\x00"))
         sim.write_bytes_raw(obj_va, b"\x00" * 0x40)
-        sim.write_bytes_raw(0x01A53495, bytes([0x11, 0x01, dur_cs]))
         sim.call(0x00B11D32 | 1, r0=obj_va, max_steps=500)
-        got_mode_cnt = sim.read_u32(obj_va + 0x14)
-        got_ms       = sim.read_u32(obj_va + 0x18)
-        assert got_mode_cnt == 0 and got_ms == exp_ms, \
-            f"ARMv7-R TimeshiftQueueCfg(dur={dur_cs}) got cnt={got_mode_cnt} ms={got_ms}, expected ms={exp_ms}"
-        sim_passed += 1
+        assert sim.read_u32(obj_va + 0x14) == 0 and sim.read_u32(obj_va + 0x18) == exp_ms, \
+            f"Armed TimeshiftQueueCfg(dur={dur_cs}) failed"
+        assert sim.read_u32(0x01A53494) == 0, "0x01a53494..97 must remain 0!"
 
-    # Also verify TIMESHIFT_SETTING trigger-bitmask logic @ 0x04b5336..0x04b534c exists verbatim
-    ins_trig = list(md.disasm(cp_bytes[0x04b5334 - CP_BASE : 0x04b5350 - CP_BASE], 0x04b5334))
-    mnems = [(hex(i.address), i.mnemonic, i.op_str) for i in ins_trig]
-    assert any("0x1b" in op for _, _, op in mnems) and any("0x1a" in op for _, _, op in mnems), \
-        f"Missing S1(bit4)/AF-ON(bit5) shift checks @ 0x04b5334: {mnems}"
-    # Issue #17 ARMv7-R CP Oracle proof of is_timeshift_capture @ 0x00b370fa (0x01a53494 bit 4 = 0x10 gate!)
-    for b94, b95, cap_mode, exp_ret in [
-        (0x00, 0x11, 1,    0),  # Bug reproduced: bit 4 == 0 -> bypasses TimeshiftQueueController!
-        (0x10, 0x11, 1,    1),  # Fixed: bit 4 == 1, Cont E-Shutter mode 1 -> enters TimeshiftQueue!
-        (0x10, 0x21, 0x1a, 1),  # Fixed: AF-ON + mode 0x1a -> enters TimeshiftQueue!
-        (0x10, 0x21, 0x21, 1),  # Fixed: AF-ON + mode 0x21 -> enters TimeshiftQueue!
-        (0x10, 0x11, 0,    0),  # Single Shooting mode 0 -> rejected (why we auto-disarm when cont=0!)
+    for gate_b, trig_b, cap_mode, exp_ret in [
+        (0x00, 0x11, 1,    0),
+        (0x10, 0x00, 1,    0),
+        (0x10, 0xFF, 1,    0),
+        (0x10, 0x11, 1,    1),
+        (0x10, 0x21, 0x1A, 1),
+        (0x10, 0x21, 0x21, 1),
+        (0x10, 0x11, 0,    0),
     ]:
-        sim2 = ARMv7ROracleSim(bytearray(base_ram))
-        sim2.write_bytes_raw(0x01A53494, bytes([b94, b95, 0x01, 50]))
-        got_ret = sim2.call(0x00B370FA | 1, r0=cap_mode, max_steps=200)
-        assert got_ret == exp_ret, (
-            f"is_timeshift_capture(94=0x{b94:02x},95=0x{b95:02x},mode={cap_mode}) got {got_ret}, expected {exp_ret}"
-        )
-    print(f"  ARMv7-R CP Oracle PASSED ({sim_passed}/3 TimeshiftQueueCfg + 5/5 is_timeshift_capture 0x00b370fa concrete sims verified!)")
+        sim2 = ARMv7ROracleSim(bytearray(patched_ram))
+        mb2 = struct.pack("<5I", MAGIC, 2, 1 | (trig_b << 8) | (1 << 16) | (50 << 24), 1,
+                          gate_b | (trig_b << 8) | (1 << 16) | (50 << 24))
+        sim2.write_bytes_raw(TSFT_MAILBOX_VA, mb2.ljust(64, b"\x00"))
+        got = sim2.call(0x00B370FA | 1, r0=cap_mode, max_steps=200)
+        assert got == exp_ret, f"Armed is_timeshift_capture({gate_b:#x},{trig_b:#x},{cap_mode:#x})={got} != {exp_ret}"
+        if trig_b in (0x11, 0x21):
+            assert sim2.call(fn_f1_r0 | 1, r0=0) == trig_b
+            # Verify tsft_get_f1_r2 preserves r0!
+            assert sim2.call(fn_f1_r2 | 1, r0=0x12345678) == 0x12345678
+        assert sim2.read_u32(0x01A53494) == 0
+
+    print(f"  ARMv7-R CP Oracle PASSED ({len(cp_words)} words, {len(cp_guards)} guards, cold-boot 0 + 'TSFT' mailbox + 0 BKID reads/writes verified!)")
+
+    # Emit expected_words_precap_cp_c2_v1.h + precap_cp_c2_v1.json + L16/L17 .so
+    cp_lines = [
+        f"/* Generated by build_precap_timeshift_v1.py: {CP_DESIGN} (Wave 45 'TSFT'-gated volatile mailbox redirect; 0 BKID touches). */",
+        f'#define WORDS_DESIGN "{CP_DESIGN}"',
+        "struct ram_word { u32 address; u8 stock[4]; u8 changed[4]; };",
+        "static const struct ram_word ram_words[] = {",
+    ]
+    for wva, ow, nw in cp_words:
+        cp_lines.append(f"    {{ 0x{wva:08x}, {{ {hx(ow)} }}, {{ {hx(nw)} }} }},")
+    cp_lines.append("};")
+    cp_lines.append("struct ram_guard { u32 address; u32 len; u8 bytes[16]; };")
+    cp_lines.append("static const struct ram_guard ram_guards[] = {")
+    for gva, gb in cp_guards:
+        cp_lines.append(f"    {{ 0x{gva:08x}, {len(gb)}, {{ {fmt16(gb)} }} }},")
+    cp_lines.append("};")
+    cp_h_txt = "\n".join(cp_lines) + "\n"
+
+    for hdir in (STAGE_DIR, HELPER, KIT_HELPER):
+        if hdir.is_dir():
+            (hdir / f"expected_words_{CP_DESIGN}.h").write_text(cp_h_txt, encoding="utf-8", newline="\n")
+
+    cp_doc = {
+        "design": CP_DESIGN,
+        "build": "a7c2_201",
+        "title": "Wave 45 Zero-BKID Pre-Capture Timeshift CP .text Redirect ('TSFT'-gated 0x00115880 mailbox, 0x01a53494..97 untouched)",
+        "kind": "ram_words",
+        "artifact": "cpapp-b.bin, RAM only",
+        "generated_by": "build_precap_timeshift_v1.py",
+        "mailbox": f"0x{TSFT_MAILBOX_VA:08x} (64 B W23_TIMESHIFT_REG, magic 0x54465354)",
+        "cave": f"0x{TSFT_CAVE_VA:08x}..0x{TSFT_CAVE_VA + TSFT_CAVE_LEN:08x} ({TSFT_CAVE_LEN} B)",
+        "sites": [{"ram_address": f"0x{wva:x}", "old": ow.hex(), "new": nw.hex()} for wva, ow, nw in cp_words],
+        "guards": [{"ram_address": f"0x{gva:x}", "bytes": gb.hex()} for gva, gb in cp_guards],
+    }
+    cp_json_txt = json.dumps(cp_doc, indent=1) + "\n"
+    for ddir in (STAGE_DIR, TEST_DESIGNS, KIT_DESIGNS):
+        if ddir.is_dir():
+            (ddir / f"{CP_DESIGN}.json").write_text(cp_json_txt, encoding="utf-8", newline="\n")
+
+    cc_cp = [
+        str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
+        "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
+        "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
+        "-Wl,-z,max-page-size=4096",
+    ]
+    cp_pins = {}
+    stage_cp_h = (STAGE_DIR / f"expected_words_{CP_DESIGN}.h").resolve().as_posix()
+    for lv in (16, 17):
+        so_name = f"libJit_c2_level{lv}_{CP_DESIGN}.so"
+        out_so  = STAGE_DIR / so_name
+        run(cc_cp + [f"-DLEVEL={lv}", f'-DWORDS_H="{stage_cp_h}"',
+                     str(HELPER / "readcheck.c"), str(LIBSC_P), "-o", str(out_so)], cwd=HELPER)
+        raw = out_so.read_bytes()
+        assert len(raw) <= 65520, f"{so_name} too large: {len(raw)} B"
+        sha = hashlib.sha256(raw).hexdigest()
+        for c2d in (HELPER_C2, KIT_C2):
+            if c2d.is_dir():
+                (c2d / so_name).write_bytes(raw)
+        print(f"BUILT & DEPLOYED {so_name}: {len(raw)} B, SHA256={sha}")
+        cp_pins[lv] = (sha, len(raw))
+    return cp_pins
 
 
 def build_label_slots():
     """Return exact (va_a, va_b, exp_a, exp_b, text) label slots on leaf 0x05ab8a90 & rows 2726..2730."""
     slots = []
-    # Leaf title: +0x00 (primary) and +0x0c (short/value title)
     a0 = appfw.u32(LEAF_VA + 0x00)
     b0 = appfw.u32(LEAF_VA + 0x0C)
     assert (a0 >> 24) == 2 and (b0 >> 24) == 2, f"Unexpected leaf text IDs: {hex(a0)}, {hex(b0)}"
     slots.append((LEAF_VA + 0x00, LEAF_VA + 0x0C, a0, b0, LABELS_TXT[0]))
-    for idx, alias in enumerate(ALIASES):
+    for idx, _ in enumerate(ALIASES):
         rva = ROW_BASE_VA + idx * ROW_BYTES
         ra = appfw.u32(rva + 0x08)
         rb = appfw.u32(rva + 0x10)
@@ -264,11 +521,10 @@ def build_label_slots():
 
 
 def build_pool_header(path: Path, label_slots):
-    # Build-time Ver. 2.01 proofs: Drive Mode PRM, ScreenManager, InfraInput & S1/AF-ON keycodes
     g_dm = appfw.words(APPFW_DRIVE_MODE_FN, 5)
     assert g_dm[4] == 0xD65F03C0, f"Drive Mode getter word[4] != RET: 0x{g_dm[4]:08x}"
-    assert appfw.u32(0x0598A0E0 + 0x60) == 0 and appfw.u16(0x0598A0E0 + 0x32) == 1  # Single Shooting
-    assert appfw.u32(0x0598A0E0 + 0xB8 + 0x60) == 1 and appfw.u16(0x0598A0E0 + 0xB8 + 0x32) == 1  # Continuous
+    assert appfw.u32(0x0598A0E0 + 0x60) == 0 and appfw.u16(0x0598A0E0 + 0x32) == 1
+    assert appfw.u32(0x0598A0E0 + 0xB8 + 0x60) == 1 and appfw.u16(0x0598A0E0 + 0xB8 + 0x32) == 1
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
     assert any(p[3] <= LIBOBJ_INFRA_INST_PTR < p[3] + p[6] for p in libobj.loads)
     o_kmap = appfw.va_to_off(0x03706E98)
@@ -354,7 +610,6 @@ def build_pool_header(path: Path, label_slots):
 
 
 def build_sites(label_slots):
-    # Verify master table didx -> leaf
     m_off = 0x51C1858 + next(
         i for i in range((0x51C7168 - 0x51C1858) // 16)
         if struct.unpack_from("<Q", appfw.at(0x51C1858 + i * 16, 8))[0] == LEAF_MID
@@ -386,7 +641,6 @@ def build_sites(label_slots):
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
         writes_d.append((rva + 0x32, 1, struct.pack("<H", 0), struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
 
-    # Enable leaf LAST
     writes_d.append((LEAF_VA + 0x3E, 1, struct.pack("<H", 0), struct.pack("<H", 1), LEAF_VA + 0x3E - RW_DELTA))
 
     pb_ds = guards_d + labels_d + writes_d
@@ -398,9 +652,6 @@ def build_sites(label_slots):
 
     pb_s0 = [(0x0000000, 0, appfw.buf[:16], b"")]
 
-    # Patch leaf callbacks AND ALL 5 row cond(+0x58)/avail(+0x98) callbacks!
-    # Stock rows 2726..2730 +0x98 pointed to 0x01BB0680..0x01BB05A0 reading dead donor 0x029A
-    # inhibit bytes [0x07E718D8 + 0x15..0x19] -> caused "This function is currently disabled"!
     ptr_specs = [
         (LEAF_VA + 0x70, "cond"),
         (LEAF_VA + 0x78, "get"),
@@ -446,7 +697,7 @@ def audit_isa_and_nvram(code: bytes, base_va: int, label: str, forbid_adrp: bool
                 val = ((reg_val.get(reg, 0) & ~(0xFFFF << sh)) | ((imm & 0xFFFF) << sh)) if mn == "movk" else ((imm & 0xFFFF) << sh)
                 reg_val[reg] = val
                 assert (val & 0xFFFF0000) != 0x02CF0000, f"{label}: forbidden 0x02CFxxxx @ 0x{ins.address:x}"
-                assert val not in NVRAM_BLACKLIST, f"{label}: blacklisted NVRAM target 0x{val:x} @ 0x{ins.address:x}"
+                assert val not in NVRAM_BLACKLIST, f"{label}: blacklisted NVRAM/BKID target 0x{val:x} @ 0x{ins.address:x}"
     assert b"Backup_write" not in code and b"LICENSE_TYPE" not in code
 
 
@@ -518,7 +769,7 @@ SECTIONS {
     }
     /DISCARD/ : { *(.comment) *(.eh_frame*) *(.note*) }
 }
-""", encoding="ascii")
+""", encoding="ascii", newline="\n")
         obj_p = td / "blk.o"
         elf_p = td / "blk.elf"
         bin_p = td / "blk.bin"
@@ -572,14 +823,13 @@ SECTIONS {
             0, len(ALIASES), syms["precap_cond"], syms["precap_putback"], syms["precap_worker_main"],
         )
         audit_pb_block_zero_internal_str_ptrs(bytes(img), DESIGN)
-        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, lock-free get(), code=0x40..0x{ro_s:x}, total={len(code)} B")
+        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, 0 BKID, lock-free get(), code=0x40..0x{ro_s:x}, total={len(code)} B")
         return bytes(img), len(code), syms
 
 
 def audit_built_so(so_path: Path, level: int, embedded_block: bytes):
     raw = so_path.read_bytes()
     assert len(raw) <= 65520 and raw[:4] == b"\x7fELF"
-    # Assert embedded block bytes are ACTUALLY present inside the built .so!
     assert embedded_block in raw, f"{so_path.name}: embedded pb_block bytes NOT found inside .so!"
     e_phoff, e_shoff = struct.unpack_from("<QQ", raw, 32)
     e_phent, e_phnum, e_shent, e_shnum, e_shstr = struct.unpack_from("<HHHHH", raw, 54)
@@ -624,8 +874,14 @@ def audit_peer_collisions(pb_s0, pb_ds, pb_ptr):
     for va, _, _, _ in pb_ptr:
         ours_write.update({b: f"ptr@0x{va:x}" for b in range(va, va + 8)})
     collisions, scanned = [], 0
-    for pdir in (HELPER, KIT_HELPER, HELPER_PP, KIT_PP, MOD_ROOT / "wave23_cinema_ux" / "build", W24_ROOT):
-        if not pdir.is_dir(): continue
+    seen_dirs = set()
+    for pdir in (HELPER, KIT_HELPER, HELPER_PP, KIT_PP, W24_ROOT):
+        if not pdir.is_dir():
+            continue
+        rp = pdir.resolve()
+        if rp in seen_dirs:
+            continue
+        seen_dirs.add(rp)
         for hp in sorted(pdir.rglob("expected_*.h")):
             if hp.name == f"expected_pb_{DESIGN}.h": continue
             txt = hp.read_text(encoding="utf-8", errors="replace")
@@ -653,8 +909,9 @@ def audit_peer_collisions(pb_s0, pb_ds, pb_ptr):
 
 
 def main():
-    print(f"=== Building {DESIGN} ===")
-    verify_cp_timeshift_oracle()
+    cp_pins = build_and_verify_precap_cp()
+
+    print(f"\n=== Building {DESIGN} ===")
     label_slots = build_label_slots()
 
     with tempfile.TemporaryDirectory() as td_s:
@@ -728,18 +985,24 @@ def main():
         out.append("    " + hx(block[i : i + 16]) + ",")
     out.append("};")
 
+    hdr_txt  = "\n".join(out) + "\n"
     hdr_path = STAGE_DIR / f"expected_pb_{DESIGN}.h"
-    hdr_path.write_text("\n".join(out) + "\n", encoding="ascii", newline="\n")
+    hdr_path.write_text(hdr_txt, encoding="ascii", newline="\n")
+    for pp_dir in (HELPER_PP, KIT_PP, HELPER, KIT_HELPER):
+        if pp_dir.is_dir():
+            dst_h = pp_dir / f"expected_pb_{DESIGN}.h"
+            if pp_dir in (HELPER_PP, KIT_PP) or dst_h.is_file():
+                dst_h.write_text(hdr_txt, encoding="ascii", newline="\n")
 
     des_doc = {
         "design": DESIGN, "build": "a7c2_201", "camera": "ILCE-7CM2 (A7C II), firmware 2.01",
-        "title": "Wave 24 G4: Native CP Pre-Capture Timeshift (TimeshiftQueueController via sen_dma_transfer, 0 B RX cave, 0 NVRAM)",
+        "title": "Wave 45 Zero-BKID Native CP Pre-Capture Timeshift (DMYL-safe, 0 runtime S1 DMA, 0 BKID, paired with precap_cp_c2_v1)",
         "generated_by": "build_precap_timeshift_v1.py", "library": "appFw.so", "levels": [36, 37, 38],
-        "nvram_writes": 0, "rx_cave_bytes": 0, "cp_patches": 0,
+        "companion_cp_design": CP_DESIGN,
+        "nvram_writes": 0, "bkid_writes": 0, "rx_cave_bytes": 0, "cp_patches": 0,
         "cp_runtime_dma": [
-            {"addr": "0x01a53140", "len": 64, "field": "0x01a5317c timeshift_enable"},
-            {"addr": "0x01a53480", "len": 64, "field": "0x01a53495..97 start_trig/mode/dur_10ms"},
-            {"addr": "0x00115880", "len": 64, "field": "W23_TIMESHIFT_REG shadow"},
+            {"addr": "0x01a53140", "len": 64, "field": "0x01a5317c unbacked .bss timeshift_enable"},
+            {"addr": "0x00115880", "len": 64, "field": "W23_TIMESHIFT_REG 'TSFT' volatile mailbox"},
         ],
         "menu": {
             "leaf_va": hex(LEAF_VA), "didx": hex(LEAF_MID), "group": LEAF_GRP, "sid": hex(LEAF_SID),
@@ -747,7 +1010,10 @@ def main():
         },
         "block": {"magic": hex(MAGIC), "bytes": len(block), "code_bytes": code_bytes, "sha256": blk_sha},
     }
-    (STAGE_DIR / f"{DESIGN}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
+    des_txt = json.dumps(des_doc, indent=2) + "\n"
+    for ddir in (STAGE_DIR, TEST_DESIGNS, KIT_DESIGNS):
+        if ddir.is_dir():
+            (ddir / f"{DESIGN}.json").write_text(des_txt, encoding="utf-8", newline="\n")
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",
@@ -762,31 +1028,44 @@ def main():
     pb_h_arg = f'-DPB_H="{hdr_path.resolve().as_posix()}"'
     pins = {}
     for lv in (36, 37, 38):
-        out_so = STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
+        so_name = f"libJit_c2_level{lv}_{DESIGN}.so"
+        out_so  = STAGE_DIR / so_name
+        extra   = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
         run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(loader_c), "-o", str(out_so)])
         audit_built_so(out_so, lv, block)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
-        print(f"BUILT STAGED {out_so.name}: {len(raw)} B (<= 65520 B), SHA256={sha}")
+        for c2d in (HELPER_C2, KIT_C2):
+            if c2d.is_dir():
+                (c2d / so_name).write_bytes(raw)
+        print(f"BUILT & DEPLOYED {so_name}: {len(raw)} B (<= 65520 B), SHA256={sha}")
         pins[lv] = (sha, len(raw))
 
-    # c2_level_run --selftest on all 3 levels (36/36 each!)
-    c2_dir = KIT_TOOLS / "camera_tests" / "CT6_memory_read_check"
+    # c2_level_run --selftest on ALL 5 .so helpers (L16, L17 precap_cp_c2_v1 + L36, L37, L38 precap_timeshift_c2_v1)!
+    c2_dir = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check"
     if str(c2_dir) not in sys.path:
         sys.path.insert(0, str(c2_dir))
     spec = importlib.util.spec_from_file_location("c2_level_run", str(c2_dir / "c2_level_run.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    for lv, (sha, _) in cp_pins.items():
+        mod.PINS[(lv, CP_DESIGN)] = sha
     for lv, (sha, _) in pins.items():
         mod.PINS[(lv, DESIGN)] = sha
     mod.install()
-    for lv, (sha, _) in sorted(pins.items()):
-        so_bytes = (STAGE_DIR / f"libJit_c2_level{lv}_{DESIGN}.so").read_bytes()
-        mod.R.LIB_SHA256 = sha
-        done = mod.R.selftest(so_bytes)
-        assert len(done) == 36, f"Level {lv} selftest count {len(done)} != 36"
-        print(f"  c2_level_run --selftest Level {lv} ({DESIGN}): {len(done)}/36 PASS!")
+    for dname, pin_map in ((CP_DESIGN, cp_pins), (DESIGN, pins)):
+        for lv, (sha, _) in sorted(pin_map.items()):
+            so_bytes = (HELPER_C2 / f"libJit_c2_level{lv}_{dname}.so").read_bytes()
+            mod.R.LIB_SHA256 = sha
+            done = mod.R.selftest(so_bytes)
+            assert len(done) == 36, f"Level {lv} ({dname}) selftest count {len(done)} != 36"
+            print(f"  c2_level_run --selftest Level {lv} ({dname}): {len(done)}/36 PASS!")
+
+    print("\n=== WAVE 45 PRECAP PINS ===")
+    for lv, (sha, sz) in sorted(cp_pins.items()):
+        print(f'    ({lv}, "{CP_DESIGN}"): "{sha}",  # {sz} B')
+    for lv, (sha, sz) in sorted(pins.items()):
+        print(f'    ({lv}, "{DESIGN}"): "{sha}",  # {sz} B')
 
 
 if __name__ == "__main__":

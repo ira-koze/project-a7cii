@@ -376,6 +376,61 @@ def verify_service_device_id(vid: int | None, pid: int | None, stop_exc: type[Ex
         )
 
 
+PUTBACK_REVERSE_LEVELS: tuple[int, ...] = (6, 14, 17, 20, 25, 38)
+KEEPALIVE_PROBE_NAME = "version.txt"
+
+
+def _resolve_root_session(session: Any) -> Any:
+    cur = session
+    visited: set[int] = set()
+    while cur is not None and id(cur) not in visited:
+        visited.add(id(cur))
+        parent = getattr(cur, "parent", None)
+        if parent is None:
+            break
+        cur = parent
+    return cur
+
+
+def invalidate_session_identity_cache(session: Any) -> None:
+    """Clear any cached 5-partition session identity state on `session` and its root session."""
+    for obj in (session, _resolve_root_session(session)):
+        if obj is not None and hasattr(obj, "_a7cii_identity_cache"):
+            try:
+                delattr(obj, "_a7cii_identity_cache")
+            except Exception:
+                try:
+                    setattr(obj, "_a7cii_identity_cache", None)
+                except Exception:
+                    pass
+
+
+def _is_putback_or_recovery_context(session: Any, root_session: Any, tag: str) -> bool:
+    if tag != "pre_stage":
+        return True
+    for obj in (session, root_session):
+        if obj is None:
+            continue
+        if getattr(obj, "_a7cii_force_full_identity", 0) > 0:
+            return True
+        stage_s = str(getattr(obj, "stage", "") or "").lower()
+        if any(tok in stage_s for tok in ("putback", "rollback", "recovery", "clear_result", "remove_only")):
+            return True
+        step_s = str(getattr(obj, "step", "") or "").lower()
+        if step_s.startswith(("verify_r", "clear_result", "putback", "remove", "recovery")):
+            return True
+        res = getattr(obj, "results", None)
+        if isinstance(res, dict):
+            which_s = str(res.get("which", "") or "").lower()
+            if "putback" in which_s or "rollback" in which_s or "recovery" in which_s:
+                return True
+    return False
+
+
+def _probes_cache_key(probes: Sequence[IdentityProbe]) -> tuple[tuple[str, bytes, int, str], ...]:
+    return tuple((p.name, p.wire_path, p.expected_len, p.expected_sha256) for p in probes)
+
+
 def verify_camera_identity(
     session: Any,
     camera: Any,
@@ -386,6 +441,7 @@ def verify_camera_identity(
     tag: str = "pre_stage",
     collect_all: bool = False,
     binary_probes: Sequence[BinaryFingerprintProbe] | None = None,
+    allow_session_cache: bool = False,
 ) -> dict[str, Any]:
     """Read-only exact ILCE-7CM2 Ver. 2.01 build check across all firmware partitions.
 
@@ -397,113 +453,150 @@ def verify_camera_identity(
     `tag != "probe_sim"`, or when `binary_probes` is explicitly provided), printing live
     zero-write, zero-PII diagnostics before failing closed on any mismatch.
     """
-    active_probes = IDENTITY_PROBES if probes is None else probes
-    if not active_probes:
+    configured_probes = IDENTITY_PROBES if probes is None else probes
+    if not configured_probes:
         raise stop_exc("IDENTITY REFUSED (empty identity probe table): nothing was staged, written, or deleted.")
+
+    root_session = _resolve_root_session(session)
+    probes_key = _probes_cache_key(configured_probes)
+    cache_requested = bool(allow_session_cache) or (
+        root_session is not None and type(root_session).__name__ == "JiritsuSession"
+    )
+    use_keepalive = False
+    cached_state: dict[str, Any] | None = None
+    keepalive_probe: IdentityProbe | None = None
+    if (
+        cache_requested
+        and not collect_all
+        and binary_probes is None
+        and root_session is not None
+        and camera is not None
+        and not _is_putback_or_recovery_context(session, root_session, tag)
+    ):
+        cand_cache = getattr(root_session, "_a7cii_identity_cache", None)
+        if (
+            isinstance(cand_cache, dict)
+            and cand_cache.get("verified") is True
+            and cand_cache.get("camera_ref") is camera
+            and cand_cache.get("probes_key") == probes_key
+        ):
+            for p in configured_probes:
+                if p.name == KEEPALIVE_PROBE_NAME:
+                    keepalive_probe = p
+                    break
+            if keepalive_probe is not None:
+                use_keepalive = True
+                cached_state = cand_cache
+
+    active_probes: Sequence[IdentityProbe] = (keepalive_probe,) if (use_keepalive and keepalive_probe is not None) else configured_probes
 
     records: list[dict[str, Any]] = []
     failures: list[str] = []
     seen_build = ""
     seen_chassis = ""
 
-    for probe in active_probes:
-        try:
-            there, data = read_fn(camera, probe.wire_path)
-        except stop_exc as exc:
-            if not collect_all or _is_guard_refusal(exc):
-                raise
-            msg = (
-                f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
-                f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
-            )
-            failures.append(msg)
-            records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": str(exc)})
-            continue
-        except Exception as exc:
-            msg = (
-                f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
-                f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
-            )
-            if not collect_all:
-                raise stop_exc(msg) from exc
-            failures.append(msg)
-            records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": f"error: {type(exc).__name__}"})
-            continue
-
-        if not there or not isinstance(data, (bytes, bytearray)) or len(data) == 0:
-            msg = (
-                f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] missing or unreadable on camera; "
-                f"expected {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
-                "nothing was staged, written, or deleted."
-            )
-            if not collect_all:
-                raise stop_exc(msg)
-            failures.append(msg)
-            records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": "missing"})
-            continue
-
-        raw = bytes(data)
-        got_sha = _sha256(raw)
-        preview = raw[:48].decode("ascii", "replace").strip() if probe.expected_ascii is not None else None
-        if len(raw) != probe.expected_len or got_sha != probe.expected_sha256:
-            extra = f", got text={preview!r} vs expected={probe.expected_ascii!r}" if preview is not None else ""
-            known_note = ""
-            if probe.name == "version.txt" and preview == "32014_05.2025092301":
-                known_note = (
-                    " [Known earlier Ver. 2.01 build 32014_05.2025092301: libmpr.so "
-                    "(3,524,480 B, e_shoff=0x35c140, -4,096 B) and appFw.so differ from public "
-                    "32014_05.2025101101 and this build is intentionally blocked for safety — see Issue #15.]"
-                )
-            msg = (
-                f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] mismatch — "
-                f"got {len(raw)} B sha256={got_sha[:16]}..., expected {probe.expected_len} B "
-                f"sha256={probe.expected_sha256[:16]}...{extra}; target is {EXPECTED_MODEL} "
-                f"Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
-                f"nothing was staged, written, or deleted.{known_note}"
-            )
-            if not collect_all:
-                raise stop_exc(msg)
-            failures.append(msg)
-            records.append({
-                "name": probe.name, "partition": probe.partition, "bytes": len(raw),
-                "sha256": got_sha, "ok": False, "text": preview,
-            })
-            continue
-
-        if probe.expected_ascii is not None:
-            txt = raw.decode("ascii", "replace").strip()
-            if txt != probe.expected_ascii:
+    try:
+        for probe in active_probes:
+            try:
+                there, data = read_fn(camera, probe.wire_path)
+            except stop_exc as exc:
+                if not collect_all or _is_guard_refusal(exc):
+                    raise
                 msg = (
-                    f"IDENTITY REFUSED ({tag}: {probe.name} text {txt!r} != {probe.expected_ascii!r}): "
+                    f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
+                    f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
+                )
+                failures.append(msg)
+                records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": str(exc)})
+                continue
+            except Exception as exc:
+                msg = (
+                    f"IDENTITY REFUSED ({tag}: unreadable {probe.name} [{probe.partition}] — "
+                    f"{type(exc).__name__}: {exc}): nothing was staged, written, or deleted."
+                )
+                if not collect_all:
+                    raise stop_exc(msg) from exc
+                failures.append(msg)
+                records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": f"error: {type(exc).__name__}"})
+                continue
+
+            if not there or not isinstance(data, (bytes, bytearray)) or len(data) == 0:
+                msg = (
+                    f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] missing or unreadable on camera; "
+                    f"expected {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
                     "nothing was staged, written, or deleted."
+                )
+                if not collect_all:
+                    raise stop_exc(msg)
+                failures.append(msg)
+                records.append({"name": probe.name, "partition": probe.partition, "bytes": 0, "sha256": "", "ok": False, "detail": "missing"})
+                continue
+
+            raw = bytes(data)
+            got_sha = _sha256(raw)
+            preview = raw[:48].decode("ascii", "replace").strip() if probe.expected_ascii is not None else None
+            if len(raw) != probe.expected_len or got_sha != probe.expected_sha256:
+                extra = f", got text={preview!r} vs expected={probe.expected_ascii!r}" if preview is not None else ""
+                known_note = ""
+                if probe.name == "version.txt" and preview == "32014_05.2025092301":
+                    known_note = (
+                        " [Known earlier Ver. 2.01 build 32014_05.2025092301: libmpr.so "
+                        "(3,524,480 B, e_shoff=0x35c140, -4,096 B) and appFw.so differ from public "
+                        "32014_05.2025101101 and this build is intentionally blocked for safety — see Issue #15.]"
+                    )
+                msg = (
+                    f"IDENTITY REFUSED ({tag}: {probe.name} [{probe.partition}] mismatch — "
+                    f"got {len(raw)} B sha256={got_sha[:16]}..., expected {probe.expected_len} B "
+                    f"sha256={probe.expected_sha256[:16]}...{extra}; target is {EXPECTED_MODEL} "
+                    f"Ver. {EXPECTED_FIRMWARE} build {EXPECTED_BUILD_ID}): "
+                    f"nothing was staged, written, or deleted.{known_note}"
                 )
                 if not collect_all:
                     raise stop_exc(msg)
                 failures.append(msg)
                 records.append({
                     "name": probe.name, "partition": probe.partition, "bytes": len(raw),
-                    "sha256": got_sha, "ok": False, "text": txt,
+                    "sha256": got_sha, "ok": False, "text": preview,
                 })
                 continue
-            if probe.name == "version.txt":
-                seen_build = txt
-            elif probe.name == "chassis":
-                seen_chassis = txt
 
-        records.append({
-            "name": probe.name,
-            "partition": probe.partition,
-            "bytes": len(raw),
-            "sha256": got_sha,
-            "ok": True,
-            "text": preview,
-        })
+            if probe.expected_ascii is not None:
+                txt = raw.decode("ascii", "replace").strip()
+                if txt != probe.expected_ascii:
+                    msg = (
+                        f"IDENTITY REFUSED ({tag}: {probe.name} text {txt!r} != {probe.expected_ascii!r}): "
+                        "nothing was staged, written, or deleted."
+                    )
+                    if not collect_all:
+                        raise stop_exc(msg)
+                    failures.append(msg)
+                    records.append({
+                        "name": probe.name, "partition": probe.partition, "bytes": len(raw),
+                        "sha256": got_sha, "ok": False, "text": txt,
+                    })
+                    continue
+                if probe.name == "version.txt":
+                    seen_build = txt
+                elif probe.name == "chassis":
+                    seen_chassis = txt
+
+            records.append({
+                "name": probe.name,
+                "partition": probe.partition,
+                "bytes": len(raw),
+                "sha256": got_sha,
+                "ok": True,
+                "text": preview,
+            })
+    except BaseException:
+        invalidate_session_identity_cache(session)
+        raise
 
     active_binary_probes: Sequence[BinaryFingerprintProbe] = ()
     if collect_all:
         if binary_probes is not None:
             active_binary_probes = binary_probes
-        elif active_probes is IDENTITY_PROBES and tag != "probe_sim":
+        elif configured_probes is IDENTITY_PROBES and tag != "probe_sim":
             active_binary_probes = BINARY_FINGERPRINT_PROBES
 
     if collect_all and (failures or active_binary_probes):
@@ -611,7 +704,40 @@ def verify_camera_identity(
             session.results["binary_fingerprints"] = binary_records
 
     if failures:
+        invalidate_session_identity_cache(session)
         raise stop_exc(failures[0])
+
+    bytes_read = sum(int(r.get("bytes", 0)) for r in records)
+    if use_keepalive and cached_state is not None:
+        cached_state["keepalive_hits"] = int(cached_state.get("keepalive_hits", 0)) + 1
+        prev_full = cached_state.get("full_summary") or {}
+        seen_chassis = seen_chassis or str(prev_full.get("chassis") or EXPECTED_CHASSIS)
+    elif (
+        not collect_all
+        and binary_probes is None
+        and root_session is not None
+        and camera is not None
+        and not _is_putback_or_recovery_context(session, root_session, tag)
+        and len(records) == len(configured_probes)
+    ):
+        try:
+            setattr(
+                root_session,
+                "_a7cii_identity_cache",
+                {
+                    "verified": True,
+                    "camera_ref": camera,
+                    "probes_key": probes_key,
+                    "full_bytes": bytes_read,
+                    "keepalive_hits": 0,
+                    "full_summary": {
+                        "build_id": seen_build or EXPECTED_BUILD_ID,
+                        "chassis": seen_chassis or EXPECTED_CHASSIS,
+                    },
+                },
+            )
+        except Exception:
+            pass
 
     summary = {
         "verified": True,
@@ -621,18 +747,28 @@ def verify_camera_identity(
         "build_id": seen_build or EXPECTED_BUILD_ID,
         "chassis": seen_chassis or EXPECTED_CHASSIS,
         "probes": records,
+        "session_cached": use_keepalive,
+        "bytes_read": bytes_read,
     }
+    if use_keepalive:
+        summary["keepalive_probe"] = KEEPALIVE_PROBE_NAME
     if binary_records:
         summary["binary_fingerprints"] = binary_records
     if session is not None:
         if hasattr(session, "results") and isinstance(session.results, dict):
             session.results["identity_gate"] = summary
         if hasattr(session, "say"):
-            session.say(
-                f"Identity gate PASS ({tag}): {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} "
-                f"build={summary['build_id']} chassis={summary['chassis']} "
-                f"({len(records)}/{len(records)} partition fingerprints matched, 0 writes)"
-            )
+            if use_keepalive:
+                session.say(
+                    f"Identity keepalive PASS ({tag}): {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} "
+                    f"build={summary['build_id']} ({KEEPALIVE_PROBE_NAME} {bytes_read} B verified on open session, 0 writes)"
+                )
+            else:
+                session.say(
+                    f"Identity gate PASS ({tag}): {EXPECTED_MODEL} Ver. {EXPECTED_FIRMWARE} "
+                    f"build={summary['build_id']} chassis={summary['chassis']} "
+                    f"({len(records)}/{len(records)} partition fingerprints matched, 0 writes)"
+                )
     return summary
 
 
@@ -2612,13 +2748,60 @@ def install_identity_gate(
             merged.append(wp)
     R.PATHS = tuple(merged)
 
-    # 2. Wrap R.known_answer so EVERY service entry (apply, putback, telemetry, clear, remove) verifies exact build
+    # 2. Wrap R.known_answer so EVERY service entry (apply, putback, telemetry, clear, remove) verifies exact build.
+    #    Step 1 of every session and ALL Put-Back / clear / remove checks run full 5-partition SHA-256 verification;
+    #    Steps 2..N within the same open forward-apply multi-step session use the 19-byte version.txt keepalive check.
     if not getattr(R, "_a7cii_identity_gate_installed", False):
         def _gated_known_answer(session, camera):
-            return verify_camera_identity(session, camera, R.read, c.StopTest, probes=probes, tag="pre_stage")
+            root_sess = _resolve_root_session(session)
+            r_level = getattr(R, "LEVEL", None)
+            root_res = getattr(root_sess, "results", None)
+            is_multi_forward = (
+                r_level not in PUTBACK_REVERSE_LEVELS
+                and not _is_putback_or_recovery_context(session, root_sess, "pre_stage")
+                and (
+                    getattr(session, "parent", None) is not None
+                    or type(root_sess).__name__ == "JiritsuSession"
+                    or (isinstance(root_res, dict) and "one_session" in root_res)
+                )
+            )
+            return verify_camera_identity(
+                session,
+                camera,
+                R.read,
+                c.StopTest,
+                probes=probes,
+                tag="pre_stage",
+                allow_session_cache=is_multi_forward,
+            )
 
         R._orig_known_answer = R.known_answer
         R.known_answer = _gated_known_answer
+
+        for _fn_name in ("body_clear_result", "body_remove_only"):
+            _orig_fn = getattr(R, _fn_name, None)
+            if callable(_orig_fn):
+                def _wrap_full_identity(_f):
+                    def _wrapped(session, *args, **kwargs):
+                        root_sess = _resolve_root_session(session)
+                        target_obj = root_sess if root_sess is not None else session
+                        prev_depth = int(getattr(target_obj, "_a7cii_force_full_identity", 0))
+                        if target_obj is not None:
+                            try:
+                                setattr(target_obj, "_a7cii_force_full_identity", prev_depth + 1)
+                            except Exception:
+                                pass
+                        try:
+                            return _f(session, *args, **kwargs)
+                        finally:
+                            if target_obj is not None:
+                                try:
+                                    setattr(target_obj, "_a7cii_force_full_identity", prev_depth)
+                                except Exception:
+                                    pass
+                    return _wrapped
+                setattr(R, f"_orig_{_fn_name}", _orig_fn)
+                setattr(R, _fn_name, _wrap_full_identity(_orig_fn))
 
         # 3. Wrap R.make_sim so offline --selftest passes the real 5-probe gate using local unpacked_201
         orig_make_sim = getattr(R, "make_sim", None)

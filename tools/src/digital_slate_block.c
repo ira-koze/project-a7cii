@@ -45,6 +45,7 @@ struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
 
 #include "digital_slate_pool.h"
 #include "ux_toast_bus.h"
+#include "fsys_sd_common.h"
 #include "natv_card_bus.h"
 #include "wave24_frontier_peer.h"
 
@@ -161,73 +162,12 @@ _Static_assert(sizeof(struct slate_data) <= 4096u, "slate_data must fit in 4 KB 
 
 /* Strict 0-NAND Sony-native media_slots (0x07E5D0F8, mtype 3=SD/MS or 9=CFexpress) +
  * full 27-entry removable non-NAND libInfraFsys.so m_deviceFileInfo probe. */
-static inline int slate_is_forbidden_nand_dev(const char *s) {
-    if (!s) return 0;
-    if (s[0] == '/' && s[1] == 'd' && s[2] == 'e' && s[3] == 'v' && s[4] == '/' &&
-        s[5] == 'n' && s[6] == 'f' && s[7] == 'l' && s[8] == 'a' && s[9] == 's' && s[10] == 'h') {
-        return 1;
-    }
-    return 0;
-}
-
 static __attribute__((used, noinline))
 char slate_probe_sd_drive_slots(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd,
                                 const volatile u8 *media_slots_3x70) {
-    int have_mask = fn_gmd ? 1 : 0;
-    u32 msk = have_mask ? fn_gmd() : 0x03FFFFFFu;
-
-    /* Tier 1: Sony-native live exec_mount table (appFw.so 0x07E5D0F8, 3 x 0x70 B, 0 NAND!) */
-    if (media_slots_3x70) {
-        u32 slot_msk = (have_mask && msk != 0u) ? msk : 0x03FFFFFFu;
-        char cand = 0;
-        for (u32 s = 0u; s < 3u; ++s) {
-            const volatile u8 *ent = media_slots_3x70 + s * 0x70u;
-            char sdev[24];
-            for (u32 j = 0u; j < 21u; ++j) {
-                sdev[j] = (char)ent[4u + j];
-                if (sdev[j] == '\0') break;
-            }
-            sdev[21] = '\0';
-            if (slate_is_forbidden_nand_dev(sdev)) continue;
-            int drv = (int)ent[0x19u];
-            if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
-            if (drv < 'A' || drv > 'Z' || ((slot_msk >> (u32)(drv - 'A')) & 1u) == 0u) continue;
-            u32 mtype = (u32)ent[0x1cu] | ((u32)ent[0x1du] << 8u) |
-                        ((u32)ent[0x1eu] << 16u) | ((u32)ent[0x1fu] << 24u);
-            u32 st28  = (u32)ent[0x28u] | ((u32)ent[0x29u] << 8u) |
-                        ((u32)ent[0x2au] << 16u) | ((u32)ent[0x2bu] << 24u);
-            int is_rm = (sdev[0] == '/' && sdev[1] == 'n' && sdev[2] == 'o' && sdev[3] == 'n' &&
-                         sdev[4] == 'd' && sdev[5] == 'e' && sdev[6] == 'v' && sdev[7] == '/' &&
-                         sdev[8] == 'r' && sdev[9] == 'm');
-            int is_mmc = (sdev[0] == '/' && sdev[1] == 'd' && sdev[2] == 'e' && sdev[3] == 'v' &&
-                          sdev[4] == '/' && sdev[5] == 'm' && sdev[6] == 'm' && sdev[7] == 'c');
-            if (mtype == 3u || mtype == 9u || is_rm || is_mmc) {
-                return (char)drv;
-            }
-            if (cand == 0 && (mtype != 0u || st28 != 0u || sdev[0] != '\0')) {
-                cand = (char)drv;
-            }
-        }
-        if (cand != 0) return cand;
-    }
-
-    if (!fn_gdl || msk == 0u) return 0;
-    static const char k_devs[] =
-        "/nondev/rm2\0/nondev/rm1\0/nondev/rm3\0"
-        "/dev/mmcaa\0/dev/mmca\0/dev/mmcab\0/dev/mmcac\0/dev/mmcad\0"
-        "/dev/mmcba\0/dev/mmcb\0/dev/mmcbb\0/dev/mmcbc\0/dev/mmcbd\0"
-        "/dev/mmcca\0/dev/mmcc\0/dev/mmccb\0/dev/mmccc\0/dev/mmccd\0"
-        "/dev/ms\0/dev/mssdadp0\0/dev/mssdadp1\0"
-        "/dev/sda\0/dev/sdb\0/dev/sdc\0/dev/sdd\0"
-        "/dev/sxs_blk0\0/dev/sxs_blk1\0"
-        "/dev/nvme0n1\0/dev/nvme1n1\0/dev/nvme2n1\0";
-    for (const char *p = k_devs; *p; ) {
-        int drv = fn_gdl(p);
-        if (drv >= 'a' && drv <= 'z') drv -= ('a' - 'A');
-        if (drv >= 'A' && drv <= 'Z' && ((msk >> (u32)(drv - 'A')) & 1u) != 0u) return (char)drv;
-        while (*p++) {}
-    }
-    return 0;
+    if (!media_slots_3x70 && fn_gmd && fn_gmd() == 0u) return 0;
+    return fsys_resolve_sd_drive_v45(fn_gdl, fn_gmd, media_slots_3x70,
+                                     (fsys_cmn_probe_dcim_fn_t)0, (void *)0);
 }
 
 static __attribute__((used, noinline))
@@ -317,7 +257,16 @@ static int resolve_sd_drive_letter(void) {
     const volatile u8 *slots = prologue_ok(H.base, APPFW_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)
                              ? (const volatile u8 *)(H.base + APPFW_MEDIA_SLOTS_OFF)
                              : (const volatile u8 *)0;
-    return (int)(u8)slate_probe_sd_drive_slots(fn_gd, fn_gmd, slots);
+    fsys_cmn_findfirst_fn_t fn_ff = (fsys_cmn_findfirst_fn_t)0;
+    if (H.base >= 0x10000ULL && *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
+        static const char s_ff[] = "Fsys_FindFirst";
+        fn_ff = (fsys_cmn_findfirst_fn_t)APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, s_ff);
+    }
+    if (!fn_ff) {
+        fn_ff = (fsys_cmn_findfirst_fn_t)fsys_cmn_plt_fallback(
+            H.base, 1, FSYS_V201_PLT_FIND_FIRST, FSYS_V201_GOT_FIND_FIRST);
+    }
+    return (int)(u8)fsys_resolve_sd_drive_v45_ff(fn_gd, fn_gmd, slots, fn_ff);
 }
 
 static int cetus_runtime_ready(void) {

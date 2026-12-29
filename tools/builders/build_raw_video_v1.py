@@ -673,8 +673,8 @@ def audit_source_invariants():
     for req in (
         "Fsys_GetDriveLetter",
         "Fsys_GetMountDrives",
-        "/dev/mmca",
-        "/dev/mmcb",
+        "fsys_sd_common.h",
+        "scope_dmm_yield.h",
         "APPFW_DLSYM_GOT",
         "RAWV_PCIDMA_IOCTL_XFER",
         "rawv_lj92_encode_neon",

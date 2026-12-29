@@ -635,14 +635,14 @@ def build_mp_part():
         (TAB0_HDR_VA,       appfw.at(TAB0_HDR_VA, 16)),       # Tab 0 header (stops at 0x051df8d7, strictly before n_groups @ 0x051df8d8!)
         (TAB2_G00_ITEM0_VA, appfw.at(TAB2_G00_ITEM0_VA, 8)),  # Tab 2 G00 Image Quality/Rec Item #0 didx=7 (stops before rela @ 0x051e4f58!)
         (DESC23_VA,         appfw.at(DESC23_VA, 8)),          # desc[23] idx=23, mid=8
+        (DESC23_STILLS_VA,  struct.pack("<II", 0, 0)),        # Wave 45 Photo 2 fix: keep Stills (1,20) [99%] battery corner clear!
         (CONT_VA + 0x08,    appfw.at(CONT_VA + 0x08, 4)),     # icon=0x0200275a (4 B so scr0/scr1 @ +0x0c are writable!)
     ]
     ld_writes = [
         # Fix 2A: Tab 2 G00 ("Image Quality/Rec") Item #1 didx 0x008 -> 0x0b81 (skip sentinel in 0x1b60228!)
         (TAB2_G00_ITEM1_VA, struct.pack("<Q", 8),             struct.pack("<Q", SKIP_DIDX)),
-        # Main 2 (Movie 2,18) & Main 1 (Stills 1,20) 1x1 shortcut tile
+        # Main 2 (Movie 2,18) 1x1 shortcut tile (Stills (1,20) kept (0,0) for [99%] battery corner clearance!)
         (DESC23_W_VA,       struct.pack("<I", 2),             struct.pack("<I", 1)),
-        (DESC23_STILLS_VA,  struct.pack("<II", 0, 0),         struct.pack("<II", 1, 20)),
         (DESC23_MOVIE_VA,   struct.pack("<II", 0, 0),         struct.pack("<II", 2, 18)),
     ]
 
@@ -1077,7 +1077,7 @@ def main():
             "container_008": {"va": hex(CONT_VA), "icon_id": hex(CONT_ICON_ID), "scr": [hex(SCR_GENERIC_POPUP), hex(SCR_GENERIC_POPUP)], "inhibit_va": hex(CONT_INHIBIT_VA), "vis9_va": hex(CONT_VIS9_VA), "nk": len(CONT_CHILDREN)},
             "fn_slot0": hex(FN_SLOT0_VA),
             "ck_slot0": hex(CK_SLOT0_VA),
-            "main_desc23": {"va": hex(DESC23_VA), "stills": [1, 20], "movie": [2, 18]},
+            "main_desc23": {"va": hex(DESC23_VA), "stills": [0, 0], "movie": [2, 18]},
         },
         "tab0_g01_children": [{"name": nm, "didx": hex(d), "leaf_va": hex(v)} for nm, d, v in TAB0_G01_CHILDREN],
         "tab0_g02_children": [{"name": nm, "didx": hex(d), "leaf_va": hex(v)} for nm, d, v in TAB0_G02_CHILDREN],
