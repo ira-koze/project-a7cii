@@ -647,20 +647,44 @@ class TestCameraIdentityGate(unittest.TestCase):
         prefix = b"== done, bytes written before this line: "
         return body + prefix + str(len(body) + len(prefix)).encode("ascii") + b"\n"
 
+    @staticmethod
+    def _pin_l36_row(design: str, sec: str, kind: str, off: str, ln: int, hx: str | None = None) -> list:
+        fill = hx if hx is not None else ({"guard": "aa", "label": "bb", "site": "cc"}[kind] * ln)
+        return [sec, off, ln, CIG.compute_l36_row_digest(design, sec, kind, int(off, 16), ln, fill)]
+
+    @staticmethod
+    def _pin_l18_row(design: str, tag: str, idx: int, kind: str, off: str, ln: int, hx: str | None = None) -> list:
+        fill = hx if hx is not None else ({"guard": "aa", "site": "cc"}[kind] * ln)
+        return [tag, idx, off, ln, CIG.compute_l18_row_digest(design, tag, idx, kind, int(off, 16), ln, fill)]
+
+    @staticmethod
+    def _pin_l36_ptr(design: str, va: str, rel_target: int, *, kind: str = "ptr") -> list:
+        return [va, CIG.compute_l36_ptr_digest(design, int(va, 16), rel_target, kind=kind)]
+
+    @staticmethod
+    def _pin_libobj_hooks(design: str, *, is_dirty_rel: int = 0x159C28, preswap_rel: int = 0x159D80) -> dict[str, str]:
+        return {
+            "is_dirty": CIG.compute_l36_libobj_hook_digest(design, "is_dirty", is_dirty_rel),
+            "preswap": CIG.compute_l36_libobj_hook_digest(design, "preswap", preswap_rel),
+        }
+
     @classmethod
     def _build_raw_l36(
         cls,
         design: str,
         *,
-        guards: list[tuple[str, str, int, str]],
-        sites: list[tuple[str, str, int, str]],
-        labels: list[tuple[str, str, int, str]] | None = None,
+        guards: list[tuple],
+        sites: list[tuple],
+        labels: list[tuple] | None = None,
         ptrs: list[tuple[str, str, str]] | None = None,
+        relptrs: list[tuple[str, str, str]] | None = None,
         trees: list[tuple[str, int, str, int, str]] | None = None,
         verdict: str = "READY",
         block_line: str | None = None,
         extra_lines: list[str] | None = None,
         library: str = "appFw.so",
+        map_start: int = 0x7F62CD6000,
+        map_end: int = 0x7F67E7D000,
         map_perms: str = "r-xp",
         euid: int = 0,
         pre_lines: list[str] | None = None,
@@ -672,14 +696,22 @@ class TestCameraIdentityGate(unittest.TestCase):
             f"euid {euid}",
             *(pre_lines or []),
             f"== level 36: check (read-only) the sites of {design} in {library}",
-            f"{primary_lib} mapped at 0x7f62cd6000-0x7f67e7d000 {map_perms}",
+            f"{primary_lib} mapped at 0x{map_start:x}-0x{map_end:x} {map_perms}",
         ]
-        for sec, off, ln, st in guards:
-            lines.append(f"  {sec} guard {off} {ln} {st} {'aa' * ln}")
-        for sec, off, ln, st in (labels or []):
-            lines.append(f"  {sec} label {off} {ln} {st} {'bb' * ln}")
-        for sec, off, ln, st in sites:
-            lines.append(f"  {sec} site {off} {ln} {st} {'cc' * ln}")
+        for row in guards:
+            sec, off, ln, st = row[0], row[1], row[2], row[3]
+            hx = row[4] if len(row) > 4 else ("aa" * ln)
+            lines.append(f"  {sec} guard {off} {ln} {st} {hx}" if hx is not None else f"  {sec} guard {off} {ln} {st}")
+        for row in (labels or []):
+            sec, off, ln, st = row[0], row[1], row[2], row[3]
+            hx = row[4] if len(row) > 4 else ("bb" * ln)
+            lines.append(f"  {sec} label {off} {ln} {st} {hx}" if hx is not None else f"  {sec} label {off} {ln} {st}")
+        for row in sites:
+            sec, off, ln, st = row[0], row[1], row[2], row[3]
+            hx = row[4] if len(row) > 4 else ("cc" * ln)
+            lines.append(f"  {sec} site {off} {ln} {st} {hx}" if hx is not None else f"  {sec} site {off} {ln} {st}")
+        for va, val, st in (relptrs or []):
+            lines.append(f"  relptr {va} {val} {st}")
         for va, val, st in (ptrs or []):
             lines.append(f"  ptr {va} {val} {st}")
         for cont, key, node, val, st in (trees or []):
@@ -703,12 +735,14 @@ class TestCameraIdentityGate(unittest.TestCase):
         cls,
         design: str,
         *,
-        guards: list[tuple[str, int, str, int, str]],
-        sites: list[tuple[str, int, str, int, str]],
+        guards: list[tuple],
+        sites: list[tuple],
         verdict: str = "READY",
         has_data_segment: bool = False,
         extra_lines: list[str] | None = None,
         library: str = "appFw.so",
+        map_start: int = 0x7F62CD6000,
+        map_end: int = 0x7F67E7D000,
         map_perms: str = "r-xp",
         euid: int = 0,
         pre_lines: list[str] | None = None,
@@ -724,27 +758,39 @@ class TestCameraIdentityGate(unittest.TestCase):
             f"== level 18: the encoder-side sites of {design}, read-only",
             f"av-cam.bin at physical 0x401000000, {len(av_rows)} entries",
         ]
-        for tag, idx, off, ln, st in guards:
+        for row in guards:
+            tag, idx, off, ln, st = row[0], row[1], row[2], row[3], row[4]
+            hx = row[5] if len(row) > 5 else ("aa" * ln)
             if tag == "av":
-                lines.append(f"  av {idx} guard {off} {ln} {st} {'aa' * ln}")
-        for tag, idx, off, ln, st in sites:
+                lines.append(f"  av {idx} guard {off} {ln} {st} {hx}" if hx is not None else f"  av {idx} guard {off} {ln} {st}")
+        for row in sites:
+            tag, idx, off, ln, st = row[0], row[1], row[2], row[3], row[4]
+            hx = row[5] if len(row) > 5 else ("cc" * ln)
             if tag == "av":
-                lines.append(f"  av {idx} site {off} {ln} {st} {'cc' * ln}")
-        lines.append(f"{library} mapped at 0x7f62cd6000-0x7f67e7d000 {map_perms}, {len(lm_rows)} entries")
-        for tag, idx, off, ln, st in guards:
+                lines.append(f"  av {idx} site {off} {ln} {st} {hx}" if hx is not None else f"  av {idx} site {off} {ln} {st}")
+        lines.append(f"{library} mapped at 0x{map_start:x}-0x{map_end:x} {map_perms}, {len(lm_rows)} entries")
+        for row in guards:
+            tag, idx, off, ln, st = row[0], row[1], row[2], row[3], row[4]
+            hx = row[5] if len(row) > 5 else ("aa" * ln)
             if tag == "lm":
-                lines.append(f"  lm {idx} guard {off} {ln} {st} {'aa' * ln}")
-        for tag, idx, off, ln, st in sites:
+                lines.append(f"  lm {idx} guard {off} {ln} {st} {hx}" if hx is not None else f"  lm {idx} guard {off} {ln} {st}")
+        for row in sites:
+            tag, idx, off, ln, st = row[0], row[1], row[2], row[3], row[4]
+            hx = row[5] if len(row) > 5 else ("cc" * ln)
             if tag == "lm":
-                lines.append(f"  lm {idx} site {off} {ln} {st} {'cc' * ln}")
+                lines.append(f"  lm {idx} site {off} {ln} {st} {hx}" if hx is not None else f"  lm {idx} site {off} {ln} {st}")
         if has_data_segment or ld_rows:
             lines.append(f"appFw.so data segment, at the load base plus the virtual address, {len(ld_rows)} entries")
-            for tag, idx, off, ln, st in guards:
+            for row in guards:
+                tag, idx, off, ln, st = row[0], row[1], row[2], row[3], row[4]
+                hx = row[5] if len(row) > 5 else ("aa" * ln)
                 if tag == "ld":
-                    lines.append(f"  ld {idx} guard {off} {ln} {st} {'aa' * ln}")
-            for tag, idx, off, ln, st in sites:
+                    lines.append(f"  ld {idx} guard {off} {ln} {st} {hx}" if hx is not None else f"  ld {idx} guard {off} {ln} {st}")
+            for row in sites:
+                tag, idx, off, ln, st = row[0], row[1], row[2], row[3], row[4]
+                hx = row[5] if len(row) > 5 else ("cc" * ln)
                 if tag == "ld":
-                    lines.append(f"  ld {idx} site {off} {ln} {st} {'cc' * ln}")
+                    lines.append(f"  ld {idx} site {off} {ln} {st} {hx}" if hx is not None else f"  ld {idx} site {off} {ln} {st}")
         for extra in (extra_lines or []):
             lines.append(extra)
         if verdict == "READY":
@@ -1067,10 +1113,17 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "level": 36,
                 "design": design,
                 "library": "appFw.so",
-                "guards": [["seg0", "0x0", 16], ["data", "0x5a00000", 4]],
-                "sites": [["data", "0x5a00100", 4], ["data", "0x5a00110", 4], ["data", "0x5a00120", 4]],
-                "labels": [["data", "0x5a00080", 4]],
-                "pointers": ["0x5a00200"],
+                "guards": [
+                    self._pin_l36_row(design, "seg0", "guard", "0x0", 16),
+                    self._pin_l36_row(design, "data", "guard", "0x5a00000", 4),
+                ],
+                "sites": [
+                    self._pin_l36_row(design, "data", "site", "0x5a00100", 4),
+                    self._pin_l36_row(design, "data", "site", "0x5a00110", 4),
+                    self._pin_l36_row(design, "data", "site", "0x5a00120", 4),
+                ],
+                "labels": [self._pin_l36_row(design, "data", "label", "0x5a00080", 4)],
+                "pointers": [self._pin_l36_ptr(design, "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
                 "trees": [["0x7602f70", 1, 0]],
                 "pointer_count": 1,
                 "tree_count": 1,
@@ -1081,13 +1134,17 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "level": 18,
                 "design": design,
                 "library": "appFw.so",
-                "guards": [["av", 0, "0x38f760", 16], ["lm", 0, "0x0", 16], ["lm", 1, "0x2500000", 8]],
+                "guards": [
+                    self._pin_l18_row(design, "av", 0, "guard", "0x38f760", 16),
+                    self._pin_l18_row(design, "lm", 0, "guard", "0x0", 16),
+                    self._pin_l18_row(design, "lm", 1, "guard", "0x2500000", 8),
+                ],
                 "sites": [
-                    ["av", 1, "0x390000", 4],
-                    ["av", 2, "0x390010", 4],
-                    ["lm", 2, "0x1655000", 4],
-                    ["lm", 3, "0x1655010", 4],
-                    ["lm", 4, "0x1655020", 4],
+                    self._pin_l18_row(design, "av", 1, "site", "0x390000", 4),
+                    self._pin_l18_row(design, "av", 2, "site", "0x390010", 4),
+                    self._pin_l18_row(design, "lm", 2, "site", "0x1655000", 4),
+                    self._pin_l18_row(design, "lm", 3, "site", "0x1655010", 4),
+                    self._pin_l18_row(design, "lm", 4, "site", "0x1655020", 4),
                 ],
                 "section_counts": {
                     "av_cam": {"guards": 1, "sites": 2},
@@ -1464,8 +1521,8 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "level": 18,
                 "design": des_l18,
                 "library": "appFw.so",
-                "guards": [["lm", 0, "0x100", 4]],
-                "sites": [["lm", 1, "0x200", 4]],
+                "guards": [self._pin_l18_row(des_l18, "lm", 0, "guard", "0x100", 4)],
+                "sites": [self._pin_l18_row(des_l18, "lm", 1, "site", "0x200", 4)],
                 "section_counts": {
                     "av_cam": {"guards": 0, "sites": 0},
                     "libmpr": {"guards": 1, "sites": 1},
@@ -1476,8 +1533,8 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "level": 36,
                 "design": des_l36,
                 "library": "appFw.so",
-                "guards": [["seg0", "0x0", 16]],
-                "sites": [["data", "0x5a00100", 4]],
+                "guards": [self._pin_l36_row(des_l36, "seg0", "guard", "0x0", 16)],
+                "sites": [self._pin_l36_row(des_l36, "data", "site", "0x5a00100", 4)],
                 "labels": [],
                 "pointers": [],
                 "trees": [],
@@ -1634,8 +1691,11 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "level": 18,
                 "design": des_l18,
                 "library": "appFw.so",
-                "guards": [["lm", 0, "0x100", 4], ["lm", 1, "0x108", 4]],
-                "sites": [["lm", 2, "0x200", 4]],
+                "guards": [
+                    self._pin_l18_row(des_l18, "lm", 0, "guard", "0x100", 4),
+                    self._pin_l18_row(des_l18, "lm", 1, "guard", "0x108", 4),
+                ],
+                "sites": [self._pin_l18_row(des_l18, "lm", 2, "site", "0x200", 4)],
                 "section_counts": {
                     "av_cam": {"guards": 0, "sites": 0},
                     "libmpr": {"guards": 2, "sites": 1},
@@ -1646,8 +1706,11 @@ class TestCameraIdentityGate(unittest.TestCase):
                 "level": 36,
                 "design": des_l36,
                 "library": "appFw.so",
-                "guards": [["seg0", "0x0", 16], ["data", "0x5a00000", 4]],
-                "sites": [["data", "0x5a00100", 4]],
+                "guards": [
+                    self._pin_l36_row(des_l36, "seg0", "guard", "0x0", 16),
+                    self._pin_l36_row(des_l36, "data", "guard", "0x5a00000", 4),
+                ],
+                "sites": [self._pin_l36_row(des_l36, "data", "site", "0x5a00100", 4)],
                 "labels": [],
                 "pointers": [],
                 "trees": [],
@@ -1762,30 +1825,47 @@ class TestCameraIdentityGate(unittest.TestCase):
             if lv in (18, 36):
                 self.assertIn((lv, des), specs, f"missing readback expectation for L{lv}:{des}")
 
-        # Validate every entry strictly for structural clean-room schema & uniqueness
-        allowed_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "trees", "pointer_count", "tree_count"}
+        # Validate every entry strictly for structural clean-room schema, uniqueness & 64-hex SHA-256 digests
+        self.assertEqual(len(specs), 69, f"expected 69 designs (65 L36 + 4 L18), got {len(specs)}")
+        base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "trees", "pointer_count", "tree_count"}
+        opt_36_keys = {"relptrs", "libobj_hooks"}
         allowed_18_keys = {"level", "design", "library", "guards", "sites", "section_counts"}
         for (lv, des), spec in specs.items():
             if lv == 36:
-                self.assertEqual(set(spec.keys()), allowed_36_keys, f"unexpected keys in L36:{des}")
+                self.assertTrue(base_36_keys.issubset(spec.keys()), f"missing required keys in L36:{des}")
+                self.assertTrue(set(spec.keys()).issubset(base_36_keys | opt_36_keys), f"unexpected keys in L36:{des}")
                 self.assertGreater(len(spec["guards"]), 0, f"L36:{des} has zero guards")
                 seen_g = set()
-                for sec, off_s, ln in spec["guards"]:
+                for sec, off_s, ln, dig in spec["guards"]:
                     self.assertIn(sec, ("seg0", "data"))
                     self.assertRegex(off_s, r"^0x[0-9a-f]+$")
                     self.assertTrue(1 <= int(ln) <= 16)
+                    self.assertRegex(dig, r"^[0-9a-f]{64}$", f"invalid guard digest in L36:{des}")
                     seen_g.add((sec, int(off_s, 16), int(ln)))
                 self.assertEqual(len(seen_g), len(spec["guards"]))
-                for sec, off_s, ln in spec["sites"] + spec["labels"]:
+                for sec, off_s, ln, dig in spec["sites"] + spec["labels"]:
                     self.assertIn(sec, ("seg0", "data"))
                     self.assertRegex(off_s, r"^0x[0-9a-f]+$")
                     self.assertTrue(1 <= int(ln) <= 16)
+                    self.assertRegex(dig, r"^[0-9a-f]{64}$", f"invalid site/label digest in L36:{des}")
                 self.assertIsInstance(spec["library"], str)
                 self.assertTrue(spec["library"].startswith("appFw.so"))
                 self.assertEqual(len(spec["pointers"]), int(spec["pointer_count"]))
-                self.assertEqual(len(set(int(va, 16) for va in spec["pointers"])), len(spec["pointers"]))
-                for va in spec["pointers"]:
+                seen_p = set()
+                for va, dig in spec["pointers"]:
                     self.assertRegex(va, r"^0x[0-9a-f]+$")
+                    self.assertRegex(dig, r"^[0-9a-f]{64}$", f"invalid pointer digest in L36:{des}")
+                    seen_p.add(int(va, 16))
+                self.assertEqual(len(seen_p), len(spec["pointers"]))
+                for va, dig in spec.get("relptrs", []):
+                    self.assertRegex(va, r"^0x[0-9a-f]+$")
+                    self.assertRegex(dig, r"^[0-9a-f]{64}$", f"invalid relptr digest in L36:{des}")
+                if "libObj.so" in spec["library"]:
+                    lh = spec.get("libobj_hooks")
+                    self.assertIsInstance(lh, dict)
+                    self.assertEqual(set(lh.keys()), {"is_dirty", "preswap"})
+                    self.assertRegex(lh["is_dirty"], r"^[0-9a-f]{64}$")
+                    self.assertRegex(lh["preswap"], r"^[0-9a-f]{64}$")
                 self.assertEqual(len(spec["trees"]), int(spec["tree_count"]))
                 for cont, key, old_val in spec["trees"]:
                     self.assertRegex(cont, r"^0x[0-9a-f]+$")
@@ -1796,17 +1876,25 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertEqual(set(spec.keys()), allowed_18_keys, f"unexpected keys in L18:{des}")
                 self.assertGreater(len(spec["guards"]), 0, f"L18:{des} has zero guards")
                 seen_g18 = set()
-                for tag, idx, off_s, ln in spec["guards"]:
+                for tag, idx, off_s, ln, dig in spec["guards"]:
                     self.assertIn(tag, ("av", "lm", "ld"))
                     self.assertGreaterEqual(int(idx), 0)
                     self.assertRegex(off_s, r"^0x[0-9a-f]+$")
                     self.assertTrue(1 <= int(ln) <= 16)
+                    self.assertRegex(dig, r"^[0-9a-f]{64}$", f"invalid guard digest in L18:{des}")
                     seen_g18.add((tag, int(idx), int(off_s, 16), int(ln)))
                 self.assertEqual(len(seen_g18), len(spec["guards"]))
+                for tag, idx, off_s, ln, dig in spec["sites"]:
+                    self.assertIn(tag, ("av", "lm", "ld"))
+                    self.assertGreaterEqual(int(idx), 0)
+                    self.assertRegex(off_s, r"^0x[0-9a-f]+$")
+                    self.assertTrue(1 <= int(ln) <= 16)
+                    self.assertRegex(dig, r"^[0-9a-f]{64}$", f"invalid site digest in L18:{des}")
                 sc = spec["section_counts"]
                 self.assertEqual(set(sc.keys()), {"av_cam", "libmpr", "data_segment"})
 
-        # When local upstream CT6 kit is present, cross-check 100% of headers & real camera_private midi_fiz result
+        # When local upstream CT6 kit is present, cross-check 100% of headers (all 69/69 digests + synthetic raw reports!)
+        # AND real camera_private midi_fiz result (positive + tampered byte rejection).
         cands = [
             REPO_ROOT / "a7cii-open-gate-test/windows/tools/camera_tests/CT6_memory_read_check",
             REPO_ROOT.parent / "a7cii-open-gate-kit-v1/windows/tools/camera_tests/CT6_memory_read_check",
@@ -1833,10 +1921,10 @@ class TestCameraIdentityGate(unittest.TestCase):
                         return text[i + 1 : j]
             return None
 
-        def _parse_sites(body: str | None) -> list[tuple[int, int, int]]:
+        def _parse_entries(body: str | None) -> list[str]:
             if not body:
                 return []
-            out: list[tuple[int, int, int]] = []
+            out: list[str] = []
             depth = 0
             start = None
             for idx, ch in enumerate(body):
@@ -1849,15 +1937,52 @@ class TestCameraIdentityGate(unittest.TestCase):
                     if depth == 0 and start is not None:
                         ent = body[start:idx].strip()
                         if ent:
-                            m = re.match(
-                                r"\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*",
-                                ent,
-                            )
-                            self.assertIsNotNone(m)
-                            out.append((int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0)))
+                            out.append(ent)
                         start = None
             return out
 
+        def _parse_c_int(tok: str) -> int:
+            t = re.sub(r"^\s*\([^)]+\)\s*", "", tok.strip()).rstrip("uUlL")
+            v = int(t, 0)
+            if "(int)" in tok and v >= 0x80000000:
+                v -= 0x100000000
+            return v
+
+        def _parse_sites_full(body: str | None) -> list[tuple[int, int, int, str]]:
+            out: list[tuple[int, int, int, str]] = []
+            for ent in _parse_entries(body):
+                m = re.match(
+                    r"\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*\{([^}]*)\}",
+                    ent,
+                )
+                self.assertIsNotNone(m)
+                off_i, ln_i, kind_i = int(m.group(1), 0), int(m.group(2), 0), int(m.group(3), 0)
+                raw_vals = [_parse_c_int(x) for x in m.group(4).split(",") if x.strip()]
+                out.append((off_i, ln_i, kind_i, bytes(raw_vals[:ln_i]).hex()))
+            return out
+
+        def _parse_quads(body: str | None) -> list[tuple[int, int, int, int]]:
+            return [tuple(_parse_c_int(x) for x in ent.split(",") if x.strip()) for ent in _parse_entries(body)]
+
+        def _get_def(text: str, name: str) -> int | None:
+            m = re.search(rf"#define\s+{name}\s+(0x[0-9a-fA-F]+|\d+)", text)
+            return int(m.group(1), 0) if m else None
+
+        def _c_hex_u64(v: int) -> str:
+            """Replicate C pb_x() / mp_putx() minimal even-digit 0x formatting."""
+            be = v.to_bytes(8, "big")
+            k = 0
+            while k < 7 and be[k] == 0:
+                k += 1
+            return "0x" + be[k:].hex()
+
+        rand_app_lo = 0x7F71234000
+        rand_app_hi = rand_app_lo + 0x51A7000
+        rand_obj_lo = 0x7F82345000
+        rand_obj_hi = rand_obj_lo + 0x25B000
+        rand_ops_ptr = 0x7F81001000
+
+        verified_69 = 0
         for (lv, des), spec in specs.items():
             if lv == 36:
                 hdr = ct6_dir / "helper_pp" / f"expected_pb_{des}.h"
@@ -1865,36 +1990,107 @@ class TestCameraIdentityGate(unittest.TestCase):
                     hdr = ct6_dir / "helper" / f"expected_pb_{des}.h"
                 self.assertTrue(hdr.is_file(), f"missing header {hdr}")
                 txt = _strip_comments(hdr.read_text(encoding="utf-8", errors="replace"))
-                s0 = _parse_sites(_brace_body(txt, r"struct\s+pb_site\s+pb_s0\s*\[[^\]]*\]\s*=\s*\{"))
-                ds = _parse_sites(_brace_body(txt, r"struct\s+pb_site\s+pb_ds\s*\[[^\]]*\]\s*=\s*\{"))
-                exp_g = [[sec, f"0x{o:x}", l] for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k in arr if k == 0]
-                exp_s = [[sec, f"0x{o:x}", l] for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k in arr if k == 1]
-                exp_l = [[sec, f"0x{o:x}", l] for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k in arr if k == 2]
-                self.assertEqual(spec["guards"], exp_g, f"L36 guards mismatch for {des}")
-                self.assertEqual(spec["sites"], exp_s, f"L36 sites mismatch for {des}")
-                self.assertEqual(spec["labels"], exp_l, f"L36 labels mismatch for {des}")
-                m_ptr = re.search(r"#define\s+PB_N_PTR\s+(\d+)", txt)
-                m_tree = re.search(r"#define\s+PB_N_TREE\s+(\d+)", txt)
-                if m_ptr:
-                    self.assertEqual(spec["pointer_count"], int(m_ptr.group(1)), f"L36 ptr_count mismatch for {des}")
-                if m_tree:
-                    self.assertEqual(spec["tree_count"], int(m_tree.group(1)), f"L36 tree_count mismatch for {des}")
+                n_s0 = _get_def(txt, "PB_N_S0")
+                n_ds = _get_def(txt, "PB_N_DS")
+                n_ptr = _get_def(txt, "PB_N_PTR") or 0
+                n_tree = _get_def(txt, "PB_N_TREE") or 0
+                s0 = _parse_sites_full(_brace_body(txt, r"struct\s+pb_site\s+pb_s0\s*\[[^\]]*\]\s*=\s*\{"))[:n_s0]
+                ds = _parse_sites_full(_brace_body(txt, r"struct\s+pb_site\s+pb_ds\s*\[[^\]]*\]\s*=\s*\{"))[:n_ds]
+                ptrs_q = _parse_quads(_brace_body(txt, r"struct\s+pb_ptr\s+pb_ptr\s*\[[^\]]*\]\s*=\s*\{"))[:n_ptr]
+                trees_q = _parse_quads(_brace_body(txt, r"struct\s+pb_treev\s+pb_trees\s*\[[^\]]*\]\s*=\s*\{"))[:n_tree]
+
+                exp_g = [[sec, f"0x{o:x}", l, CIG.compute_l36_row_digest(des, sec, "guard", o, l, hx)] for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 0]
+                exp_s = [[sec, f"0x{o:x}", l, CIG.compute_l36_row_digest(des, sec, "site", o, l, hx)] for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 1]
+                exp_l = [[sec, f"0x{o:x}", l, CIG.compute_l36_row_digest(des, sec, "label", o, l, hx)] for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 2]
+                exp_p = [[f"0x{va:x}", CIG.compute_l36_ptr_digest(des, va, old_t, kind="ptr")] for va, _fo, old_t, _no in ptrs_q]
+                self.assertEqual(spec["guards"], exp_g, f"L36 guards/digest mismatch for {des}")
+                self.assertEqual(spec["sites"], exp_s, f"L36 sites/digest mismatch for {des}")
+                self.assertEqual(spec["labels"], exp_l, f"L36 labels/digest mismatch for {des}")
+                self.assertEqual(spec["pointers"], exp_p, f"L36 pointers/digest mismatch for {des}")
+                self.assertEqual(spec["pointer_count"], len(ptrs_q), f"L36 ptr_count mismatch for {des}")
+                self.assertEqual(spec["tree_count"], len(trees_q), f"L36 tree_count mismatch for {des}")
+
+                # Synthesize wire-accurate L36 report matching real C pb_x/puthex formatting and randomized ASLR base!
+                syn_guards = [(sec, _c_hex_u64(o), l, "SAME", hx) for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 0]
+                syn_sites = [(sec, _c_hex_u64(o), l, "STOCK", hx) for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 1]
+                syn_labels = [(sec, _c_hex_u64(o), l, "FILE", hx) for sec, arr in (("seg0", s0), ("data", ds)) for o, l, k, hx in arr if k == 2]
+                syn_ptrs = [(_c_hex_u64(va), _c_hex_u64((rand_app_lo + old_t) if old_t else 0), "STOCK") for va, _fo, old_t, _no in ptrs_q]
+                syn_trees = [(_c_hex_u64(va), k_i, "0x6bfc00", old_v, "STOCK") for va, k_i, old_v, _nv in trees_q]
+                syn_relptrs: list[tuple[str, str, str]] = []
+                if des == "cinema_lab_label_c2_v1":
+                    n_rp = _get_def(txt, "CLAB_N_RELPTR") or 0
+                    rps_q = _parse_quads(_brace_body(txt, r"struct\s+clab_rel_ptr\s+clab_rel_ptrs\s*\[[^\]]*\]\s*=\s*\{"))[:n_rp]
+                    exp_rp = [[f"0x{va:x}", CIG.compute_l36_ptr_digest(des, va, old_r, kind="relptr")] for va, _fo, old_r, _nr in rps_q]
+                    self.assertEqual(spec.get("relptrs"), exp_rp, "L36 relptrs/digest mismatch for cinema_lab_label_c2_v1")
+                    syn_relptrs = [(_c_hex_u64(va), _c_hex_u64((rand_app_lo + old_r) if old_r else 0), "STOCK") for va, _fo, old_r, _nr in rps_q]
+                syn_extra: list[str] = []
+                if "libObj.so" in spec["library"]:
+                    syn_extra = [
+                        f"libObj.so mapped at 0x{rand_obj_lo:x}-0x{rand_obj_hi:x} r-xp",
+                        f"  libObj guards SAME, ops_ptr={_c_hex_u64(rand_ops_ptr)}",
+                        f"  libObj ops[+0x20] is_dirty {_c_hex_u64(rand_ops_ptr + 0x20)} {_c_hex_u64(rand_obj_lo + 0x159C28)} STOCK",
+                        f"  libObj ops[+0xc8] preswap  {_c_hex_u64(rand_ops_ptr + 0xC8)} {_c_hex_u64(rand_obj_lo + 0x159D80)} STOCK",
+                    ]
+                syn_raw = self._build_raw_l36(
+                    des,
+                    guards=syn_guards,
+                    sites=syn_sites,
+                    labels=syn_labels,
+                    ptrs=syn_ptrs,
+                    relptrs=syn_relptrs,
+                    trees=syn_trees,
+                    library=spec["library"],
+                    map_start=rand_app_lo,
+                    map_end=rand_app_hi,
+                    extra_lines=syn_extra,
+                )
+                ok_syn, msg_syn = CIG.verify_raw_readback_guards_and_sites(
+                    36, des, syn_raw, self._parse_readcheck_like_ct6(36, syn_raw), spec
+                )
+                self.assertTrue(ok_syn, f"69-design L36 self-consistency failed for {des}: {msg_syn}")
+                verified_69 += 1
             else:
-                hdr = ct6_dir / "helper" / f"expected_mp_{des}.h"
+                hdr = ct6_dir / "helper_pp" / f"expected_mp_{des}.h"
+                if not hdr.is_file():
+                    hdr = ct6_dir / "helper" / f"expected_mp_{des}.h"
                 self.assertTrue(hdr.is_file(), f"missing header {hdr}")
                 txt = _strip_comments(hdr.read_text(encoding="utf-8", errors="replace"))
-                av = _parse_sites(_brace_body(txt, r"struct\s+mp_site\s+mp_av\s*\[[^\]]*\]\s*=\s*\{"))
-                lm = _parse_sites(_brace_body(txt, r"struct\s+mp_site\s+mp_lm\s*\[[^\]]*\]\s*=\s*\{"))
+                av = _parse_sites_full(_brace_body(txt, r"struct\s+mp_site\s+mp_av\s*\[[^\]]*\]\s*=\s*\{"))
+                lm = _parse_sites_full(_brace_body(txt, r"struct\s+mp_site\s+mp_lm\s*\[[^\]]*\]\s*=\s*\{"))
                 exp_g = (
-                    [["av", i, f"0x{o:x}", l] for i, (o, l, k) in enumerate(av) if k == 0]
-                    + [["lm", i, f"0x{o:x}", l] for i, (o, l, k) in enumerate(lm) if k == 0]
+                    [["av", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "av", i, "guard", o, l, hx)] for i, (o, l, k, hx) in enumerate(av) if k == 0]
+                    + [["lm", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "lm", i, "guard", o, l, hx)] for i, (o, l, k, hx) in enumerate(lm) if k == 0]
                 )
                 exp_s = (
-                    [["av", i, f"0x{o:x}", l] for i, (o, l, k) in enumerate(av) if k == 1]
-                    + [["lm", i, f"0x{o:x}", l] for i, (o, l, k) in enumerate(lm) if k == 1]
+                    [["av", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "av", i, "site", o, l, hx)] for i, (o, l, k, hx) in enumerate(av) if k == 1]
+                    + [["lm", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "lm", i, "site", o, l, hx)] for i, (o, l, k, hx) in enumerate(lm) if k == 1]
                 )
-                self.assertEqual(spec["guards"], exp_g, f"L18 guards mismatch for {des}")
-                self.assertEqual(spec["sites"], exp_s, f"L18 sites mismatch for {des}")
+                self.assertEqual(spec["guards"], exp_g, f"L18 guards/digest mismatch for {des}")
+                self.assertEqual(spec["sites"], exp_s, f"L18 sites/digest mismatch for {des}")
+
+                syn_g18 = (
+                    [("av", i, _c_hex_u64(o), l, "SAME", hx) for i, (o, l, k, hx) in enumerate(av) if k == 0]
+                    + [("lm", i, _c_hex_u64(o), l, "SAME", hx) for i, (o, l, k, hx) in enumerate(lm) if k == 0]
+                )
+                syn_s18 = (
+                    [("av", i, _c_hex_u64(o), l, "STOCK", hx) for i, (o, l, k, hx) in enumerate(av) if k == 1]
+                    + [("lm", i, _c_hex_u64(o), l, "STOCK", hx) for i, (o, l, k, hx) in enumerate(lm) if k == 1]
+                )
+                syn_raw18 = self._build_raw_l18(
+                    des,
+                    guards=syn_g18,
+                    sites=syn_s18,
+                    library=spec["library"],
+                    map_start=rand_app_lo,
+                    map_end=rand_app_hi,
+                )
+                ok_syn18, msg_syn18 = CIG.verify_raw_readback_guards_and_sites(
+                    18, des, syn_raw18, self._parse_readcheck_like_ct6(18, syn_raw18), spec
+                )
+                self.assertTrue(ok_syn18, f"69-design L18 self-consistency failed for {des}: {msg_syn18}")
+                verified_69 += 1
+
+        self.assertEqual(verified_69, 69)
 
         # Real saved L36 midi_fiz_c2_v1 result cross-check (if present locally)
         real_midi = ct6_dir.parents[2] / "camera_private" / "CT6_20261226T182712Z_level36_run_midi_fiz_c2_v1" / "readcheck_result.txt"
@@ -1918,6 +2114,345 @@ class TestCameraIdentityGate(unittest.TestCase):
                 36, "midi_fiz_c2_v1", tampered, facts_t, specs[(36, "midi_fiz_c2_v1")]
             )
             self.assertFalse(ok_t)
+            # Mutating 1 byte of a real SAME guard or STOCK site or STOCK ptr while keeping labels intact MUST fail closed!
+            body_orig = raw_midi.split(b"== done, bytes written", 1)[0]
+            for label, row_pat in (
+                ("real_guard_byte_flip", rb"(^  data guard 0x05a3c51c 4 SAME )([0-9a-f]{8})$"),
+                ("real_site_byte_flip", rb"(^  data site 0x05a3c4f6 2 STOCK )([0-9a-f]{4})$"),
+                ("real_ptr_val_flip", rb"(^  ptr 0x05a3c510 0x)([0-9a-f]+)( STOCK)$"),
+            ):
+                with self.subTest(real_midi_tamper=label):
+                    def _flip_last_hex(m: re.Match[bytes]) -> bytes:
+                        hx = m.group(2)
+                        last = b"1" if hx[-1:] == b"0" else b"0"
+                        tail = m.group(3) if m.lastindex and m.lastindex >= 3 else b""
+                        return m.group(1) + hx[:-1] + last + tail
+
+                    body_mut, n_sub = re.subn(row_pat, _flip_last_hex, body_orig, count=1, flags=re.M)
+                    self.assertEqual(n_sub, 1)
+                    mut_raw = self._finalize_raw_readcheck(body_mut)
+                    mut_facts = self._parse_readcheck_like_ct6(36, mut_raw)
+                    self.assertEqual(mut_facts["level3638"]["verdict"], "READY")
+                    ok_m, msg_m = CIG.verify_raw_readback_guards_and_sites(
+                        36, "midi_fiz_c2_v1", mut_raw, mut_facts, specs[(36, "midi_fiz_c2_v1")]
+                    )
+                    self.assertFalse(ok_m)
+                    self.assertIn("digest mismatch", msg_m)
+
+    def test_nelson_v44_2_observed_byte_tamper_and_missing_digest_regressions(self) -> None:
+        """Regression suite for Nelson's v44.2 safety report: all 8 spoofed-byte cases (00->01 SAME / 00->02 STOCK)
+        across L18+L36 pass 1 & pass 2, missing reference digests, synthetic value_sha256/expected_hex pins,
+        and label/ptr/relptr/libObj tamper checks."""
+        des_l18 = "nelson_l18_v1"
+        des_l36 = "nelson_l36_v1"
+        sha_20, sha_18 = "1" * 64, "2" * 64
+        sha_38, sha_36 = "3" * 64, "4" * 64
+
+        pb_steps = [
+            (20, des_l18, sha_20, "level1920", "Put back L18"),
+            (38, des_l36, sha_38, "level3638", "Put back L36"),
+        ]
+        apply_steps = [
+            (19, des_l18, sha_20, "level1920", "Apply L19"),
+            (37, des_l36, sha_38, "level3638", "Apply L37"),
+        ]
+        pins = {
+            (20, des_l18): sha_20,
+            (18, des_l18): sha_18,
+            (38, des_l36): sha_38,
+            (36, des_l36): sha_36,
+        }
+        available_libs = {
+            (20, des_l18): b"NELSON_L20",
+            (18, des_l18): b"NELSON_L18",
+            (38, des_l36): b"NELSON_L38",
+            (36, des_l36): b"NELSON_L36",
+        }
+
+        specs_stock00 = {
+            (18, des_l18): {
+                "level": 18,
+                "design": des_l18,
+                "library": "appFw.so",
+                "guards": [self._pin_l18_row(des_l18, "lm", 0, "guard", "0x100", 1, "00")],
+                "sites": [self._pin_l18_row(des_l18, "lm", 1, "site", "0x200", 1, "00")],
+                "section_counts": {
+                    "av_cam": {"guards": 0, "sites": 0},
+                    "libmpr": {"guards": 1, "sites": 1},
+                    "data_segment": None,
+                },
+            },
+            (36, des_l36): {
+                "level": 36,
+                "design": des_l36,
+                "library": "appFw.so",
+                "guards": [self._pin_l36_row(des_l36, "seg0", "guard", "0x100", 1, "00")],
+                "sites": [self._pin_l36_row(des_l36, "data", "site", "0x5a00100", 1, "00")],
+                "labels": [],
+                "pointers": [],
+                "trees": [],
+                "pointer_count": 0,
+                "tree_count": 0,
+            },
+        }
+
+        def _make_l18(guard_hex: str | None = "00", site_hex: str | None = "00") -> tuple[dict, bytes]:
+            raw = self._build_raw_l18(
+                des_l18,
+                guards=[("lm", 0, "0x0100", 1, "SAME", guard_hex)],
+                sites=[("lm", 1, "0x0200", 1, "STOCK", site_hex)],
+                verdict="READY",
+            )
+            facts = self._parse_readcheck_like_ct6(18, raw)
+            return {"library_on_camera_after": False, "result": facts}, raw
+
+        def _make_l36(guard_hex: str | None = "00", site_hex: str | None = "00") -> tuple[dict, bytes]:
+            raw = self._build_raw_l36(
+                des_l36,
+                guards=[("seg0", "0x0100", 1, "SAME", guard_hex)],
+                sites=[("data", "0x05a00100", 1, "STOCK", site_hex)],
+                verdict="READY",
+            )
+            facts = self._parse_readcheck_like_ct6(36, raw)
+            return {"library_on_camera_after": False, "result": facts}, raw
+
+        # 1. Clean 2-pass control: both passes report exact pinned stock 00 -> PASS, RESTORED, manifest cleared!
+        with self.subTest(case="clean_control_both_passes_00"):
+            ct6_18, raw_18 = _make_l18("00", "00")
+            ct6_36, raw_36 = _make_l36("00", "00")
+            self.assertTrue(CIG.verify_raw_readback_guards_and_sites(18, des_l18, raw_18, ct6_18["result"], specs_stock00[(18, des_l18)])[0])
+            self.assertTrue(CIG.verify_raw_readback_guards_and_sites(36, des_l36, raw_36, ct6_36["result"], specs_stock00[(36, des_l36)])[0])
+            res_ok = self._run_simulated_putback_harness(
+                pb_steps=pb_steps,
+                apply_steps=apply_steps,
+                pins=pins,
+                available_libs=available_libs,
+                readback_fn=lambda lv, _des, _idx: _make_l18() if lv == 18 else _make_l36(),
+                expected_readback_specs=specs_stock00,
+            )
+            self.assertEqual(res_ok["rc"], 0)
+            self.assertEqual(res_ok["recovery"]["status"], "restored")
+            self.assertTrue(res_ok["recovery"]["verified"])
+            self.assertEqual(res_ok["recovery"]["fresh_stock_calls"], 4)
+            self.assertFalse(res_ok["manifest_exists"])
+            self.assertIn(CIG.RECOVERY_TOKEN_RESTORED, res_ok["stdout"])
+            self.assertNotIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res_ok["stdout"])
+
+        # 2. ALL 8 of Nelson's exact byte-tamper cases (4 guard 00->01 SAME + 4 site 00->02 STOCK across L18/L36 p1/p2):
+        #    BOTH direct verify_raw_readback_guards_and_sites() AND full two-pass _run_putback_one_session MUST fail closed!
+        nelson_8_cases = [
+            ("guard_l18_pass1_00_to_01_SAME", 1, 18, "01", "00", "guard"),
+            ("guard_l36_pass1_00_to_01_SAME", 2, 36, "01", "00", "guard"),
+            ("guard_l18_pass2_00_to_01_SAME", 3, 18, "01", "00", "guard"),
+            ("guard_l36_pass2_00_to_01_SAME", 4, 36, "01", "00", "guard"),
+            ("site_l18_pass1_00_to_02_STOCK", 1, 18, "00", "02", "site"),
+            ("site_l36_pass1_00_to_02_STOCK", 2, 36, "00", "02", "site"),
+            ("site_l18_pass2_00_to_02_STOCK", 3, 18, "00", "02", "site"),
+            ("site_l36_pass2_00_to_02_STOCK", 4, 36, "00", "02", "site"),
+        ]
+        for label, bad_call_idx, bad_lv, g_hex, s_hex, kind_word in nelson_8_cases:
+            with self.subTest(nelson_case=label):
+                # 2a. Direct comparator check (confirming upstream parser is fooled into READY/0 differs/0 other!)
+                bad_ct6, bad_raw = _make_l18(g_hex, s_hex) if bad_lv == 18 else _make_l36(g_hex, s_hex)
+                bad_des = des_l18 if bad_lv == 18 else des_l36
+                if bad_lv == 18:
+                    self.assertEqual(bad_ct6["result"]["level18"]["verdict"], "READY")
+                    self.assertEqual(bad_ct6["result"]["level18"]["libmpr"]["differs"], 0)
+                    self.assertEqual(bad_ct6["result"]["level18"]["libmpr"]["other"], 0)
+                else:
+                    self.assertEqual(bad_ct6["result"]["level3638"]["verdict"], "READY")
+                    self.assertEqual(bad_ct6["result"]["level3638"]["guards"]["differs"], 0)
+                    self.assertEqual(bad_ct6["result"]["level3638"]["sites"]["other"], 0)
+                ok_dir, msg_dir = CIG.verify_raw_readback_guards_and_sites(
+                    bad_lv, bad_des, bad_raw, bad_ct6["result"], specs_stock00[(bad_lv, bad_des)]
+                )
+                self.assertFalse(ok_dir, f"Direct comparator must reject {label}")
+                self.assertIn("digest mismatch", msg_dir)
+                self.assertIn(kind_word, msg_dir)
+
+                # 2b. Full two-pass put-back harness: MUST retain last_applied_suite.json and mark RECOVERY_UNVERIFIED!
+                def _rb_tamper(lv: int, _des: str, call_idx: int, _bad_at=bad_call_idx, _gh=g_hex, _sh=s_hex):
+                    if call_idx == _bad_at:
+                        return _make_l18(_gh, _sh) if lv == 18 else _make_l36(_gh, _sh)
+                    return _make_l18("00", "00") if lv == 18 else _make_l36("00", "00")
+
+                res = self._run_simulated_putback_harness(
+                    pb_steps=pb_steps,
+                    apply_steps=apply_steps,
+                    pins=pins,
+                    available_libs=available_libs,
+                    readback_fn=_rb_tamper,
+                    expected_readback_specs=specs_stock00,
+                )
+                self.assertEqual(res["rc"], 1)
+                self.assertEqual(res["recovery"]["status"], "unverified")
+                self.assertFalse(res["recovery"]["verified"])
+                self.assertEqual(res["recovery"]["fresh_stock_calls"], bad_call_idx)
+                self.assertTrue(res["manifest_exists"], f"last_applied_suite.json MUST be retained for {label}")
+                self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+                self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+                self.assertIn("digest mismatch", res["recovery"]["reason"])
+
+        # 3. Missing / empty / malformed reference digests -> fail closed & retain manifest!
+        missing_digest_specs = [
+            ("l18_guard_no_digest_4tuple", 18, dict(specs_stock00[(18, des_l18)], guards=[["lm", 0, "0x100", 1]])),
+            ("l18_guard_empty_digest", 18, dict(specs_stock00[(18, des_l18)], guards=[["lm", 0, "0x100", 1, ""]])),
+            ("l18_site_none_digest", 18, dict(specs_stock00[(18, des_l18)], sites=[["lm", 1, "0x200", 1, None]])),
+            ("l36_guard_no_digest_3tuple", 36, dict(specs_stock00[(36, des_l36)], guards=[["seg0", "0x100", 1]])),
+            ("l36_guard_short_digest", 36, dict(specs_stock00[(36, des_l36)], guards=[["seg0", "0x100", 1, "a" * 63]])),
+            ("l36_site_empty_digest", 36, dict(specs_stock00[(36, des_l36)], sites=[["data", "0x5a00100", 1, ""]])),
+            ("l36_dict_without_pin_keys", 36, dict(specs_stock00[(36, des_l36)], guards=[{"sec": "seg0", "off": "0x100", "len": 1}])),
+            ("l18_dict_without_pin_keys", 18, dict(specs_stock00[(18, des_l18)], sites=[{"tag": "lm", "idx": 1, "off": "0x200", "len": 1}])),
+        ]
+        for label, bad_lv, bad_spec in missing_digest_specs:
+            with self.subTest(missing_digest=label):
+                test_specs = dict(specs_stock00)
+                test_specs[(bad_lv, des_l18 if bad_lv == 18 else des_l36)] = bad_spec
+                res = self._run_simulated_putback_harness(
+                    pb_steps=pb_steps,
+                    apply_steps=apply_steps,
+                    pins=pins,
+                    available_libs=available_libs,
+                    readback_fn=lambda lv, _des, _idx: _make_l18("00", "00") if lv == 18 else _make_l36("00", "00"),
+                    expected_readback_specs=test_specs,
+                )
+                self.assertEqual(res["rc"], 1)
+                self.assertEqual(res["recovery"]["status"], "unverified")
+                self.assertFalse(res["recovery"]["verified"])
+                self.assertTrue(res["manifest_exists"], f"manifest MUST be retained on {label}")
+                self.assertIn(CIG.RECOVERY_TOKEN_UNVERIFIED, res["stdout"])
+                self.assertNotIn(CIG.RECOVERY_TOKEN_RESTORED, res["stdout"])
+                self.assertIn("reference digest", res["recovery"]["reason"].lower())
+
+        # 4. Missing observed hex bytes on guard or site row -> fail closed!
+        for label, lv, gh, sh in (
+            ("l18_guard_missing_hex", 18, None, "00"),
+            ("l18_site_empty_hex", 18, "00", ""),
+            ("l36_guard_missing_hex", 36, None, "00"),
+            ("l36_site_empty_hex", 36, "00", ""),
+        ):
+            with self.subTest(missing_hex=label):
+                c_p, r_b = _make_l18(gh, sh) if lv == 18 else _make_l36(gh, sh)
+                d_n = des_l18 if lv == 18 else des_l36
+                ok_m, _msg_m = CIG.verify_raw_readback_guards_and_sites(lv, d_n, r_b, c_p["result"], specs_stock00[(lv, d_n)])
+                self.assertFalse(ok_m, f"Must fail closed on {label}")
+
+        # 5. Synthetic dict pins supporting value_sha256 (raw bytes SHA-256) and expected_hex:
+        sha_00 = hashlib.sha256(b"\x00").hexdigest()
+        for pin_mode, pin_dict in (
+            ("value_sha256", {"value_sha256": sha_00}),
+            ("expected_hex", {"expected_hex": "00"}),
+        ):
+            with self.subTest(synthetic_pin_mode=pin_mode):
+                syn_specs = {
+                    (18, des_l18): {
+                        "level": 18,
+                        "design": des_l18,
+                        "library": "appFw.so",
+                        "guards": [{"tag": "lm", "idx": 0, "off": "0x100", "len": 1, **pin_dict}],
+                        "sites": [{"tag": "lm", "idx": 1, "off": "0x200", "len": 1, **pin_dict}],
+                        "section_counts": {"av_cam": {"guards": 0, "sites": 0}, "libmpr": {"guards": 1, "sites": 1}, "data_segment": None},
+                    },
+                    (36, des_l36): {
+                        "level": 36,
+                        "design": des_l36,
+                        "library": "appFw.so",
+                        "guards": [{"sec": "seg0", "off": "0x100", "len": 1, **pin_dict}],
+                        "sites": [{"sec": "data", "off": "0x5a00100", "len": 1, **pin_dict}],
+                        "labels": [],
+                        "pointers": [],
+                        "trees": [],
+                        "pointer_count": 0,
+                        "tree_count": 0,
+                    },
+                }
+                c18_ok, r18_ok = _make_l18("00", "00")
+                c36_ok, r36_ok = _make_l36("00", "00")
+                self.assertTrue(CIG.verify_raw_readback_guards_and_sites(18, des_l18, r18_ok, c18_ok["result"], syn_specs[(18, des_l18)])[0])
+                self.assertTrue(CIG.verify_raw_readback_guards_and_sites(36, des_l36, r36_ok, c36_ok["result"], syn_specs[(36, des_l36)])[0])
+                c18_bad, r18_bad = _make_l18("01", "00")
+                c36_bad, r36_bad = _make_l36("00", "02")
+                self.assertFalse(CIG.verify_raw_readback_guards_and_sites(18, des_l18, r18_bad, c18_bad["result"], syn_specs[(18, des_l18)])[0])
+                self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, des_l36, r36_bad, c36_bad["result"], syn_specs[(36, des_l36)])[0])
+
+        # 6. Label / ASLR-relocated ptr / NULL ptr / relptr / libObj tamper rejections + randomized ASLR pass!
+        rand_lo, rand_hi = 0x7FA1230000, 0x7FA63D7000
+        rand_obj_lo, rand_obj_hi = 0x7FB4560000, 0x7FB47BB000
+        spec_rich = {
+            "level": 36,
+            "design": "scope_osd_c2_v1",
+            "library": "appFw.so + libObj.so",
+            "guards": [self._pin_l36_row("scope_osd_c2_v1", "seg0", "guard", "0x0", 4, "01020304")],
+            "sites": [self._pin_l36_row("scope_osd_c2_v1", "data", "site", "0x5a00100", 1, "00")],
+            "labels": [self._pin_l36_row("scope_osd_c2_v1", "data", "label", "0x5a00080", 4, "11223344")],
+            "pointers": [
+                self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00200", 0x132A000),
+                self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00208", 0),
+            ],
+            "relptrs": [self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00300", 0x200040, kind="relptr")],
+            "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
+            "trees": [],
+            "pointer_count": 2,
+            "tree_count": 0,
+        }
+        good_libobj = [
+            f"libObj.so mapped at 0x{rand_obj_lo:x}-0x{rand_obj_hi:x} r-xp",
+            "  libObj guards SAME, ops_ptr=0x7fb0000000",
+            f"  libObj ops[+0x20] is_dirty 0x7fb0000020 0x{rand_obj_lo + 0x159C28:x} STOCK",
+            f"  libObj ops[+0xc8] preswap  0x7fb00000c8 0x{rand_obj_lo + 0x159D80:x} STOCK",
+        ]
+        raw_rich_ok = self._build_raw_l36(
+            "scope_osd_c2_v1",
+            guards=[("seg0", "0x00", 4, "SAME", "01020304")],
+            sites=[("data", "0x05a00100", 1, "STOCK", "00")],
+            labels=[("data", "0x05a00080", 4, "FILE", "11223344")],
+            ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A000:x}", "STOCK"), ("0x05a00208", "0x00", "STOCK")],
+            relptrs=[("0x05a00300", f"0x{rand_lo + 0x200040:x}", "STOCK")],
+            library="appFw.so + libObj.so",
+            map_start=rand_lo,
+            map_end=rand_hi,
+            extra_lines=good_libobj,
+        )
+        ok_r, msg_r = CIG.verify_raw_readback_guards_and_sites(
+            36, "scope_osd_c2_v1", raw_rich_ok, self._parse_readcheck_like_ct6(36, raw_rich_ok), spec_rich
+        )
+        self.assertTrue(ok_r, msg_r)
+
+        tamper_variants = [
+            ("label_hex_tamper", dict(labels=[("data", "0x05a00080", 4, "FILE", "11223345")])),
+            ("ptr_rel_shifted", dict(ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A004:x}", "STOCK"), ("0x05a00208", "0x00", "STOCK")])),
+            ("null_ptr_nonzero", dict(ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A000:x}", "STOCK"), ("0x05a00208", "0x04", "STOCK")])),
+            ("null_ptr_equals_base", dict(ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A000:x}", "STOCK"), ("0x05a00208", f"0x{rand_lo:x}", "STOCK")])),
+            ("relptr_shifted", dict(relptrs=[("0x05a00300", f"0x{rand_lo + 0x200044:x}", "STOCK")])),
+            ("libobj_dirty_target_shifted", dict(extra_lines=[good_libobj[0], good_libobj[1], f"  libObj ops[+0x20] is_dirty 0x7fb0000020 0x{rand_obj_lo + 0x159C2C:x} STOCK", good_libobj[3]])),
+            ("libobj_preswap_slot_wrong", dict(extra_lines=[good_libobj[0], good_libobj[1], good_libobj[2], f"  libObj ops[+0xc8] preswap  0x7fb00000cc 0x{rand_obj_lo + 0x159D80:x} STOCK"])),
+        ]
+        for label, overrides in tamper_variants:
+            with self.subTest(rich_tamper=label):
+                kw = dict(
+                    guards=[("seg0", "0x00", 4, "SAME", "01020304")],
+                    sites=[("data", "0x05a00100", 1, "STOCK", "00")],
+                    labels=[("data", "0x05a00080", 4, "FILE", "11223344")],
+                    ptrs=[("0x05a00200", f"0x{rand_lo + 0x132A000:x}", "STOCK"), ("0x05a00208", "0x00", "STOCK")],
+                    relptrs=[("0x05a00300", f"0x{rand_lo + 0x200040:x}", "STOCK")],
+                    library="appFw.so + libObj.so",
+                    map_start=rand_lo,
+                    map_end=rand_hi,
+                    extra_lines=good_libobj,
+                )
+                kw.update(overrides)
+                raw_bad = self._build_raw_l36("scope_osd_c2_v1", **kw)
+                ok_b, _msg_b = CIG.verify_raw_readback_guards_and_sites(
+                    36, "scope_osd_c2_v1", raw_bad, self._parse_readcheck_like_ct6(36, raw_bad), spec_rich
+                )
+                self.assertFalse(ok_b, f"Must reject {label}")
+
+        # Missing libobj_hooks or bare pointer string without digest -> fail closed!
+        spec_no_libobj = dict(spec_rich)
+        spec_no_libobj.pop("libobj_hooks")
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "scope_osd_c2_v1", raw_rich_ok, self._parse_readcheck_like_ct6(36, raw_rich_ok), spec_no_libobj)[0])
+        spec_bare_ptr = dict(spec_rich, pointers=["0x5a00200", "0x5a00208"])
+        self.assertFalse(CIG.verify_raw_readback_guards_and_sites(36, "scope_osd_c2_v1", raw_rich_ok, self._parse_readcheck_like_ct6(36, raw_rich_ok), spec_bare_ptr)[0])
 
 
     def test_redteam_p0_raw_readback_hardening_presection_identities_and_headers(self) -> None:
@@ -1928,10 +2463,10 @@ class TestCameraIdentityGate(unittest.TestCase):
             "level": 36,
             "design": des36,
             "library": "appFw.so",
-            "guards": [["seg0", "0x0", 16]],
-            "sites": [["data", "0x5a00100", 4]],
+            "guards": [self._pin_l36_row(des36, "seg0", "guard", "0x0", 16)],
+            "sites": [self._pin_l36_row(des36, "data", "site", "0x5a00100", 4)],
             "labels": [],
-            "pointers": ["0x5a00200"],
+            "pointers": [self._pin_l36_ptr(des36, "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
             "trees": [["0x7602f70", 42, 100]],
             "pointer_count": 1,
             "tree_count": 1,
@@ -1940,8 +2475,8 @@ class TestCameraIdentityGate(unittest.TestCase):
             "level": 18,
             "design": des18,
             "library": "appFw.so",
-            "guards": [["lm", 0, "0x100", 4]],
-            "sites": [["lm", 1, "0x200", 4]],
+            "guards": [self._pin_l18_row(des18, "lm", 0, "guard", "0x100", 4)],
+            "sites": [self._pin_l18_row(des18, "lm", 1, "site", "0x200", 4)],
             "section_counts": {
                 "av_cam": {"guards": 0, "sites": 0},
                 "libmpr": {"guards": 1, "sites": 1},
@@ -2091,7 +2626,19 @@ class TestCameraIdentityGate(unittest.TestCase):
         )
 
         # Positive control: scope_osd_c2_v1 dual-library header ("appFw.so + libObj.so") with r-xp mapping + libObj guards & both STOCK hooks
-        spec_scope = dict(spec36, design="scope_osd_c2_v1", library="appFw.so + libObj.so")
+        spec_scope = {
+            "level": 36,
+            "design": "scope_osd_c2_v1",
+            "library": "appFw.so + libObj.so",
+            "guards": [self._pin_l36_row("scope_osd_c2_v1", "seg0", "guard", "0x0", 16)],
+            "sites": [self._pin_l36_row("scope_osd_c2_v1", "data", "site", "0x5a00100", 4)],
+            "labels": [],
+            "pointers": [self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
+            "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
+            "trees": [["0x7602f70", 42, 100]],
+            "pointer_count": 1,
+            "tree_count": 1,
+        }
         scope_libobj_ok = [
             "libObj.so mapped at 0x7f61000000-0x7f612dc000 r-xp",
             "  libObj guards SAME, ops_ptr=0x7f60000000",
@@ -2282,10 +2829,11 @@ class TestCameraIdentityGate(unittest.TestCase):
             "level": 36,
             "design": "scope_osd_c2_v1",
             "library": "appFw.so + libObj.so",
-            "guards": [["seg0", "0x0", 16]],
-            "sites": [["data", "0x5a00100", 4]],
+            "guards": [self._pin_l36_row("scope_osd_c2_v1", "seg0", "guard", "0x0", 16)],
+            "sites": [self._pin_l36_row("scope_osd_c2_v1", "data", "site", "0x5a00100", 4)],
             "labels": [],
-            "pointers": ["0x5a00200"],
+            "pointers": [self._pin_l36_ptr("scope_osd_c2_v1", "0x5a00200", 0x7F64000000 - 0x7F62CD6000)],
+            "libobj_hooks": self._pin_libobj_hooks("scope_osd_c2_v1"),
             "trees": [["0x7602f70", 42, 100]],
             "pointer_count": 1,
             "tree_count": 1,
@@ -2294,8 +2842,8 @@ class TestCameraIdentityGate(unittest.TestCase):
             "level": 18,
             "design": "proxy_autogate_c2_v1",
             "library": "appFw.so",
-            "guards": [["lm", 0, "0x100", 4]],
-            "sites": [["lm", 1, "0x200", 4]],
+            "guards": [self._pin_l18_row("proxy_autogate_c2_v1", "lm", 0, "guard", "0x100", 4)],
+            "sites": [self._pin_l18_row("proxy_autogate_c2_v1", "lm", 1, "site", "0x200", 4)],
             "section_counts": {
                 "av_cam": {"guards": 0, "sites": 0},
                 "libmpr": {"guards": 1, "sites": 1},

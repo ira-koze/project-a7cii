@@ -810,12 +810,14 @@ def verify_two_pass_recovery(
 
 
 DEFAULT_READBACK_EXPECTATIONS_PATH = Path(__file__).resolve().parent / "readback_expectations.json"
+READBACK_DIGEST_DOMAIN = "a7cii-rb-v1"
 
 _RAW_DONE_TRAILER_RE = re.compile(rb"== done, bytes written before this line: (\d+)\n\Z")
 _RAW_PROBLEM_LINE_RE = re.compile(rb"^.*!! .*$", re.M)
 _RAW_LEVEL1_PROC_SYS_HEADER_RE = re.compile(rb"^== (?:file|dir) /(?:proc|sys)/\S+$")
 _RAW_LEVEL1_BENIGN_BANG_RE = re.compile(rb"^!! (?:read failed -\d+|open failed -\d+|truncated at \d+ bytes)$")
 _RAW_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+_RAW_HEX_LOWER_RE = re.compile(r"^[0-9a-f]+$")
 _RAW_ANY_LEVEL_HEAD_RE = re.compile(rb"^== level (\d+)(?::| verdict:)", re.M)
 _RAW_L18_HEAD_RE = re.compile(rb"^== level 18: the encoder-side sites of (\S+), read-only$", re.M)
 _RAW_L18_VERDICT_RE = re.compile(rb"^== level 18 verdict: (READY|APPLIED|NOT READY): ", re.M)
@@ -841,20 +843,34 @@ _RAW_L36_PTR_RE = re.compile(
     rb"^  ptr (0x[0-9a-f]+) (0x[0-9a-f]+) (STOCK|TARGET \(the block\)|OTHER)$",
     re.M,
 )
+_RAW_L36_RELPTR_RE = re.compile(
+    rb"^  relptr (0x[0-9a-f]+) (0x[0-9a-f]+) (STOCK|TARGET|OTHER)$",
+    re.M,
+)
 _RAW_L36_TREE_RE = re.compile(
     rb"^  tree (0x[0-9a-f]+) key (\d+) node (0x[0-9a-f]+) value (-?\d+) (STOCK|TARGET|OTHER)$",
     re.M,
 )
-_RAW_L36_CANDIDATE_LINE_RE = re.compile(rb"^  (?:(?:seg0|data) (?:site|guard|label) |ptr |tree ).*$", re.M)
+_RAW_L36_CANDIDATE_LINE_RE = re.compile(rb"^  (?:(?:seg0|data) (?:site|guard|label) |ptr |relptr |tree ).*$", re.M)
 _RAW_L36_BLOCK_RE = re.compile(rb"^block (?:in place|made) at (0x[0-9a-f]+)", re.M)
 _RAW_L36_TERSE_ERR_RE = re.compile(
-    rb"^  (?:(?:GUARD|SITE|LABEL|PTR|TREE|RELPTR|DATA MAP|PTR BLOCK) (?:MISMATCH|UNREAD)|UNREAD (?:seg0|data)\b)",
+    rb"^  (?:(?:GUARD|SITE|LABEL|PTR|TREE|RELPTR|DATA MAP|PTR BLOCK) (?:MISMATCH|UNREAD|UNREADABLE|KEY NOT FOUND|VAL MISMATCH)|UNREAD(?:ABLE)? (?:seg0|data|@)\b)",
     re.M,
 )
 _RAW_L36_LIBOBJ_LINE_RE = re.compile(rb"^  libObj .*$", re.M)
-_RAW_L36_LIBOBJ_GUARDS_RE = re.compile(rb"^  libObj guards SAME(?:, ops_ptr=0x[0-9a-f]+)?$")
+_RAW_L36_LIBOBJ_GUARDS_RE = re.compile(rb"^  libObj guards SAME, ops_ptr=(0x[0-9a-f]+)$")
 _RAW_L36_LIBOBJ_DIRTY_RE = re.compile(rb"^  libObj ops\[\+0x20\] is_dirty (0x[0-9a-f]+) (0x[0-9a-f]+) STOCK$")
 _RAW_L36_LIBOBJ_PRESWAP_RE = re.compile(rb"^  libObj ops\[\+0xc8\] preswap +(0x[0-9a-f]+) (0x[0-9a-f]+) STOCK$")
+
+
+def _parse_strict_int(val: Any, *, min_val: int | None = None, max_val: int | None = None, label: str = "int") -> int:
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"invalid {label}: {val!r}")
+    if min_val is not None and val < min_val:
+        raise ValueError(f"{label} out of range ({val} < {min_val})")
+    if max_val is not None and val > max_val:
+        raise ValueError(f"{label} out of range ({val} > {max_val})")
+    return val
 
 
 def _parse_hex_offset(val: Any) -> int:
@@ -871,6 +887,250 @@ def _parse_hex_offset(val: Any) -> int:
             raise ValueError(f"negative offset: {val!r}")
         return out
     raise ValueError(f"invalid offset value: {val!r}")
+
+
+def _parse_sha256_pin(val: Any, label: str) -> str:
+    if not isinstance(val, str):
+        raise ValueError(f"missing or invalid {label} reference digest")
+    s = val.strip().lower()
+    if not _RAW_HEX64_RE.match(s):
+        raise ValueError(f"missing or malformed {label} reference digest")
+    return s
+
+
+def compute_l36_row_digest(design: str, sec: str, kind: str, off: int, ln: int, hex_bytes: str) -> str:
+    """Compute canonical domain-separated SHA-256 digest for one L36 guard/site/label row (zero raw bytes)."""
+    if not isinstance(design, str) or not design:
+        raise ValueError("empty design name")
+    if sec not in ("seg0", "data"):
+        raise ValueError(f"invalid L36 section: {sec!r}")
+    if kind not in ("guard", "site", "label"):
+        raise ValueError(f"invalid L36 row kind: {kind!r}")
+    off_i = _parse_strict_int(off, min_val=0, label="offset")
+    ln_i = _parse_strict_int(ln, min_val=1, max_val=16, label="length")
+    if not isinstance(hex_bytes, str):
+        raise ValueError("hex_bytes must be a string")
+    hx = hex_bytes.strip().lower()
+    if len(hx) != 2 * ln_i or not _RAW_HEX_LOWER_RE.match(hx):
+        raise ValueError(f"invalid hex payload for L36 {design} {sec} {kind} 0x{off_i:x}:{ln_i}")
+    payload = f"{READBACK_DIGEST_DOMAIN}|L36|{design}|{sec}|{kind}|0x{off_i:x}|{ln_i}|{hx}"
+    return _sha256(payload.encode("ascii"))
+
+
+def compute_l18_row_digest(design: str, tag: str, idx: int, kind: str, off: int, ln: int, hex_bytes: str) -> str:
+    """Compute canonical domain-separated SHA-256 digest for one L18 guard/site row (zero raw bytes)."""
+    if not isinstance(design, str) or not design:
+        raise ValueError("empty design name")
+    if tag not in ("av", "lm", "ld"):
+        raise ValueError(f"invalid L18 tag: {tag!r}")
+    if kind not in ("guard", "site"):
+        raise ValueError(f"invalid L18 row kind: {kind!r}")
+    idx_i = _parse_strict_int(idx, min_val=0, label="index")
+    off_i = _parse_strict_int(off, min_val=0, label="offset")
+    ln_i = _parse_strict_int(ln, min_val=1, max_val=16, label="length")
+    if not isinstance(hex_bytes, str):
+        raise ValueError("hex_bytes must be a string")
+    hx = hex_bytes.strip().lower()
+    if len(hx) != 2 * ln_i or not _RAW_HEX_LOWER_RE.match(hx):
+        raise ValueError(f"invalid hex payload for L18 {design} {tag}[{idx_i}] {kind} 0x{off_i:x}:{ln_i}")
+    payload = f"{READBACK_DIGEST_DOMAIN}|L18|{design}|{tag}|{idx_i}|{kind}|0x{off_i:x}|{ln_i}|{hx}"
+    return _sha256(payload.encode("ascii"))
+
+
+def compute_l36_ptr_digest(design: str, va: int, rel_target: int, *, kind: str = "ptr") -> str:
+    """Compute canonical domain-separated SHA-256 digest for an L36 ptr/relptr stock relative target (0 for NULL)."""
+    if not isinstance(design, str) or not design:
+        raise ValueError("empty design name")
+    if kind not in ("ptr", "relptr"):
+        raise ValueError(f"invalid L36 pointer kind: {kind!r}")
+    va_i = _parse_strict_int(va, min_val=0, label="va")
+    rel_i = _parse_strict_int(rel_target, min_val=0, label="rel_target")
+    payload = f"{READBACK_DIGEST_DOMAIN}|L36|{design}|{kind}|0x{va_i:x}|0x{rel_i:x}"
+    return _sha256(payload.encode("ascii"))
+
+
+def compute_l36_libobj_hook_digest(design: str, hook_name: str, rel_target: int) -> str:
+    """Compute canonical domain-separated SHA-256 digest for one L36 libObj hook stock relative target."""
+    if not isinstance(design, str) or not design:
+        raise ValueError("empty design name")
+    if hook_name not in ("is_dirty", "preswap"):
+        raise ValueError(f"invalid libObj hook name: {hook_name!r}")
+    rel_i = _parse_strict_int(rel_target, min_val=0, label="rel_target")
+    payload = f"{READBACK_DIGEST_DOMAIN}|L36|{design}|libobj|{hook_name}|0x{rel_i:x}"
+    return _sha256(payload.encode("ascii"))
+
+
+def _parse_byte_row_pin_dict(row: dict[str, Any], ln: int, label: str) -> dict[str, str]:
+    pin: dict[str, str] = {}
+    if "sha256" in row or "row_sha256" in row:
+        raw_d = row["sha256"] if "sha256" in row else row["row_sha256"]
+        pin["sha256"] = _parse_sha256_pin(raw_d, label)
+    if "value_sha256" in row:
+        pin["value_sha256"] = _parse_sha256_pin(row["value_sha256"], f"{label} value_sha256")
+    if "expected_hex" in row:
+        raw_hx = row["expected_hex"]
+        if not isinstance(raw_hx, str):
+            raise ValueError(f"invalid {label} expected_hex")
+        hx = raw_hx.strip().lower()
+        if len(hx) != 2 * ln or not _RAW_HEX_LOWER_RE.match(hx):
+            raise ValueError(f"malformed {label} expected_hex (expected {2 * ln} hex chars)")
+        pin["expected_hex"] = hx
+    if not pin:
+        raise ValueError(f"missing reference digest for {label}")
+    return pin
+
+
+def _parse_l36_byte_spec_rows(rows: Any, kind: str) -> tuple[list[tuple[str, int, int]], dict[tuple[str, int, int], dict[str, str]]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"expected list for L36 {kind}")
+    idents: list[tuple[str, int, int]] = []
+    pins: dict[tuple[str, int, int], dict[str, str]] = {}
+    for entry in rows:
+        if isinstance(entry, (list, tuple)):
+            if len(entry) != 4:
+                raise ValueError(f"missing or malformed reference digest in L36 {kind} entry")
+            sec_raw, off_raw, ln_raw, dig_raw = entry
+            sec = str(sec_raw)
+            if sec not in ("seg0", "data"):
+                raise ValueError(f"invalid L36 {kind} section: {sec!r}")
+            off = _parse_hex_offset(off_raw)
+            ln = _parse_strict_int(ln_raw, min_val=1, max_val=16, label=f"L36 {kind} length")
+            pin = {"sha256": _parse_sha256_pin(dig_raw, f"L36 {kind} {sec}@0x{off:x}:{ln}")}
+        elif isinstance(entry, dict):
+            sec_raw = entry.get("sec", entry.get("section"))
+            if not isinstance(sec_raw, str) or sec_raw not in ("seg0", "data"):
+                raise ValueError(f"invalid L36 {kind} section: {sec_raw!r}")
+            sec = sec_raw
+            off_raw = entry.get("off", entry.get("offset", entry.get("addr")))
+            off = _parse_hex_offset(off_raw)
+            ln_raw = entry.get("len", entry.get("length"))
+            ln = _parse_strict_int(ln_raw, min_val=1, max_val=16, label=f"L36 {kind} length")
+            pin = _parse_byte_row_pin_dict(entry, ln, f"L36 {kind} {sec}@0x{off:x}:{ln}")
+        else:
+            raise ValueError(f"malformed L36 {kind} entry: {entry!r}")
+        ident = (sec, off, ln)
+        idents.append(ident)
+        pins[ident] = pin
+    return idents, pins
+
+
+def _parse_l18_byte_spec_rows(rows: Any, kind: str) -> tuple[list[tuple[str, int, int, int]], dict[tuple[str, int, int, int], dict[str, str]]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"expected list for L18 {kind}")
+    idents: list[tuple[str, int, int, int]] = []
+    pins: dict[tuple[str, int, int, int], dict[str, str]] = {}
+    for entry in rows:
+        if isinstance(entry, (list, tuple)):
+            if len(entry) != 5:
+                raise ValueError(f"missing or malformed reference digest in L18 {kind} entry")
+            tag_raw, idx_raw, off_raw, ln_raw, dig_raw = entry
+            tag = str(tag_raw)
+            if tag not in ("av", "lm", "ld"):
+                raise ValueError(f"invalid L18 {kind} tag: {tag!r}")
+            idx = _parse_strict_int(idx_raw, min_val=0, label=f"L18 {kind} index")
+            off = _parse_hex_offset(off_raw)
+            ln = _parse_strict_int(ln_raw, min_val=1, max_val=16, label=f"L18 {kind} length")
+            pin = {"sha256": _parse_sha256_pin(dig_raw, f"L18 {kind} {tag}[{idx}]@0x{off:x}:{ln}")}
+        elif isinstance(entry, dict):
+            tag_raw = entry.get("tag")
+            if not isinstance(tag_raw, str) or tag_raw not in ("av", "lm", "ld"):
+                raise ValueError(f"invalid L18 {kind} tag: {tag_raw!r}")
+            tag = tag_raw
+            idx_raw = entry.get("idx", entry.get("index"))
+            idx = _parse_strict_int(idx_raw, min_val=0, label=f"L18 {kind} index")
+            off_raw = entry.get("off", entry.get("offset", entry.get("addr")))
+            off = _parse_hex_offset(off_raw)
+            ln_raw = entry.get("len", entry.get("length"))
+            ln = _parse_strict_int(ln_raw, min_val=1, max_val=16, label=f"L18 {kind} length")
+            pin = _parse_byte_row_pin_dict(entry, ln, f"L18 {kind} {tag}[{idx}]@0x{off:x}:{ln}")
+        else:
+            raise ValueError(f"malformed L18 {kind} entry: {entry!r}")
+        ident = (tag, idx, off, ln)
+        idents.append(ident)
+        pins[ident] = pin
+    return idents, pins
+
+
+def _parse_rel_ptr_pin_dict(row: dict[str, Any], label: str) -> dict[str, Any]:
+    pin: dict[str, Any] = {}
+    if "sha256" in row or "row_sha256" in row:
+        raw_d = row["sha256"] if "sha256" in row else row["row_sha256"]
+        pin["sha256"] = _parse_sha256_pin(raw_d, label)
+    if "value_sha256" in row:
+        pin["value_sha256"] = _parse_sha256_pin(row["value_sha256"], f"{label} value_sha256")
+    for rel_k in ("expected_rel", "old_target", "expected_offset"):
+        if rel_k in row:
+            pin["expected_rel"] = _parse_hex_offset(row[rel_k])
+            break
+    if not pin:
+        raise ValueError(f"missing reference digest for {label}")
+    return pin
+
+
+def _parse_l36_ptr_spec_rows(rows: Any, kind: str) -> tuple[list[int], dict[int, dict[str, Any]]]:
+    if not isinstance(rows, list):
+        raise ValueError(f"expected list for L36 {kind}")
+    vas: list[int] = []
+    pins: dict[int, dict[str, Any]] = {}
+    for entry in rows:
+        if isinstance(entry, (list, tuple)):
+            if len(entry) != 2:
+                raise ValueError(f"missing or malformed reference digest in L36 {kind} entry")
+            va = _parse_hex_offset(entry[0])
+            pin: dict[str, Any] = {"sha256": _parse_sha256_pin(entry[1], f"L36 {kind} 0x{va:x}")}
+        elif isinstance(entry, dict):
+            va_raw = entry.get("va", entry.get("off", entry.get("addr")))
+            va = _parse_hex_offset(va_raw)
+            pin = _parse_rel_ptr_pin_dict(entry, f"L36 {kind} 0x{va:x}")
+        else:
+            raise ValueError(f"missing reference digest for L36 {kind} entry: {entry!r}")
+        vas.append(va)
+        pins[va] = pin
+    return vas, pins
+
+
+def _parse_libobj_hook_pins(hooks_spec: Any, design: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(hooks_spec, dict):
+        raise ValueError(f"L36 {design} missing libobj_hooks reference digests")
+    out: dict[str, dict[str, Any]] = {}
+    for hook_name in ("is_dirty", "preswap"):
+        if hook_name not in hooks_spec:
+            raise ValueError(f"L36 {design} missing libobj_hooks.{hook_name} reference digest")
+        val = hooks_spec[hook_name]
+        if isinstance(val, str):
+            out[hook_name] = {"sha256": _parse_sha256_pin(val, f"L36 libObj {hook_name}")}
+        elif isinstance(val, dict):
+            out[hook_name] = _parse_rel_ptr_pin_dict(val, f"L36 libObj {hook_name}")
+        else:
+            raise ValueError(f"L36 {design} invalid libobj_hooks.{hook_name} reference digest")
+    extra = set(hooks_spec.keys()) - {"is_dirty", "preswap"}
+    if extra:
+        raise ValueError(f"L36 {design} unexpected libobj_hooks keys: {sorted(extra)}")
+    return out
+
+
+def _verify_byte_row_pin(pin: dict[str, str], hex_s: str, domain_digest: str) -> bool:
+    if not pin:
+        return False
+    if "sha256" in pin and domain_digest != pin["sha256"]:
+        return False
+    if "value_sha256" in pin and _sha256(bytes.fromhex(hex_s)) != pin["value_sha256"]:
+        return False
+    if "expected_hex" in pin and hex_s != pin["expected_hex"]:
+        return False
+    return True
+
+
+def _verify_rel_ptr_pin(pin: dict[str, Any], rel_target: int, domain_digest: str) -> bool:
+    if not pin:
+        return False
+    if "sha256" in pin and domain_digest != pin["sha256"]:
+        return False
+    if "value_sha256" in pin and _sha256(struct.pack("<Q", rel_target)) != pin["value_sha256"]:
+        return False
+    if "expected_rel" in pin and rel_target != pin["expected_rel"]:
+        return False
+    return True
 
 
 def _fmt_l36_ident(ident: tuple[str, int, int]) -> str:
@@ -931,11 +1191,12 @@ def verify_raw_readback_guards_and_sites(
     parsed_facts: dict[str, Any],
     expected_spec: dict[str, Any] | None,
 ) -> tuple[bool, str]:
-    """Independently verify raw readcheck_result.txt guard, site, label, pointer & tree identities (strict fail-closed).
+    """Independently verify raw readcheck_result.txt guard, site, label, pointer, relptr, libObj & tree identities and digests (strict fail-closed).
 
     Closes the upstream parser gap where omitting guard rows still yielded guards.differs == 0,
-    as well as pre-section problem injection, smuggled write-level headers, non-root euid,
-    missing/non-r-xp mappings, and fabricated/substituted pointer or tree rows.
+    the label-spoofing gap where reported hex bytes differ while status still says SAME/STOCK/FILE,
+    missing reference digests, pre-section problem injection, smuggled write-level headers,
+    non-root euid, missing/non-r-xp mappings, and fabricated/substituted pointer or tree rows.
     """
     if level not in (18, 36):
         return False, f"unsupported readback verification level L{level} for {design}"
@@ -1022,39 +1283,87 @@ def verify_raw_readback_guards_and_sites(
         exp_libs = [s.strip() for s in exp_lib.split(" + ") if s.strip()]
         if not exp_libs:
             return False, f"L36 {design} expected spec missing target library list"
+        lib_bases: dict[str, tuple[int, int]] = {}
         for lib_name in exp_libs:
             raw_map_re = re.compile(
                 rb"^" + re.escape(lib_name.encode("ascii")) + rb" mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) r-xp$",
                 re.M,
             )
-            if not raw_map_re.search(part):
-                return False, f"L36 {design} raw output missing r-xp mapping line for {lib_name}"
+            map_matches = list(raw_map_re.finditer(part))
+            if len(map_matches) != 1:
+                return (
+                    False,
+                    f"L36 {design} raw output expected exactly 1 r-xp mapping line for {lib_name}, found {len(map_matches)}",
+                )
+            m_lo = int(map_matches[0].group(1), 16)
+            m_hi = int(map_matches[0].group(2), 16)
+            if m_lo <= 0 or m_hi <= m_lo:
+                return False, f"L36 {design} invalid r-xp mapping range for {lib_name}: 0x{m_lo:x}-0x{m_hi:x}"
+            lib_bases[lib_name] = (m_lo, m_hi)
+        primary_lo, primary_hi = lib_bases[exp_libs[0]]
 
         libobj_lines = [m.group(0) for m in _RAW_L36_LIBOBJ_LINE_RE.finditer(part)]
         if "libObj.so" in exp_libs:
+            try:
+                exp_libobj_pins = _parse_libobj_hook_pins(expected_spec.get("libobj_hooks"), design)
+            except Exception as exc:
+                return False, f"L36 {design} malformed or missing libObj reference digests: {exc}"
+            libobj_lo, _libobj_hi = lib_bases["libObj.so"]
             lo_guards_ok = 0
-            lo_dirty_ok = 0
-            lo_preswap_ok = 0
+            lo_ops_ptr: int | None = None
+            lo_dirty_obs: list[tuple[int, int]] = []
+            lo_preswap_obs: list[tuple[int, int]] = []
             for lo_line in libobj_lines:
-                if _RAW_L36_LIBOBJ_GUARDS_RE.fullmatch(lo_line):
+                m_g = _RAW_L36_LIBOBJ_GUARDS_RE.fullmatch(lo_line)
+                if m_g:
                     lo_guards_ok += 1
-                elif _RAW_L36_LIBOBJ_DIRTY_RE.fullmatch(lo_line):
-                    lo_dirty_ok += 1
-                elif _RAW_L36_LIBOBJ_PRESWAP_RE.fullmatch(lo_line):
-                    lo_preswap_ok += 1
-                else:
-                    return (
-                        False,
-                        f"L36 {design} unexpected or non-STOCK libObj line: {lo_line.decode('ascii', 'replace')!r}",
-                    )
+                    if m_g.group(1) is not None:
+                        lo_ops_ptr = int(m_g.group(1), 16)
+                    continue
+                m_d = _RAW_L36_LIBOBJ_DIRTY_RE.fullmatch(lo_line)
+                if m_d:
+                    lo_dirty_obs.append((int(m_d.group(1), 16), int(m_d.group(2), 16)))
+                    continue
+                m_p = _RAW_L36_LIBOBJ_PRESWAP_RE.fullmatch(lo_line)
+                if m_p:
+                    lo_preswap_obs.append((int(m_p.group(1), 16), int(m_p.group(2), 16)))
+                    continue
+                return (
+                    False,
+                    f"L36 {design} unexpected or non-STOCK libObj line: {lo_line.decode('ascii', 'replace')!r}",
+                )
             if lo_guards_ok != 1:
                 return False, f"L36 {design} expected exactly 1 '  libObj guards SAME' line, found {lo_guards_ok}"
-            if lo_dirty_ok != 1:
-                return False, f"L36 {design} expected exactly 1 '  libObj ops[+0x20] is_dirty ... STOCK' line, found {lo_dirty_ok}"
-            if lo_preswap_ok != 1:
-                return False, f"L36 {design} expected exactly 1 '  libObj ops[+0xc8] preswap ... STOCK' line, found {lo_preswap_ok}"
-        elif libobj_lines:
-            return False, f"L36 {design} unexpected libObj line for non-libObj design: {libobj_lines[0].decode('ascii', 'replace')!r}"
+            if len(lo_dirty_obs) != 1:
+                return False, f"L36 {design} expected exactly 1 '  libObj ops[+0x20] is_dirty ... STOCK' line, found {len(lo_dirty_obs)}"
+            if len(lo_preswap_obs) != 1:
+                return False, f"L36 {design} expected exactly 1 '  libObj ops[+0xc8] preswap ... STOCK' line, found {len(lo_preswap_obs)}"
+            for hook_name, expected_off, (slot_addr, fn_val) in (
+                ("is_dirty", 0x20, lo_dirty_obs[0]),
+                ("preswap", 0xC8, lo_preswap_obs[0]),
+            ):
+                if lo_ops_ptr is not None and slot_addr != lo_ops_ptr + expected_off:
+                    return (
+                        False,
+                        f"L36 {design} libObj {hook_name} slot 0x{slot_addr:x} != ops_ptr+0x{expected_off:x}",
+                    )
+                if fn_val <= libobj_lo:
+                    return (
+                        False,
+                        f"L36 {design} libObj {hook_name} target 0x{fn_val:x} <= libObj base 0x{libobj_lo:x}",
+                    )
+                rel_fn = fn_val - libobj_lo
+                got_dig = compute_l36_libobj_hook_digest(design, hook_name, rel_fn)
+                if not _verify_rel_ptr_pin(exp_libobj_pins[hook_name], rel_fn, got_dig):
+                    return (
+                        False,
+                        f"L36 {design} libObj {hook_name} observed stock target digest mismatch",
+                    )
+        else:
+            if libobj_lines:
+                return False, f"L36 {design} unexpected libObj line for non-libObj design: {libobj_lines[0].decode('ascii', 'replace')!r}"
+            if expected_spec.get("libobj_hooks"):
+                return False, f"L36 {design} unexpected libobj_hooks spec for non-libObj design"
 
         f36 = parsed_facts.get("level3638")
         if not isinstance(f36, dict):
@@ -1073,35 +1382,36 @@ def verify_raw_readback_guards_and_sites(
             or not f36_map.get("end")
         ):
             return False, f"L36 {design} parsed mapping missing or non-r-xp: {f36_map!r}"
+        try:
+            if _parse_hex_offset(f36_map.get("start")) != primary_lo or _parse_hex_offset(f36_map.get("end")) != primary_hi:
+                return False, f"L36 {design} parsed mapping {f36_map!r} does not match raw {exp_libs[0]} mapping"
+        except Exception as exc:
+            return False, f"L36 {design} malformed parsed mapping range: {exc}"
         if f36.get("verdict") != "READY":
             return False, f"L36 {design} parsed verdict {f36.get('verdict')!r} != 'READY'"
         if f36.get("problems") or f36.get("not_stock") or f36.get("block"):
             return False, f"L36 {design} parsed facts report problems/not_stock/block"
 
         try:
-            exp_guards = [
-                (str(sec), _parse_hex_offset(off), int(ln))
-                for sec, off, ln in expected_spec["guards"]
-            ]
-            exp_sites = [
-                (str(sec), _parse_hex_offset(off), int(ln))
-                for sec, off, ln in expected_spec["sites"]
-            ]
-            exp_labels = [
-                (str(sec), _parse_hex_offset(off), int(ln))
-                for sec, off, ln in expected_spec.get("labels", [])
-            ]
+            exp_guards, exp_guard_pins = _parse_l36_byte_spec_rows(expected_spec["guards"], "guard")
+            exp_sites, exp_site_pins = _parse_l36_byte_spec_rows(expected_spec["sites"], "site")
+            exp_labels, exp_label_pins = _parse_l36_byte_spec_rows(expected_spec.get("labels", []), "label")
             if "pointers" not in expected_spec or not isinstance(expected_spec["pointers"], list):
                 raise ValueError("missing expected pointers list")
-            exp_ptrs = [_parse_hex_offset(va) for va in expected_spec["pointers"]]
+            exp_ptrs, exp_ptr_pins = _parse_l36_ptr_spec_rows(expected_spec["pointers"], "ptr")
+            exp_relptrs, exp_relptr_pins = _parse_l36_ptr_spec_rows(expected_spec.get("relptrs", []), "relptr")
             if "trees" not in expected_spec or not isinstance(expected_spec["trees"], list):
                 raise ValueError("missing expected trees list")
             exp_trees = [
-                (_parse_hex_offset(cont), int(key), int(old_val))
+                (
+                    _parse_hex_offset(cont),
+                    _parse_strict_int(key, label="tree key"),
+                    _parse_strict_int(old_val, label="tree old value"),
+                )
                 for cont, key, old_val in expected_spec["trees"]
             ]
-            exp_ptr_count = int(expected_spec.get("pointer_count", len(exp_ptrs)))
-            exp_tree_count = int(expected_spec.get("tree_count", len(exp_trees)))
+            exp_ptr_count = _parse_strict_int(expected_spec.get("pointer_count", len(exp_ptrs)), min_val=0, label="pointer_count")
+            exp_tree_count = _parse_strict_int(expected_spec.get("tree_count", len(exp_trees)), min_val=0, label="tree_count")
         except Exception as exc:
             return False, f"L36 {design} malformed expected spec: {exc}"
 
@@ -1111,6 +1421,8 @@ def verify_raw_readback_guards_and_sites(
             return False, f"L36 {design} invalid expected site/label spec (duplicate entries)"
         if len(exp_ptrs) != exp_ptr_count or len(exp_ptrs) != len(set(exp_ptrs)):
             return False, f"L36 {design} invalid expected pointer spec (count or duplicate mismatch)"
+        if len(exp_relptrs) != len(set(exp_relptrs)):
+            return False, f"L36 {design} invalid expected relptr spec (duplicate entries)"
         exp_tree_keys = [(c, k) for c, k, _v in exp_trees]
         if len(exp_trees) != exp_tree_count or len(exp_tree_keys) != len(set(exp_tree_keys)):
             return False, f"L36 {design} invalid expected tree spec (count or duplicate mismatch)"
@@ -1121,6 +1433,7 @@ def verify_raw_readback_guards_and_sites(
                 _RAW_L36_ROW_RE.fullmatch(line)
                 or _RAW_L36_LABEL_RE.fullmatch(line)
                 or _RAW_L36_PTR_RE.fullmatch(line)
+                or _RAW_L36_RELPTR_RE.fullmatch(line)
                 or _RAW_L36_TREE_RE.fullmatch(line)
             ):
                 return False, f"L36 {design} malformed raw readback row: {line.decode('ascii', 'replace')!r}"
@@ -1131,20 +1444,37 @@ def verify_raw_readback_guards_and_sites(
             sec = sec_b.decode("ascii")
             off = int(off_b, 16)
             ln = int(len_b)
-            if len(hex_b) != 2 * ln:
-                return False, f"L36 {design} truncated hex payload on {sec} {kind_b.decode()} 0x{off:x}"
+            if ln < 1 or ln > 16 or not hex_b or len(hex_b) != 2 * ln:
+                return False, f"L36 {design} missing or truncated hex payload on {sec} {kind_b.decode()} 0x{off:x}"
+            hex_s = hex_b.decode("ascii")
             ident = (sec, off, ln)
             if kind_b == b"guard":
                 if state_b != b"SAME":
                     return False, f"L36 {design} guard {_fmt_l36_ident(ident)} state={state_b.decode()} != SAME"
                 if ident in seen_guards:
                     return False, f"L36 {design} duplicate guard row {_fmt_l36_ident(ident)}"
+                pin = exp_guard_pins.get(ident)
+                if pin is not None:
+                    got_dig = compute_l36_row_digest(design, sec, "guard", off, ln, hex_s)
+                    if not _verify_byte_row_pin(pin, hex_s, got_dig):
+                        return (
+                            False,
+                            f"L36 {design} guard {_fmt_l36_ident(ident)} observed value digest mismatch despite SAME label",
+                        )
                 seen_guards.add(ident)
             else:
                 if state_b != b"STOCK":
                     return False, f"L36 {design} site {_fmt_l36_ident(ident)} state={state_b.decode()} != STOCK"
                 if ident in seen_sites:
                     return False, f"L36 {design} duplicate site row {_fmt_l36_ident(ident)}"
+                pin = exp_site_pins.get(ident)
+                if pin is not None:
+                    got_dig = compute_l36_row_digest(design, sec, "site", off, ln, hex_s)
+                    if not _verify_byte_row_pin(pin, hex_s, got_dig):
+                        return (
+                            False,
+                            f"L36 {design} site {_fmt_l36_ident(ident)} observed value digest mismatch despite STOCK label",
+                        )
                 seen_sites.add(ident)
 
         exp_guards_set = set(exp_guards)
@@ -1197,13 +1527,22 @@ def verify_raw_readback_guards_and_sites(
             sec = sec_b.decode("ascii")
             off = int(off_b, 16)
             ln = int(len_b)
-            if len(hex_b) != 2 * ln:
-                return False, f"L36 {design} truncated hex payload on {sec} label 0x{off:x}"
+            if ln < 1 or ln > 16 or not hex_b or len(hex_b) != 2 * ln:
+                return False, f"L36 {design} missing or truncated hex payload on {sec} label 0x{off:x}"
             if state_b != b"FILE":
                 return False, f"L36 {design} label {sec}@0x{off:x}:{ln} state={state_b.decode()} != FILE"
             ident = (sec, off, ln)
             if ident in seen_labels:
                 return False, f"L36 {design} duplicate label row {_fmt_l36_ident(ident)}"
+            hex_s = hex_b.decode("ascii")
+            pin = exp_label_pins.get(ident)
+            if pin is not None:
+                got_dig = compute_l36_row_digest(design, sec, "label", off, ln, hex_s)
+                if not _verify_byte_row_pin(pin, hex_s, got_dig):
+                    return (
+                        False,
+                        f"L36 {design} label {_fmt_l36_ident(ident)} observed value digest mismatch despite FILE label",
+                    )
             seen_labels.add(ident)
         exp_labels_set = set(exp_labels)
         if seen_labels != exp_labels_set or len(seen_labels) != len(exp_labels):
@@ -1221,12 +1560,27 @@ def verify_raw_readback_guards_and_sites(
             return False, f"L36 {design} parsed label counts {parsed_labels!r} != expected file={len(exp_labels)}"
 
         seen_ptrs: set[int] = set()
-        for va_b, _val_b, state_b in _RAW_L36_PTR_RE.findall(part):
+        for va_b, val_b, state_b in _RAW_L36_PTR_RE.findall(part):
             if state_b != b"STOCK":
                 return False, f"L36 {design} pointer {va_b.decode()} state={state_b.decode()} != STOCK"
             va = int(va_b, 16)
             if va in seen_ptrs:
                 return False, f"L36 {design} duplicate pointer row 0x{va:x}"
+            val = int(val_b, 16)
+            if val == 0:
+                rel_target = 0
+            elif val > primary_lo:
+                rel_target = val - primary_lo
+            else:
+                return False, f"L36 {design} pointer 0x{va:x} value 0x{val:x} <= library base 0x{primary_lo:x}"
+            ptr_pin = exp_ptr_pins.get(va)
+            if ptr_pin is not None:
+                got_dig = compute_l36_ptr_digest(design, va, rel_target, kind="ptr")
+                if not _verify_rel_ptr_pin(ptr_pin, rel_target, got_dig):
+                    return (
+                        False,
+                        f"L36 {design} pointer 0x{va:x} observed value digest mismatch despite STOCK label",
+                    )
             seen_ptrs.add(va)
         exp_ptrs_set = set(exp_ptrs)
         if seen_ptrs != exp_ptrs_set or len(seen_ptrs) != len(exp_ptrs):
@@ -1245,6 +1599,39 @@ def verify_raw_readback_guards_and_sites(
             or parsed_ptrs.get("other") != 0
         ):
             return False, f"L36 {design} parsed pointer counts {parsed_ptrs!r} != expected stock={len(exp_ptrs)}"
+
+        seen_relptrs: set[int] = set()
+        for va_b, val_b, state_b in _RAW_L36_RELPTR_RE.findall(part):
+            if state_b != b"STOCK":
+                return False, f"L36 {design} relptr {va_b.decode()} state={state_b.decode()} != STOCK"
+            va = int(va_b, 16)
+            if va in seen_relptrs:
+                return False, f"L36 {design} duplicate relptr row 0x{va:x}"
+            val = int(val_b, 16)
+            if val == 0:
+                rel_target = 0
+            elif val > primary_lo:
+                rel_target = val - primary_lo
+            else:
+                return False, f"L36 {design} relptr 0x{va:x} value 0x{val:x} <= library base 0x{primary_lo:x}"
+            rp_pin = exp_relptr_pins.get(va)
+            if rp_pin is not None:
+                got_dig = compute_l36_ptr_digest(design, va, rel_target, kind="relptr")
+                if not _verify_rel_ptr_pin(rp_pin, rel_target, got_dig):
+                    return (
+                        False,
+                        f"L36 {design} relptr 0x{va:x} observed value digest mismatch despite STOCK label",
+                    )
+            seen_relptrs.add(va)
+        exp_relptrs_set = set(exp_relptrs)
+        if seen_relptrs != exp_relptrs_set or len(seen_relptrs) != len(exp_relptrs):
+            missing_rp = [f"0x{va:x}" for va in exp_relptrs if va not in seen_relptrs]
+            extra_rp = [f"0x{va:x}" for va in sorted(seen_relptrs - exp_relptrs_set)]
+            return (
+                False,
+                f"L36 {design} relptr identity/count mismatch "
+                f"(seen={len(seen_relptrs)} expected={len(exp_relptrs)} missing={missing_rp[:4]} extra={extra_rp[:4]})",
+            )
 
         seen_tree_keys: set[tuple[int, int]] = set()
         seen_trees: set[tuple[int, int, int]] = set()
@@ -1330,14 +1717,8 @@ def verify_raw_readback_guards_and_sites(
         return False, f"L18 {design} parsed libmpr_mapping missing or non-r-xp: {f18_map!r}"
 
     try:
-        exp_guards_18 = [
-            (str(tag), int(idx), _parse_hex_offset(off), int(ln))
-            for tag, idx, off, ln in expected_spec["guards"]
-        ]
-        exp_sites_18 = [
-            (str(tag), int(idx), _parse_hex_offset(off), int(ln))
-            for tag, idx, off, ln in expected_spec["sites"]
-        ]
+        exp_guards_18, exp_guard_pins_18 = _parse_l18_byte_spec_rows(expected_spec["guards"], "guard")
+        exp_sites_18, exp_site_pins_18 = _parse_l18_byte_spec_rows(expected_spec["sites"], "site")
         sec_counts = expected_spec["section_counts"]
         if not isinstance(sec_counts, dict):
             raise ValueError("section_counts must be a dict")
@@ -1357,9 +1738,18 @@ def verify_raw_readback_guards_and_sites(
         rb"^" + re.escape(exp_lib.encode("ascii")) + rb" mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) r-xp, (\d+) entries$",
         re.M,
     )
-    l18_map_m = raw_l18_map_re.search(part)
-    if not l18_map_m or int(l18_map_m.group(3)) != exp_lm_total:
+    l18_map_matches = list(raw_l18_map_re.finditer(part))
+    if len(l18_map_matches) != 1 or int(l18_map_matches[0].group(3)) != exp_lm_total:
         return False, f"L18 {design} raw output missing matching r-xp mapping line for {exp_lib} ({exp_lm_total} entries)"
+    l18_lo = int(l18_map_matches[0].group(1), 16)
+    l18_hi = int(l18_map_matches[0].group(2), 16)
+    if l18_lo <= 0 or l18_hi <= l18_lo:
+        return False, f"L18 {design} invalid r-xp mapping range for {exp_lib}: 0x{l18_lo:x}-0x{l18_hi:x}"
+    try:
+        if _parse_hex_offset(f18_map.get("start")) != l18_lo or _parse_hex_offset(f18_map.get("end")) != l18_hi:
+            return False, f"L18 {design} parsed libmpr_mapping {f18_map!r} does not match raw {exp_lib} mapping"
+    except Exception as exc:
+        return False, f"L18 {design} malformed parsed libmpr_mapping range: {exc}"
 
     for cand_m in _RAW_L18_CANDIDATE_LINE_RE.finditer(part):
         line = cand_m.group(0)
@@ -1378,14 +1768,23 @@ def verify_raw_readback_guards_and_sites(
         idx = int(idx_b)
         off = int(off_b, 16)
         ln = int(len_b)
-        if len(hex_b) != 2 * ln:
-            return False, f"L18 {design} truncated hex payload on {tag} {idx} {kind_b.decode()} 0x{off:x}"
+        if ln < 1 or ln > 16 or not hex_b or len(hex_b) != 2 * ln:
+            return False, f"L18 {design} missing or truncated hex payload on {tag} {idx} {kind_b.decode()} 0x{off:x}"
+        hex_s = hex_b.decode("ascii")
         ident = (tag, idx, off, ln)
         if kind_b == b"guard":
             if state_b != b"SAME":
                 return False, f"L18 {design} guard {_fmt_l18_ident(ident)} state={state_b.decode()} != SAME"
             if ident in seen_guards_18:
                 return False, f"L18 {design} duplicate guard row {_fmt_l18_ident(ident)}"
+            pin = exp_guard_pins_18.get(ident)
+            if pin is not None:
+                got_dig = compute_l18_row_digest(design, tag, idx, "guard", off, ln, hex_s)
+                if not _verify_byte_row_pin(pin, hex_s, got_dig):
+                    return (
+                        False,
+                        f"L18 {design} guard {_fmt_l18_ident(ident)} observed value digest mismatch despite SAME label",
+                    )
             seen_guards_18.add(ident)
             raw_tag_counts[tag]["guards"] += 1
         else:
@@ -1393,6 +1792,14 @@ def verify_raw_readback_guards_and_sites(
                 return False, f"L18 {design} site {_fmt_l18_ident(ident)} state={state_b.decode()} != STOCK"
             if ident in seen_sites_18:
                 return False, f"L18 {design} duplicate site row {_fmt_l18_ident(ident)}"
+            pin = exp_site_pins_18.get(ident)
+            if pin is not None:
+                got_dig = compute_l18_row_digest(design, tag, idx, "site", off, ln, hex_s)
+                if not _verify_byte_row_pin(pin, hex_s, got_dig):
+                    return (
+                        False,
+                        f"L18 {design} site {_fmt_l18_ident(ident)} observed value digest mismatch despite STOCK label",
+                    )
             seen_sites_18.add(ident)
             raw_tag_counts[tag]["sites"] += 1
 
@@ -1953,15 +2360,22 @@ def collect_mod_site_ranges(
     for (lv, des), spec in sorted(exps.items()):
         if lv == 36 and "appFw.so" in str(spec.get("library", "")):
             for kind in ("guards", "sites", "labels"):
-                for _sec, off_s, ln in spec.get(kind, []):
+                for entry in spec.get(kind, []):
+                    _sec, off_s, ln = entry[0], entry[1], entry[2]
                     va = _parse_hex_offset(off_s)
                     appfw_seen.add((va, int(ln), des, f"L36:{kind}"))
-            for va_s in spec.get("pointers", []):
+            for p_entry in spec.get("pointers", []):
+                va_s = p_entry[0] if isinstance(p_entry, (list, tuple)) else p_entry
                 va = _parse_hex_offset(va_s)
                 appfw_seen.add((va, 8, des, "L36:ptr"))
+            for rp_entry in spec.get("relptrs", []):
+                va_s = rp_entry[0] if isinstance(rp_entry, (list, tuple)) else rp_entry
+                va = _parse_hex_offset(va_s)
+                appfw_seen.add((va, 8, des, "L36:relptr"))
         elif lv == 18:
             for kind in ("guards", "sites"):
-                for tag, _idx, off_s, ln in spec.get(kind, []):
+                for entry in spec.get(kind, []):
+                    tag, _idx, off_s, ln = entry[0], entry[1], entry[2], entry[3]
                     va = _parse_hex_offset(off_s)
                     if tag in ("lm", "ld"):
                         appfw_seen.add((va, int(ln), des, f"L18:{tag}:{kind}"))
