@@ -47,6 +47,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import sys
 import tempfile
@@ -77,6 +78,39 @@ SONY_SYSTEM_FILES = frozenset({
 })
 
 CHUNK_BYTES = 1024 * 1024  # 1 MiB streaming SHA-256 & copy buffer
+MAX_XML_BYTES = 2 * 1024 * 1024  # 2 MiB upper bound on Sony XML sidecars
+_XML_DTD_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_symlink_between(path: Path, root: Path) -> bool:
+    if _is_symlink_or_junction(root):
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if _is_symlink_or_junction(cur):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -230,10 +264,15 @@ def _parse_tiff_date(tiff: bytes) -> str | None:
 
 
 def _extract_sony_xml_date(path: Path) -> str | None:
-    """Extract CreationDate `YYYY-MM-DD` from Sony NonRealTimeMeta `.XML` sidecar (pure stdlib)."""
+    """Extract CreationDate `YYYY-MM-DD` from Sony NonRealTimeMeta `.XML` sidecar (bounded & DTD-safe)."""
+    if _is_symlink_or_junction(path):
+        return None
     try:
-        tree = ET.parse(path)
-        root = tree.getroot()
+        with path.open("rb") as fh:
+            raw = fh.read(MAX_XML_BYTES + 1)
+        if len(raw) > MAX_XML_BYTES or _XML_DTD_RE.search(raw):
+            return None
+        root = ET.fromstring(raw)
     except Exception:
         return None
     for elem in root.iter():
@@ -267,15 +306,17 @@ def _file_capture_date(path: Path, companion_xml: Path | None = None) -> str:
         return "1970-01-01"
 
 
-def _find_subdir_ci(parent: Path, want_upper: str) -> Path | None:
-    if not parent.is_dir():
+def _find_subdir_ci(parent: Path, want_upper: str, root: Path | None = None) -> Path | None:
+    if _is_symlink_or_junction(parent) or not parent.is_dir():
         return None
     direct = parent / want_upper
-    if direct.is_dir():
-        return direct
+    if direct.is_dir() and not _is_symlink_or_junction(direct):
+        if root is None or direct.resolve().is_relative_to(root):
+            return direct
     for child in sorted(parent.iterdir(), key=lambda p: p.name.upper()):
-        if child.is_dir() and child.name.upper() == want_upper:
-            return child
+        if not _is_symlink_or_junction(child) and child.is_dir() and child.name.upper() == want_upper:
+            if root is None or child.resolve().is_relative_to(root):
+                return child
     return None
 
 
@@ -290,47 +331,67 @@ def _is_hidden_or_system(path: Path) -> bool:
 
 def scan_sony_sd_card(source_root: Path) -> tuple[list[MediaItem], int]:
     """Read-only scan of a Sony SD card returning sorted `MediaItem` plan + ignored system file count."""
-    root = source_root.resolve()
+    raw_root = Path(source_root)
+    if _is_symlink_or_junction(raw_root):
+        raise ValueError("Refusing symlink or junction source SD root.")
+    root = raw_root.resolve()
     if not root.exists() or not root.is_dir():
-        raise FileNotFoundError(f"Source SD root does not exist: {source_root}")
+        raise FileNotFoundError(f"Source SD root does not exist: {raw_root.name}")
 
     items: list[MediaItem] = []
     ignored = 0
+
+    def _safe_file(p: Path) -> bool:
+        if _has_symlink_between(p, root) or not p.is_file():
+            return False
+        try:
+            return p.resolve(strict=True).is_relative_to(root)
+        except OSError:
+            return False
 
     def _rel(p: Path) -> str:
         return p.relative_to(root).as_posix()
 
     # 1. DCIM/* folders (Sony 100MSDCF, 101CLEAN, 103RAWN, 104CDNG, 105UHDR, or any standard DCF folder)
-    dcim = _find_subdir_ci(root, "DCIM")
+    dcim = _find_subdir_ci(root, "DCIM", root=root)
     if dcim is not None:
         for sub in sorted(dcim.iterdir(), key=lambda p: p.name.upper()):
-            if not sub.is_dir() or sub.name.startswith("."):
+            if _is_symlink_or_junction(sub) or not sub.is_dir() or sub.name.startswith("."):
+                continue
+            if not sub.resolve().is_relative_to(root):
                 continue
             sub_u = sub.name.upper()
 
             # CinemaDNG sequence folders: DCIM/104CDNG/C0001/*.DNG (and companion audio/metadata)
             if sub_u == "104CDNG":
-                for f in sorted(sub.rglob("*")):
-                    if not f.is_file():
+                for dirpath, dirnames, filenames in os.walk(sub, followlinks=False):
+                    dpath = Path(dirpath)
+                    if _has_symlink_between(dpath, root):
+                        dirnames[:] = []
                         continue
-                    if _is_hidden_or_system(f):
-                        ignored += 1
-                        continue
-                    rel_under_cdng = f.relative_to(sub).parent
-                    dest_dir = Path("CinemaDNG") / rel_under_cdng if str(rel_under_cdng) != "." else Path("CinemaDNG")
-                    items.append(MediaItem(
-                        source_path=f,
-                        rel_source=_rel(f),
-                        category="CinemaDNG",
-                        dest_rel_dir=dest_dir,
-                        dest_name=f.name,
-                        size_bytes=f.stat().st_size,
-                        capture_date=_file_capture_date(f),
-                    ))
+                    dirnames[:] = sorted(d for d in dirnames if not _is_symlink_or_junction(dpath / d))
+                    for fname in sorted(filenames):
+                        f = dpath / fname
+                        if not _safe_file(f):
+                            continue
+                        if _is_hidden_or_system(f):
+                            ignored += 1
+                            continue
+                        rel_under_cdng = f.relative_to(sub).parent
+                        dest_dir = Path("CinemaDNG") / rel_under_cdng if str(rel_under_cdng) != "." else Path("CinemaDNG")
+                        items.append(MediaItem(
+                            source_path=f,
+                            rel_source=_rel(f),
+                            category="CinemaDNG",
+                            dest_rel_dir=dest_dir,
+                            dest_name=f.name,
+                            size_bytes=f.stat().st_size,
+                            capture_date=_file_capture_date(f),
+                        ))
                 continue
 
             for f in sorted(sub.iterdir(), key=lambda p: p.name.upper()):
-                if not f.is_file():
+                if not _safe_file(f):
                     continue
                 if _is_hidden_or_system(f):
                     ignored += 1
@@ -363,13 +424,13 @@ def scan_sony_sd_card(source_root: Path) -> tuple[list[MediaItem], int]:
                 ))
 
     # 2. PRIVATE/M4ROOT/CLIP (main videos + Gyroflow/Sony XML sidecars) & PRIVATE/M4ROOT/SUB (proxies)
-    priv = _find_subdir_ci(root, "PRIVATE")
+    priv = _find_subdir_ci(root, "PRIVATE", root=root)
     if priv is not None:
-        m4root = _find_subdir_ci(priv, "M4ROOT")
+        m4root = _find_subdir_ci(priv, "M4ROOT", root=root)
         if m4root is not None:
-            clip_dir = _find_subdir_ci(m4root, "CLIP")
+            clip_dir = _find_subdir_ci(m4root, "CLIP", root=root)
             if clip_dir is not None:
-                clip_files = [p for p in sorted(clip_dir.iterdir(), key=lambda p: p.name.upper()) if p.is_file()]
+                clip_files = [p for p in sorted(clip_dir.iterdir(), key=lambda p: p.name.upper()) if _safe_file(p)]
                 video_by_stem: dict[str, Path] = {}
                 xml_by_base: dict[str, Path] = {}
                 for f in clip_files:
@@ -420,10 +481,10 @@ def scan_sony_sd_card(source_root: Path) -> tuple[list[MediaItem], int]:
                     else:
                         ignored += 1
 
-            sub_dir = _find_subdir_ci(m4root, "SUB")
+            sub_dir = _find_subdir_ci(m4root, "SUB", root=root)
             if sub_dir is not None:
                 for f in sorted(sub_dir.iterdir(), key=lambda p: p.name.upper()):
-                    if not f.is_file():
+                    if not _safe_file(f):
                         continue
                     if _is_hidden_or_system(f):
                         ignored += 1
@@ -443,10 +504,10 @@ def scan_sony_sd_card(source_root: Path) -> tuple[list[MediaItem], int]:
                         ignored += 1
 
         # 3. PRIVATE/CINEMALAB logs & digital slate telemetry -> Slate_Logs/
-        clab = _find_subdir_ci(priv, "CINEMALAB")
+        clab = _find_subdir_ci(priv, "CINEMALAB", root=root)
         if clab is not None:
             for f in sorted(clab.iterdir(), key=lambda p: p.name.upper()):
-                if not f.is_file():
+                if not _safe_file(f):
                     continue
                 if _is_hidden_or_system(f):
                     ignored += 1
@@ -535,6 +596,10 @@ def organize_sony_sd_card(
     if mode not in ("copy", "hardlink", "symlink"):
         raise ValueError(f"Unsupported mode {mode!r}; choose copy, hardlink, or symlink")
 
+    if _is_symlink_or_junction(Path(source_root)):
+        raise ValueError("Refusing symlink or junction source SD root.")
+    if _is_symlink_or_junction(Path(dest_root)):
+        raise ValueError("Refusing symlink or junction destination root.")
     src = source_root.resolve()
     dst = dest_root.resolve()
     # Guard against exporting inside the read-only source SD card!
@@ -542,6 +607,28 @@ def organize_sony_sd_card(
         raise ValueError(
             f"Destination {dst} must NOT be inside source SD card {src} (source card stays strictly read-only!)"
         )
+
+    def _ensure_safe_dest_parent(dest_file: Path) -> None:
+        if _has_symlink_between(dest_file.parent, dst):
+            raise ValueError(f"Refusing symlink or junction in destination path: {dest_file.name}")
+        if _is_symlink_or_junction(dest_file):
+            raise ValueError(f"Refusing symlink destination file: {dest_file.name}")
+        rel_parts = dest_file.parent.relative_to(dst).parts
+        cur = dst
+        if not cur.exists():
+            cur.mkdir(parents=True, exist_ok=True)
+        if _is_symlink_or_junction(cur):
+            raise ValueError("Refusing symlink destination root.")
+        for part in rel_parts:
+            cur = cur / part
+            if _is_symlink_or_junction(cur):
+                raise ValueError(f"Refusing symlink destination directory: {part}")
+            if not cur.exists():
+                cur.mkdir()
+            if _is_symlink_or_junction(cur) or not cur.is_dir():
+                raise ValueError(f"Refusing non-directory or symlink destination: {part}")
+        if not dest_file.parent.resolve(strict=True).is_relative_to(dst):
+            raise ValueError("Destination path escapes destination root.")
 
     items, ignored = scan_sony_sd_card(src)
     res = OrganizeResult(
@@ -612,19 +699,22 @@ def organize_sony_sd_card(
                         continue
 
             if dry_run:
+                if _has_symlink_between(final_target.parent, dst) or _is_symlink_or_junction(final_target):
+                    raise ValueError(f"Refusing symlink destination path: {final_target.name}")
                 action_status = f"would_{mode}"
             elif mode == "copy":
+                _ensure_safe_dest_parent(final_target)
                 src_sha, nbytes = _copy_atomic_verified(item.source_path, final_target, verify_sha256=verify_sha256)
                 res.copied_files += 1
                 res.bytes_transferred += nbytes
                 action_status = "copied"
             elif mode == "hardlink":
-                final_target.parent.mkdir(parents=True, exist_ok=True)
+                _ensure_safe_dest_parent(final_target)
                 os.link(item.source_path, final_target)
                 res.linked_files += 1
                 action_status = "hardlinked"
             elif mode == "symlink":
-                final_target.parent.mkdir(parents=True, exist_ok=True)
+                _ensure_safe_dest_parent(final_target)
                 os.symlink(item.source_path, final_target)
                 res.linked_files += 1
                 action_status = "symlinked"

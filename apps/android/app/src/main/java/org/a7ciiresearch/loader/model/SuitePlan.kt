@@ -4,7 +4,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 
 /**
- * Wave 43 (v43.0) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 44 (v44.3) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 45 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -29,7 +29,7 @@ enum class SuiteMode(
         aspect = "Live Menu",
         palOnly = false,
         openGate = true,
-        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48°C Shield (G02 #17), 4-Point Cine FIZ (G02 #18), Session Snapshot (G01 #14), Hardware Cinema Control (G01 #15), Live Focus Magnifier During Movie REC (G01 #17), Native Vertical Display + NTSC Popup Skip, 4-Group 60-Tool Cinema Lab, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & Proven 911 ms Wake-Heal.",
+        summary = "Live 6-mode Open Gate switcher with Gate 2G v2 100% FF 4K 50p/60p (--lab-ff60p-2f) or Gate 1 baseline, native 4K Pro Bitrate (200M/280M/150M), 5.7K/6.9K 300M, Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE (G02 #15), Pro Audio Lab + LTC (G02 #16), Cinema Vitals + 48°C Shield (G02 #17), 4-Point Cine FIZ (G02 #18), Session Snapshot (G01 #14), Hardware Cinema Control (G01 #15), Live Focus Magnifier During Movie REC (G01 #17), Native Vertical Display + NTSC Popup Skip, 4-Group 61-Tool Cinema Lab, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ / Instax Link Print & Proven 911 ms Wake-Heal.",
         playbackNote = "Native 4K 3:2 / 4K 2.4:1 / 1080p 3:2 playback (90-vsync underflow grace + av-cam aspect compat) + Proxy Playback Redirect v2 for 5.7K & 6.9K.",
     ),
     OG_4K(
@@ -99,7 +99,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v43.0 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v44.3 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -143,7 +143,7 @@ enum class ModuleToggle(
     FRAME_GUIDES("frame_guides", "--no-frame-guides", "12 Dual-Aspect Frame Guides + 23 Composition Grids"),
     MLUT_RAM("mlut_ram", "--no-mlut-ram", "11-Stock Spectral 3D MLUTs v4 + 16-Slot Volatile Pool"),
     FOCUS_RACK("focus_rack", "--no-focus-rack", "Focus Rack A<->B + Hyperfocal Lock + AF Limiter A-B"),
-    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 4-Group 'Cinema Lab' Hub (60 Tools)", stepWeight = 2),
+    CINEMA_LAB("cinema_lab", "--no-cinema-lab", "Dedicated 4-Group 'Cinema Lab' Hub (61 Tools)", stepWeight = 2),
     FILM_RECIPES("film_recipes", "--no-film-recipes", "9 Atomic Fuji/Leica/Kodak Film Recipes"),
     FILM_ROLLS("film_rolls", "--no-film-rolls", "Photochemical Film Rolls (12 Looks, >3x Faster 61 KB Bulk)"),
     XPAN("xpan", "--no-xpan", "XPAN 65:24 & 2.35:1 Stills + Telemetry HUD", stepWeight = 2),
@@ -216,6 +216,7 @@ data class SuitePlan(
     val tcJamsync: Boolean = false,
     val freedVp: Boolean = false,
     val midiFiz: Boolean = false,
+    val instaxPrint: Boolean = false,
     val afSpot: Boolean = false,
     val noFf60p: Boolean = false,
     val highfpsScope: Boolean = false,
@@ -380,6 +381,12 @@ data class SuitePlan(
         if (midiFiz && mode == SuiteMode.SHUTTER_ONLY) {
             errors += "--midi-fiz is not valid with Shutter Only mode."
         }
+        if (instaxPrint && mode == SuiteMode.SHUTTER_ONLY) {
+            errors += "--instax-print is not valid with Shutter Only mode."
+        }
+        if (anamorphicIbis && (afSpot || highfpsScope)) {
+            errors += "--anamorphic-ibis cannot be combined with --af-spot or --highfps-scope (shared CP cave 0x00C2FF40)."
+        }
         if (unlockLang && forceEnglish) {
             errors += "Choose either --unlock-lang or --force-english, not both."
         }
@@ -499,7 +506,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v43.0 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v44.3 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -556,6 +563,7 @@ data class SuitePlan(
             if (tcJamsync) argv += "--tc-jamsync"
             if (freedVp) argv += "--freed-vp"
             if (midiFiz) argv += "--midi-fiz"
+            if (instaxPrint) argv += "--instax-print"
             if (afSpot) argv += "--af-spot"
             if (forceEnglish) argv += "--force-english"
             else if (unlockLang) argv += "--unlock-lang"
@@ -566,7 +574,7 @@ data class SuitePlan(
     }
 
     /**
-     * Produces the ordered v43.0 one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v44.3 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
@@ -1023,8 +1031,11 @@ data class SuitePlan(
         if (midiFiz) {
             steps += StepDescriptor(37, "midi_fiz_c2_v1", "level3638", "Opt-In Wave 43 Zero-Motor USB-C MIDI / HID Cinema FIZ (G04 #17)")
         }
+        if (instaxPrint) {
+            steps += StepDescriptor(37, "instax_print_c2_v1", "level3638", "Opt-In Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide, libbsa.so BLE GATT, G04 #18)")
+        }
         if (ModuleToggle.CINEMA_LAB !in disabledModules) {
-            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 4-Group 'Cinema Lab' Hub Static Tables (60 Tools)")
+            steps += StepDescriptor(19, "cinema_lab_c2_v1", "level1920", "Dedicated 4-Group 'Cinema Lab' Hub Static Tables (61 Tools)")
             steps += StepDescriptor(37, "cinema_lab_label_c2_v1", "level3638", "'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels")
         }
         if (ModuleToggle.FILM_RECIPES !in disabledModules) {
@@ -1035,7 +1046,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "43.0"
+        const val APP_VERSION = "44.3"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

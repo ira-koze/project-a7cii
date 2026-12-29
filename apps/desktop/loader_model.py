@@ -17,10 +17,10 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "44.2"
+APP_VERSION = "44.3"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
-SONY_SERVICE_PIDS = (0x0336, 0x02A9)
+SONY_SERVICE_PIDS = (0x0336,)
 SONY_STUCK_SERVICE_PID = 0x096F
 
 HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -58,7 +58,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v44.2 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v44.3 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -216,7 +216,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
     ModuleToggleSpec("ultra_hdr", "--no-ultra-hdr", "ISO 21496-1 Ultra HDR Gain Map & Playback Badge", "ultra_hdr_c2_v1 (L37, G03 #4): ISO 21496-1 Ultra HDR JPEG gain-map encoder & Playback UHDR badge (<=3 open FDs, 0 B cave, 0 NVRAM)."),
     ModuleToggleSpec("ibis_assist", "--no-ibis-assist", "IBIS Stability Box (<=1/15s) & Zoom Focal Pill", "ibis_assist_c2_v1 (L37, G03 #5): 3-axis Hall stability reticle & zoom focal-length pill (read-only CP DMA, 0 B cave, 0 NVRAM)."),
     ModuleToggleSpec("menu_icons_ux", "--no-menu-icons", "43-Icon Cinema Lab Catalog + Roll ID + Dual-DISP + 2xISO", "menu_icons_ux_c2_v1 (L37, G03 #6): 43 curated 70x60 icons, Playback Roll ID badge, Dual-DISP Hist+Level & double-tap Auto-ISO (324 B cave, 0 NVRAM)."),
-    ModuleToggleSpec("rec_mag", "--no-rec-mag", "Live Focus Magnifier During Movie REC (G01 #17)", "rec_mag_c2_v1 (L19, 200 B cave 0x01654800): lifts AP HAITA gate (avail_697 @ 0x01BB60A0) strictly during normal Movie REC (CP 0x09->0x65, hard S&Q refusal, Imager/Encoder locked untouched, clean MOVIE STOP exit)."),
+    ModuleToggleSpec("rec_mag", "--no-rec-mag", "Live Focus Magnifier During Movie REC (G01 #17)", "rec_mag_c2_v1 (L36/L37/L38, 200 B AP cave 0x01654800): lifts AP HAITA gate (avail_697 @ 0x01BB60A0) strictly during normal Movie REC (CP 0x09->0x65, hard S&Q refusal, Imager/Encoder locked untouched, clean MOVIE STOP exit)."),
     ModuleToggleSpec("play2560", "--no-play2560", "All-OG 4K/5.7K/6.9K + 1080p Native Playback + Underflow Fix", "play2560_c2_v2 + avdec_og_c2_v2 (90-vsync 1.5s underflow grace) + avcam_aspect_compat_c2_v1 for native 4K 3:2 / 2.40:1 / 1080p 3:2 playback.", open_gate_only=True, step_weight=3),
     ModuleToggleSpec("play57proxy", "--no-play57proxy", ">4K Proxy Redirect, Cross-Codec Reopen & Aspect Bridge v2", "play57proxy_c2_v2 + play_cinema_compat_c2_v1: Cave 2 cross-codec reopen + >256 KB moov + per-clip 2.40:1/3:2/16:9 playback aspect bridge.", open_gate_only=True, step_weight=2),
     ModuleToggleSpec("play_cinema", "--no-play-cinema", "Cinema Playback Compat Pack (24.000p & Pro-BR)", "Preserves 2.40:1 aspect & Pro-Bitrate playback compatibility in libmpr + av-cam (included with OG playback).", open_gate_only=True, step_weight=0),
@@ -231,7 +231,7 @@ HIGH_RES_MODES = frozenset({"multi", "5.7k", "6.9k", "6.1k", "6.5k", "5.7k-4x3"}
 
 @dataclass(frozen=True)
 class SuitePlan:
-    """Validated v44.2 configuration matching tools/apply_a7cii_suite.py CLI options."""
+    """Validated v44.3 configuration matching tools/apply_a7cii_suite.py CLI options."""
 
     mode: str = "multi"
     pal: bool = False
@@ -308,7 +308,7 @@ def wake_heal_family(plan: SuitePlan) -> str | None:
             or plan.lab_og1080_120p
             or plan.lab_scope120p
             or plan.lab_sq240p
-            or plan.lab_58k_50p
+            or (plan.lab_58k_50p and family == "PAL")
             or (plan.lab_og30p_4k and family == "NTSC")
             or (plan.lab_scope30p_12b and family == "NTSC")
             or (plan.lab_6k30p_scope and family == "NTSC")
@@ -463,6 +463,17 @@ def validate_plan(plan: SuitePlan) -> list[str]:
     if plan.arcade and plan.mode == "shutter-only":
         errors.append("--arcade is not valid with mode 'shutter-only'.")
 
+    if plan.anamorphic_ibis and plan.af_spot:
+        errors.append(
+            "--anamorphic-ibis cannot be combined with --af-spot "
+            "(both use CP RX cave 0x00C2FF40)."
+        )
+    if plan.anamorphic_ibis and plan.highfps_scope:
+        errors.append(
+            "--anamorphic-ibis cannot be combined with --highfps-scope "
+            "(both use CP RX cave 0x00C2FF40)."
+        )
+
     if plan.af_spot:
         if plan.mode == "shutter-only":
             errors.append("--af-spot is not valid with mode 'shutter-only'.")
@@ -506,8 +517,11 @@ def validate_plan(plan: SuitePlan) -> list[str]:
             errors.append("--lab-6k30p-scope targets NTSC 29.97p; do not pass --pal.")
     if plan.lab_sq240p and plan.mode != "menus-only":
         errors.append("--lab-sq240p (Wave 32 239.76p 10x / 200p 8x V-ROI S&Q Slow-Mo, 0 overclock) requires mode 'menus-only'.")
-    if plan.lab_58k_50p and plan.mode != "menus-only":
-        errors.append("--lab-58k-50p (Wave 35 5760x2400 12-bit unbinned PAL 50p + FF 3.5K oversampled 1080p 50/59.94p) requires mode 'menus-only'.")
+    if plan.lab_58k_50p:
+        if plan.mode != "menus-only":
+            errors.append("--lab-58k-50p (Wave 35 5760x2400 12-bit unbinned PAL 50p + FF 3.5K oversampled 1080p 50/59.94p) requires mode 'menus-only' with --pal.")
+        if family != "PAL":
+            errors.append("--lab-58k-50p requires PAL (--pal).")
 
     use_ff60p = plan.lab_ff60p or plan.lab_ff60p_og32
     active_labs = (
@@ -566,7 +580,7 @@ def validate_plan(plan: SuitePlan) -> list[str]:
 
 
 def estimate_step_count(plan: SuitePlan) -> int:
-    """Pure v44.2 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
+    """Pure v44.3 step count estimate matching tools/apply_a7cii_suite.py planning logic."""
     if plan.mode not in MODES_BY_ID:
         return 0
     if plan.mode == "shutter-only":
@@ -1235,14 +1249,42 @@ class DetectedCamera:
         }
 
 
+def _mask_serial_segment(seg: str) -> str:
+    s = seg.strip()
+    if not s:
+        return "***"
+    if len(s) > 4:
+        return "***" + s[-2:]
+    return "***"
+
+
 def mask_device_id(raw_id: str) -> str:
-    """Keep VID/PID prefix, redact trailing serial number segments."""
+    """Keep VID/PID prefix while ALWAYS redacting short or non-backslash serial segments."""
     if not raw_id:
         return ""
-    parts = raw_id.split("\\")
-    if len(parts) >= 3 and len(parts[-1]) > 4:
-        parts[-1] = "***" + parts[-1][-2:]
-    return "\\".join(parts)
+    text = raw_id.strip()
+    if not text:
+        return ""
+    if "#" in text:
+        # Windows SetupAPI device interface paths: \\?\usb#vid_054c&pid_0e8a#<serial>#{guid}
+        segs = text.split("#")
+        if len(segs) >= 3:
+            segs[2] = _mask_serial_segment(segs[2])
+            return "#".join(segs)
+        segs[-1] = _mask_serial_segment(segs[-1])
+        return "#".join(segs)
+    if "\\" in text:
+        parts = text.split("\\")
+        if len(parts) >= 3:
+            parts[-1] = _mask_serial_segment(parts[-1])
+            return "\\".join(parts)
+        parts[-1] = _mask_serial_segment(parts[-1])
+        return "\\".join(parts)
+    if "/" in text:
+        parts = text.split("/")
+        parts[-1] = _mask_serial_segment(parts[-1])
+        return "/".join(parts)
+    return _mask_serial_segment(text)
 
 
 def classify_sony_pid(pid: int, name: str | None = None) -> tuple[str, str]:

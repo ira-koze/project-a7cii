@@ -449,7 +449,8 @@ def build_og_multi_cp_w15(design: str, target_fr: int, unshare_880: bool, label:
 
     g = [
         (0x01a531c0, bytes.fromhex("000f70083e040000000f7008d9020000")),
-        (0x01a533b4, b"\x00"),  # Stock 0x1a533b4==0 ONLY (0x01a533a4..+0x100 is BKID 0x00030072 per-body NVRAM; #14)
+        # Issue #18: 0x01a533b4 (BKID 0x00030072 + 0x10) is per-body persistent NVRAM and is neither read nor written
+        # here (its sole firmware reader 0x004c0e14..0x004c0e2d is overwritten and bracketed by 0x004c0e04 & 0x004c0e30).
         (0x025b8668, bytes.fromhex("4504000068a65b02")),
         (0x025b8748, bytes.fromhex("9804000048a75b02")),
         (0x025ba748, bytes.fromhex("f2050000ffffffff")),

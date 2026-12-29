@@ -6,12 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-27T23:25:00Z</updated>
+  <updated>2026-12-28T20:00:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
+
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.3</id>
+    <title>Project a7C II v44.3 — Full-Stack Security Hardening, Issue #18 PAL 0x01a533b4 Fix, 65/65 L36 Safe Put-Back Verification, Issue #15 --probe-build-diff &amp; 64 C Test Suites</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v44.3" rel="alternate" type="text/html"/>
+    <updated>2026-12-28T20:00:00Z</updated>
+    <published>2026-12-28T20:00:00Z</published>
+    <category term="release"/>
+    <category term="wave-44"/>
+    <summary type="text">Wave 44.3 hardening and reliability release (v44.3, 388/388 bit-exact cross-OS SHA-256 pins, 64 GCC -Werror C test suites, 0 NAND writes in default volatile RAM tier): fixes GitHub Issue #18 on PAL ILCE-7CM2 Ver. 2.01 bodies by removing the stale persistent NVRAM byte guard at 0x01a533b4 across all four safe/multi Open Gate CP builders while keeping static .text and size-table guards intact; upgrades all 65/65 Level 36 AP helper readbacks to full-verbose two-pass Safe Put-Back verification coverage alongside fail-closed suite conflict guards and --putback-last parity; adds read-only --probe-build-diff diagnostics for GitHub Issue #15 regional/revision build comparisons with zero writes; completes end-to-end security hardening across Studio Hub (strict Host/Origin/X-Hub-Token enforcement, pre-filesystem UNC/device/junction rejection, safe DOM rendering, SOOC USB confirmation modal), LAN Bridge &amp; Remote (atomic watcher/USB locking, unified 401/sessionStorage/ASCII token hardening, systemd isolation), FreeD UDP receiver &amp; CLI parsers, and CI/release supply-chain gates; and expands automated GCC -Werror C verification from 52 to 64 suites.</summary>
+  </entry>
 
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v44.2</id>

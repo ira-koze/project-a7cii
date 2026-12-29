@@ -493,6 +493,46 @@ class TestForensicsSignatures(unittest.TestCase):
         rep_ok = FA.analyze_text(healthy_rc, "avcam_bt_audio_c2_v1_readcheck_result.txt")
         self.assertNotIn("PREFLIGHT_SITE_MISMATCH", {x["id"] for x in rep_ok["findings"]})
 
+    def test_17_bridge_token_redaction_symlink_skip_and_bounded_read(self) -> None:
+        from unittest import mock
+
+        t1 = "BridgeSecretToken0123456789ABCDEF"
+        t2 = "BearerLineSecret0123456789ABCDEFG"
+        t3 = "JsonQuotedSecret0123456789ABCDEFH"
+        t4 = "PairingUriSecret0123456789ABCDEFI"
+        raw = (
+            f"X-Bridge-Token: {t1}\n"
+            f"Bearer Token : {t2}\n"
+            + json.dumps({"token": t3, "bridge_token": t1}) + "\n"
+            + f"Pairing URI  : a7cii-bridge://192.168.1.50:8742?token={t4}\n"
+        )
+        scrubbed, counts = FA.redact_text(raw)
+        for secret in (t1, t2, t3, t4):
+            self.assertNotIn(secret, scrubbed)
+        self.assertIn("<REDACTED_TOKEN>", scrubbed)
+        self.assertGreaterEqual(counts.get("auth_token", 0), 4)
+        self.assertEqual(counts.get("bridge_pairing_uri", 0), 1)
+
+        # Symlink skipping & bounded streaming read
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            good = root / "session.log"
+            good.write_text("ok\n", encoding="utf-8")
+            fake_sym = root / "linked.log"
+            fake_sym.write_text("secret\n", encoding="utf-8")
+            orig_sym = FA._is_symlink_or_junction
+            with mock.patch.object(FA, "_is_symlink_or_junction", side_effect=lambda p: p.name == "linked.log" or orig_sym(p)):
+                found = FA.collect_input_files([root])
+            self.assertEqual([f.name for f in found], ["session.log"])
+            with mock.patch.object(FA, "_is_symlink_or_junction", return_value=True):
+                self.assertEqual(FA.collect_input_files([good]), [])
+
+            big = root / "big.log"
+            big.write_bytes(b"A" * 1024)
+            with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("must use bounded fh.read")):
+                chunk = FA._read_file_bounded(big, max_bytes=128)
+            self.assertEqual(len(chunk), 128)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

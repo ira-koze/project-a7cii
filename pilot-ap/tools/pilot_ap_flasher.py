@@ -84,6 +84,66 @@ def fsync_file_path(path: Path) -> None:
         os.fsync(f.fileno())
 
 
+def _import_camera_identity_gate():
+    """Import mandatory tools/camera_identity_gate.py (5-partition SHA-256 + USB PID gate)."""
+    cands: list[Path] = [ROOT.parent / "tools"]
+    env_repo = os.environ.get("PROJECT_A7CII_REPO", "").strip()
+    if env_repo:
+        cands.insert(0, Path(env_repo).expanduser() / "tools")
+    cands.append(ROOT.parent / "sony-a7cii-feature-research" / "tools")
+    for d in cands:
+        if (d / "camera_identity_gate.py").is_file():
+            if str(d) not in sys.path:
+                sys.path.insert(0, str(d))
+            import camera_identity_gate as cig  # type: ignore
+            return cig
+    raise RuntimeError(
+        "IDENTITY REFUSED: camera_identity_gate.py unavailable; cannot verify ILCE-7CM2 Ver. 2.01 5-partition SHA-256 & USB PID."
+    )
+
+
+def _find_ct6_dir() -> Path:
+    """Locate upstream CT6_memory_read_check directory for read-only 5-partition GET_FILE2 gate."""
+    cands: list[Path] = []
+    for env_key in ("A7CII_UPSTREAM_DIR",):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            cands.append(Path(val).expanduser() / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check")
+    env_mod = os.environ.get("A7CII_MOD_ROOT", "").strip()
+    bases: list[Path] = []
+    if env_mod:
+        bases.append(Path(env_mod).expanduser())
+    bases.extend([ROOT.parent, ROOT.parent.parent])
+    for base in bases:
+        for name in ("a7cii-open-gate-test", "a7cii-open-gate-kit-v1"):
+            cands.append(base / name / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check")
+    for cand in cands:
+        if (cand / "ct6_level1_run.py").is_file() and (cand / "c2_level_run.py").is_file():
+            return cand.resolve()
+    raise RuntimeError(
+        "IDENTITY REFUSED: upstream CT6 transport (a7cii-open-gate-test) unavailable; "
+        "cannot run mandatory 5-partition SHA-256 + USB PID identity gate before NAND access."
+    )
+
+
+def _resolve_safe_backup_child(backup_dir: Path, raw_name: object, label: str) -> Path:
+    """Enforce basename-only, non-symlink, and strict containment inside backup_dir."""
+    if not isinstance(raw_name, str) or not raw_name or raw_name in (".", ".."):
+        raise RuntimeError(f"Unsafe {label} filename in backup_manifest.json: {raw_name!r}")
+    if "/" in raw_name or "\\" in raw_name or "\x00" in raw_name or Path(raw_name).name != raw_name:
+        raise RuntimeError(f"Unsafe {label} filename (must be basename only): {raw_name!r}")
+    if backup_dir.is_symlink():
+        raise RuntimeError(f"Refusing symlinked backup directory: {backup_dir}")
+    base_resolved = backup_dir.resolve()
+    candidate = backup_dir / raw_name
+    if candidate.is_symlink():
+        raise RuntimeError(f"Refusing symlinked {label} file: {raw_name!r}")
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(base_resolved):
+        raise RuntimeError(f"{label} path escapes backup_dir: {raw_name!r}")
+    return resolved
+
+
 def validate_aarch64_elf64_file(path: Path, label: str, max_bytes: int = MAX_STAGE_DSO_BYTES) -> bytes:
     if not path.is_file():
         raise RuntimeError(f"{label} not found: {path}")
@@ -156,6 +216,14 @@ class CameraTransport:
     """Abstract camera transport (MockCameraTransport for offline tests; PilotCliTransport for USB)."""
 
     nand_writes: int = 0
+
+    def verify_identity_gate(self) -> dict:
+        """Enforce camera_identity_gate.py 5-partition SHA-256 + USB 054C:0E8A/0336 PID gate (0 writes)."""
+        raise NotImplementedError
+
+    def verify_rollback_appfw_sha256(self, expected_size: int, allowed_shas: set[str]) -> dict:
+        """Verify on-camera appFw.so size & SHA-256 during --rollback preflight (0 writes)."""
+        raise NotImplementedError
 
     def query_identity(self) -> dict:
         raise NotImplementedError
@@ -233,6 +301,7 @@ class MockCameraTransport(CameraTransport):
         sim_usb_retry_at: int = -1,
         sim_corrupt_readback: bool = False,
         sim_mid_write_power_loss: bool = False,
+        allow_synthetic_fixture: bool = False,
     ) -> None:
         self.camera_dir = camera_dir
         self.meta_path = camera_dir / "camera_meta.json"
@@ -242,10 +311,58 @@ class MockCameraTransport(CameraTransport):
         self.sim_usb_retry_at = sim_usb_retry_at
         self.sim_corrupt_readback = sim_corrupt_readback
         self.sim_mid_write_power_loss = sim_mid_write_power_loss
+        self.allow_synthetic_fixture = allow_synthetic_fixture
         self.nand_writes = 0
 
     def _meta(self) -> dict:
         return json.loads(self.meta_path.read_text(encoding="utf-8"))
+
+    def verify_identity_gate(self) -> dict:
+        cig = _import_camera_identity_gate()
+        m = self._meta()
+        has_usb_meta = ("usb_vid" in m) or ("usb_pid" in m)
+        if has_usb_meta or not self.allow_synthetic_fixture:
+            vid = m.get("usb_vid")
+            pid = m.get("usb_pid")
+            mode = str(m.get("usb_mode", "service")).lower()
+            if mode == "msc":
+                cig.verify_msc_device_id(vid, pid, stop_exc=RuntimeError)
+            else:
+                cig.verify_service_device_id(vid, pid, stop_exc=RuntimeError)
+        else:
+            cig.verify_service_device_id(cig.EXPECTED_SERVICE_VID, cig.EXPECTED_SERVICE_PIDS[0], stop_exc=RuntimeError)
+
+        id_dir = self.camera_dir / "identity"
+        if id_dir.is_dir() or not self.allow_synthetic_fixture:
+            wire_to_name = {p.wire_path: p.name for p in cig.IDENTITY_PROBES}
+            def _read_mock(_cam, wire_path: bytes) -> tuple[bool, bytes]:
+                nm = wire_to_name.get(wire_path)
+                if not nm:
+                    return False, b""
+                fp = id_dir / nm
+                if fp.is_symlink() or not fp.is_file():
+                    return False, b""
+                return True, fp.read_bytes()
+            return cig.verify_camera_identity(None, self, _read_mock, RuntimeError, tag="pilot_ap_mock")
+        return {
+            "verified": True,
+            "tag": "pilot_ap_mock_synthetic",
+            "model": m.get("model"),
+            "firmware": m.get("firmware"),
+        }
+
+    def verify_rollback_appfw_sha256(self, expected_size: int, allowed_shas: set[str]) -> dict:
+        raw = self.read_appfw_bytes()
+        if len(raw) != expected_size:
+            raise RuntimeError(
+                f"Rollback preflight FAILED: on-camera appFw.so size {len(raw):,} B != expected {expected_size:,} B (0 NAND bytes written)"
+            )
+        got_sha = sha256_bytes(raw).lower()
+        if got_sha not in allowed_shas:
+            raise RuntimeError(
+                f"Rollback preflight FAILED: on-camera appFw.so SHA-256 {got_sha} is neither expected stock nor expected patched Ver. 2.01 (0 NAND bytes written)"
+            )
+        return {"appfw_size_bytes": len(raw), "appfw_sha256": got_sha, "verified": True}
 
     def query_identity(self) -> dict:
         m = self._meta()
@@ -414,6 +531,73 @@ class PilotCliTransport(CameraTransport):
         self.nand_writes = 0
         self._preflight_info: dict | None = None
         self._pulled_backup: tuple[bytes, bytes] | None = None
+        self._identity_gate_summary: dict | None = None
+
+    def verify_identity_gate(self) -> dict:
+        """Enforce mandatory 5-partition SHA-256 + USB 054C:0E8A/0336 PID gate via camera_identity_gate.py."""
+        if self._identity_gate_summary is not None:
+            return self._identity_gate_summary
+        cig = _import_camera_identity_gate()
+        ct6_dir = _find_ct6_dir()
+        if str(ct6_dir) not in sys.path:
+            sys.path.insert(0, str(ct6_dir))
+        import c2_level_run as P  # type: ignore
+        import ct1_stage2_service as service  # type: ignore
+        P.install()
+        P.c.use_pmca()
+        cig.install_identity_gate(P.R, P.c, service, service_required=True)
+        msc, senser = service.libusb_devices()
+        if len(msc) + len(senser) != 1:
+            raise RuntimeError(
+                f"IDENTITY REFUSED (ambiguous Sony USB device count: {len(msc)} MSC + {len(senser)} Service; "
+                f"expected exactly 1 {EXPECTED_MODEL} device 054C:0E8A or 054C:0336): 0 NAND bytes written."
+            )
+        if len(msc) == 1:
+            cig.verify_msc_device_id(
+                getattr(msc[0], "idVendor", None),
+                getattr(msc[0], "idProduct", None),
+                stop_exc=RuntimeError,
+            )
+        else:
+            cig.verify_service_device_id(
+                getattr(senser[0], "idVendor", None),
+                getattr(senser[0], "idProduct", None),
+                stop_exc=RuntimeError,
+            )
+        summary_box: list[dict] = []
+        with P.c.Session("pilot_ap_identity_gate", write=False, test="CT6") as sess:
+            inner = service.connect(sess)
+            vid, pid = inner.getId()
+            cig.verify_service_device_id(vid, pid, stop_exc=RuntimeError)
+            P.R.service_session(
+                sess,
+                inner,
+                lambda cam: summary_box.append(
+                    cig.verify_camera_identity(sess, cam, P.R.read, RuntimeError, tag="pilot_ap_flasher")
+                ),
+                b"\x00" * 16,
+            )
+        if not summary_box or not summary_box[0].get("verified"):
+            raise RuntimeError("IDENTITY REFUSED: 5-partition SHA-256 identity gate did not complete; 0 NAND bytes written.")
+        self._identity_gate_summary = summary_box[0]
+        return self._identity_gate_summary
+
+    def verify_rollback_appfw_sha256(self, expected_size: int, allowed_shas: set[str]) -> dict:
+        info = self._ensure_preflight_info(refresh=True)
+        raw_size = info.get("appfw_size_bytes")
+        if raw_size is None or isinstance(raw_size, bool):
+            raise RuntimeError("Rollback preflight FAILED: missing appfw_size_bytes from camera preflight (0 NAND bytes written)")
+        dev_size = int(raw_size)
+        if dev_size != expected_size:
+            raise RuntimeError(
+                f"Rollback preflight FAILED: on-camera appFw.so size {dev_size:,} B != expected {expected_size:,} B (0 NAND bytes written)"
+            )
+        dev_sha = str(info.get("appfw_sha256", info.get("sha256", ""))).strip().lower()
+        if len(dev_sha) != 64 or dev_sha not in allowed_shas:
+            raise RuntimeError(
+                f"Rollback preflight FAILED: on-camera appFw.so SHA-256 {dev_sha!r} is neither expected stock nor expected patched Ver. 2.01 (0 NAND bytes written)"
+            )
+        return {"appfw_size_bytes": dev_size, "appfw_sha256": dev_sha, "verified": True}
 
     def _base_flash_args(self, *, include_pilot: bool = False) -> list[str]:
         args = [
@@ -620,7 +804,7 @@ class PilotCliTransport(CameraTransport):
         expected_stock_sha: str,
         strategy: str,
     ) -> dict:
-        wbi_bak_path = self.backup_dir / "pilot_wbi_hdr.stock.bak"
+        wbi_bak_path = _resolve_safe_backup_child(self.backup_dir, "pilot_wbi_hdr.stock.bak", "WBI2 backup")
         if not wbi_bak_path.is_file():
             raise RuntimeError(f"Missing verified host WBI2 backup for restore-wbi: {wbi_bak_path}")
 
@@ -762,18 +946,22 @@ def save_and_verify_host_backup(
 
 
 def verify_existing_host_backup(backup_dir: Path, expected_stock_size: int, expected_stock_sha: str) -> tuple[bytes, bytes, dict]:
-    manifest_path = backup_dir / "backup_manifest.json"
+    manifest_path = _resolve_safe_backup_child(backup_dir, "backup_manifest.json", "backup manifest")
     if not manifest_path.is_file():
         raise RuntimeError(
             f"Write phase LOCKED: missing verified host backup manifest ({manifest_path}). "
             "Run --preflight-only --backup-dir <dir> first!"
         )
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if manifest.get("backup_verified") is not True:
+    if not isinstance(manifest, dict) or manifest.get("backup_verified") is not True:
         raise RuntimeError("Write phase LOCKED: backup_manifest.json is not verified")
 
-    appfw_bak = backup_dir / manifest["appfw_backup"]["file"]
-    wbi_bak = backup_dir / manifest["wbi2_backup"]["file"]
+    appfw_entry = manifest.get("appfw_backup")
+    wbi_entry = manifest.get("wbi2_backup")
+    if not isinstance(appfw_entry, dict) or not isinstance(wbi_entry, dict):
+        raise RuntimeError("Write phase LOCKED: malformed backup_manifest.json entries")
+    appfw_bak = _resolve_safe_backup_child(backup_dir, appfw_entry.get("file"), "appfw_backup")
+    wbi_bak = _resolve_safe_backup_child(backup_dir, wbi_entry.get("file"), "wbi2_backup")
     if not appfw_bak.is_file() or not wbi_bak.is_file():
         raise RuntimeError("Write phase LOCKED: backup files missing from backup_dir")
 
@@ -804,6 +992,7 @@ def run_preflight_gate(
     backup_dir: Path | None,
     save_backup: bool,
 ) -> dict:
+    identity_gate = transport.verify_identity_gate()
     ident = transport.query_identity()
     if ident.get("model") != EXPECTED_MODEL or ident.get("firmware") != EXPECTED_FIRMWARE:
         raise RuntimeError(
@@ -869,6 +1058,7 @@ def run_preflight_gate(
         "cp_nand_writes": 0,
         "model": ident["model"],
         "firmware": ident["firmware"],
+        "identity_gate_verified": bool(identity_gate.get("verified")),
         "usb_probe": usb_probe,
         "battery_pct": battery_pct,
         "usr_free_bytes": usr_free,
@@ -967,6 +1157,7 @@ def main(argv: list[str] | None = None) -> int:
                 sim_usb_retry_at=args.sim_usb_retry_at,
                 sim_corrupt_readback=args.sim_corrupt_readback,
                 sim_mid_write_power_loss=args.sim_mid_write_power_loss,
+                allow_synthetic_fixture=bool(args.allow_synthetic_fixture),
             )
         else:
             assert args.pilot_cli is not None
@@ -1022,6 +1213,7 @@ def main(argv: list[str] | None = None) -> int:
             stock_appfw, stock_wbi, _bm = verify_existing_host_backup(
                 args.backup_dir, expected_size, expected_stock_sha
             )
+            identity_gate = transport.verify_identity_gate()
             ident = transport.query_identity()
             if ident.get("model") != EXPECTED_MODEL or ident.get("firmware") != EXPECTED_FIRMWARE:
                 raise RuntimeError("Rollback aborted: model/firmware mismatch")
@@ -1029,10 +1221,20 @@ def main(argv: list[str] | None = None) -> int:
             battery_pct = transport.read_battery_pct()
             if battery_pct < MIN_BATTERY_PCT:
                 raise RuntimeError(f"Rollback aborted: battery {battery_pct}% < {MIN_BATTERY_PCT}%")
+            on_dev_appfw = transport.verify_rollback_appfw_sha256(
+                expected_size, {expected_stock_sha.lower(), expected_patched_sha.lower()}
+            )
             res = transport.execute_atomic_rollback(
                 stock_appfw, stock_wbi, expected_stock_sha, args.strategy
             )
-            report = {"rollback_ok": True, "usb_probe": usb_probe, "battery_pct": battery_pct, "result": res}
+            report = {
+                "rollback_ok": True,
+                "identity_gate_verified": bool(identity_gate.get("verified")),
+                "on_device_appfw_preflight": on_dev_appfw,
+                "usb_probe": usb_probe,
+                "battery_pct": battery_pct,
+                "result": res,
+            }
 
         if args.json:
             print(json.dumps(report, indent=2))

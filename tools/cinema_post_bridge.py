@@ -26,8 +26,11 @@ from dataclasses import asdict, dataclass
 import io
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
+import sys
 from typing import Any, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
@@ -266,16 +269,51 @@ class ClipMetadata:
 # =========================================================================
 # 3. Secure Path Validation & Parsers (DIGITAL_SLATE JSON + Sony M01.XML)
 # =========================================================================
+_DARWIN_SYSTEM_LINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _check_no_symlink_ancestors(p: Path, label: str = "path") -> None:
+    cur = p
+    while True:
+        skip_sys = sys.platform == "darwin" and str(cur) in _DARWIN_SYSTEM_LINKS
+        if not skip_sys and _is_symlink_or_junction(cur):
+            raise ValueError(f"Symlink or junction rejected in {label}: {cur.name or label}")
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+
+
 def validate_sd_root(sd_root: str | Path) -> Path:
-    """Strictly validate an SD card root directory, blocking null bytes and '..' traversal."""
+    """Strictly validate an SD card root directory, blocking UNC/device paths, NUL/control chars, '..' and symlinks/junctions."""
     raw = str(sd_root)
-    if not raw.strip() or "\x00" in raw:
-        raise ValueError("Invalid SD card path: empty or contains NUL byte.")
+    if not raw.strip() or "\x00" in raw or any(ord(ch) < 0x20 for ch in raw):
+        raise ValueError("Invalid SD card path: empty or contains NUL/control byte.")
+    stripped = raw.strip()
+    if stripped.startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ValueError("Invalid SD card path: UNC or Windows device path rejected.")
     # Reject explicit '..' traversal segments in user-supplied string
-    parts = re.split(r"[\\/]+", raw)
+    parts = re.split(r"[\\/]+", stripped)
     if ".." in parts:
         raise ValueError("Path traversal ('..') is forbidden in SD card scan paths.")
-    p = Path(raw)
+    p = Path(stripped)
+    _check_no_symlink_ancestors(p, "SD card path")
     if not p.exists():
         raise FileNotFoundError(f"SD card path does not exist: {p.name}")
     resolved = p.resolve(strict=True)
@@ -285,6 +323,8 @@ def validate_sd_root(sd_root: str | Path) -> Path:
 
 
 def _assert_inside_root(candidate: Path, root: Path) -> Path:
+    if _is_symlink_or_junction(candidate):
+        raise ValueError(f"Symlink escape rejected outside SD root: {candidate.name}")
     resolved = candidate.resolve(strict=True)
     if not resolved.is_relative_to(root):
         raise ValueError(f"Symlink escape rejected outside SD root: {candidate.name}")
@@ -622,12 +662,35 @@ def merge_clip_records(
             mp4_rtmd=mp4_rtmd,
         )
 
-        # Roll / Scene / Take / Camera ID
+        # Roll / Scene / Take / Camera ID (safely coerce numeric & alphanumeric values like '14A', 'A001')
         cam_letter = _sanitize_flat_text((s.get("camera_id") if s else "") or camera_id)[:4].upper() or "A"
-        roll_num = int(s.get("roll") or 1) if s else 1
-        reel_name = f"{cam_letter}{roll_num:03d}"
-        scene_str = f"{int(s['scene']):02d}" if (s and s.get("scene") is not None) else ""
-        take_str = f"{int(s['take']):02d}" if (s and s.get("take") is not None) else ""
+        raw_roll = s.get("roll") if s else None
+        if raw_roll is None or str(raw_roll).strip() == "":
+            reel_name = f"{cam_letter}001"
+        elif isinstance(raw_roll, int) and not isinstance(raw_roll, bool):
+            reel_name = f"{cam_letter}{raw_roll:03d}"
+        else:
+            roll_txt = _sanitize_flat_text(raw_roll)
+            if roll_txt.isdigit():
+                reel_name = f"{cam_letter}{int(roll_txt):03d}"
+            else:
+                san_roll = _sanitize_stem(roll_txt, fallback="001")[:8].upper()
+                reel_name = san_roll if san_roll[:1].isalpha() else f"{cam_letter}{san_roll}"[:8]
+
+        def _fmt_alnum_counter(val: Any) -> str:
+            if val is None:
+                return ""
+            if isinstance(val, int) and not isinstance(val, bool):
+                return f"{val:02d}"
+            txt = _sanitize_flat_text(val)
+            if not txt:
+                return ""
+            if txt.isdigit():
+                return f"{int(txt):02d}"
+            return txt[:16]
+
+        scene_str = _fmt_alnum_counter(s.get("scene")) if s else ""
+        take_str = _fmt_alnum_counter(s.get("take")) if s else ""
         shot_str = _sanitize_flat_text(s.get("shot", "")) if s else ""
 
         # Optics & exposure
@@ -758,15 +821,17 @@ def scan_sd_card(
         cur = root
         for part in parts:
             direct = cur / part
-            if direct.is_dir():
-                cur = direct
-                continue
+            if not _is_symlink_or_junction(direct) and direct.is_dir():
+                if direct.resolve().is_relative_to(root):
+                    cur = direct
+                    continue
             found = None
             try:
                 for child in cur.iterdir():
-                    if child.is_dir() and child.name.lower() == part.lower():
-                        found = child
-                        break
+                    if not _is_symlink_or_junction(child) and child.is_dir() and child.name.lower() == part.lower():
+                        if child.resolve().is_relative_to(root):
+                            found = child
+                            break
             except OSError:
                 return None
             if found is None:
@@ -900,13 +965,21 @@ RESOLVE_CSV_COLUMNS: tuple[str, ...] = (
 )
 
 
+def _csv_safe_cell(val: Any) -> str:
+    """Neutralize spreadsheet formula-injection prefixes (=, +, -, @, TAB, CR) in exported CSV cells."""
+    s = "" if val is None else str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def export_resolve_csv(clips: Sequence[ClipMetadata]) -> str:
-    """Export RFC 4180 DaVinci Resolve Clip Metadata CSV."""
+    """Export RFC 4180 DaVinci Resolve Clip Metadata CSV (formula-injection hardened)."""
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
     writer.writerow(RESOLVE_CSV_COLUMNS)
     for c in clips:
-        writer.writerow([
+        raw_row = [
             c.file_name,
             c.clip_stem,
             c.reel,
@@ -933,7 +1006,8 @@ def export_resolve_csv(clips: Sequence[ClipMetadata]) -> str:
             c.color_space,
             c.gyroflow_status,
             c.comments,
-        ])
+        ]
+        writer.writerow([_csv_safe_cell(cell) for cell in raw_row])
     return buf.getvalue()
 
 
@@ -1033,16 +1107,12 @@ def export_cmx3600_edl(
         f"FCM: {fcm}",
         "",
     ]
-    rec_cursor = tc_to_frames(
-        record_start_tc.replace(":", ";") if (tl_df and ":" in record_start_tc and ";" not in record_start_tc) else record_start_tc,
-        fps=tl_fps,
-        drop_frame=tl_df,
+    eff_rec_start = (
+        ";".join(record_start_tc.rsplit(":", 1))
+        if (tl_df and ":" in record_start_tc and ";" not in record_start_tc)
+        else record_start_tc
     )
-    if tl_df and ";" not in record_start_tc:
-        # Ensure clean ';' delimiter at frame boundary
-        parts = record_start_tc.split(":")
-        if len(parts) == 4:
-            rec_cursor = tc_to_frames(f"{parts[0]}:{parts[1]}:{parts[2]};{parts[3]}", fps=tl_fps, drop_frame=True)
+    rec_cursor = tc_to_frames(eff_rec_start, fps=tl_fps, drop_frame=tl_df)
 
     for idx, c in enumerate(clips, start=1):
         event_num = f"{idx:03d}"

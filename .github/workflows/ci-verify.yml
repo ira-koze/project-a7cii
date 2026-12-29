@@ -20,6 +20,7 @@ jobs:
   python-and-site-gates:
     name: Python, Site, Forensics & Clean-Room Policy Gates
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -28,6 +29,9 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Verify documentation guides, links & feature catalog
+        run: python3 -B scripts/check_docs.py
 
       - name: Verify GitHub Pages site, contrast, JS syntax & assets
         run: |
@@ -235,7 +239,9 @@ jobs:
       - name: Strict repo-wide 0-leak, 0-binary & 0-commercial-license policy scan
         run: |
           python3 -B - <<'PY'
+          import fnmatch
           import re
+          import struct
           import subprocess
           import sys
           from pathlib import Path
@@ -254,7 +260,6 @@ jobs:
           tok_conv_d = "d1ed" + "fcbe"
           tok_serial = "d115b0" + "14fa88"
           tok_user = "ko" + "ze"
-          tok_win_users = "C:\\" + "Users\\"
           tok_local_dir = "cl" + "nes"
           tok_scratch_re = re.compile(r"scratch[\\/]" + "sony-mod", re.IGNORECASE)
           tok_lic = "LICENSE_" + "TYPE_"
@@ -265,13 +270,31 @@ jobs:
               re.IGNORECASE,
           )
           forbidden_exts = {
-              ".so", ".bin", ".exe", ".dll", ".dat", ".o", ".elf", ".img", ".pyc", ".pyd", ".dylib"
+              ".so", ".bin", ".exe", ".dll", ".dat", ".o", ".elf", ".img", ".pyc", ".pyd", ".dylib",
+              ".a", ".lib", ".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar",
+              ".whl", ".apk", ".ipa", ".dmg", ".pkg", ".deb", ".rpm",
           }
-          self_verifier_names = {
-              "verify_site.py",
-              "test_studio_hub.py",
-              "test_forensics_analyzer.py",
-              "ci-verify.yml",
+          forbidden_magic = (
+              (b"\x7fELF", "ELF binary"),
+              (b"MZ", "PE/MZ executable"),
+              (b"\xcf\xfa\xed\xfe", "Mach-O 64 LE binary"),
+              (b"\xfe\xed\xfa\xcf", "Mach-O 64 BE binary"),
+              (b"\xca\xfe\xba\xbe", "Mach-O/fat binary"),
+              (b"PK\x03\x04", "ZIP archive"),
+              (b"\x1f\x8b", "GZIP archive"),
+              (b"!<arch>\n", "AR static archive"),
+          )
+          forbidden_fw_header_globs = (
+              "expected_*.h",
+              "*_pool.h",
+              "film_rolls_presets.h",
+              "cp_stock880_lzss.h",
+          )
+          self_verifier_paths = {
+              "docs/site/verify_site.py",
+              "apps/studio_hub/test_studio_hub.py",
+              "tools/tests/test_forensics_analyzer.py",
+              ".github/workflows/ci-verify.yml",
           }
 
           text_checks = [
@@ -283,48 +306,130 @@ jobs:
               ("conversation-id D", re.compile(re.escape(tok_conv_d), re.IGNORECASE)),
               ("camera serial token", re.compile(re.escape(tok_serial), re.IGNORECASE)),
               ("personal username", re.compile(re.escape(tok_user), re.IGNORECASE)),
-              ("Windows user path", re.compile(re.escape(tok_win_users), re.IGNORECASE)),
+              ("Windows user path", re.compile(r"[A-Za-z]:[\\/][Uu]sers[\\/]")),
+              ("WSL user path", re.compile(r"/mnt/[a-z]/[Uu]sers/")),
+              ("Linux home path", re.compile(r"/home/(?!you/|user/|username/|yourname/|<user>/|pi/|runner/)[A-Za-z0-9_.-]+/")),
               ("local workspace dir", re.compile(re.escape(tok_local_dir), re.IGNORECASE)),
               ("scratch workspace path", tok_scratch_re),
               ("macOS user path", re.compile("/Us" + r"ers/(?!you/|username/|yourname/|<user>/)[A-Za-z0-9_.-]+/")),
           ]
           lic_re = re.compile(re.escape(tok_lic), re.IGNORECASE)
+          lic_neg_disclaimer_re = re.compile(r"\b(?:0|zero)\s+" + re.escape(tok_lic) + r"[A-Za-z0-9_*]*", re.IGNORECASE)
+          py_neg_assert_re = re.compile(r"^\s*assert\b.*\bnot\s+in\b")
           c_comment_re = re.compile(r"/\*.*?\*/|//[^\n]*", re.S)
-          png_tokens = (tok_brand_a, tok_brand_b, tok_conv_a, tok_conv_b, tok_conv_c, tok_conv_d, tok_serial, tok_user, tok_lic)
+          img_tokens = (tok_brand_a, tok_brand_b, tok_conv_a, tok_conv_b, tok_conv_c, tok_conv_d, tok_serial, tok_user, tok_lic)
+          disallowed_png_chunks = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
+          disallowed_webp_chunks = {b"EXIF", b"XMP "}
+
+          def check_image_metadata_and_bytes(rel_path: str, ext: str, raw: bytes) -> list[str]:
+              img_errs = []
+              low = raw.lower()
+              for tok in img_tokens:
+                  if tok.encode("ascii").lower() in low:
+                      img_errs.append(f"IMAGE BYTE LEAK ({tok}): {rel_path}")
+              if ext == ".png":
+                  if raw[:8] != b"\x89PNG\r\n\x1a\n":
+                      img_errs.append(f"INVALID PNG SIGNATURE: {rel_path}")
+                  else:
+                      pos = 8
+                      while pos + 12 <= len(raw):
+                          length = struct.unpack(">I", raw[pos:pos + 4])[0]
+                          ctype = raw[pos + 4:pos + 8]
+                          if ctype in disallowed_png_chunks:
+                              img_errs.append(f"PNG METADATA CHUNK ({ctype!r}): {rel_path}")
+                          pos += 12 + length
+              elif ext in (".jpg", ".jpeg"):
+                  if raw[:2] != b"\xff\xd8":
+                      img_errs.append(f"INVALID JPEG SIGNATURE: {rel_path}")
+                  else:
+                      pos = 2
+                      while pos + 2 <= len(raw):
+                          if raw[pos] != 0xFF:
+                              break
+                          while pos < len(raw) and raw[pos] == 0xFF:
+                              pos += 1
+                          if pos >= len(raw):
+                              break
+                          marker = raw[pos]
+                          pos += 1
+                          if marker in (0xD9, 0xDA):
+                              break
+                          if marker == 0x01 or (0xD0 <= marker <= 0xD7):
+                              continue
+                          if pos + 2 > len(raw):
+                              break
+                          seglen = struct.unpack(">H", raw[pos:pos + 2])[0]
+                          if marker == 0xFE:
+                              img_errs.append(f"JPEG COMMENT SEGMENT (COM): {rel_path}")
+                          elif 0xE1 <= marker <= 0xEF:
+                              img_errs.append(f"JPEG METADATA SEGMENT (APP{marker - 0xE0}): {rel_path}")
+                          pos += seglen
+              elif ext == ".webp":
+                  if raw[:4] != b"RIFF" or raw[8:12] != b"WEBP":
+                      img_errs.append(f"INVALID WEBP SIGNATURE: {rel_path}")
+                  else:
+                      pos = 12
+                      while pos + 8 <= len(raw):
+                          fourcc = raw[pos:pos + 4]
+                          clen = struct.unpack("<I", raw[pos + 4:pos + 8])[0]
+                          if fourcc in disallowed_webp_chunks:
+                              img_errs.append(f"WEBP METADATA CHUNK ({fourcc!r}): {rel_path}")
+                          pos += 8 + clen + (clen & 1)
+              return img_errs
 
           errors = []
           for rel in tracked:
               p = Path(rel)
               if not p.is_file():
                   continue
-              if p.suffix.lower() in forbidden_exts:
-                  errors.append(f"FORBIDDEN BINARY: {rel}")
+              ext = p.suffix.lower()
+              if ext in forbidden_exts:
+                  errors.append(f"FORBIDDEN BINARY/ARCHIVE EXTENSION: {rel}")
                   continue
-              if p.suffix.lower() == ".png":
-                  raw = p.read_bytes().lower()
-                  for tok in png_tokens:
-                      if tok.encode("ascii").lower() in raw:
-                          errors.append(f"PNG BYTE LEAK ({tok}): {rel}")
+              for fw_glob in forbidden_fw_header_globs:
+                  if fnmatch.fnmatch(p.name, fw_glob):
+                      errors.append(f"FORBIDDEN FIRMWARE-DERIVED HEADER ({fw_glob}): {rel}")
+                      break
+
+              raw = p.read_bytes()
+              for sig, sig_label in forbidden_magic:
+                  if raw.startswith(sig):
+                      errors.append(f"FORBIDDEN BINARY MAGIC ({sig_label}): {rel}")
+                      break
+
+              if ext in (".png", ".jpg", ".jpeg", ".webp"):
+                  errors.extend(check_image_metadata_and_bytes(rel, ext, raw))
+                  continue
+              if ext in (".ico", ".woff2"):
                   continue
 
-              text = p.read_text(encoding="utf-8", errors="replace")
+              text = raw.decode("utf-8", errors="replace")
               scrubbed = allowed_repo_re.sub("", text)
 
-              if p.name not in self_verifier_names:
+              if rel not in self_verifier_paths:
                   for label, pat in text_checks:
                       m = pat.search(scrubbed)
                       if m:
                           lineno = scrubbed[:m.start()].count("\n") + 1
                           errors.append(f"LEAK ({label}) in {rel}:{lineno}")
 
-                  # Strict 0 commercial license identifier gate in site, apps, and executable C/ASM
-                  if rel.startswith(("docs/site/", "apps/")):
+                  # Strict 0 commercial license identifier gate across site, apps, scripts, pilot-ap, tools/*.py & executable C/ASM
+                  if rel.startswith(("docs/site/", "apps/", "scripts/", "pilot-ap/")):
                       if lic_re.search(scrubbed):
                           errors.append(f"COMMERCIAL LICENSE TOKEN in {rel}")
                   elif rel.startswith("tools/src/"):
                       code_only = c_comment_re.sub("", scrubbed)
                       if lic_re.search(code_only):
                           errors.append(f"COMMERCIAL LICENSE TOKEN in executable C/ASM code: {rel}")
+                  elif p.parent == Path("tools") and ext == ".py":
+                      for lineno, line in enumerate(scrubbed.splitlines(), 1):
+                          if not lic_re.search(line):
+                              continue
+                          if py_neg_assert_re.match(line):
+                              continue
+                          rem = lic_neg_disclaimer_re.sub("", line)
+                          if lic_re.search(rem):
+                              errors.append(f"COMMERCIAL LICENSE TOKEN in {rel}:{lineno}")
 
           if errors:
               print(f"[FAIL] Clean-room policy scan found {len(errors)} violation(s):")
@@ -332,7 +437,7 @@ jobs:
                   print(f"  - {e}")
               sys.exit(1)
 
-          print(f"[PASS] Repo-wide clean-room policy scan: 0 leaks, 0 binaries, 0 commercial license touches across {len(tracked)} tracked files")
+          print(f"[PASS] Repo-wide clean-room policy scan: 0 leaks, 0 binaries, 0 metadata-dirty images, 0 commercial license touches across {len(tracked)} tracked files")
           PY
 
       - name: Verify clean working tree after Python & site tests
@@ -346,6 +451,7 @@ jobs:
   native-c-unit-tests:
     name: Native Clean-Room C Unit Tests (GCC -O2 -Wall -Wextra -Werror)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -651,6 +757,51 @@ jobs:
           compile_and_run test_instax_ble_v1 \
             "${REPO_ROOT}/tools/tests/test_instax_ble_v1.c"
 
+          # Additional Verified Clean-Room Core, Resolver, Playback & Utility C Suites (+12 -> 64/64 total)
+          compile_and_run test_cineei_stubs_v4 \
+            "${REPO_ROOT}/tools/src/cineei_logic.c" \
+            "${REPO_ROOT}/tools/src/cineei_stubs_v4.c" \
+            "${REPO_ROOT}/tools/tests/test_cineei_stubs_v4.c"
+
+          compile_and_run test_main_control_v2 \
+            "${REPO_ROOT}/tools/src/main_control_v2.c" \
+            "${REPO_ROOT}/tools/tests/test_main_control_v2.c"
+
+          compile_and_run test_og_multi_resolver_v1 \
+            "${REPO_ROOT}/tools/src/og_multi_resolver_v1.c" \
+            "${REPO_ROOT}/tools/tests/test_og_multi_resolver_v1.c"
+
+          compile_and_run test_play57proxy_v2 \
+            "${REPO_ROOT}/tools/src/play57proxy_v2.c" \
+            "${REPO_ROOT}/tools/tests/test_play57proxy_v2.c"
+
+          compile_and_run test_play_cinema_compat \
+            "${REPO_ROOT}/tools/src/play_cinema_compat.c" \
+            "${REPO_ROOT}/tools/tests/test_play_cinema_compat.c"
+
+          compile_and_run test_lens_burst_unfilter_v1 \
+            "${REPO_ROOT}/tools/tests/test_lens_burst_unfilter_v1.c"
+
+          compile_and_run test_ddx_badpixel_v1 \
+            "${REPO_ROOT}/tools/tests/test_ddx_badpixel_v1.c"
+
+          compile_and_run test_og_57_69_resolver_v2 \
+            "${REPO_ROOT}/tools/src/og_57_69_resolver_v2.c" \
+            "${REPO_ROOT}/tools/tests/test_og_57_69_resolver_v2.c"
+
+          compile_and_run test_og_height_resolver_v3 \
+            "${REPO_ROOT}/tools/src/og_height_resolver_v3.c" \
+            "${REPO_ROOT}/tools/tests/test_og_height_resolver_v3.c"
+
+          compile_and_run test_precap_timeshift_v1 \
+            "${REPO_ROOT}/tools/tests/test_precap_timeshift_v1.c"
+
+          compile_and_run test_shutter_sound_v1 \
+            "${REPO_ROOT}/tools/tests/test_shutter_sound_v1.c"
+
+          compile_and_run test_ultra_hdr_v1 \
+            "${REPO_ROOT}/tools/tests/test_ultra_hdr_v1.c"
+
           # Optional AP-Only Pilot Tier: Bridge SHA-256/Profile Parser + AP Flasher WBI2 Fault-Injection
           gcc -std=c11 -O2 -Wall -Wextra -Werror \
             "${REPO_ROOT}/pilot-ap/tests/test_bridge_loader_host.c" \
@@ -682,9 +833,9 @@ jobs:
             -o "${BUILD_DIR}/test_pilot_ap_flash_fi"
           "${BUILD_DIR}/test_pilot_ap_flash_fi"
 
-          python3 -B -c "import json, pathlib; c = json.loads(pathlib.Path('${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json').read_text()); assert 'cp' not in c and c.get('cp_patching_allowed') is False; print('PASS: pilot-ap strict AP-only policy guard')"
+          python3 -B -c 'import json, pathlib, sys; c = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); assert "cp" not in c and c.get("cp_patching_allowed") is False; print("PASS: pilot-ap strict AP-only policy guard")' "${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json"
 
-          echo "ALL 52/52 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 64/64 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

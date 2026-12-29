@@ -162,14 +162,14 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         self.assertEqual(status_health, 200)
         self.assertTrue(body_health["ok"])
         self.assertEqual(body_health["bridge_version"], "3.2.0")
-        self.assertEqual(body_health["suite_version"], "44.2")
+        self.assertEqual(body_health["suite_version"], "44.3")
         self.assertNotIn("token", body_health)
 
     def test_status_and_modes_endpoints(self) -> None:
         status, data = self._req("GET", "/api/status")
         self.assertEqual(status, 200)
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "44.2")
+        self.assertEqual(data["suite_version"], "44.3")
         self.assertTrue(data["remote_ui_enabled"])
         self.assertEqual(len(data["cameras"]), 1)
         self.assertEqual(data["cameras"][0]["vid_pid"], "054C:0E8A")
@@ -329,10 +329,16 @@ class TestBridgeServerSecurityAndStreaming(unittest.TestCase):
         for fl in ("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--instax-print", "--arcade"):
             self.assertIn(fl, b_max["cli_args"])
 
-        st_58k, b_58k = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_58k_50p": True, "action": "go"})
+        st_58k_ntsc, b_58k_ntsc = self._req("POST", "/api/plan", body={"mode": "menus-only", "lab_58k_50p": True, "action": "go"})
+        self.assertEqual(st_58k_ntsc, 400)
+        self.assertFalse(b_58k_ntsc["valid"])
+        self.assertTrue(any("PAL" in d or "--pal" in d for d in b_58k_ntsc["details"]))
+
+        st_58k, b_58k = self._req("POST", "/api/plan", body={"mode": "menus-only", "pal": True, "lab_58k_50p": True, "action": "go"})
         self.assertEqual(st_58k, 200)
         self.assertTrue(b_58k["wake_heal_active"])
         self.assertEqual(b_58k["total_steps"], 64)
+        self.assertIn("--pal", b_58k["cli_args"])
         self.assertIn("--lab-58k-50p", b_58k["cli_args"])
         self.assertIn("--lab-og30p-4k", b_og30["cli_args"])
 

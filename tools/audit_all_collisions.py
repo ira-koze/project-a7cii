@@ -230,7 +230,7 @@ PROFILES = {
     "menus-only-lab-scope120p": (
         ["scope120p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1"] + COMMON_UI,
         ["scope120p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
-        W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     "menus-only-lab-allfps": (
         ["og_allfps_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
@@ -350,6 +350,11 @@ PROFILES = {
         COMMON_UI,
         W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1", "raw_video_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"] + ["raw_video_c2_v1"],
+    ),
+    "multi-lab-raw-video": (
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"] + COMMON_UI,
+        ["og_multi_cp_w15_c2_v1", "raw_video_cp_c2_v1", "cineei_cp_c2_v1"] + OG_CP,
+        W10_PB_DSQ + ["og_menu_c2_v1", "raw_video_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     # Waves 35-37 Unified Frontier Profiles (BT A2DP, 5.8K 50p PAL + 3.5K HD, BT Earbud Mic, Field Triggers, Vintage Lens, Wi-Fi Gallery, Apple Live Photo, Face-AF & Burst)
     "menus-only-lab-58k-50p-bt-a2dp": (

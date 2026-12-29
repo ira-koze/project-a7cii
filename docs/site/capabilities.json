@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v43.0",
+  "generated_for_release": "v44.3",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -1288,7 +1288,7 @@
       "category": "ergonomics",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md",
       "shipped_in": "v35.0"
     },
@@ -1298,7 +1298,7 @@
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_COMMUNITY_PARITY_AUDIT.md",
       "shipped_in": "v35.0"
     },
@@ -1308,7 +1308,7 @@
       "category": "stills",
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
-      "license": "MIT",
+      "license": "GPL-3.0-only",
       "source_files": [
         "tools/src/raw_hdr_merge_core.h",
         "tools/src/raw_hdr_merge_core.c",
@@ -1318,6 +1318,6 @@
       "shipped_in": "v35.0"
     }
   ],
-  "release": "v44.2",
-  "updated": "2026-12-27"
+  "release": "v44.3",
+  "updated": "2026-12-28"
 }

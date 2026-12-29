@@ -19,6 +19,7 @@ Capabilities:
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from dataclasses import dataclass
 import json
 import math
@@ -37,6 +38,9 @@ FREED_POS_SCALE = 64.0
 S24_MIN = -8388608
 S24_MAX = 8388607
 U24_MAX = 16777215
+DEFAULT_BIND_IP = "127.0.0.1"
+UDP_RECV_BUF_BYTES = 2048
+MAX_RETAINED_PACKETS = 10_000
 
 _SAFE_IDENT_RE = re.compile(r"[^A-Za-z0-9_.\- ]+")
 
@@ -238,6 +242,10 @@ def _finite_float(val: Any, default: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, f))
 
 
+def _as_dict(val: Any) -> dict[str, Any]:
+    return val if isinstance(val, dict) else {}
+
+
 def generate_blender_script(camdkit_doc: dict[str, Any], camera_name: str | None = None) -> str:
     """Generate a clean, ast.parse()-safe Blender 4.x Python camera-animation script
     from a `smpte.ris.camdkit.freed.v1` JSON sidecar."""
@@ -247,13 +255,14 @@ def generate_blender_script(camdkit_doc: dict[str, Any], camera_name: str | None
     if schema != "smpte.ris.camdkit.freed.v1":
         raise ValueError(f"Unsupported camdkit schema: {schema!r}")
 
-    static = camdkit_doc.get("static") or {}
-    cam = static.get("camera") or {}
-    dims = cam.get("active_sensor_physical_dimensions") or {}
-    fps_obj = static.get("capture_frame_rate") or {}
+    static = _as_dict(camdkit_doc.get("static"))
+    cam = _as_dict(static.get("camera"))
+    dims = _as_dict(cam.get("active_sensor_physical_dimensions"))
+    fps_obj = _as_dict(static.get("capture_frame_rate"))
+    static_lens = _as_dict(static.get("lens"))
     clip = _safe_clip_stem(static.get("clip"), "A7CII_VP_CLIP", 24)
     cam_obj_name = _safe_label(camera_name or f"A7CII_{clip}", "A7CII_VP_CAM", 40)
-    lens_model = _safe_label((static.get("lens") or {}).get("model"), "E-mount", 32)
+    lens_model = _safe_label(static_lens.get("model"), "E-mount", 32)
 
     sensor_w = _finite_float(dims.get("width_mm"), 35.6, 5.0, 70.0)
     sensor_h = _finite_float(dims.get("height_mm"), 23.8, 5.0, 70.0)
@@ -271,10 +280,10 @@ def generate_blender_script(camdkit_doc: dict[str, Any], camera_name: str | None
         if not isinstance(smp, dict):
             continue
         frame_no = int(_finite_float(smp.get("frame"), idx, 0, 10_000_000)) + 1
-        trk = smp.get("tracker") or {}
-        rot = trk.get("rotation_deg") or {}
-        trn = trk.get("translation_mm") or {}
-        lns = smp.get("lens") or {}
+        trk = _as_dict(smp.get("tracker"))
+        rot = _as_dict(trk.get("rotation_deg"))
+        trn = _as_dict(trk.get("translation_mm"))
+        lns = _as_dict(smp.get("lens"))
 
         pitch = _finite_float(rot.get("pitch"), 0.0, -180.0, 180.0)
         yaw = _finite_float(rot.get("yaw"), 0.0, -180.0, 180.0)
@@ -349,42 +358,65 @@ def generate_blender_script(camdkit_doc: dict[str, Any], camera_name: str | None
 
 
 def listen_udp(
-    bind_ip: str = "0.0.0.0",
+    bind_ip: str = DEFAULT_BIND_IP,
     port: int = 40000,
     max_packets: int = 0,
     timeout_s: float = 5.0,
     quiet: bool = False,
+    max_retained: int = MAX_RETAINED_PACKETS,
 ) -> tuple[list[FreeDPacket], list[float], int]:
     """Listen for live FreeD D1 UDP packets and return (decoded_packets, timestamps, bad_count)."""
-    pkts: list[FreeDPacket] = []
-    stamps: list[float] = []
+    retain_cap = max(1, int(max_retained)) if max_packets == 0 else None
+    pkts: deque[FreeDPacket] = deque(maxlen=retain_cap)
+    stamps: deque[float] = deque(maxlen=retain_cap)
+    seen_valid = 0
     bad = 0
+    deadline = (time.monotonic() + float(timeout_s)) if timeout_s > 0 else None
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if sys.platform == "win32":
+            excl = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if excl is not None:
+                try:
+                    sock.setsockopt(socket.SOL_SOCKET, excl, 1)
+                except OSError:
+                    pass
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((bind_ip, port))
-        sock.settimeout(timeout_s)
-        while max_packets == 0 or len(pkts) < max_packets:
+        if timeout_s <= 0:
+            sock.settimeout(None)
+        while max_packets == 0 or seen_valid < max_packets:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                sock.settimeout(remaining)
             try:
-                raw, _ = sock.recvfrom(256)
+                raw, _ = sock.recvfrom(UDP_RECV_BUF_BYTES)
             except socket.timeout:
                 break
+            except OSError:
+                # Survive oversized datagrams (e.g. Windows WSAEMSGSIZE) or transient UDP errors
+                bad += 1
+                continue
             now = time.monotonic()
             try:
                 dec = decode_freed_d1(raw)
             except ValueError:
                 bad += 1
                 continue
+            seen_valid += 1
             pkts.append(dec)
             stamps.append(now)
             if not quiet:
                 fstr = "INF" if dec.focus_m is None else f"{dec.focus_m:.2f}m"
                 print(
-                    f"[#{len(pkts):05d} cam={dec.cam_id}] "
+                    f"[#{seen_valid:05d} cam={dec.cam_id}] "
                     f"P={dec.pitch_deg:+7.3f} Y={dec.yaw_deg:+7.3f} R={dec.roll_deg:+7.3f} deg | "
                     f"XYZ=({dec.x_mm:+.1f},{dec.y_mm:+.1f},{dec.z_mm:+.1f})mm | "
                     f"Zoom={dec.focal_mm:.1f}mm Focus={fstr}"
                 )
-    return pkts, stamps, bad
+    return list(pkts), list(stamps), bad
 
 
 def run_selftest() -> None:
@@ -425,7 +457,7 @@ def run_selftest() -> None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Sony a7C II FreeD D1 UDP Receiver & Blender camdkit Converter")
     ap.add_argument("--selftest", action="store_true", help="Run built-in protocol & Blender script self-test")
-    ap.add_argument("--bind", default="0.0.0.0", help="UDP bind interface (default 0.0.0.0)")
+    ap.add_argument("--bind", default=DEFAULT_BIND_IP, help="UDP bind interface (default 127.0.0.1)")
     ap.add_argument("--port", type=int, default=40000, help="UDP port (default 40000)")
     ap.add_argument("--count", type=int, default=0, help="Stop after N valid packets (0 = unlimited)")
     ap.add_argument("--timeout", type=float, default=5.0, help="Socket read timeout in seconds")

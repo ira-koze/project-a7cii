@@ -36,8 +36,10 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import sys
+import tempfile
 from typing import Any, Sequence
 
 sys.dont_write_bytecode = True
@@ -144,59 +146,111 @@ _SERIAL_KEY_RE = re.compile(r"(serial|body_?id|device_?id|mac_?addr)", re.IGNORE
 # =============================================================================
 # 1. Security-Hardened Path Validation & PII Sanitization
 # =============================================================================
+_DARWIN_SYSTEM_LINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _check_no_symlink_ancestors(p: Path, label: str) -> None:
+    cur = p
+    while True:
+        skip_sys = sys.platform == "darwin" and str(cur) in _DARWIN_SYSTEM_LINKS
+        if not skip_sys and _is_symlink_or_junction(cur):
+            raise ValueError(f"Symlink or junction ancestor rejected for {label}: {cur.name or label}")
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+
+
 def _reject_unsafe_raw_path(raw: str | Path, label: str) -> None:
     s = str(raw)
-    if not s.strip() or "\x00" in s:
-        raise ValueError(f"Invalid {label}: empty or contains NUL byte.")
-    parts = re.split(r"[\\/]+", s)
+    if not s.strip() or "\x00" in s or any(ord(ch) < 0x20 for ch in s):
+        raise ValueError(f"Invalid {label}: empty or contains NUL/control byte.")
+    stripped = s.strip()
+    if stripped.startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ValueError(f"Invalid {label}: UNC or Windows device path rejected.")
+    parts = re.split(r"[\\/]+", stripped)
     if ".." in parts:
         raise ValueError(f"Path traversal ('..') is forbidden in {label}.")
 
 
+def _atomic_write_bytes_safe(target: Path, payload: bytes, *, root: Path | None = None) -> None:
+    """Atomically write bytes via mkstemp + fsync + os.replace, refusing symlink/junction targets."""
+    if _is_symlink_or_junction(target.parent) or _is_symlink_or_junction(target):
+        raise ValueError(f"Symlink destination rejected: {target.name}")
+    if root is not None:
+        if not target.parent.resolve(strict=True).is_relative_to(root):
+            raise ValueError(f"Destination escapes output root: {target.name}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        if _is_symlink_or_junction(target):
+            raise ValueError(f"Symlink destination rejected: {target.name}")
+        os.replace(tmp_path, target)
+    except BaseException:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def validate_existing_dir(path: str | Path, label: str = "directory") -> Path:
     _reject_unsafe_raw_path(path, label)
-    p = Path(path)
+    p = Path(str(path).strip())
+    _check_no_symlink_ancestors(p, label)
     if not p.exists():
         raise FileNotFoundError(f"{label} does not exist: {p.name}")
-    if p.is_symlink():
-        raise ValueError(f"Symlink root rejected for {label}: {p.name}")
     resolved = p.resolve(strict=True)
     if not resolved.is_dir():
         raise ValueError(f"{label} must be a directory: {p.name}")
     return resolved
 
 
-def validate_output_dir(path: str | Path, label: str = "output directory") -> Path:
+def validate_output_dir(path: str | Path, label: str = "output directory", *, create: bool = True) -> Path:
     _reject_unsafe_raw_path(path, label)
-    p = Path(path)
-    # Check any existing parent components for symlinks when creating output dirs
+    p = Path(str(path).strip())
+    _check_no_symlink_ancestors(p, label)
     if p.exists():
-        if p.is_symlink():
-            raise ValueError(f"Symlink rejected for {label}: {p.name}")
         resolved = p.resolve(strict=True)
         if not resolved.is_dir():
             raise ValueError(f"{label} exists and is not a directory: {p.name}")
         return resolved
-    # Walk up to nearest existing ancestor and verify it's not a symlink escape
-    anc = p
-    while not anc.exists() and anc != anc.parent:
-        anc = anc.parent
-    if anc.exists() and anc.is_symlink():
-        raise ValueError(f"Symlink ancestor rejected for {label}: {anc.name}")
+    if not create:
+        return p
     p.mkdir(parents=True, exist_ok=True)
+    _check_no_symlink_ancestors(p, label)
     return p.resolve(strict=True)
 
 
 def validate_file_inside_root(candidate: Path, root: Path, max_bytes: int = MAX_ARW_BYTES) -> Path:
-    if candidate.is_symlink():
-        target = candidate.resolve(strict=True)
-        if not target.is_relative_to(root):
-            raise ValueError(f"Symlink escape rejected outside root: {candidate.name}")
-        resolved = target
-    else:
-        resolved = candidate.resolve(strict=True)
-        if not resolved.is_relative_to(root):
-            raise ValueError(f"Path escape rejected outside root: {candidate.name}")
+    if _is_symlink_or_junction(candidate):
+        raise ValueError(f"Symlink escape rejected outside root: {candidate.name}")
+    resolved = candidate.resolve(strict=True)
+    if not resolved.is_relative_to(root):
+        raise ValueError(f"Path escape rejected outside root: {candidate.name}")
     if not resolved.is_file():
         raise ValueError(f"Not a regular file: {candidate.name}")
     sz = resolved.stat().st_size
@@ -209,11 +263,10 @@ def validate_file_inside_root(candidate: Path, root: Path, max_bytes: int = MAX_
 
 def validate_standalone_input_file(path: str | Path, label: str, max_bytes: int = MAX_JSON_BYTES) -> Path:
     _reject_unsafe_raw_path(path, label)
-    p = Path(path)
+    p = Path(str(path).strip())
+    _check_no_symlink_ancestors(p, label)
     if not p.exists():
         raise FileNotFoundError(f"{label} does not exist: {p.name}")
-    if p.is_symlink():
-        raise ValueError(f"Symlink rejected for {label}: {p.name}")
     resolved = p.resolve(strict=True)
     if not resolved.is_file():
         raise ValueError(f"{label} must be a regular file: {p.name}")
@@ -896,9 +949,13 @@ def build_resolve_manifest_csv(row: dict[str, Any]) -> str:
     lines: list[str] = []
     import io
     buf = io.StringIO(newline="")
+    def _csv_safe(v: Any) -> str:
+        s = "" if v is None else str(v)
+        return ("'" + s) if (s and s[0] in ("=", "+", "-", "@", "\t", "\r")) else s
+
     writer = csv.DictWriter(buf, fieldnames=columns, lineterminator="\n")
     writer.writeheader()
-    writer.writerow({col: row.get(col, "") for col in columns})
+    writer.writerow({col: _csv_safe(row.get(col, "")) for col in columns})
     lines.append(buf.getvalue())
     return "".join(lines)
 
@@ -920,8 +977,9 @@ def package_arw_burst(
     clamp14: bool = True,
 ) -> dict[str, Any]:
     """Convert a folder of uncompressed 14-bit Sony `.ARW` files into a Resolve-ready CinemaDNG 1.4 clip."""
+    # Validate output_dir path syntax/symlinks WITHOUT mkdir() until input_dir & .ARW burst pass!
+    validate_output_dir(output_dir, "output directory", create=False)
     in_root = validate_existing_dir(input_dir, "input ARW directory")
-    out_root = validate_output_dir(output_dir, "output directory")
 
     slate_meta: dict[str, Any] = {}
     if slate_path is not None:
@@ -960,8 +1018,14 @@ def package_arw_burst(
 
     validated_arws = [validate_file_inside_root(p, in_root, max_bytes=MAX_ARW_BYTES) for p in candidates]
 
+    # Inputs & .ARW presence verified — now create output_dir and clip_dir safely
+    out_root = validate_output_dir(output_dir, "output directory", create=True)
     clip_dir = out_root / eff_clip
+    if _is_symlink_or_junction(clip_dir):
+        raise ValueError(f"Symlink clip output directory rejected: {clip_dir.name}")
     clip_dir.mkdir(parents=True, exist_ok=True)
+    if _is_symlink_or_junction(clip_dir):
+        raise ValueError(f"Symlink clip output directory rejected: {clip_dir.name}")
     clip_dir_resolved = clip_dir.resolve(strict=True)
     if not clip_dir_resolved.is_relative_to(out_root):
         raise ValueError("Clip output directory escaped output root")
@@ -1005,9 +1069,7 @@ def package_arw_burst(
 
         out_name = f"{eff_clip}_{idx + 1:06d}.DNG"
         out_path = clip_dir_resolved / out_name
-        with out_path.open("wb") as fh:
-            fh.write(hdr)
-            fh.write(pixels_bytes)
+        _atomic_write_bytes_safe(out_path, hdr + pixels_bytes, root=out_root)
 
         fbytes = len(hdr) + len(pixels_bytes)
         total_dng_bytes += fbytes
@@ -1062,7 +1124,11 @@ def package_arw_burst(
         }
 
     sidecar_name = f"{eff_clip}_CDNG.JSON"
-    (clip_dir_resolved / sidecar_name).write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_bytes_safe(
+        clip_dir_resolved / sidecar_name,
+        (json.dumps(sidecar, indent=2) + "\n").encode("utf-8"),
+        root=out_root,
+    )
 
     # Write CMX 3600 EDL
     edl_name = f"{eff_clip}.edl"
@@ -1077,7 +1143,7 @@ def package_arw_burst(
         fps_label=fps_label,
         slate_meta=slate_meta or None,
     )
-    (clip_dir_resolved / edl_name).write_text(edl_text, encoding="utf-8")
+    _atomic_write_bytes_safe(clip_dir_resolved / edl_name, edl_text.encode("utf-8"), root=out_root)
 
     # Write DaVinci Resolve Import Manifest CSV
     csv_name = f"{eff_clip}_resolve_manifest.csv"
@@ -1104,7 +1170,7 @@ def package_arw_burst(
         "White Balance": wb_val,
         "Comments": sanitize_flat_text(slate_meta.get("comments", ""), 160),
     })
-    (clip_dir_resolved / csv_name).write_text(csv_text, encoding="utf-8")
+    _atomic_write_bytes_safe(clip_dir_resolved / csv_name, csv_text.encode("utf-8"), root=out_root)
 
     return {
         "ok": True,
@@ -1220,8 +1286,30 @@ def parse_and_validate_cdng_frame(
         errors.append(f"{path.name}: missing required CinemaDNG 1.4 tags: {missing}")
         return tags, errors
 
-    w = int(tags[256]["value"])
-    h = int(tags[257]["value"])
+    def _scalar_int_tag(tid: int, allowed_types: tuple[str, ...] = ("SHORT", "LONG")) -> int | None:
+        entry = tags[tid]
+        if entry["type"] not in allowed_types or entry["count"] != 1 or not isinstance(entry["value"], int):
+            errors.append(f"{path.name}: tag {tid} ({entry['name']}) invalid type/count ({entry['type']} x{entry['count']})")
+            return None
+        return int(entry["value"])
+
+    def _is_rational_pairs(val: Any, expected_len: int) -> bool:
+        return (
+            isinstance(val, list)
+            and len(val) == expected_len
+            and all(
+                isinstance(pair, list)
+                and len(pair) == 2
+                and isinstance(pair[0], int)
+                and isinstance(pair[1], int)
+                for pair in val
+            )
+        )
+
+    w = _scalar_int_tag(256)
+    h = _scalar_int_tag(257)
+    if w is None or h is None:
+        return tags, errors
     if w < MIN_IMAGE_DIM or h < MIN_IMAGE_DIM or (w & 1) or (h & 1):
         errors.append(f"{path.name}: invalid dimensions {w}x{h}")
     if tags[254]["value"] != 0:
@@ -1242,9 +1330,9 @@ def parse_and_validate_cdng_frame(
         errors.append(f"{path.name}: CFARepeatPatternDim != [2, 2]")
     if tags[33422]["value"] != [0, 1, 1, 2]:
         errors.append(f"{path.name}: CFAPattern != [0, 1, 1, 2] (RGGB)")
-    if tags[50706]["value"] < [1, 4, 0, 0]:
+    if tags[50706]["type"] != "BYTE" or tags[50706]["count"] != 4 or tags[50706]["value"] < [1, 4, 0, 0]:
         errors.append(f"{path.name}: DNGVersion {tags[50706]['value']} < 1.4.0.0")
-    if tags[50707]["value"] < [1, 4, 0, 0]:
+    if tags[50707]["type"] != "BYTE" or tags[50707]["count"] != 4 or tags[50707]["value"] < [1, 4, 0, 0]:
         errors.append(f"{path.name}: DNGBackwardVersion {tags[50707]['value']} < 1.4.0.0")
     if tags[50829]["value"] != [0, 0, h, w]:
         errors.append(f"{path.name}: ActiveArea {tags[50829]['value']} != [0, 0, {h}, {w}]")
@@ -1252,7 +1340,7 @@ def parse_and_validate_cdng_frame(
     # Validate non-singular ColorMatrix1/2 and positive AsShotNeutral
     for cm_tag in (50721, 50722):
         rats = tags[cm_tag]["value"]
-        if len(rats) != 9 or any(d == 0 for _, d in rats):
+        if tags[cm_tag]["type"] != "SRATIONAL" or not _is_rational_pairs(rats, 9) or any(d == 0 for _, d in rats):
             errors.append(f"{path.name}: invalid ColorMatrix tag {cm_tag}")
         else:
             m = [n / d for n, d in rats]
@@ -1265,36 +1353,38 @@ def parse_and_validate_cdng_frame(
                 errors.append(f"{path.name}: ColorMatrix tag {cm_tag} near-singular (det={det:.4f})")
 
     neut = tags[50728]["value"]
-    if len(neut) != 3 or not all(n > 0 and d > 0 for n, d in neut):
+    if tags[50728]["type"] != "RATIONAL" or not _is_rational_pairs(neut, 3) or not all(n > 0 and d > 0 for n, d in neut):
         errors.append(f"{path.name}: invalid AsShotNeutral {neut}")
 
     # Validate FrameRate & ReelName & TimeCodes structure
     fps_val = tags[51044]["value"]
-    if tags[51044]["type"] != "SRATIONAL" or len(fps_val) != 1 or fps_val[0][0] <= 0 or fps_val[0][1] <= 0:
+    if tags[51044]["type"] != "SRATIONAL" or not _is_rational_pairs(fps_val, 1) or fps_val[0][0] <= 0 or fps_val[0][1] <= 0:
         errors.append(f"{path.name}: invalid FrameRate (51044): {fps_val}")
     if tags[51043]["type"] != "BYTE" or tags[51043]["count"] != 8:
         errors.append(f"{path.name}: TimeCodes (51043) must be 8 BYTEs")
     if tags[51081]["type"] != "ASCII" or not str(tags[51081]["value"]).strip():
         errors.append(f"{path.name}: ReelName (51081) must be non-empty ASCII")
 
-    pix_off = int(tags[273]["value"])
-    strip_bytes = int(tags[279]["value"])
-    expected_strip = w * h * 2
-    if pix_off % 16 != 0:
-        errors.append(f"{path.name}: StripOffsets {pix_off} is not 16-byte aligned")
-    if strip_bytes != expected_strip:
-        errors.append(f"{path.name}: StripByteCounts {strip_bytes} != W*H*2 ({expected_strip})")
-    if len(data) != pix_off + strip_bytes:
-        errors.append(f"{path.name}: file size {len(data)} != StripOffsets+StripByteCounts ({pix_off + strip_bytes})")
-    elif check_pixels:
-        wl = int(tags[50717]["value"])
-        px = array.array("H")
-        px.frombytes(data[pix_off : pix_off + strip_bytes])
-        if sys.byteorder != "little":
-            px.byteswap()
-        mx = max(px, default=0)
-        if mx > wl or mx > RAW14_MAX:
-            errors.append(f"{path.name}: pixel value {mx} exceeds 14-bit ceiling (WhiteLevel={wl})")
+    pix_off = _scalar_int_tag(273)
+    strip_bytes = _scalar_int_tag(279)
+    if pix_off is not None and strip_bytes is not None:
+        expected_strip = w * h * 2
+        if pix_off % 16 != 0:
+            errors.append(f"{path.name}: StripOffsets {pix_off} is not 16-byte aligned")
+        if strip_bytes != expected_strip:
+            errors.append(f"{path.name}: StripByteCounts {strip_bytes} != W*H*2 ({expected_strip})")
+        if len(data) != pix_off + strip_bytes:
+            errors.append(f"{path.name}: file size {len(data)} != StripOffsets+StripByteCounts ({pix_off + strip_bytes})")
+        elif check_pixels:
+            wl = _scalar_int_tag(50717)
+            if wl is not None:
+                px = array.array("H")
+                px.frombytes(data[pix_off : pix_off + strip_bytes])
+                if sys.byteorder != "little":
+                    px.byteswap()
+                mx = max(px, default=0)
+                if mx > wl or mx > RAW14_MAX:
+                    errors.append(f"{path.name}: pixel value {mx} exceeds 14-bit ceiling (WhiteLevel={wl})")
 
     return tags, errors
 
@@ -1349,12 +1439,22 @@ def validate_cinemadng_sequence(
         if not tags or any(tid not in tags for tid in (256, 257, 51043, 51044, 51081)):
             continue
 
-        w = int(tags[256]["value"])
-        h = int(tags[257]["value"])
-        fps_num, fps_den = int(tags[51044]["value"][0][0]), int(tags[51044]["value"][0][1])
+        w_raw = tags[256]["value"]
+        h_raw = tags[257]["value"]
+        fps_raw = tags[51044]["value"]
+        tc_bcd = tags[51043]["value"]
+        if (
+            not isinstance(w_raw, int)
+            or not isinstance(h_raw, int)
+            or not (isinstance(fps_raw, list) and len(fps_raw) == 1 and isinstance(fps_raw[0], list) and len(fps_raw[0]) == 2)
+            or not (isinstance(tc_bcd, list) and len(tc_bcd) == 8 and all(isinstance(x, int) for x in tc_bcd))
+        ):
+            continue
+        w = int(w_raw)
+        h = int(h_raw)
+        fps_num, fps_den = int(fps_raw[0][0]), int(fps_raw[0][1])
         tb = max(1, int(round(fps_num / fps_den))) if fps_den > 0 else 24
         reel = str(tags[51081]["value"])
-        tc_bcd = tags[51043]["value"]
 
         tc_str = ""
         is_df = False
@@ -1407,21 +1507,25 @@ def validate_cinemadng_sequence(
         sidecar_checked = True
         try:
             sc = json.loads(sc_path.read_text(encoding="utf-8"))
-            if sc.get("format") != "CinemaDNG 1.4":
+            if not isinstance(sc, dict):
+                errors.append(f"{sc_path.name}: sidecar JSON root must be an object")
+                sc = None
+            if sc is not None and sc.get("format") != "CinemaDNG 1.4":
                 errors.append(f"{sc_path.name}: format != 'CinemaDNG 1.4'")
-            if sc.get("frame_count") != len(validated_dngs):
-                errors.append(f"{sc_path.name}: frame_count ({sc.get('frame_count')}) != {len(validated_dngs)}")
-            if ref_w and (sc.get("width") != ref_w or sc.get("height") != ref_h):
-                errors.append(f"{sc_path.name}: dims {sc.get('width')}x{sc.get('height')} != {ref_w}x{ref_h}")
-            if ref_reel and sc.get("reel_name") != ref_reel:
-                errors.append(f"{sc_path.name}: reel_name '{sc.get('reel_name')}' != '{ref_reel}'")
-            if ref_fps and (sc.get("fps_num") != ref_fps[0] or sc.get("fps_den") != ref_fps[1]):
-                errors.append(f"{sc_path.name}: fps {sc.get('fps_num')}/{sc.get('fps_den')} != {ref_fps[0]}/{ref_fps[1]}")
-            if frames_out:
-                if sc.get("start_tc") != frames_out[0]["timecode"]:
-                    errors.append(f"{sc_path.name}: start_tc '{sc.get('start_tc')}' != '{frames_out[0]['timecode']}'")
-                if sc.get("end_tc") != frames_out[-1]["timecode"]:
-                    errors.append(f"{sc_path.name}: end_tc '{sc.get('end_tc')}' != '{frames_out[-1]['timecode']}'")
+            if sc is not None:
+                if sc.get("frame_count") != len(validated_dngs):
+                    errors.append(f"{sc_path.name}: frame_count ({sc.get('frame_count')}) != {len(validated_dngs)}")
+                if ref_w and (sc.get("width") != ref_w or sc.get("height") != ref_h):
+                    errors.append(f"{sc_path.name}: dims {sc.get('width')}x{sc.get('height')} != {ref_w}x{ref_h}")
+                if ref_reel and sc.get("reel_name") != ref_reel:
+                    errors.append(f"{sc_path.name}: reel_name '{sc.get('reel_name')}' != '{ref_reel}'")
+                if ref_fps and (sc.get("fps_num") != ref_fps[0] or sc.get("fps_den") != ref_fps[1]):
+                    errors.append(f"{sc_path.name}: fps {sc.get('fps_num')}/{sc.get('fps_den')} != {ref_fps[0]}/{ref_fps[1]}")
+                if frames_out:
+                    if sc.get("start_tc") != frames_out[0]["timecode"]:
+                        errors.append(f"{sc_path.name}: start_tc '{sc.get('start_tc')}' != '{frames_out[0]['timecode']}'")
+                    if sc.get("end_tc") != frames_out[-1]["timecode"]:
+                        errors.append(f"{sc_path.name}: end_tc '{sc.get('end_tc')}' != '{frames_out[-1]['timecode']}'")
         except (json.JSONDecodeError, ValueError) as exc:
             errors.append(f"{sc_path.name}: malformed sidecar JSON: {exc}")
     else:
@@ -1452,9 +1556,10 @@ def validate_cinemadng_sequence(
 # =============================================================================
 def _write_json_report(report_path: str | Path, payload: dict[str, Any]) -> None:
     _reject_unsafe_raw_path(report_path, "json report path")
-    p = Path(report_path)
+    p = Path(str(report_path).strip())
+    _check_no_symlink_ancestors(p, "json report path")
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    _atomic_write_bytes_safe(p, (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

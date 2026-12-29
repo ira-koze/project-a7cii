@@ -3118,24 +3118,45 @@
       forgeMetaEl.textContent = "Look Forge reset · IPSX 20³ Ready";
     });
 
+    function authPostHeaders() {
+      const headers = { "Content-Type": "application/json" };
+      const tok = h.token || h.sessionToken || getSessionToken();
+      if (tok) headers["X-Hub-Token"] = tok;
+      return headers;
+    }
+
+    async function parseJsonSafe(res) {
+      try {
+        return await res.json();
+      } catch {
+        return { error: `HTTP ${res.status}` };
+      }
+    }
+
+    function triggerDownloadBlob(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
     mount.querySelector("#lab-forge-download-btn").addEventListener("click", async () => {
       forgeMetaEl.textContent = "Compiling 33³ .cube + IPSX check…";
       statusEl.textContent = "Compiling Cinema Look Forge 33³ .cube…";
       try {
         const res = await fetch("/api/luts/forge-compile", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: authPostHeaders(),
           body: JSON.stringify(buildForgePayload()),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok || !data.valid) throw new Error(data.error || "Look Forge compile failed");
         const blob = new Blob([data.cube_text], { type: "text/plain;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = data.filename;
-        a.click();
-        URL.revokeObjectURL(url);
+        triggerDownloadBlob(blob, data.filename);
         if (typeof h.onCubeGenerated === "function") {
           h.onCubeGenerated(data.cube_text, data.filename, data.inspection);
         }
@@ -3162,16 +3183,12 @@
           disp_lut: true,
           usb_send: Boolean(h.liveUsb),
         };
-        const headers = { "Content-Type": "application/json" };
-        const tok = h.token || h.sessionToken || getSessionToken();
-        if (tok) headers["X-Hub-Token"] = tok;
-
         const res = await fetch("/api/luts/forge-push", {
           method: "POST",
-          headers,
+          headers: authPostHeaders(),
           body: JSON.stringify(payload),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok) throw new Error(data.error || `Look Forge push failed (HTTP ${res.status})`);
         if (typeof h.onJobStarted === "function") h.onJobStarted(data);
         const shortSha = String(data.forge_sha256 || "").slice(0, 12);
@@ -3203,10 +3220,10 @@
       const payload = { ...state.params, size };
       const r = await fetch("/api/lut-lab/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: authPostHeaders(),
         body: JSON.stringify(payload),
       });
-      const data = await r.json();
+      const data = await parseJsonSafe(r);
       if (!r.ok || !data.valid) throw new Error(data.error || "LUT generation failed");
       return data;
     }
@@ -3218,12 +3235,7 @@
       try {
         const data = await requestCubeFromServer(sz);
         const blob = new Blob([data.cube_text], { type: "text/plain;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = data.filename;
-        a.click();
-        URL.revokeObjectURL(url);
+        triggerDownloadBlob(blob, data.filename);
         statusEl.textContent = `Downloaded ${data.filename} (${sz}³)`;
       } catch (err) {
         statusEl.textContent = String(err.message || err);
@@ -3279,9 +3291,7 @@
           disp_lut: true,
           usb_send: Boolean(h.liveUsb),
         };
-        const headers = { "Content-Type": "application/json" };
-        const tok = h.token || h.sessionToken || getSessionToken();
-        if (tok) headers["X-Hub-Token"] = tok;
+        const headers = authPostHeaders();
 
         let pushRes = await fetch(h.pushUrl || "/api/push-mlut", {
           method: "POST",
@@ -3295,7 +3305,7 @@
             body: JSON.stringify(pushPayload),
           });
         }
-        const pushData = await pushRes.json();
+        const pushData = await parseJsonSafe(pushRes);
         if (!pushRes.ok) throw new Error(pushData.error || `Push failed (HTTP ${pushRes.status})`);
         if (typeof h.onJobStarted === "function") h.onJobStarted(pushData);
         statusEl.textContent = `Pushed Slot ${String(slot).padStart(2, "0")} '${dispName}' (${hwSize}³ → 20³ IPSX)`;
@@ -3384,12 +3394,9 @@
       cloneRunBtn.disabled = true;
       cloneMetaEl.textContent = "Cloning OKLab grade → 33³ .cube + 48,128 B IPSX…";
       try {
-        const headers = { "Content-Type": "application/json" };
-        const tok = h.token || h.sessionToken || getSessionToken();
-        if (tok) headers["X-Hub-Token"] = tok;
         const res = await fetch("/api/still-to-lut", {
           method: "POST",
-          headers,
+          headers: authPostHeaders(),
           body: JSON.stringify({
             image_b64: cloneState.imageB64,
             title: (mount.querySelector("#lab-clone-title").value || "Still_Clone_33").trim().slice(0, 32),
@@ -3399,7 +3406,7 @@
             skin_protect: Number(cloneSkinInp.value) || 0.90,
           }),
         });
-        const data = await res.json();
+        const data = await parseJsonSafe(res);
         if (!res.ok || !data.valid) throw new Error(data.error || `HTTP ${res.status}`);
         cloneState.lastResult = data;
         loadCustomCubeText(data.cube_text, data.filename);
@@ -3408,12 +3415,27 @@
 
         const pal = data.palette || {};
         const hexes = Array.isArray(pal.hex) ? pal.hex : [];
-        const chips = hexes
-          .map((hx) => `<span class="lutlab-clone-chip"><span class="lutlab-clone-dot" style="background:${hx}"></span>${hx}</span>`)
-          .join("");
-        const wb = pal.wb_shift_hint?.sony_wb_grid ? ` · WB ${pal.wb_shift_hint.sony_wb_grid}` : "";
-        const harm = pal.dominant_harmony ? `${pal.dominant_harmony}` : "OKLab";
-        clonePalEl.innerHTML = chips + `<span class="mono-quiet">${harm}${wb}</span>`;
+        clonePalEl.textContent = "";
+        for (const rawHex of hexes) {
+          const hx = String(rawHex ?? "").trim();
+          if (!/^#[0-9a-fA-F]{6}$/.test(hx)) continue;
+          const chip = document.createElement("span");
+          chip.className = "lutlab-clone-chip";
+          const dot = document.createElement("span");
+          dot.className = "lutlab-clone-dot";
+          dot.style.background = hx;
+          const label = document.createElement("span");
+          label.textContent = hx;
+          chip.appendChild(dot);
+          chip.appendChild(label);
+          clonePalEl.appendChild(chip);
+        }
+        const wb = pal.wb_shift_hint?.sony_wb_grid ? ` · WB ${String(pal.wb_shift_hint.sony_wb_grid)}` : "";
+        const harm = pal.dominant_harmony ? String(pal.dominant_harmony) : "OKLab";
+        const metaSpan = document.createElement("span");
+        metaSpan.className = "mono-quiet";
+        metaSpan.textContent = `${harm}${wb}`;
+        clonePalEl.appendChild(metaSpan);
         clonePalEl.classList.remove("hidden");
 
         const shortSha = String(data.ipsx_sha256 || "").slice(0, 12);
@@ -3432,12 +3454,7 @@
       const d = cloneState.lastResult;
       if (!d) return;
       const blob = new Blob([d.cube_text], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = d.filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerDownloadBlob(blob, d.filename);
     });
 
     cloneDlIpsxBtn.addEventListener("click", () => {
@@ -3447,12 +3464,7 @@
       const buf = new Uint8Array(rawStr.length);
       for (let i = 0; i < rawStr.length; i++) buf[i] = rawStr.charCodeAt(i);
       const blob = new Blob([buf], { type: "application/octet-stream" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = d.ipsx_filename || "still_clone_ipsx.bin";
-      a.click();
-      URL.revokeObjectURL(url);
+      triggerDownloadBlob(blob, d.ipsx_filename || "still_clone_ipsx.bin");
     });
 
 

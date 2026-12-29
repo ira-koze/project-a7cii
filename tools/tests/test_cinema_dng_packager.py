@@ -608,6 +608,66 @@ class TestValidatorFailureDetectionAndSecurity(unittest.TestCase):
             ])
             self.assertEqual(rc_bad, 1)
 
+    def test_security_unc_no_premature_mkdir_tiff_tag_types_sidecar_and_csv_formula(self) -> None:
+        from unittest import mock
+
+        # 1. UNC / device / control paths rejected BEFORE any OS call
+        for bad in (r"\\server\share\in", "//server/share", r"\\?\C:\in", "/tmp/a\x07b"):
+            with self.assertRaises(ValueError):
+                cdp.validate_existing_dir(bad)
+            with self.assertRaises(ValueError):
+                cdp.validate_output_dir(bad)
+
+        # 2. Empty input_dir MUST fail BEFORE creating output_dir!
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            empty_in = root / "empty_in"
+            empty_in.mkdir()
+            uncreated_out = root / "must_not_exist"
+            with self.assertRaisesRegex(ValueError, "No .ARW files"):
+                cdp.package_arw_burst(input_dir=empty_in, output_dir=uncreated_out)
+            self.assertFalse(uncreated_out.exists())
+
+            # 3. Malformed TIFF tag type/count and non-dict sidecar JSON report clean errors (zero crashes!)
+            in_dir = root / "in"
+            out_dir = root / "out"
+            in_dir.mkdir()
+            px = _make_pattern_pixels(32, 32, seed=7)
+            (in_dir / "IMG_0001.ARW").write_bytes(_make_synthetic_sony_arw(32, 32, px))
+            cdp.package_arw_burst(input_dir=in_dir, output_dir=out_dir, clip_id="C0099")
+            seq_dir = out_dir / "C0099"
+            # Corrupt sidecar to JSON list instead of dict
+            (seq_dir / "C0099_CDNG.JSON").write_text("[1, 2, 3]\n", encoding="utf-8")
+            val_res = cdp.validate_cinemadng_sequence(seq_dir)
+            self.assertFalse(val_res["ok"])
+            self.assertTrue(any("object" in e for e in val_res["errors"]), msg=val_res["errors"])
+
+            # Mutate ImageWidth (tag 256) in DNG IFD0 from LONG(4) x1 to ASCII(2) x4 -> must return clean error, not crash!
+            dng_p = seq_dir / "C0099_000001.DNG"
+            raw = bytearray(dng_p.read_bytes())
+            ifd0_off = struct.unpack_from("<I", raw, 4)[0]
+            nent = struct.unpack_from("<H", raw, ifd0_off)[0]
+            for i in range(nent):
+                eoff = ifd0_off + 2 + i * 12
+                tag = struct.unpack_from("<H", raw, eoff)[0]
+                if tag == 256:
+                    struct.pack_into("<HHI", raw, eoff, 256, 2, 4)
+                    raw[eoff + 8 : eoff + 12] = b"bad\x00"
+            dng_p.write_bytes(bytes(raw))
+            tags, errs = cdp.parse_and_validate_cdng_frame(dng_p)
+            self.assertTrue(any("256" in e for e in errs), msg=errs)
+
+            # 4. Symlink destination rejected on --json-report
+            with mock.patch.object(cdp, "_is_symlink_or_junction", return_value=True):
+                with self.assertRaises(ValueError):
+                    cdp._write_json_report(root / "rep.json", {"ok": True})
+
+        # 5. CSV formula neutralization
+        csv_out = cdp.build_resolve_manifest_csv({"Lens": "=HYPERLINK(\"x\")", "Comments": "+1+1", "Scene": "@A"})
+        self.assertIn("'=HYPERLINK", csv_out)
+        self.assertIn("'+1+1", csv_out)
+        self.assertIn("'@A", csv_out)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

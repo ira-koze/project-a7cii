@@ -401,6 +401,85 @@ class TestSdProfileSync(unittest.TestCase):
         with self.assertRaises(S.ProfileError):
             S.validate_profile_dict(bad_prof2)
 
+    def test_unc_symlink_basename_errors_lock_release_and_wave44_schema(self) -> None:
+        import threading
+        import time
+        from unittest import mock
+
+        # 1. UNC/device paths and symlinks rejected BEFORE .resolve(), with basename-only errors
+        for bad_unc in ("\\\\server\\share\\sd", "//server/share/sd", "\\\\?\\C:\\sd", "/tmp/bad\x00sd"):
+            with self.assertRaises(S.ProfileError) as cm:
+                S.resolve_sd_profile_path(bad_unc)
+            self.assertNotIn("server", str(cm.exception))
+
+        with tempfile.TemporaryDirectory() as td:
+            missing = Path(td) / "missing_secret_card"
+            with self.assertRaises(S.ProfileError) as cm_miss:
+                S.resolve_sd_profile_path(missing)
+            self.assertNotIn(str(Path(td)), str(cm_miss.exception))
+            self.assertIn("missing_secret_card", str(cm_miss.exception))
+
+            sd = Path(td) / "sd_card"
+            (sd / "PRIVATE" / "CINEMALAB").mkdir(parents=True)
+            prof_file = sd / "PRIVATE" / "CINEMALAB" / "PROFILE.JSON"
+            prof_file.write_text("{}", encoding="utf-8")
+            # Symlink PROFILE.JSON MUST be caught BEFORE .resolve()
+            orig_check = S._is_symlink_or_junction
+            with mock.patch.object(S, "_is_symlink_or_junction", side_effect=lambda p: p == prof_file or orig_check(p)):
+                with self.assertRaises(S.ProfileError):
+                    S.resolve_sd_profile_path(sd)
+
+        # 2. AutoRestoreWatcher releases self._lock during _suite_executor (zero /api/status deadlock!)
+        entered = threading.Event()
+        release = threading.Event()
+        acquired_log: list[str] = []
+        prof = S.build_profile(profile_name="lock_test", preset="flagship")
+        cam_msc = S.UsbCameraDevice(vid=0x054C, pid=0x0E8A, mode="msc_ready", label="ILCE-7CM2")
+
+        def _slow_exec(argv: list[str]) -> tuple[int, str]:
+            entered.set()
+            release.wait(timeout=3.0)
+            return 0, "ok"
+
+        w = S.AutoRestoreWatcher(
+            profile_loader=lambda: prof,
+            suite_executor=_slow_exec,
+            usb_probe=lambda: [cam_msc],
+            settle_sec=0.0,
+            session_acquire=lambda: (acquired_log.append("acq"), True)[1],
+            session_release=lambda: acquired_log.append("rel"),
+        )
+        t = threading.Thread(target=w.poll_once, daemon=True)
+        t.start()
+        self.assertTrue(entered.wait(timeout=2.0))
+        t_snap0 = time.monotonic()
+        snap = w.status_snapshot()
+        self.assertLess(time.monotonic() - t_snap0, 0.5)
+        self.assertEqual(snap["state"], "restoring")
+        release.set()
+        t.join(timeout=2.0)
+        self.assertEqual(acquired_log, ["acq", "rel"])
+
+        # 3. Wave 33-44 config keys & FF60 engines synced + anamorphic_ibis conflict rejection
+        self.assertIn("og58k_50p", S.ALLOWED_FF60_ENGINES)
+        self.assertIn("lab_raw_video", S.ALLOWED_FF60_ENGINES)
+        p44 = S.build_profile(
+            profile_name="wave44_rig",
+            preset="flagship",
+            suite_overrides={
+                "anamorphic_ibis": True,
+                "freed_vp": True,
+                "instax_print": True,
+                "disabled_modules": ["rec_mag", "swipe_clean_ui", "shutter_sound"],
+            },
+        )
+        for fl in ("--anamorphic-ibis", "--freed-vp", "--instax-print", "--no-rec-mag", "--no-swipe-clean-ui", "--no-shutter-sound"):
+            self.assertIn(fl, p44["cli_args_preview"])
+        with self.assertRaises(S.ProfileError):
+            S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "af_spot": True, "wake_heal": False})
+        with self.assertRaises(S.ProfileError):
+            S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "ff60_engine": "highfps_scope", "wake_heal": False})
+
 
 if __name__ == "__main__":
     unittest.main()

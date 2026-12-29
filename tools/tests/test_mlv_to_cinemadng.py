@@ -380,6 +380,51 @@ class TestMlvToCinemaDNG(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "symlink"):
                     conv.resolve_safe_input_file(sym_in, base_dir=td_p)
 
+    def test_lj92_max_pixels_mlv_cap_tiff_lengths_and_validate_symlink_skip(self) -> None:
+        from unittest import mock
+
+        # 1. LJ92 16384x16384 exceeds MAX_PIXELS (36M) and MUST fail BEFORE allocating pixels!
+        sof3_huge = bytes([0xFF, 0xD8, 0xFF, 0xC3, 0x00, 0x08, 12, 0x40, 0x00, 0x20, 0x00, 2])  # 16384 x 16384
+        dht_min = bytes([0xFF, 0xC4, 0x00, 0x14, 0x00] + [1] + [0] * 15 + [0])
+        sos_min = bytes([0xFF, 0xDA, 0x00, 0x04, 0x00, 0x00, 0x00] + [0] * 40)
+        with self.assertRaisesRegex(ValueError, "invalid geometry"):
+            conv.decode_lj92(sof3_huge + dht_min + sos_min)
+
+        # 2. Oversized MLV rejected cleanly before read_bytes
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            fake_big = td_p / "big.mlv"
+            fake_big.write_bytes(b"MLVI" + b"\x00" * 60)
+            with mock.patch.object(conv, "MAX_MLV_BYTES", 32):
+                with self.assertRaisesRegex(ValueError, "max file size"):
+                    conv.parse_mlv(fake_big)
+
+            # 3. Malformed TIFF tag type/length raises ValueError (never struct.error)
+            px = struct.pack("<256H", *_make_bayer_pixels(16, 16, 0))
+            dng_bytes = bytearray(conv.build_cinemadng_bytes(px, 16, 16))
+            ifd_off = struct.unpack_from("<I", dng_bytes, 4)[0]
+            cnt = struct.unpack_from("<H", dng_bytes, ifd_off)[0]
+            for i in range(cnt):
+                eoff = ifd_off + 2 + i * 12
+                tag = struct.unpack_from("<H", dng_bytes, eoff)[0]
+                if tag == 258:
+                    # Corrupt BitsPerSample to BYTE x1 (len=1 != 2)
+                    struct.pack_into("<HHI", dng_bytes, eoff, 258, 1, 1)
+            bad_dng = td_p / "bad_tag.dng"
+            bad_dng.write_bytes(bytes(dng_bytes))
+            with self.assertRaises(ValueError):
+                conv.validate_cinemadng_file(bad_dng)
+
+            # 4. --validate directory scan skips symlinks
+            good_dir = td_p / "seq"
+            good_dir.mkdir()
+            (good_dir / "A_000000.dng").write_bytes(conv.build_cinemadng_bytes(px, 16, 16))
+            (good_dir / "Z_sym.dng").write_bytes(b"not-a-dng")
+            orig_sym = conv._is_symlink_or_junction
+            with mock.patch.object(conv, "_is_symlink_or_junction", side_effect=lambda p: p.name == "Z_sym.dng" or orig_sym(p)):
+                rc = conv.main(["--validate", str(good_dir)])
+            self.assertEqual(rc, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

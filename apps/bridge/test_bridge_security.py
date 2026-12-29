@@ -23,6 +23,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import struct
 import sys
 import tempfile
@@ -356,7 +357,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "44.2")
+        self.assertEqual(data["suite_version"], "44.3")
         preset_ids = [p["id"] for p in data["presets"]]
         self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
         for flag in (
@@ -689,6 +690,367 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             self.assertIn(needle, inst_text)
         for needle in ("--watch-auto-restore", "--bind 0.0.0.0", "--token-file /etc/a7cii-bridge/token", "PYTHONDONTWRITEBYTECODE=1"):
             self.assertIn(needle, svc_text)
+
+        # Hardened Pi installer & systemd unit assertions
+        for needle in (
+            "pwd -P",
+            "^/[A-Za-z0-9._/-]+$",
+            "-L \"${TOKEN_FILE}\"",
+            "a7cii-bridge",
+            "054c",
+            "0e8a",
+            "0336",
+            "StateDirectory=a7cii-bridge",
+            "--profile-path ${PROFILE_PATH}",
+            "systemctl restart",
+            "WorkingDirectory=${INSTALL_DIR}",
+            "ExecStart=/usr/bin/python3 -B \"${BRIDGE_PY}\"",
+            "NoNewPrivileges=true",
+            "ProtectKernelTunables=true",
+            "ProtectKernelModules=true",
+            "ProtectControlGroups=true",
+            "RestrictSUIDSGID=true",
+            "UMask=0077",
+        ):
+            self.assertIn(needle, inst_text, msg=f"Missing hardening directive in install_pi_dongle.sh: {needle}")
+        for needle in (
+            "User=a7cii-bridge",
+            "Group=a7cii-bridge",
+            "StateDirectory=a7cii-bridge",
+            "--profile-path /var/lib/a7cii-bridge/profile.json",
+            "WorkingDirectory=/opt/sony-a7cii-feature-research",
+            "ExecStart=/usr/bin/python3 -B \"/opt/sony-a7cii-feature-research/apps/bridge/bridge_server.py\"",
+            "NoNewPrivileges=true",
+            "ProtectKernelTunables=true",
+            "ProtectKernelModules=true",
+            "ProtectControlGroups=true",
+            "RestrictSUIDSGID=true",
+            "UMask=0077",
+        ):
+            self.assertIn(needle, svc_text, msg=f"Missing hardening directive in a7cii-pocket-dongle.service: {needle}")
+        # Per systemd.exec(5), WorkingDirectory= must NOT be double-quoted
+        self.assertNotIn('WorkingDirectory="', inst_text)
+        self.assertNotIn('WorkingDirectory="', svc_text)
+
+    def test_loopback_host_header_regex_and_global_rejection(self) -> None:
+        for good in ("127.0.0.1", "127.0.0.1:8742", "localhost", "localhost:8742", "[::1]", "[::1]:8742"):
+            self.assertTrue(B.is_valid_loopback_host_header(good), msg=good)
+        for bad in (None, "", "[::1].evil", "[::1].evil:8742", "127.0.0.1:evil", "127.0.0.1:99999", "127.0.0.1:0", "evil.example.com"):
+            self.assertFalse(B.is_valid_loopback_host_header(bad), msg=repr(bad))
+
+        def _send_raw_http(port: int, raw_req: bytes) -> bytes:
+            with socket.create_connection(("127.0.0.1", port), timeout=3.0) as s:
+                s.sendall(raw_req)
+                chunks: list[bytes] = []
+                while True:
+                    data = s.recv(4096)
+                    if not data:
+                        break
+                    chunks.append(data)
+                return b"".join(chunks)
+
+        # Exact bound-port enforcement in helper
+        self.assertTrue(B.is_valid_loopback_host_header(f"127.0.0.1:{self.local_port}", expected_port=self.local_port))
+        self.assertFalse(B.is_valid_loopback_host_header("127.0.0.1:9999", expected_port=self.local_port))
+        self.assertFalse(B.is_valid_loopback_host_header("127.0.0.1", expected_port=self.local_port))
+        self.assertTrue(B.is_valid_loopback_host_header("127.0.0.1", expected_port=80))
+
+        # Missing, duplicate, wrong-port, portless, and malicious Hosts MUST be rejected globally on loopback bind (403, 0 token leak)
+        probes = (
+            b"GET /health HTTP/1.1\r\nConnection: close\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: 127.0.0.1:9999\r\nConnection: close\r\n\r\n",
+            f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{self.local_port}\r\nHost: untrusted.example\r\nConnection: close\r\n\r\n".encode("ascii"),
+            b"GET /remote HTTP/1.1\r\nHost: [::1].evil\r\nConnection: close\r\n\r\n",
+            b"GET /remote HTTP/1.1\r\nHost: 127.0.0.1:evil\r\nConnection: close\r\n\r\n",
+            b"GET /static/remote.css HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+            b"POST /api/jobs HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        )
+        for probe in probes:
+            raw_resp = _send_raw_http(self.local_port, probe)
+            first_line = raw_resp.split(b"\r\n", 1)[0]
+            self.assertIn(b"403", first_line, msg=f"Expected 403 for {probe!r}, got {first_line!r}")
+            self.assertNotIn(self.local_token.encode("utf-8"), raw_resp)
+
+        # Framing, NaN/Infinity, Server header, JSON send_error, SSE full-queue finish, and Windows reuse parity
+        te_get = _send_raw_http(
+            self.local_port,
+            f"GET /health HTTP/1.1\r\nHost: 127.0.0.1:{self.local_port}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n".encode("ascii"),
+        )
+        self.assertIn(b"501", te_get.split(b"\r\n", 1)[0])
+        self.assertIn(b"Server: A7CIIBridge", te_get)
+        self.assertNotIn(b"BaseHTTP", te_get)
+
+        te_post = _send_raw_http(
+            self.local_port,
+            f"POST /api/plan HTTP/1.1\r\nHost: 127.0.0.1:{self.local_port}\r\nAuthorization: Bearer {self.local_token}\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}".encode("ascii"),
+        )
+        self.assertIn(b"501", te_post.split(b"\r\n", 1)[0])
+
+        dup_cl = _send_raw_http(
+            self.local_port,
+            f"POST /api/plan HTTP/1.1\r\nHost: 127.0.0.1:{self.local_port}\r\nAuthorization: Bearer {self.local_token}\r\nContent-Length: 2\r\nContent-Length: 9999\r\nConnection: close\r\n\r\n{{}}".encode("ascii"),
+        )
+        self.assertIn(b"400", dup_cl.split(b"\r\n", 1)[0])
+
+        nan_resp = _send_raw_http(
+            self.local_port,
+            f"POST /api/auto-restore HTTP/1.1\r\nHost: 127.0.0.1:{self.local_port}\r\nAuthorization: Bearer {self.local_token}\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{{\"cooldown_sec\":NaN}}".encode("ascii"),
+        )
+        self.assertIn(b"400", nan_resp.split(b"\r\n", 1)[0])
+
+        put_resp = _send_raw_http(
+            self.local_port,
+            f"PUT /health HTTP/1.1\r\nHost: 127.0.0.1:{self.local_port}\r\nConnection: close\r\n\r\n".encode("ascii"),
+        )
+        self.assertIn(b"501", put_resp.split(b"\r\n", 1)[0])
+        self.assertIn(b"application/json", put_resp)
+        self.assertNotIn(b"<html", put_resp.lower())
+
+        self.assertEqual(B.BoundedThreadingHTTPServer.allow_reuse_address, (os.name != "nt"))
+
+        # Full-queue SSE finish MUST guarantee delivery of 'done' + None sentinel
+        job = B.JobState(job_id="0123456789abcdef", mode="multi", family="NTSC", action="selftest", cli_args=[])
+        _, q = job.subscribe()
+        assert q is not None
+        for i in range(300):
+            job.emit_line(f"line {i}")
+        self.assertEqual(q.qsize(), 256)
+        job.finish(0)
+        drained: list[object] = []
+        while not q.empty():
+            drained.append(q.get_nowait())
+        self.assertIn(None, drained)
+        self.assertTrue(any(isinstance(x, tuple) and x[0] == "done" for x in drained))
+
+    def test_rate_limiter_bounds_locked_map_and_global_lan_cap(self) -> None:
+        rt = B.BridgeRuntime(
+            token="rate-limit-test-token-0123456789abcdef",
+            lan_enabled=True,
+            auth_fail_max=2,
+            auth_global_fail_max=1000,
+            auth_window_sec=60.0,
+            auth_lockout_sec=60.0,
+        )
+        t0 = 1000.0
+        for i in range(B.AUTH_TRACKED_IPS_MAX + 50):
+            ip = f"10.0.{i // 256}.{i % 256}"
+            rt.record_auth_failure(ip, now=t0)
+            rt.record_auth_failure(ip, now=t0)
+        self.assertLessEqual(len(rt._auth_locked_until), B.AUTH_TRACKED_IPS_MAX)
+        self.assertLessEqual(len(rt._auth_failures), B.AUTH_TRACKED_IPS_MAX)
+        # Expired entries are swept once clock passes lockout
+        self.assertEqual(rt.is_auth_throttled("10.0.0.1", now=t0 + 120.0), 0.0)
+        self.assertEqual(len(rt._auth_locked_until), 0)
+
+        # Global LAN failed-auth cap throttles brand-new spoofed IPs
+        rt_global = B.BridgeRuntime(
+            token="global-cap-test-token-0123456789abcdef",
+            lan_enabled=True,
+            auth_fail_max=5,
+            auth_global_fail_max=6,
+            auth_window_sec=60.0,
+            auth_lockout_sec=30.0,
+        )
+        for i in range(6):
+            rt_global.record_auth_failure(f"192.168.1.{i + 1}", now=2000.0)
+        self.assertGreater(rt_global.is_auth_throttled("192.168.1.250", now=2001.0), 0.0)
+        self.assertEqual(rt_global.is_auth_throttled("192.168.1.250", now=2035.0), 0.0)
+
+    def test_token_file_hides_raw_token_from_startup_logs(self) -> None:
+        secret_tok = "SuperSecretTokenValue0123456789ABCDEFGH"
+        uri = f"a7cii-bridge://192.168.1.10:8742?token={secret_tok}"
+        t_line, u_line = B.format_startup_token_lines(secret_tok, uri, from_token_file=True)
+        self.assertNotIn(secret_tok, t_line)
+        self.assertNotIn(secret_tok, u_line)
+        self.assertIn("<loaded from token file; hidden from logs>", t_line)
+        self.assertIn("<loaded from token file; hidden from logs>", u_line)
+        t_open, u_open = B.format_startup_token_lines(secret_tok, uri, from_token_file=False)
+        self.assertIn(secret_tok, t_open)
+        self.assertIn(secret_tok, u_open)
+
+    def test_slate_vitals_and_screen_grab_symlink_and_size_caps(self) -> None:
+        # Slate rejects symlinked targets and leaves zero stray .tmp files
+        sd_dir = self.tmp / "sd_sym_test"
+        (sd_dir / "PRIVATE" / "CINEMALAB").mkdir(parents=True)
+        rt = B.BridgeRuntime(
+            token="slate-sec-tok-0123456789abcdefgh",
+            profile_path=self.tmp / "slate_prof" / "profile.json",
+            sd_root=sd_dir,
+        )
+        with mock.patch.object(B, "_is_symlink_or_junction", return_value=True):
+            st, body = rt.save_slate_payload({"roll": "Z009"})
+            self.assertEqual(st, 200)
+            self.assertFalse(body["persisted"])
+            self.assertFalse(body["sd_synced"])
+            vitals = rt.remote_vitals_payload()
+            self.assertFalse(vitals["available"])
+
+        st_ok, body_ok = rt.save_slate_payload({"roll": "B002", "scene": "04", "take": "01"})
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(body_ok["persisted"])
+        self.assertTrue(body_ok["sd_synced"])
+        self.assertEqual(list((sd_dir / "PRIVATE" / "CINEMALAB").glob("*.tmp")), [])
+
+        # Screen-grab 4 MiB cap rejects oversized PNG reads
+        self.assertEqual(B.MAX_SCREEN_GRAB_BYTES, 4 * 1024 * 1024)
+        big_file = self.tmp / "oversized.png"
+        big_file.write_bytes(b"\x00" * (B.MAX_SCREEN_GRAB_BYTES + 16))
+        self.assertIsNone(B._safe_read_bounded_bytes(big_file, B.MAX_SCREEN_GRAB_BYTES))
+
+    def test_handler_timeout_and_bounded_connection_semaphore(self) -> None:
+        handler_cls = B.make_handler_class(self.local_rt)
+        self.assertEqual(handler_cls.timeout, 15.0)
+        # Verify BoundedThreadingHTTPServer enforces max_connections with 503
+        cap_rt = B.BridgeRuntime(token="cap-tok-0123456789abcdefgh", lan_enabled=False)
+        cap_srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=cap_rt, max_connections=1)
+        cap_port = cap_srv.server_address[1]
+        cap_thr = threading.Thread(target=cap_srv.serve_forever, daemon=True)
+        cap_thr.start()
+        try:
+            # Hold the sole connection slot open with an idle TCP client
+            with socket.create_connection(("127.0.0.1", cap_port), timeout=3.0) as holder:
+                holder.sendall(b"GET /health HTTP/1.1\r\n")  # incomplete headers keep handler active
+                time.sleep(0.08)
+                st2, _, raw2 = self._raw_req(cap_port, "GET", "/health")
+                self.assertEqual(st2, 503)
+                self.assertIn(b"limit reached", raw2)
+            # Once holder closes, new requests succeed cleanly
+            time.sleep(0.08)
+            st3, _, _ = self._raw_req(cap_port, "GET", "/health")
+            self.assertEqual(st3, 200)
+        finally:
+            cap_srv.shutdown()
+            cap_srv.server_close()
+            cap_thr.join(timeout=2)
+
+    def test_lut_push_equals_flag_putback_last_and_dynamic_denominators(self) -> None:
+        # Missing flags synced into V31_SUPPORTED_FLAGS
+        for flag in ("--no-swipe-clean-ui", "--no-shutter-sound", "--lab-scope120p", "--lab-raw-video"):
+            self.assertIn(flag, B.V31_SUPPORTED_FLAGS)
+
+        # LUT push passes --name=<display_name> safely even with leading dash
+        auth = {"Authorization": f"Bearer {self.local_token}"}
+        st_l, _, raw_l = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/remote/lut-push",
+            body={"cube_text": _make_valid_cube(17), "slot": 2, "name": "-LeadingDash", "usb_send": False},
+            headers=auth,
+        )
+        self.assertEqual(st_l, 202)
+        snap_l = self._wait_job(self.local_port, self.local_token, json.loads(raw_l.decode("utf-8"))["job_id"])
+        self.assertIn("--name=-LeadingDash", snap_l["cli_args"])
+        self.assertNotIn("--name", snap_l["cli_args"])
+
+        # Dynamic telemetry total_steps matches apply_a7cii_suite.py (58, not hardcoded 28)
+        st_t, _, raw_t = self._raw_req(
+            self.local_port,
+            "POST",
+            "/api/remote/telemetry",
+            body={"pal": False, "live": False},
+            headers=auth,
+        )
+        self.assertEqual(st_t, 202)
+        tel_created = json.loads(raw_t.decode("utf-8"))
+        self.assertGreaterEqual(tel_created["total_steps"], 57)
+        self._wait_job(self.local_port, self.local_token, tel_created["job_id"])
+
+        # Put-Back defaults to --putback-last with dynamic total_steps when last_applied_suite.json exists
+        last_json = self.tmp / "last_applied_suite.json"
+        last_json.write_text(
+            json.dumps({
+                "mode": "multi",
+                "family": "NTSC",
+                "steps": [[37, f"mod_{i}", "a" * 64] for i in range(19)],
+            }),
+            encoding="utf-8",
+        )
+        recorded: list[list[str]] = []
+
+        def _rec_runner(args: list[str], job: B.JobState) -> int:
+            recorded.append(list(args))
+            return 0
+
+        pb_rt = B.BridgeRuntime(
+            token="pb-last-tok-0123456789abcdefgh",
+            runner=_rec_runner,
+            last_applied_suite_path=last_json,
+            lan_enabled=False,
+        )
+        st_pb, created_pb = pb_rt.start_remote_putback({"mode": "multi", "live": False})
+        self.assertEqual(st_pb, 202)
+        self.assertEqual(created_pb["cli_args"], ["--putback-last", "--selftest"])
+        self.assertEqual(created_pb["total_steps"], 19)
+        for _ in range(100):
+            j = pb_rt.get_job(created_pb["job_id"])
+            if j and j.snapshot()["status"] != "running":
+                break
+            time.sleep(0.01)
+        self.assertEqual(recorded[-1], ["--putback-last", "--selftest"])
+
+    def test_auto_restore_watcher_and_http_job_usb_mutual_exclusion(self) -> None:
+        entered = threading.Event()
+        release = threading.Event()
+        watcher_calls: list[list[str]] = []
+        http_calls: list[list[str]] = []
+
+        def _blocking_watcher_exec(cli_args: list[str]) -> tuple[int, str]:
+            watcher_calls.append(list(cli_args))
+            entered.set()
+            release.wait(timeout=3.0)
+            return 0, "ok"
+
+        def _http_runner(cli_args: list[str], job: B.JobState) -> int:
+            http_calls.append(list(cli_args))
+            return 0
+
+        rt = B.BridgeRuntime(
+            token="usb-mutex-tok-0123456789abcdefgh",
+            runner=_http_runner,
+            profile_path=self.tmp / "mutex_prof" / "profile.json",
+            auto_restore_enabled=True,
+            auto_restore_executor=_blocking_watcher_exec,
+            lan_enabled=False,
+        )
+        self.assertIsNotNone(rt.watcher)
+        assert rt.watcher is not None
+
+        # 1. While AutoRestoreWatcher holds USB mutex, HTTP job MUST get 409 Conflict
+        t = threading.Thread(target=rt.watcher._suite_executor, args=(["--mode", "multi", "--go"],), daemon=True)
+        t.start()
+        self.assertTrue(entered.wait(timeout=2.0))
+        self.assertTrue(rt.has_active_job())
+        st_conflict, resp_conflict = rt.start_job({"mode": "multi", "action": "selftest"})
+        self.assertEqual(st_conflict, 409)
+        self.assertEqual(http_calls, [])
+        release.set()
+        t.join(timeout=2.0)
+        self.assertFalse(rt.has_active_job())
+
+        # 2. While HTTP job holds USB mutex, AutoRestoreWatcher executor MUST refuse to run concurrently
+        http_entered = threading.Event()
+        http_release = threading.Event()
+
+        def _blocking_http_runner(cli_args: list[str], job: B.JobState) -> int:
+            http_entered.set()
+            http_release.wait(timeout=3.0)
+            return 0
+
+        rt.runner = _blocking_http_runner
+        st_ok, created = rt.start_job({"mode": "multi", "action": "selftest"})
+        self.assertEqual(st_ok, 202)
+        self.assertTrue(http_entered.wait(timeout=2.0))
+        rc_busy, msg_busy = rt.watcher._suite_executor(["--mode", "multi", "--go"])
+        self.assertNotEqual(rc_busy, 0)
+        self.assertIn("busy", msg_busy.lower())
+        self.assertEqual(len(watcher_calls), 1)  # did NOT execute a second concurrent USB call
+        http_release.set()
+        for _ in range(100):
+            j = rt.get_job(created["job_id"])
+            if j and j.snapshot()["status"] != "running":
+                break
+            time.sleep(0.01)
 
     def test_zero_shell_true_zero_cdn_and_zero_personal_leaks_across_bridge_tree(self) -> None:
         # Dynamically construct forbidden strings so this test file stays 100% clean-room

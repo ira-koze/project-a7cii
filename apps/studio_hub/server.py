@@ -21,6 +21,7 @@ import importlib.util
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
+import ipaddress
 import json
 import math
 import os
@@ -56,6 +57,7 @@ MAX_STILL_BODY_BYTES = 12 * 1024 * 1024
 MAX_DOCTOR_BODY_BYTES = 2 * 1024 * 1024
 MAX_DOCTOR_FILES = 32
 MAX_LOG_LINES = 800
+MAX_TELEMETRY_ROWS = 512
 MAX_JOB_HISTORY = 48
 MAX_SSE_SUBSCRIBERS = 16
 CANCEL_KILL_TIMEOUT_SEC = 3.0
@@ -68,13 +70,8 @@ THERMAL_SHIELD_THRESHOLD_C = 48.0
 MAX_THERMAL_CSV_ROWS = 10000
 MAX_THERMAL_SERIES_POINTS = 240
 MAX_ORGANIZER_PREVIEW_ACTIONS = 200
-_PII_PATH_RE = re.compile(
-    r"(?:[A-Za-z]:\\[Uu]sers\\[^\\/\s\"']+|[A-Za-z]:/[Uu]sers/[^\\/\s\"']+|/[Uu]sers/[^/\s\"']+|/home/[^/\s\"']+)",
-)
-
-
 def _redact_error_paths(msg: str) -> str:
-    return _PII_PATH_RE.sub("<redacted-path>", str(msg or ""))
+    return M.redact_error_paths(str(msg or ""))
 
 
 ALLOWED_MACOS_USB_SCRIPT_NAMES: frozenset[str] = frozenset({
@@ -166,12 +163,18 @@ def resolve_tool_python(tools: dict[str, Any] | None = None) -> str:
             return str(cand)
 
     repo_roots: list[Path] = []
+    mod_root = os.environ.get("A7CII_MOD_ROOT", "").strip()
+    if mod_root:
+        repo_roots.append(Path(mod_root).expanduser().resolve())
     if tools:
         for key in ("suite_script", "setup_script", "mlut_pusher", "screen_grabber"):
             sp = tools.get(key)
             if isinstance(sp, Path):
                 repo_roots.append(sp.parent.parent)
-    repo_roots.extend([HERE.parent.parent, Path.cwd()])
+    if getattr(sys, "frozen", False):
+        repo_roots.append(Path(sys.executable).resolve().parent)
+    else:
+        repo_roots.append(HERE.parent.parent)
 
     raw_cands: list[Path] = []
     if not getattr(sys, "frozen", False):
@@ -359,6 +362,15 @@ def classify_macos_usb_error(
     return None, raw_err, None
 
 
+def _check_posix_script_permissions(script_path: Path, *, mode_override: int | None = None) -> None:
+    """On POSIX, reject group- or world-writable scripts before privileged macOS elevation."""
+    if mode_override is None and os.name != "posix":
+        return
+    mode = int(mode_override) if mode_override is not None else script_path.stat().st_mode
+    if mode & (stat.S_IWGRP | stat.S_IWOTH):
+        raise ValueError("Refused macOS elevation: target script is group- or world-writable.")
+
+
 def _validate_macos_usb_elevation_target(
     py_exe: Path | str,
     script_path: Path,
@@ -367,10 +379,13 @@ def _validate_macos_usb_elevation_target(
     allowed_scripts: Sequence[Path],
     extra_tokens: Sequence[str] = (),
 ) -> tuple[str, Path, str, list[str]]:
+    if M.is_symlink_or_junction(script_path):
+        raise ValueError("Refused macOS elevation: symlink target script is not allowed.")
     resolved = script_path.resolve()
     allowed_resolved = {p.resolve() for p in allowed_scripts if isinstance(p, Path) and p.is_file()}
     if not resolved.is_file() or resolved not in allowed_resolved or resolved.name not in ALLOWED_MACOS_USB_SCRIPT_NAMES:
         raise ValueError("Refused macOS elevation: target script is not an allowlisted live USB tool.")
+    _check_posix_script_permissions(resolved)
     arg_list = [str(a) for a in argv]
     if "--go" not in arg_list and "--usb-send" not in arg_list:
         raise ValueError("Refused macOS elevation: only live USB commands (--go / --usb-send) may request admin access.")
@@ -609,16 +624,16 @@ _DIAG_SCRUB_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
         re.compile(r"\\?/mnt\\?/[a-zA-Z]\\?/[Uu]sers\\?/[^/\\\s\"'<>|,;]+"),
         "<REDACTED_HOME>",
     ),
-    # Windows drive user-home paths
+    # Windows drive user-home paths (including usernames with spaces)
     (
         "win_user_path",
-        re.compile(r"[A-Za-z]:(?:\\+|/)[Uu]sers(?:\\+|/)[^\\/\s\"'<>|,;]+"),
+        re.compile(r"[A-Za-z]:(?:\\+|/)[Uu]sers(?:\\+|/)[^\\/:\r\n\"'<>|,;=()]+(?=(?:\\+|/)|[\r\n\"'<>|,;=()]|$)|[A-Za-z]:(?:\\+|/)[Uu]sers(?:\\+|/)[^\\/\s\"'<>|,;]+"),
         "<REDACTED_HOME>",
     ),
-    # POSIX home paths
+    # POSIX home paths (including usernames with spaces)
     (
         "posix_user_path",
-        re.compile(r"(?<![A-Za-z0-9_])\\?/(?:[Uu]sers|home)\\?/[^/\\\s\"'<>|,;]+"),
+        re.compile(r"(?<![A-Za-z0-9_])\\?/(?:[Uu]sers|home)\\?/[^/\\:\r\n\"'<>|,;=()]+(?=(?:\\?/)|[\r\n\"'<>|,;=()]|$)|(?<![A-Za-z0-9_])\\?/(?:[Uu]sers|home)\\?/[^/\\\s\"'<>|,;]+"),
         "<REDACTED_HOME>",
     ),
     # Explicit username / hostname KV pairs (quoted & JSON-escaped quotes; backslash-safe)
@@ -654,6 +669,9 @@ _DIAG_SCRUB_RULES: tuple[tuple[str, re.Pattern[str], str], ...] = (
 )
 
 _DIAG_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_DIAG_IPV6_CAND_RE = re.compile(
+    r"(?<![0-9A-Fa-f:])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?:\.\d{1,3}){0,3}(?:%[A-Za-z0-9_.-]+)?)(?![0-9A-Fa-f:])"
+)
 
 
 def _active_host_home_variants() -> list[str]:
@@ -731,6 +749,27 @@ def scrub_diagnostics_text(
         out, n = pat.subn("<REDACTED_USER>", out)
         if n:
             counts["host_user"] = counts.get("host_user", 0) + n
+
+    ipv6_hits = 0
+
+    def _sub_ipv6(match: re.Match[str]) -> str:
+        nonlocal ipv6_hits
+        raw_tok = match.group(1)
+        addr_str = raw_tok.split("%", 1)[0]
+        if "::" not in addr_str and addr_str.count(":") < 6:
+            return raw_tok
+        try:
+            addr = ipaddress.IPv6Address(addr_str)
+        except ValueError:
+            return raw_tok
+        if addr.is_loopback or addr.is_unspecified:
+            return raw_tok
+        ipv6_hits += 1
+        return "<REDACTED_IP>"
+
+    out = _DIAG_IPV6_CAND_RE.sub(_sub_ipv6, out)
+    if ipv6_hits:
+        counts["ipv6"] = counts.get("ipv6", 0) + ipv6_hits
 
     ip_hits = 0
 
@@ -1190,63 +1229,35 @@ _QR_CUSTOM_TAG_RE = re.compile(r"^[A-Za-z0-9_./:@ +\-]{1,56}$")
 
 
 def _reject_symlink_ancestors(target: Path, stop_at: Path | None = None, context_label: str = "thermal telemetry path") -> None:
-    cur = target
-    seen: set[Path] = set()
-    while cur not in seen:
-        seen.add(cur)
-        if cur.is_symlink():
-            try:
-                res = str(cur.resolve(strict=True))
-            except OSError:
-                res = ""
-            if not res.startswith("/private/"):
-                raise ValueError(f"Symlink rejected in {context_label}: {cur.name or 'path'}")
-        if stop_at is not None and cur == stop_at:
-            break
-        if cur.parent == cur:
-            break
-        cur = cur.parent
+    M.reject_symlink_or_junction_ancestors(target, stop_at=stop_at, context_label=context_label)
 
 
 def _resolve_safe_organizer_dir(raw_path: Any, *, must_exist: bool, field_name: str) -> Path:
-    """Strictly validate a directory path for Clean Media Organizer (no traversal, NULs, or symlinks)."""
-    if not isinstance(raw_path, str):
-        raise ValueError(f"Field '{field_name}' must be a directory path string.")
-    cleaned = raw_path.strip()
-    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
-        cleaned = cleaned[1:-1].strip()
-    if not cleaned or any(ord(ch) < 0x20 for ch in cleaned):
-        raise ValueError(f"Field '{field_name}' is empty or contains invalid control characters.")
-    # Reject UNC network shares (\\host\share, //host/share) and Windows device prefixes (\\?\, \\.\)
-    # BEFORE any filesystem call so Windows never issues outbound SMB/NTLM requests.
-    if cleaned.startswith(("\\\\", "//", "\\/", "/\\")):
-        raise ValueError(f"UNC network shares and Windows device paths are forbidden in '{field_name}'.")
-    segments = re.split(r"[\\/]+", cleaned)
-    if ".." in segments:
-        raise ValueError(f"Path traversal ('..') is forbidden in '{field_name}'.")
+    """Strictly validate a directory path for Clean Media Organizer (no UNC/device, traversal, NULs, or symlinks/junctions)."""
+    cleaned = M.reject_unsafe_local_path(raw_path, field_name=field_name)
 
     p = Path(cleaned).expanduser()
-    if p.is_symlink():
-        raise ValueError(f"Symlink rejected in '{field_name}': {p.name or 'path'}")
+    if M.is_symlink_or_junction(p):
+        raise ValueError(f"Symlink or junction rejected in '{field_name}': {p.name or 'path'}")
 
     if must_exist:
+        _reject_symlink_ancestors(p, context_label=f"media organizer {field_name}")
         if not p.exists():
             raise FileNotFoundError(f"Directory not found for '{field_name}': {p.name or 'folder'}")
-        _reject_symlink_ancestors(p, context_label=f"media organizer {field_name}")
         if not p.is_dir():
             raise ValueError(f"Field '{field_name}' must point to an existing directory.")
         return p.resolve(strict=True)
 
-    # Destination may not exist yet: walk up to deepest existing ancestor and reject any symlink.
+    # Destination may not exist yet: walk up to deepest existing ancestor and reject any symlink/junction.
     pending_parts: list[str] = []
     cur = p
-    while not cur.exists() and not cur.is_symlink():
+    while not cur.exists() and not M.is_symlink_or_junction(cur):
         if cur.parent == cur:
             break
         pending_parts.append(cur.name)
         cur = cur.parent
-    if cur.is_symlink():
-        raise ValueError(f"Symlink rejected in '{field_name}': {cur.name or 'path'}")
+    if M.is_symlink_or_junction(cur):
+        raise ValueError(f"Symlink or junction rejected in '{field_name}': {cur.name or 'path'}")
     if not cur.exists():
         raise FileNotFoundError(f"Parent location not found for '{field_name}'.")
     _reject_symlink_ancestors(cur, context_label=f"media organizer {field_name}")
@@ -1257,27 +1268,27 @@ def _resolve_safe_organizer_dir(raw_path: Any, *, must_exist: bool, field_name: 
 
 
 def _assert_no_symlinks_under_subtrees(root: Path, subtree_names: tuple[str, ...], role_label: str) -> None:
-    """Reject symlinked directories or files under specified top-level subtrees (no symlink escape)."""
+    """Reject symlinked/junction directories or files under specified top-level subtrees (no symlink escape)."""
     if not root.exists():
         return
-    if root.is_symlink():
-        raise ValueError(f"Symlink rejected for {role_label}: {root.name or 'folder'}")
+    if M.is_symlink_or_junction(root):
+        raise ValueError(f"Symlink or junction rejected for {role_label}: {root.name or 'folder'}")
     wanted = {n.upper() for n in subtree_names}
     for child in root.iterdir():
         if child.name.upper() not in wanted:
             continue
-        if child.is_symlink():
-            raise ValueError(f"Symlink rejected inside {role_label}: {child.name}")
+        if M.is_symlink_or_junction(child):
+            raise ValueError(f"Symlink or junction rejected inside {role_label}: {child.name}")
         if child.is_dir():
             for root_dir, dirnames, filenames in os.walk(child, followlinks=False):
                 rp = Path(root_dir)
                 for dn in dirnames:
                     dp = rp / dn
-                    if dp.is_symlink():
-                        raise ValueError(f"Symlinked subdirectory rejected inside {role_label}: {dn}")
+                    if M.is_symlink_or_junction(dp):
+                        raise ValueError(f"Symlinked subdirectory or junction rejected inside {role_label}: {dn}")
                 for fn in filenames:
                     fp = rp / fn
-                    if fp.is_symlink():
+                    if M.is_symlink_or_junction(fp):
                         raise ValueError(f"Symlinked file rejected inside {role_label}: {fn}")
 
 
@@ -1296,24 +1307,15 @@ def _assert_no_symlinks_under_organizer_dest(dst_root: Path) -> None:
 
 
 def _resolve_safe_thermal_csv_path(raw_path: str) -> Path:
-    """Strictly validate SD root or THERMAL_LOG.CSV file path (rejects traversal, NULs, symlinks, non-CSV)."""
-    if not isinstance(raw_path, str):
-        raise ValueError("Field 'path' must be a string.")
-    cleaned = raw_path.strip()
-    if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
-        cleaned = cleaned[1:-1].strip()
-    if not cleaned or "\x00" in cleaned:
-        raise ValueError("Thermal log path is empty or contains invalid NUL characters.")
-    segments = re.split(r"[\\/]+", cleaned)
-    if ".." in segments:
-        raise ValueError("Path traversal ('..') is forbidden in thermal telemetry path.")
+    """Strictly validate SD root or THERMAL_LOG.CSV file path (rejects UNC/device, traversal, NULs, symlinks/junctions, non-CSV)."""
+    cleaned = M.reject_unsafe_local_path(raw_path, field_name="path")
 
     p = Path(cleaned).expanduser()
+    if M.is_symlink_or_junction(p):
+        raise ValueError(f"Symlink or junction rejected: {p.name or 'THERMAL_LOG.CSV'}")
+    _reject_symlink_ancestors(p)
     if not p.exists():
         raise FileNotFoundError(f"Path not found: {p.name or 'THERMAL_LOG.CSV'}")
-    if p.is_symlink():
-        raise ValueError(f"Symlink rejected: {p.name}")
-    _reject_symlink_ancestors(p)
 
     if p.is_dir():
         root_resolved = p.resolve(strict=True)
@@ -1326,7 +1328,7 @@ def _resolve_safe_thermal_csv_path(raw_path: str) -> Path:
         )
         found: Path | None = None
         for cand in candidates:
-            if cand.exists() or cand.is_symlink():
+            if cand.exists() or M.is_symlink_or_junction(cand):
                 _reject_symlink_ancestors(cand, stop_at=p)
                 if cand.is_file():
                     found = cand
@@ -1642,6 +1644,38 @@ def _load_sooc_recipe_studio_module() -> Any | None:
     return None
 
 
+def _dynamic_telemetry_total_steps(family: str) -> int:
+    """Compute exact Level-36 telemetry step denominator from apply_a7cii_suite.build_telemetry_plan()."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools"):
+        if (cand / "apply_a7cii_suite.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import apply_a7cii_suite as SUITE  # type: ignore[import-not-found]
+                plan = SUITE.build_telemetry_plan(family)
+                if isinstance(plan, list) and len(plan) > 0:
+                    return len(plan)
+            except Exception:
+                break
+    return 58
+
+
+def _dynamic_setup_total_steps(profile: str) -> int:
+    """Compute exact workspace builder denominator from setup_workspace.PROFILES."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools"):
+        if (cand / "setup_workspace.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import setup_workspace as SW  # type: ignore[import-not-found]
+                prof_list = SW.PROFILES.get(profile)
+                if isinstance(prof_list, list) and len(prof_list) > 0:
+                    return len(prof_list)
+            except Exception:
+                break
+    return {"shutter-only": 1, "menus-only": 61, "flagship": 71, "all": 112}.get(profile, 71)
+
+
 def _sooc_recipe_swatches(SRS: Any, spec: Any) -> list[str]:
     """Compute 4 deterministic RGB hex preview swatches for a Beat-Fuji SOOC recipe."""
     probes = (
@@ -1747,6 +1781,7 @@ class JobState:
     )
     _handle: JobHandle | None = field(default=None, repr=False)
     _cancelled: bool = field(default=False, repr=False)
+    _extra_secrets: tuple[str, ...] = field(default=(), repr=False)
     max_subscribers: int = MAX_SSE_SUBSCRIBERS
 
     def snapshot(self) -> dict[str, Any]:
@@ -1820,15 +1855,19 @@ class JobState:
                 self._subscribers.remove(q)
 
     def emit_line(self, line: str) -> None:
-        upd = M.parse_progress_line(line)
-        tele = _parse_telemetry_row(line)
+        scrubbed, _ = scrub_diagnostics_text(str(line or ""), extra_secrets=self._extra_secrets)
+        clean_line = _redact_error_paths(scrubbed)
+        upd = M.parse_progress_line(clean_line)
+        tele = _parse_telemetry_row(clean_line)
         with self._lock:
-            self.lines.append(line)
+            self.lines.append(clean_line)
             if len(self.lines) > MAX_LOG_LINES:
                 self.lines = self.lines[-MAX_LOG_LINES:]
             if tele is not None:
                 self.telemetry_rows.append(tele)
-            events: list[tuple[str, dict[str, Any]]] = [("log", {"line": line})]
+                if len(self.telemetry_rows) > MAX_TELEMETRY_ROWS:
+                    self.telemetry_rows = self.telemetry_rows[-MAX_TELEMETRY_ROWS:]
+            events: list[tuple[str, dict[str, Any]]] = [("log", {"line": clean_line})]
             if upd is not None:
                 if upd.total_steps:
                     self.total_steps = upd.total_steps
@@ -1866,7 +1905,8 @@ class JobState:
 
     def finish(self, exit_code: int, error: str | None = None, artifact_url: str | None = None) -> None:
         with self._lock:
-            eff_error = error or self.error
+            raw_eff = error or self.error
+            eff_error = _redact_error_paths(raw_eff) if raw_eff is not None else None
             self.exit_code = exit_code
             self.finished_at = time.time()
             if artifact_url:
@@ -1930,7 +1970,7 @@ class JobState:
                 else:
                     self.error = eff_error or f"Process exited with code {exit_code}."
                 self.current_label = self.error
-            self._fanout_locked([
+            terminal_events: list[tuple[str, dict[str, Any]] | None] = [
                 (
                     "progress",
                     {
@@ -1955,12 +1995,11 @@ class JobState:
                         "recovery_label": self.recovery_label,
                     },
                 ),
-            ])
-            for q in self._subscribers:
-                try:
-                    q.put_nowait(None)
-                except queue.Full:
-                    pass
+                None,
+            ]
+            for q in list(self._subscribers):
+                for ev in terminal_events:
+                    self._force_put_locked(q, ev)
             self._subscribers.clear()
 
     def request_cancel(self) -> bool:
@@ -1979,6 +2018,22 @@ class JobState:
             should_kill = self._cancelled
         if should_kill and handle is not None:
             handle.terminate()
+
+    @staticmethod
+    def _force_put_locked(
+        q: queue.Queue[tuple[str, dict[str, Any]] | None],
+        item: tuple[str, dict[str, Any]] | None,
+    ) -> None:
+        """Guarantee delivery of terminal SSE events/sentinel even when a slow subscriber queue is full."""
+        while True:
+            try:
+                q.put_nowait(item)
+                return
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                except queue.Empty:
+                    return
 
     def _fanout_locked(self, events: Sequence[tuple[str, dict[str, Any]]]) -> None:
         for q in list(self._subscribers):
@@ -2039,25 +2094,49 @@ def _choose_update_file_win32(comdlg32: Any | None = None) -> str:
             ("FlagsEx", ctypes.c_uint32),
         ]
 
-    dll = comdlg32 if comdlg32 is not None else ctypes.windll.comdlg32  # type: ignore[attr-defined]
-    buf = ctypes.create_unicode_buffer(32768)
-    filt = ctypes.create_unicode_buffer("Sony update file (*.DAT)\0*.DAT;*.dat\0All files (*.*)\0*.*\0\0")
-    title = ctypes.create_unicode_buffer("Choose Sony\u2019s original BODYDATA.DAT")
-    ofn = _OPENFILENAMEW()
-    ofn.lStructSize = ctypes.sizeof(_OPENFILENAMEW)
-    ofn.lpstrFilter = ctypes.cast(filt, ctypes.c_wchar_p)
-    ofn.nFilterIndex = 1
-    ofn.lpstrFile = ctypes.addressof(buf)
-    ofn.nMaxFile = len(buf)
-    ofn.lpstrTitle = ctypes.cast(title, ctypes.c_wchar_p)
-    # OFN_NOCHANGEDIR (0x8) | OFN_PATHMUSTEXIST (0x800) | OFN_FILEMUSTEXIST (0x1000) | OFN_EXPLORER (0x80000)
-    ofn.Flags = 0x00081808
-    if dll.GetOpenFileNameW(ctypes.byref(ofn)):
-        return buf.value
-    err = int(dll.CommDlgExtendedError())
-    if err == 0:
-        return ""
-    raise OSError(f"Win32 file chooser error 0x{err:x}")
+    ole32 = None
+    com_inited = False
+    if comdlg32 is None:
+        if sys.platform == "win32":
+            ole32 = ctypes.WinDLL("ole32")
+            ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+            ole32.CoInitializeEx.restype = ctypes.c_long
+            ole32.CoUninitialize.argtypes = []
+            ole32.CoUninitialize.restype = None
+            hr = int(ole32.CoInitializeEx(None, 0x2))  # COINIT_APARTMENTTHREADED
+            if hr in (0, 1):  # S_OK or S_FALSE
+                com_inited = True
+        dll = ctypes.WinDLL("comdlg32")
+        dll.GetOpenFileNameW.argtypes = [ctypes.POINTER(_OPENFILENAMEW)]
+        dll.GetOpenFileNameW.restype = ctypes.c_int
+        dll.CommDlgExtendedError.argtypes = []
+        dll.CommDlgExtendedError.restype = ctypes.c_uint32
+    else:
+        dll = comdlg32
+
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        filt = ctypes.create_unicode_buffer("Sony update file (*.DAT)\0*.DAT;*.dat\0All files (*.*)\0*.*\0\0")
+        title = ctypes.create_unicode_buffer("Choose Sony\u2019s original BODYDATA.DAT")
+        ofn = _OPENFILENAMEW()
+        ofn.lStructSize = ctypes.sizeof(_OPENFILENAMEW)
+        ofn.lpstrFilter = ctypes.cast(filt, ctypes.c_wchar_p)
+        ofn.nFilterIndex = 1
+        ofn.lpstrFile = ctypes.addressof(buf)
+        ofn.nMaxFile = len(buf)
+        ofn.lpstrTitle = ctypes.cast(title, ctypes.c_wchar_p)
+        # OFN_HIDEREADONLY (0x4) | OFN_NOCHANGEDIR (0x8) | OFN_PATHMUSTEXIST (0x800) | OFN_FILEMUSTEXIST (0x1000)
+        # | OFN_EXPLORER (0x80000) | OFN_NODEREFERENCELINKS (0x100000) | OFN_DONTADDTORECENT (0x2000000)
+        ofn.Flags = 0x0218180C
+        if dll.GetOpenFileNameW(ctypes.byref(ofn)):
+            return buf.value
+        err = int(dll.CommDlgExtendedError())
+        if err == 0:
+            return ""
+        raise OSError(f"Win32 file chooser error 0x{err:x}")
+    finally:
+        if com_inited and ole32 is not None:
+            ole32.CoUninitialize()
 
 
 def _choose_update_file() -> str:
@@ -2077,6 +2156,7 @@ def _choose_update_file() -> str:
         return result.stdout.rstrip("\n") if not result.returncode else ""
 
     # Tk is optional on Linux. Create and dispose of it on the same thread.
+    tk = None
     try:
         import tkinter as tk
         from tkinter import filedialog
@@ -2092,8 +2172,10 @@ def _choose_update_file() -> str:
             root.destroy()
     except ImportError as exc:
         raise OSError("File chooser unavailable.") from exc
-    except tk.TclError as exc:
-        raise OSError("File chooser unavailable.") from exc
+    except Exception as exc:
+        if tk is not None and isinstance(exc, tk.TclError):
+            raise OSError("File chooser unavailable.") from exc
+        raise
 
 
 class StudioHubRuntime:
@@ -2119,9 +2201,10 @@ class StudioHubRuntime:
 
         self._lock = threading.Lock()
         self._picker_lock = threading.Lock()
-        self._picked_update: tuple[str, str] | None = None
+        self._picked_update: tuple[str, Path] | None = None
         self._jobs: dict[str, JobState] = {}
         self._active_job_id: str | None = None
+        self._watch_usb_busy: bool = False
         self._profile_path: Path | None = profile_path
         self._auto_restore_enabled: bool = False
         self._auto_restore_cooldown_sec: float = 60.0
@@ -2216,6 +2299,27 @@ class StudioHubRuntime:
             "driver_guide": M.platform_driver_notice(),
         }
 
+    def _load_last_applied_manifest(self) -> dict[str, Any] | None:
+        suite_script = self.tools.get("suite_script")
+        if suite_script is None or not M.script_supports_flag(suite_script, "--putback-last"):
+            return None
+        mpath = M.find_last_applied_suite_manifest(self.tools)
+        if mpath is None:
+            return None
+        try:
+            data = json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+        if (
+            isinstance(data, dict)
+            and isinstance(data.get("mode"), str)
+            and data.get("family") in ("NTSC", "PAL")
+            and isinstance(data.get("steps"), list)
+            and len(data["steps"]) > 0
+        ):
+            return data
+        return None
+
     def plan_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         cfg, action, errors = M.config_from_dict(body)
         if errors or cfg is None or action is None:
@@ -2229,7 +2333,8 @@ class StudioHubRuntime:
             }
         steps = M.build_plan_steps(cfg)
         wh = M.wake_heal_eligibility(cfg)
-        cli = M.format_cli_commands(cfg, action=action)
+        has_last = (action == "putback") and (self._load_last_applied_manifest() is not None)
+        cli = M.format_cli_commands(cfg, action=action, use_putback_last=has_last)
         cpu_counts: dict[str, int] = {}
         for st in steps:
             cpu_counts[st.target_cpu] = cpu_counts.get(st.target_cpu, 0) + 1
@@ -2259,17 +2364,18 @@ class StudioHubRuntime:
                 "error": "Invalid configuration for command generation.",
                 "errors": errors,
             }
+        has_last = self._load_last_applied_manifest() is not None
         return HTTPStatus.OK, {
             "valid": True,
             "family": cfg.effective_family(),
             "wake_heal": cfg.wake_heal,
-            "selected": M.format_cli_commands(cfg, action=action),
+            "selected": M.format_cli_commands(cfg, action=action, use_putback_last=(action == "putback" and has_last)),
             "actions": {
                 "go": M.format_cli_commands(cfg, action="go"),
                 "selftest": M.format_cli_commands(cfg, action="selftest"),
                 "dry_run": M.format_cli_commands(cfg, action="dry-run"),
                 "telemetry": M.format_cli_commands(cfg, action="telemetry"),
-                "putback": M.format_cli_commands(cfg, action="putback"),
+                "putback": M.format_cli_commands(cfg, action="putback", use_putback_last=has_last),
             },
         }
 
@@ -2286,6 +2392,11 @@ class StudioHubRuntime:
         worker_fn: JobRunnerFn,
     ) -> tuple[int, dict[str, Any]]:
         with self._lock:
+            if self._watch_usb_busy:
+                return HTTPStatus.CONFLICT, {
+                    "error": "Auto-Restore Watch is currently running a USB session. Wait for it to finish first.",
+                    "active_job_id": None,
+                }
             if self._active_job_id is not None:
                 prev = self._jobs.get(self._active_job_id)
                 if prev is not None and prev.status == "running":
@@ -2303,6 +2414,7 @@ class StudioHubRuntime:
                 cli_preview=cli_preview,
                 total_steps=max(1, total_steps),
                 warnings=warnings,
+                _extra_secrets=(self.token,),
             )
             self._jobs[job_id] = job
             self._active_job_id = job_id
@@ -2574,17 +2686,22 @@ class StudioHubRuntime:
                 worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
             )
 
-        raw_cfg = body.get("config") if isinstance(body.get("config"), dict) else {}
-        cfg_payload = dict(raw_cfg)
+        raw_cfg = body.get("config")
+        if raw_cfg is not None and not isinstance(raw_cfg, dict):
+            return HTTPStatus.BAD_REQUEST, {"error": "Field 'config' must be a JSON object."}
+        cfg_payload = dict(raw_cfg) if isinstance(raw_cfg, dict) else {}
         cfg_payload.setdefault("action", "go" if kind == "apply" else "selftest")
         cfg, _, errors = M.config_from_dict(cfg_payload)
         if errors or cfg is None:
             return HTTPStatus.BAD_REQUEST, {"error": "Invalid configuration.", "errors": errors}
 
+        raw_elev = body.get("elevate_macos_usb", False)
+        if not isinstance(raw_elev, bool):
+            return HTTPStatus.BAD_REQUEST, {"error": "Field 'elevate_macos_usb' must be a boolean."}
         family = cfg.effective_family()
         steps = M.build_plan_steps(cfg)
         warnings = M.plan_warnings(cfg)
-        want_macos_admin = bool(body.get("elevate_macos_usb", False)) and macos_usb_needs_admin()
+        want_macos_admin = raw_elev and macos_usb_needs_admin()
         raw_elev_mode = str(body.get("macos_elevation_mode") or "auto").strip().lower()
         if raw_elev_mode not in MACOS_USB_ELEVATION_MODES:
             return HTTPStatus.BAD_REQUEST, {
@@ -2609,17 +2726,26 @@ class StudioHubRuntime:
 
         if kind in ("putback", "putback_selftest"):
             live = kind == "putback"
-            cli_preview = M.format_cli_commands(cfg, action="putback")["argv"]
+            saved_manifest = self._load_last_applied_manifest() if live else None
+            use_putback_last = saved_manifest is not None
+            cli_preview = M.format_cli_commands(cfg, action="putback", use_putback_last=use_putback_last)["argv"]
+            pb_total_steps = len(saved_manifest["steps"]) if saved_manifest is not None else len(steps)
             return self._spawn_job(
                 kind=kind,
                 title="Safe Put-Back (Restore Stock RAM)" if live else "Safe Put-Back Reverse Plan Verification (0 USB)",
                 mode=cfg.mode,
                 family=family,
                 cli_preview=cli_preview,
-                total_steps=len(steps),
+                total_steps=pb_total_steps,
                 warnings=warnings,
                 worker_fn=lambda job: self._exec_putback(
-                    job, cfg, steps, live=live, elevate_macos_usb=live and want_macos_admin, macos_elevation_mode=raw_elev_mode
+                    job,
+                    cfg,
+                    steps,
+                    live=live,
+                    elevate_macos_usb=live and want_macos_admin,
+                    macos_elevation_mode=raw_elev_mode,
+                    use_putback_last=use_putback_last,
                 ),
             )
 
@@ -2632,7 +2758,7 @@ class StudioHubRuntime:
                 mode=cfg.mode,
                 family=family,
                 cli_preview=argv,
-                total_steps=47,
+                total_steps=_dynamic_telemetry_total_steps(family),
                 warnings=[],
                 worker_fn=lambda job: self._exec_suite(
                     job, argv, cfg, elevate_macos_usb=live and want_macos_admin, macos_elevation_mode=raw_elev_mode
@@ -3128,7 +3254,7 @@ class StudioHubRuntime:
         try:
             qr = encode_qr_matrix(payload, ecc=ecc)
         except ValueError as exc:
-            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
 
         svg = render_qr_svg(qr["modules"], quiet_zone=4, label=f"QR Sync {payload}")
         return HTTPStatus.OK, {
@@ -3149,13 +3275,6 @@ class StudioHubRuntime:
     def doctor_thermal_demo_payload(self) -> tuple[int, dict[str, Any]]:
         data = parse_thermal_csv_text(build_demo_thermal_csv(), source_label="THERMAL_LOG_DEMO.CSV")
         data["demo"] = True
-        with self._lock:
-            self._latest_thermal_report = {
-                "source": data.get("source"),
-                "demo": True,
-                "summary": dict(data.get("summary") or {}),
-                "axes": dict(data.get("axes") or {}),
-            }
         return HTTPStatus.OK, data
 
     def doctor_thermal_chart_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -3255,14 +3374,19 @@ class StudioHubRuntime:
         if st != int(HTTPStatus.OK) or not compiled.get("valid"):
             return st, compiled
 
+        for bkey in ("go", "disp_lut", "usb_send", "elevate_macos_usb"):
+            if bkey in body and not isinstance(body[bkey], bool):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": f"Field '{bkey}' must be a boolean."}
         push_req = {
             "cube_text": compiled["cube_text"],
             "filename": compiled["filename"],
             "slot": slot,
             "name": str(body.get("name") or compiled.get("suggested_name") or "LOOK_FORGE")[:32],
-            "go": bool(body.get("go", True)),
-            "disp_lut": bool(body.get("disp_lut", True)),
-            "usb_send": bool(body.get("usb_send", False)),
+            "go": body.get("go", True),
+            "disp_lut": body.get("disp_lut", True),
+            "usb_send": body.get("usb_send", False),
+            "elevate_macos_usb": body.get("elevate_macos_usb", False),
+            "macos_elevation_mode": body.get("macos_elevation_mode", "auto"),
         }
         job_st, job_data = self.start_mlut_push_job(push_req)
         if isinstance(job_data, dict):
@@ -3548,14 +3672,19 @@ class StudioHubRuntime:
         if st != int(HTTPStatus.OK) or not compiled.get("valid"):
             return st, compiled
 
+        for bkey in ("go", "disp_lut", "usb_send", "elevate_macos_usb"):
+            if bkey in body and not isinstance(body[bkey], bool):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": f"Field '{bkey}' must be a boolean."}
         push_req = {
             "cube_text": compiled["cube_text"],
             "filename": compiled["filename"],
             "slot": slot,
             "name": str(body.get("name") or compiled.get("suggested_name") or "SOOC_RECIPE")[:32],
-            "go": bool(body.get("go", True)),
-            "disp_lut": bool(body.get("disp_lut", True)),
-            "usb_send": bool(body.get("usb_send", False)),
+            "go": body.get("go", True),
+            "disp_lut": body.get("disp_lut", True),
+            "usb_send": body.get("usb_send", False),
+            "elevate_macos_usb": body.get("elevate_macos_usb", False),
+            "macos_elevation_mode": body.get("macos_elevation_mode", "auto"),
         }
         job_st, job_data = self.start_mlut_push_job(push_req)
         if isinstance(job_data, dict):
@@ -3578,13 +3707,13 @@ class StudioHubRuntime:
             path = _choose_update_file()
             if not path:
                 return HTTPStatus.OK, {"cancelled": True}
-            M.resolve_safe_bodydata_path(path)
+            resolved = M.resolve_safe_bodydata_path(path)
             # Only the current selection is retained, in memory. The page
             # gets its name and a session-local reference, never the host path.
             file_ref = secrets.token_urlsafe(24)
             with self._lock:
-                self._picked_update = (file_ref, path)
-            return HTTPStatus.OK, {"filename": Path(path).name, "file_ref": file_ref}
+                self._picked_update = (file_ref, resolved)
+            return HTTPStatus.OK, {"filename": resolved.name, "file_ref": file_ref}
         except (OSError, ValueError, subprocess.SubprocessError):
             return HTTPStatus.BAD_REQUEST, {"error": "Couldn’t select this file. Paste its full path instead."}
         finally:
@@ -3593,10 +3722,13 @@ class StudioHubRuntime:
     def _update_path(self, body: dict[str, Any]) -> str | None:
         if "file_ref" not in body:
             return body.get("path") if body.get("path") is not None else body.get("bodydata_path")
+        supplied_ref = body.get("file_ref")
+        if not isinstance(supplied_ref, str) or not supplied_ref:
+            return None
         with self._lock:
             selection = self._picked_update
-        if selection and selection[0] == body["file_ref"]:
-            return selection[1]
+        if selection and hmac.compare_digest(selection[0], supplied_ref):
+            return str(selection[1])
         return None
 
     def setup_check_bodydata_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -3614,9 +3746,9 @@ class StudioHubRuntime:
             _, info = M.validate_bodydata_file(raw_path, verify_sha256=verify_sha)
             return HTTPStatus.OK, info
         except TimeoutError as exc:
-            return HTTPStatus.REQUEST_TIMEOUT, {"valid": False, "error": str(exc)}
+            return HTTPStatus.REQUEST_TIMEOUT, {"valid": False, "error": _redact_error_paths(str(exc))}
         except (FileNotFoundError, ValueError, OSError) as exc:
-            return HTTPStatus.BAD_REQUEST, {"valid": False, "exists": False, "error": str(exc)}
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "exists": False, "error": _redact_error_paths(str(exc))}
 
     def start_setup_run_job(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         if not isinstance(body, dict):
@@ -3638,7 +3770,7 @@ class StudioHubRuntime:
         try:
             validated_path = M.resolve_safe_bodydata_path(raw_path)
         except (FileNotFoundError, ValueError, OSError) as exc:
-            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+            return HTTPStatus.BAD_REQUEST, {"error": _redact_error_paths(str(exc))}
 
         setup_args = ["--bodydata", str(validated_path), "--profile", profile, "--jobs", str(raw_jobs)]
         # Never expose full host filesystem path in cli_preview JSON
@@ -3649,7 +3781,7 @@ class StudioHubRuntime:
             mode=profile,
             family="SETUP",
             cli_preview=cli_preview,
-            total_steps=101 if profile == "all" else 62,
+            total_steps=_dynamic_setup_total_steps(profile),
             warnings=[],
             worker_fn=lambda job: self._exec_workspace_setup(job, setup_args),
         )
@@ -3658,6 +3790,8 @@ class StudioHubRuntime:
 
     def _is_job_busy(self) -> bool:
         with self._lock:
+            if self._watch_usb_busy:
+                return True
             if self._active_job_id is None:
                 return False
             job = self._jobs.get(self._active_job_id)
@@ -3751,14 +3885,48 @@ class StudioHubRuntime:
 
     def _make_watch_suite_executor(self, SPS: Any) -> Callable[[list[str]], tuple[int, str]]:
         if self._watch_suite_executor is not None:
-            return self._watch_suite_executor
-        suite_script = self.tools.get("suite_script") or SPS._default_suite_script()
-        base_exec = SPS.make_default_suite_executor(suite_script)
+            base_exec = self._watch_suite_executor
+        else:
+            suite_script = self.tools.get("suite_script") or SPS._default_suite_script()
+
+            def base_exec(argv: list[str]) -> tuple[int, str]:
+                if not isinstance(suite_script, Path) or not suite_script.is_file():
+                    return 127, "apply_a7cii_suite.py not found."
+                env = dict(os.environ)
+                env["PYTHONDONTWRITEBYTECODE"] = "1"
+                env["PYTHONUNBUFFERED"] = "1"
+                py_exe = resolve_tool_python(self.tools)
+                cmd = [py_exe, "-B", str(suite_script), *argv]
+                try:
+                    proc = subprocess.run(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        cwd=str(suite_script.parent),
+                        timeout=120.0,
+                        shell=False,
+                        env=env,
+                        **M.win_no_window_subprocess_kwargs(),
+                    )
+                    return proc.returncode, _redact_error_paths((proc.stdout + "\n" + proc.stderr).strip())
+                except subprocess.TimeoutExpired:
+                    return 124, "Timed out after 120s."
+                except OSError as exc:
+                    return 126, _redact_error_paths(f"OS error invoking launcher: {exc}")
 
         def _guarded_exec(argv: list[str]) -> tuple[int, str]:
-            if self._is_job_busy():
-                return 16, "Skipped: active Studio Hub job holds mutex."
-            return base_exec(argv)
+            with self._lock:
+                prev = self._jobs.get(self._active_job_id) if self._active_job_id is not None else None
+                if (prev is not None and prev.status == "running") or self._watch_usb_busy:
+                    return 16, "Skipped: active Studio Hub job holds mutex."
+                self._watch_usb_busy = True
+            try:
+                return base_exec(argv)
+            finally:
+                with self._lock:
+                    self._watch_usb_busy = False
 
         return _guarded_exec
 
@@ -3839,7 +4007,10 @@ class StudioHubRuntime:
         if preset not in SPS.STUDIO_HUB_PRESETS and preset != "custom":
             preset = "custom"
         profile_name = str(body.get("profile_name") or "studio_hub_active")
-        overrides = self._sanitize_profile_overrides(SPS, body.get("config"))
+        raw_watch_cfg = body.get("config")
+        if raw_watch_cfg is not None and not isinstance(raw_watch_cfg, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'config' must be a JSON object."}
+        overrides = self._sanitize_profile_overrides(SPS, raw_watch_cfg)
         try:
             prof = SPS.build_profile(
                 profile_name=profile_name,
@@ -3853,7 +4024,7 @@ class StudioHubRuntime:
             if self._profile_path is not None:
                 SPS.save_profile_file(self._profile_path, prof)
         except Exception as exc:
-            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
 
         with self._lock:
             self._cached_profile = prof
@@ -3983,6 +4154,8 @@ class StudioHubRuntime:
         saved_profile: dict[str, Any] | None = None
         if SPS is not None:
             raw_cfg = body.get("config")
+            if raw_cfg is not None and not isinstance(raw_cfg, dict):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'config' must be a JSON object."}
             preset = str(body.get("preset") or "flagship")
             if preset not in SPS.STUDIO_HUB_PRESETS and preset != "custom":
                 preset = "custom"
@@ -3999,7 +4172,7 @@ class StudioHubRuntime:
                     SPS.save_profile_file(self._profile_path, prof)
                 saved_profile = prof
             except Exception as exc:
-                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
 
         with self._lock:
             self._auto_restore_enabled = enabled
@@ -4015,16 +4188,34 @@ class StudioHubRuntime:
         if SPS is None:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "SD profile sync module not installed."}
         sd_root = body.get("sd_root")
-        if not isinstance(sd_root, str) or not sd_root.strip():
-            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Field 'sd_root' must be a non-empty string."}
-        ppath = self._effective_profile_path(SPS)
         try:
+            cleaned = M.reject_unsafe_local_path(sd_root, field_name="sd_root")
+            sd_p = Path(cleaned).expanduser()
+            if M.is_symlink_or_junction(sd_p):
+                raise ValueError(f"Symlink or junction rejected for sd_root: {sd_p.name or 'sd_root'}")
+            M.reject_symlink_or_junction_ancestors(sd_p, context_label="SD root")
+            if not sd_p.exists():
+                raise FileNotFoundError(f"SD root directory does not exist: {sd_p.name or 'sd_root'}")
+            if not sd_p.is_dir():
+                raise ValueError(f"SD root must be a directory: {sd_p.name or 'sd_root'}")
+            for sub in (
+                sd_p / "PRIVATE",
+                sd_p / "private",
+                sd_p / "PRIVATE" / "CINEMALAB",
+                sd_p / "private" / "cinemalab",
+                sd_p / "PRIVATE" / "CINEMALAB" / "PROFILE.JSON",
+                sd_p / "private" / "cinemalab" / "profile.json",
+            ):
+                if M.is_symlink_or_junction(sub):
+                    raise ValueError(f"Symlink or junction rejected inside SD profile path: {sub.name}")
+            sd_resolved = sd_p.resolve(strict=True)
+            ppath = self._effective_profile_path(SPS)
             with self._lock:
                 if self._cached_profile is not None and not ppath.is_file():
                     SPS.save_profile_file(ppath, self._cached_profile)
-            res = SPS.sync_profiles(Path(sd_root.strip()), ppath)
+            res = SPS.sync_profiles(sd_resolved, ppath)
         except Exception as exc:
-            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": str(exc)}
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
         with self._lock:
             self._cached_profile = dict(res["profile"])
         return HTTPStatus.OK, {
@@ -4097,12 +4288,14 @@ class StudioHubRuntime:
         *,
         elevate_macos_usb: bool = False,
         macos_elevation_mode: str = "auto",
+        use_putback_last: bool = False,
     ) -> tuple[int, str | None]:
         rev_map = {37: 38, 19: 20, 16: 17, 13: 14, 5: 6}
         rev_steps = list(reversed(steps))
+        pb_argv = M.format_cli_commands(cfg, action="putback", use_putback_last=(live and use_putback_last))["argv"]
 
         if self.custom_runner is not None:
-            rc = int(self.custom_runner("putback" if live else "putback_selftest", M.format_cli_commands(cfg, action="putback")["argv"], job))
+            rc = int(self.custom_runner("putback" if live else "putback_selftest", pb_argv, job))
             if not live:
                 return rc, None
             if rc == 0 and has_verified_putback_proof(job.lines):
@@ -4140,7 +4333,11 @@ class StudioHubRuntime:
         suite_script = self.tools.get("suite_script")
         if suite_script is not None and M.script_supports_flag(suite_script, "--putback"):
             py_exe = resolve_tool_python(self.tools)
-            argv = M.format_cli_commands(cfg, action="putback")["argv"] + ["--go"]
+            if use_putback_last and M.script_supports_flag(suite_script, "--putback-last"):
+                argv = ["--putback-last", "--go"]
+            else:
+                base_pb = M.format_cli_commands(cfg, action="putback", use_putback_last=False)["argv"]
+                argv = list(base_pb) + ([] if "--go" in base_pb else ["--go"])
             rc = self._run_subprocess(
                 [py_exe, "-B", str(suite_script), *argv],
                 cwd=suite_script.parent,
@@ -4255,11 +4452,17 @@ class StudioHubRuntime:
         ]
         found_png: Path | None = None
         for cand in candidates:
-            if cand.is_file():
+            if cand.is_file() and not M.is_symlink_or_junction(cand):
                 found_png = cand
                 break
         if found_png is not None:
-            raw = found_png.read_bytes()
+            try:
+                M.reject_symlink_or_junction_ancestors(found_png, context_label="screen grab capture")
+                if found_png.stat().st_size > 4 * 1024 * 1024:
+                    return 0, "/api/screen-grab/latest"
+                raw = found_png.read_bytes()
+            except (OSError, ValueError):
+                return 0, "/api/screen-grab/latest"
             with self._lock:
                 self._latest_png = raw
                 self._latest_capture_meta = {
@@ -4281,10 +4484,13 @@ class StudioHubRuntime:
         filename = str(body.get("filename") or "custom.cube")
         slot = body.get("slot", 1)
         display_name = str(body.get("name") or "").strip()
-        go_activate = bool(body.get("go", True))
-        disp_lut = bool(body.get("disp_lut", True))
-        live_usb = bool(body.get("usb_send", False))
-        elevate_macos_usb = bool(body.get("elevate_macos_usb", False)) and live_usb and macos_usb_needs_admin()
+        for bkey in ("go", "disp_lut", "usb_send", "elevate_macos_usb"):
+            if bkey in body and not isinstance(body[bkey], bool):
+                return HTTPStatus.BAD_REQUEST, {"error": f"Field '{bkey}' must be a boolean."}
+        go_activate = body.get("go", True)
+        disp_lut = body.get("disp_lut", True)
+        live_usb = body.get("usb_send", False)
+        elevate_macos_usb = body.get("elevate_macos_usb", False) and live_usb and macos_usb_needs_admin()
         raw_elev_mode = str(body.get("macos_elevation_mode") or "auto").strip().lower()
         if raw_elev_mode not in MACOS_USB_ELEVATION_MODES:
             return HTTPStatus.BAD_REQUEST, {
@@ -4307,8 +4513,7 @@ class StudioHubRuntime:
             Path(filename).name,
             "--slot",
             str(slot),
-            "--name",
-            safe_name,
+            f"--name={safe_name}",
         ]
         if go_activate:
             cli_preview.append("--go")
@@ -4343,8 +4548,7 @@ class StudioHubRuntime:
                     str(cube_path),
                     "--slot",
                     str(slot),
-                    "--name",
-                    safe_name,
+                    f"--name={safe_name}",
                 ]
                 if go_activate:
                     mlut_argv.append("--go")
@@ -4389,27 +4593,119 @@ class StudioHubRuntime:
             return self._latest_png, dict(self._latest_capture_meta)
 
 
-def _is_loopback_origin(origin: str | None) -> bool:
+def _reject_json_constant(val: str) -> Any:
+    raise ValueError(f"Non-finite JSON constant not allowed: {val}")
+
+
+def _is_loopback_origin(origin: str | None, expected_port: int | None = None) -> bool:
     if not origin:
         return True
+    if not isinstance(origin, str) or origin != origin.strip() or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in origin):
+        return False
     parsed = urlparse(origin)
-    return parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost", "::1")
+    if parsed.scheme != "http":
+        return False
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        return False
+    if parsed.path != "" or parsed.params != "" or parsed.query != "" or parsed.fragment != "":
+        return False
+    if parsed.netloc.endswith(":"):
+        return False
+    if parsed.hostname not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if expected_port is not None:
+        exp = int(expected_port)
+        eff_port = port if port is not None else 80
+        if eff_port != exp:
+            return False
+        allowed_netlocs = {f"127.0.0.1:{exp}", f"localhost:{exp}", f"[::1]:{exp}"}
+        if exp == 80:
+            allowed_netlocs.update({"127.0.0.1", "localhost", "[::1]"})
+        if parsed.netloc.lower() not in allowed_netlocs:
+            return False
+    return True
 
 
 def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
     class StudioHubHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 30.0
+
+        def version_string(self) -> str:
+            return "StudioHub"
 
         def log_message(self, fmt: str, *args: Any) -> None:
             # Quiet stdlib request logging unless explicitly enabled
             if os.environ.get("STUDIO_HUB_VERBOSE") == "1":
                 sys.stderr.write("[studio-hub] " + (fmt % args) + "\n")
 
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            try:
+                shortmsg = HTTPStatus(code).phrase
+            except ValueError:
+                shortmsg = "Error"
+            msg = _redact_error_paths(str(message if message is not None else shortmsg))
+            self.log_error("code %d, message %s", code, msg)
+            self.close_connection = True
+            if getattr(self, "request_version", None) == "HTTP/0.9":
+                return
+            try:
+                self._send_json(int(code), {"error": msg})
+            except OSError:
+                pass
+
+        def _bound_port(self) -> int:
+            return int(self.server.server_address[1])
+
+        def _check_host_header(self) -> bool:
+            hosts = self.headers.get_all("Host") or []
+            if len(hosts) != 1:
+                self.close_connection = True
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Invalid or missing Host header."})
+                return False
+            host_val = hosts[0].strip().lower()
+            port = self._bound_port()
+            allowed = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+            if port == 80:
+                allowed.update({"127.0.0.1", "localhost", "[::1]"})
+            if host_val not in allowed:
+                self.close_connection = True
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "Host header rejected (DNS rebinding guard)."})
+                return False
+            return True
+
+        def _validate_post_framing(self) -> bool:
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                self._send_json(HTTPStatus.NOT_IMPLEMENTED, {"error": "Transfer-Encoding is not supported."})
+                return False
+            cl_vals = self.headers.get_all("Content-Length") or []
+            if len(cl_vals) > 1:
+                self.close_connection = True
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Duplicate Content-Length header."})
+                return False
+            if len(cl_vals) == 1:
+                raw_len = cl_vals[0].strip()
+                if not re.fullmatch(r"-?\d+", raw_len):
+                    self.close_connection = True
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length header."})
+                    return False
+                if int(raw_len) < 0:
+                    self.close_connection = True
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Negative Content-Length header."})
+                    return False
+            return True
+
         def _send_common_headers(
             self,
             content_type: str,
             content_len: int | None = None,
             close_conn: bool = False,
+            cache_control: str = "no-store",
         ) -> None:
             self.send_header("Content-Type", content_type)
             if content_len is not None:
@@ -4420,65 +4716,101 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.send_header("Cache-Control", cache_control)
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; "
-                "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+                "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; "
+                "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
             )
 
         def _send_json(self, status: int, payload: Any) -> None:
-            raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
-            self.send_response(int(status))
+            raw = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
+            code = int(status)
+            self.send_response(code)
             self._send_common_headers(
                 "application/json; charset=utf-8",
                 len(raw),
-                close_conn=int(status) >= 400,
+                close_conn=code >= 400,
             )
             self.end_headers()
-            self.wfile.write(raw)
+            if getattr(self, "command", None) != "HEAD" and code >= 200 and code not in (204, 205, 304):
+                self.wfile.write(raw)
 
         def _send_bytes(self, status: int, content_type: str, data: bytes) -> None:
-            self.send_response(int(status))
-            self._send_common_headers(content_type, len(data), close_conn=int(status) >= 400)
+            code = int(status)
+            self.send_response(code)
+            self._send_common_headers(content_type, len(data), close_conn=code >= 400)
             self.end_headers()
-            self.wfile.write(data)
+            if getattr(self, "command", None) != "HEAD" and code >= 200 and code not in (204, 205, 304):
+                self.wfile.write(data)
 
         def _read_json(self, max_bytes: int = MAX_JSON_BODY_BYTES) -> tuple[dict[str, Any] | None, str | None, int]:
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                return None, "Transfer-Encoding is not supported.", int(HTTPStatus.NOT_IMPLEMENTED)
+            cl_vals = self.headers.get_all("Content-Length") or []
+            if len(cl_vals) > 1:
+                self.close_connection = True
+                return None, "Duplicate Content-Length header.", int(HTTPStatus.BAD_REQUEST)
+            if not cl_vals:
                 return {}, None, int(HTTPStatus.OK)
-            try:
-                length = int(raw_len)
-            except ValueError:
+            raw_len = cl_vals[0].strip()
+            if not re.fullmatch(r"-?\d+", raw_len):
+                self.close_connection = True
                 return None, "Invalid Content-Length header.", int(HTTPStatus.BAD_REQUEST)
-            if length < 0 or length > max_bytes:
+            length = int(raw_len)
+            if length < 0:
+                self.close_connection = True
+                return None, "Negative Content-Length header.", int(HTTPStatus.BAD_REQUEST)
+            if length > max_bytes:
+                self.close_connection = True
                 return None, f"Payload exceeds size limit ({max_bytes:,} bytes).", int(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             raw = self.rfile.read(length) if length > 0 else b"{}"
+            if length > 0 and len(raw) < length:
+                self.close_connection = True
+                return None, "Truncated request body.", int(HTTPStatus.BAD_REQUEST)
             try:
-                parsed = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return None, "Malformed JSON payload.", int(HTTPStatus.BAD_REQUEST)
+                parsed = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                return None, "Malformed or non-finite JSON payload.", int(HTTPStatus.BAD_REQUEST)
             if not isinstance(parsed, dict):
                 return None, "JSON object expected.", int(HTTPStatus.BAD_REQUEST)
             return parsed, None, int(HTTPStatus.OK)
 
         def _drain_request_body(self, max_bytes: int = MAX_CUBE_BODY_BYTES) -> None:
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
+            if self.headers.get("Transfer-Encoding") is not None:
                 return
-            try:
-                length = int(raw_len)
-            except ValueError:
+            cl_vals = self.headers.get_all("Content-Length") or []
+            if len(cl_vals) != 1:
                 return
+            raw_len = cl_vals[0].strip()
+            if not re.fullmatch(r"\d+", raw_len):
+                return
+            length = int(raw_len)
             if 0 < length <= max_bytes:
+                prev_to = None
                 try:
+                    prev_to = self.connection.gettimeout()
+                    self.connection.settimeout(2.0)
                     self.rfile.read(length)
                 except OSError:
                     pass
+                finally:
+                    try:
+                        self.connection.settimeout(prev_to)
+                    except OSError:
+                        pass
+
+        def _check_origin_header(self) -> bool:
+            origins = self.headers.get_all("Origin") or []
+            if len(origins) > 1:
+                return False
+            return _is_loopback_origin(origins[0] if origins else None, expected_port=self._bound_port())
 
         def _check_mutating_auth(self) -> bool:
-            if not _is_loopback_origin(self.headers.get("Origin")):
+            if not self._check_origin_header():
                 self._drain_request_body()
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
                 return False
@@ -4490,6 +4822,24 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             return True
 
         def do_GET(self) -> None:
+            try:
+                self._handle_GET()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+                self.close_connection = True
+            except Exception:
+                self.close_connection = True
+                try:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error."})
+                except OSError:
+                    pass
+
+        def _handle_GET(self) -> None:
+            if not self._check_host_header():
+                return
+            if self.headers.get("Transfer-Encoding") is not None:
+                self.close_connection = True
+                self._send_json(HTTPStatus.NOT_IMPLEMENTED, {"error": "Transfer-Encoding is not supported."})
+                return
             path = urlparse(self.path).path
 
             if path in ("/", "/index.html"):
@@ -4568,8 +4918,11 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/doctor/export-zip":
-                if not _is_loopback_origin(self.headers.get("Origin")):
+                if not self._check_origin_header():
                     self._send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
+                    return
+                if not runtime.verify_token(self.headers.get("X-Hub-Token")):
+                    self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid session token."})
                     return
                 zip_bytes = runtime.build_diagnostics_zip_bytes()
                 self.send_response(int(HTTPStatus.OK))
@@ -4630,6 +4983,9 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path.startswith("/api/jobs/"):
+                if not self._check_origin_header():
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin request rejected."})
+                    return
                 parts = path[len("/api/jobs/"):].split("/")
                 job_id = parts[0]
                 job = runtime.get_job(job_id)
@@ -4646,9 +5002,27 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Endpoint not found."})
 
         def do_POST(self) -> None:
+            try:
+                self._handle_POST()
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+                self.close_connection = True
+            except Exception:
+                self.close_connection = True
+                try:
+                    self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error."})
+                except OSError:
+                    pass
+
+        def _handle_POST(self) -> None:
+            if not self._check_host_header():
+                return
+            if not self._validate_post_framing():
+                return
             path = urlparse(self.path).path
 
             if path == "/api/plan":
+                if not self._check_mutating_auth():
+                    return
                 body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
                 if err or body is None:
                     self._send_json(code, {"valid": False, "error": err})
@@ -4658,6 +5032,8 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/command":
+                if not self._check_mutating_auth():
+                    return
                 body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
                 if err or body is None:
                     self._send_json(code, {"valid": False, "error": err})
@@ -4667,6 +5043,8 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/mlut/inspect":
+                if not self._check_mutating_auth():
+                    return
                 body, err, code = self._read_json(MAX_CUBE_BODY_BYTES)
                 if err or body is None:
                     self._send_json(code, {"valid": False, "error": err})
@@ -4708,6 +5086,10 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             if path.startswith("/api/jobs/") and path.endswith("/cancel"):
                 if not self._check_mutating_auth():
                     return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
                 job_id = path[len("/api/jobs/"):-len("/cancel")]
                 job = runtime.get_job(job_id)
                 if job is None:
@@ -4718,9 +5100,7 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path in ("/api/lut-lab/generate", "/api/luts/generate"):
-                if not _is_loopback_origin(self.headers.get("Origin")):
-                    self._drain_request_body()
-                    self._send_json(HTTPStatus.FORBIDDEN, {"valid": False, "error": "Cross-origin request rejected."})
+                if not self._check_mutating_auth():
                     return
                 body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
                 if err or body is None:
@@ -4731,9 +5111,7 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path in ("/api/lut-lab/preview-grid", "/api/luts/preview-grid"):
-                if not _is_loopback_origin(self.headers.get("Origin")):
-                    self._drain_request_body()
-                    self._send_json(HTTPStatus.FORBIDDEN, {"valid": False, "error": "Cross-origin request rejected."})
+                if not self._check_mutating_auth():
                     return
                 body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
                 if err or body is None:
@@ -4744,9 +5122,7 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path in ("/api/luts/forge-compile", "/api/lut-lab/forge-compile"):
-                if not _is_loopback_origin(self.headers.get("Origin")):
-                    self._drain_request_body()
-                    self._send_json(HTTPStatus.FORBIDDEN, {"valid": False, "error": "Cross-origin request rejected."})
+                if not self._check_mutating_auth():
                     return
                 body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
                 if err or body is None:
@@ -4898,7 +5274,14 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 if body:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "File picker accepts no options."})
                     return
-                status, data = runtime.choose_bodydata_payload()
+                self.connection.settimeout(None)
+                try:
+                    status, data = runtime.choose_bodydata_payload()
+                finally:
+                    try:
+                        self.connection.settimeout(self.timeout)
+                    except OSError:
+                        pass
                 self._send_json(status, data)
                 return
 
@@ -4938,7 +5321,10 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             if path == "/api/profile/watch/stop":
                 if not self._check_mutating_auth():
                     return
-                self._drain_request_body(MAX_JSON_BODY_BYTES)
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
                 status, data = runtime.stop_watch_payload()
                 self._send_json(status, data)
                 return
@@ -5023,6 +5409,10 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             if path == "/api/pilot-ap/lock":
                 if not self._check_mutating_auth():
                     return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"error": err})
+                    return
                 status, data = runtime.lock_pilot_ap_payload()
                 self._send_json(status, data)
                 return
@@ -5047,15 +5437,19 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {"error": str(exc)})
                 return
 
+            self.connection.settimeout(None)
+            self.close_connection = True
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "close")
-            self.send_header("X-Content-Type-Options", "nosniff")
+            self._send_common_headers(
+                "text/event-stream; charset=utf-8",
+                content_len=None,
+                close_conn=True,
+                cache_control="no-cache, no-store",
+            )
             self.end_headers()
 
             def write_ev(ev_name: str, payload: dict[str, Any]) -> bool:
-                frame = f"event: {ev_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+                frame = f"event: {ev_name}\ndata: {json.dumps(payload, separators=(',', ':'), allow_nan=False)}\n\n".encode("utf-8")
                 try:
                     self.wfile.write(frame)
                     self.wfile.flush()
@@ -5092,6 +5486,8 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
 
 class StudioHubHTTPServer(ThreadingHTTPServer):
     """Loopback ThreadingHTTPServer that cleanly shuts down the Auto-Restore Watch daemon on close."""
+
+    allow_reuse_address = os.name != "nt"
 
     def __init__(self, server_address: tuple[str, int], handler_cls: type[BaseHTTPRequestHandler], runtime: StudioHubRuntime) -> None:
         self.hub_runtime = runtime

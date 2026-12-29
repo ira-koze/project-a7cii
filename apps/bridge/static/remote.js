@@ -37,19 +37,55 @@
     return el ? (el.getAttribute("content") || "").trim() : "";
   }
 
+  function readStoredToken() {
+    try {
+      return (sessionStorage.getItem(SESSION_KEY) || "").trim();
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  function writeStoredToken(token) {
+    try {
+      sessionStorage.setItem(SESSION_KEY, token);
+    } catch (_err) {
+      // Fall back gracefully to in-memory state.token
+    }
+  }
+
+  function clearStoredToken() {
+    try {
+      sessionStorage.removeItem(SESSION_KEY);
+    } catch (_err) {
+      // Ignore restricted sessionStorage environments
+    }
+  }
+
+  const PRINTABLE_ASCII_TOKEN_RE = /^[!-~]+$/;
+
+  function isValidToken(token) {
+    return typeof token === "string" && PRINTABLE_ASCII_TOKEN_RE.test(token);
+  }
+
   function extractToken(raw) {
     const text = (raw || "").trim();
     if (!text) return "";
+    let candidate = text;
     if (text.startsWith("a7cii-bridge://")) {
       try {
         const parsed = new URL(text);
-        return (parsed.searchParams.get("token") || "").trim();
+        candidate = (parsed.searchParams.get("token") || "").trim();
       } catch (_err) {
         const m = /[?&]token=([^&\s]+)/.exec(text);
-        return m ? decodeURIComponent(m[1]).trim() : "";
+        if (!m) return "";
+        try {
+          candidate = decodeURIComponent(m[1]).trim();
+        } catch (_decodeErr) {
+          return "";
+        }
       }
     }
-    return text;
+    return isValidToken(candidate) ? candidate : "";
   }
 
   function authHeaders(extra) {
@@ -93,6 +129,21 @@
     }
   }
 
+  function handleUnauthorized(msg) {
+    state.token = "";
+    clearStoredToken();
+    setPollInterval(0);
+    if (state.sseAbort) {
+      state.sseAbort.abort();
+      state.sseAbort = null;
+    }
+    state.activeJobId = null;
+    state.activeJobAction = null;
+    showPairingGate(
+      msg || "This token is invalid or expired. Check the bridge terminal for the current token."
+    );
+  }
+
   async function apiJson(path, options) {
     const opts = Object.assign({ method: "GET" }, options || {});
     const headers = authHeaders(opts.headers);
@@ -109,9 +160,7 @@
       data = {};
     }
     if (resp.status === 401) {
-      sessionStorage.removeItem(SESSION_KEY);
-      state.token = "";
-      showPairingGate("This token is invalid or expired. Check the bridge terminal for the current token.");
+      handleUnauthorized("This token is invalid or expired. Check the bridge terminal for the current token.");
       throw new Error(data.error || "Unauthorized");
     }
     if (resp.status === 429) {
@@ -389,7 +438,7 @@
         signal: ctrl.signal,
       });
       if (resp.status === 401) {
-        showPairingGate("Session token invalid. Unlock again.");
+        handleUnauthorized("Session token invalid. Unlock again.");
         return;
       }
       if (!resp.ok || !resp.body) {
@@ -540,7 +589,7 @@
         apiJson("/api/remote/screen-grab/meta"),
       ]);
       if (imgResp.status === 401) {
-        showPairingGate("Session token invalid. Unlock again.");
+        handleUnauthorized("Session token invalid. Unlock again.");
         return;
       }
       if (!imgResp.ok) return;
@@ -927,9 +976,14 @@
   async function handleUnlockSubmit(ev) {
     ev.preventDefault();
     const inp = $("pairing-token-input");
-    const token = extractToken(inp ? inp.value : "");
-    if (!token) {
+    const raw = (inp ? inp.value : "").trim();
+    if (!raw) {
       showPairingGate("Enter the pairing token from the bridge terminal.");
+      return;
+    }
+    const token = extractToken(raw);
+    if (!isValidToken(token)) {
+      showPairingGate("Invalid pairing token format. Copy the printable ASCII token from the bridge terminal.");
       return;
     }
     const btn = $("btn-unlock");
@@ -937,14 +991,14 @@
     state.token = token;
     try {
       await apiJson("/api/status");
-      sessionStorage.setItem(SESSION_KEY, token);
+      writeStoredToken(token);
       if (inp) inp.value = "";
       hidePairingGate();
       $("usb-pill").focus();
       await bootstrapRemote();
     } catch (err) {
       state.token = "";
-      sessionStorage.removeItem(SESSION_KEY);
+      clearStoredToken();
       showPairingGate(err.message || "Invalid Pairing Token.");
     } finally {
       if (btn) btn.disabled = false;
@@ -993,9 +1047,25 @@
     $("pairing-form")?.addEventListener("submit", handleUnlockSubmit);
     $("usb-pill")?.addEventListener("click", () => refreshStatus());
     $("btn-lock")?.addEventListener("click", () => {
-      sessionStorage.removeItem(SESSION_KEY);
+      clearStoredToken();
       state.token = "";
       setPollInterval(0);
+      if (state.sseAbort) {
+        state.sseAbort.abort();
+        state.sseAbort = null;
+      }
+      state.activeJobId = null;
+      state.activeJobAction = null;
+      if (state.vfObjectUrl) {
+        URL.revokeObjectURL(state.vfObjectUrl);
+        state.vfObjectUrl = null;
+      }
+      state.vfBlob = null;
+      const vfImg = $("vf-img");
+      if (vfImg) vfImg.removeAttribute("src");
+      const savePngBtn = $("btn-save-png");
+      if (savePngBtn) savePngBtn.disabled = true;
+      resetLog("");
       showPairingGate("");
     });
 
@@ -1042,18 +1112,21 @@
 
     if (!state.lanMode && metaToken) {
       state.token = metaToken;
-      sessionStorage.setItem(SESSION_KEY, metaToken);
+      writeStoredToken(metaToken);
       hidePairingGate();
       bootstrapRemote();
       return;
     }
 
-    const stored = (sessionStorage.getItem(SESSION_KEY) || "").trim();
-    if (stored) {
+    const stored = readStoredToken();
+    if (isValidToken(stored)) {
       state.token = stored;
       hidePairingGate();
       bootstrapRemote();
       return;
+    }
+    if (stored) {
+      clearStoredToken();
     }
 
     showPairingGate("");

@@ -24,12 +24,13 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "44.2"
+APP_VERSION = "44.3"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -459,11 +460,11 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         target_cpu="CP + DSP",
         summary=(
             "5760×2400 12-bit unbinned PAL 50p (18.942 ms readout < 20.0 ms, 0E/0W) plus full-frame 3.5K oversampled "
-            "1080p 50p/59.94p 10-bit 4:2:2 (requires Menus-Only, mutually exclusive with other --lab-* CP modes, supports Lab Wake-Heal)."
+            "1080p 50p/59.94p 10-bit 4:2:2 (requires PAL + Menus-Only, mutually exclusive with other --lab-* CP modes, supports Lab Wake-Heal)."
         ),
         requires_mode=("menus-only",),
-        pal_only=False,
-        ntsc_wake_heal_compatible=True,
+        pal_only=True,
+        ntsc_wake_heal_compatible=False,
         pal_wake_heal_compatible=True,
     ),
 )
@@ -1439,7 +1440,7 @@ def _lab_wake_heal_eligible(cfg: SuiteConfig) -> bool:
     family = cfg.effective_family()
     if cfg.ff60_engine in ("og30p_4k", "scope30p_12b", "og6k30p_scope") and family != "NTSC":
         return False
-    if cfg.ff60_engine == "gate3_pal50" and family != "PAL":
+    if FF60_ENGINES_BY_ID[cfg.ff60_engine].pal_only and family != "PAL":
         return False
     return True
 
@@ -1457,7 +1458,7 @@ def wake_heal_eligibility(cfg: SuiteConfig) -> dict[str, Any]:
             missing.append("Incompatible with opt-in Custom Spot AF (--af-spot) on CP RX cave 0x00C2FD98")
         if cfg.ff60_engine in ("og30p_4k", "scope30p_12b", "og6k30p_scope") and family != "NTSC":
             missing.append(f"{eng.label} targets NTSC 29.97p")
-        if cfg.ff60_engine == "gate3_pal50" and family != "PAL":
+        if eng.pal_only and family != "PAL":
             missing.append(f"{eng.label} requires PAL region")
         return {
             "eligible": len(missing) == 0,
@@ -1602,8 +1603,19 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--qr-labs is not valid with mode 'shutter-only'.")
     if cfg.srt_monitor and cfg.mode == "shutter-only":
         errors.append("--srt-monitor is not valid with mode 'shutter-only'.")
-    if cfg.anamorphic_ibis and cfg.mode == "shutter-only":
-        errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
+    if cfg.anamorphic_ibis:
+        if cfg.mode == "shutter-only":
+            errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
+        if cfg.af_spot:
+            errors.append(
+                "--anamorphic-ibis cannot be combined with --af-spot: "
+                "both occupy CP executable cave 0x00C2FF40."
+            )
+        if cfg.ff60_engine == "highfps_scope":
+            errors.append(
+                "--anamorphic-ibis cannot be combined with --highfps-scope: "
+                "both occupy CP executable cave 0x00C2FF40."
+            )
     if cfg.tc_jamsync and cfg.mode == "shutter-only":
         errors.append("--tc-jamsync is not valid with mode 'shutter-only'.")
     if cfg.freed_vp and cfg.mode == "shutter-only":
@@ -1947,6 +1959,13 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         return [PlanStep(1, lv, d, cpu, cat, desc) for lv, d, cpu, cat, desc in raw]
 
     if cfg.mode == "menus-only":
+        if cfg.ff60_engine in ("allfps", "og6k30p_scope", "og58k_50p"):
+            dmm_label = {
+                "allfps": "DMM Full-Height 3:2 Raw Write Buffer Allocation (12-bit 24p/25p)",
+                "og6k30p_scope": "DMM Full-Height 12-Bit Raw Write Buffer Allocation (6K 30p CinemaScope)",
+                "og58k_50p": "DMM Full-Height 12-Bit Raw Write Buffer Allocation (5760x2400 PAL 50p)",
+            }[cfg.ff60_engine]
+            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", dmm_label)
         if "dsq" not in cfg.disabled_modules:
             add(16, "evffill_c2_v1", "CP", "monitoring_optics", "Universal EVF/LCD/HDMI Anamorphic Aspect Engine")
         if "focusmap_og" not in cfg.disabled_modules:
@@ -2015,7 +2034,6 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                     add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
         elif cfg.ff60_engine == "allfps":
-            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 3:2 Raw Write Buffer Allocation (12-bit 24p/25p)")
             add(16, "og_allfps_cp_c2_v1", "CP", "sensor_video", "Wave 30 Unified All-FPS Open Gate cpapp (24p/25p + 30p + 50p/60p + 100p/120p)")
             add(19, "og_allfps_file_c2_v1", "DSP", "sensor_video", "Wave 30 Unified All-FPS Open Gate Encoder + MP4 (3840x2560 & 1920x1280)")
             if "play2560" not in cfg.disabled_modules:
@@ -2025,7 +2043,6 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                     add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
         elif cfg.ff60_engine == "og6k30p_scope":
-            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 12-Bit Raw Write Buffer Allocation (6K 30p CinemaScope)")
             add(16, "og6k30p_scope_cp_c2_v1", "CP", "sensor_video", "Wave 31 6K (5760x2400) 12-Bit 2.40:1 CinemaScope @ 29.97p cpapp (+12.23ms)")
             add(19, "og6k30p_scope_file_c2_v1", "DSP", "sensor_video", "Wave 31 6K 5760x2400 @ 29.97p Imola2 Encoder + MP4")
             if "play2560" not in cfg.disabled_modules:
@@ -2046,7 +2063,6 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                     add(19, "avcam_aspect_compat_c2_v1", "DSP", "sensor_video", "av-cam Cinema Aspect Compat (VIPT)")
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
         elif cfg.ff60_engine == "og58k_50p":
-            add(13, "dmmwb4688_c2_v1", "CP", "sensor_video", "DMM Full-Height 12-Bit Raw Write Buffer Allocation (5760x2400 PAL 50p)")
             add(16, "og58k_50p_cp_c2_v1", "CP", "sensor_video", "Wave 35 5760x2400 12-Bit Unbinned PAL 50p + FF 3.5K Oversampled 1080p 50/59.94p cpapp")
             add(19, "og58k_50p_file_c2_v1", "DSP", "sensor_video", "Wave 35 5760x2400 PAL 50p + FF 3.5K 1080p 50/59.94p 10-Bit 4:2:2 Encoder + MP4")
             if "play2560" not in cfg.disabled_modules:
@@ -2478,7 +2494,12 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
     return argv
 
 
-def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
+def format_cli_commands(
+    cfg: SuiteConfig,
+    action: str = "go",
+    *,
+    use_putback_last: bool = False,
+) -> dict[str, Any]:
     """Return copy-ready PowerShell and POSIX command lines synced with current UI state."""
     argv = build_cli_args(cfg, action=action, include_wake_heal_flag=True)
     if action == "telemetry":
@@ -2488,11 +2509,12 @@ def format_cli_commands(cfg: SuiteConfig, action: str = "go") -> dict[str, Any]:
         base_args.append("--go")
         argv = base_args
     elif action == "putback":
-        base_args = ["--mode", cfg.mode]
-        if cfg.effective_family() == "PAL" and not MODES_BY_ID[cfg.mode].pal_only:
-            base_args.append("--pal")
-        base_args.append("--putback")
-        argv = base_args
+        if use_putback_last:
+            argv = ["--putback-last", "--go"]
+        else:
+            # Preserve full configuration flags (--lab-ff60p-2f, Lab engines, Frontier opt-ins,
+            # --no-wake-heal, and --no-* toggles) so put-back matches the selected suite plan.
+            argv = build_cli_args(cfg, action="putback", include_wake_heal_flag=True)
 
     ps_joined = " ".join(argv)
     sh_joined = " ".join(shlex.quote(tok) for tok in argv)
@@ -3129,26 +3151,35 @@ def inspect_cube_text(text: str, filename: str = "custom.cube") -> dict[str, Any
             parts = line.split()
             if len(parts) >= 4:
                 try:
-                    domain_min = [float(parts[1]), float(parts[2]), float(parts[3])]
+                    vals = [float(parts[1]), float(parts[2]), float(parts[3])]
                 except ValueError:
-                    pass
+                    return {"valid": False, "error": "Invalid numeric value in DOMAIN_MIN."}
+                if not all(math.isfinite(v) for v in vals):
+                    return {"valid": False, "error": "Non-finite value (NaN/Infinity) in DOMAIN_MIN."}
+                domain_min = vals
             continue
         if line.startswith("DOMAIN_MAX"):
             parts = line.split()
             if len(parts) >= 4:
                 try:
-                    domain_max = [float(parts[1]), float(parts[2]), float(parts[3])]
+                    vals = [float(parts[1]), float(parts[2]), float(parts[3])]
                 except ValueError:
-                    pass
+                    return {"valid": False, "error": "Invalid numeric value in DOMAIN_MAX."}
+                if not all(math.isfinite(v) for v in vals):
+                    return {"valid": False, "error": "Non-finite value (NaN/Infinity) in DOMAIN_MAX."}
+                domain_max = vals
             continue
         if line.startswith(("LUT_1D_SIZE", "LUT_3D_INPUT_RANGE")):
             continue
         parts = line.split()
         if len(parts) >= 3:
             try:
-                triplets.append((float(parts[0]), float(parts[1]), float(parts[2])))
+                rv, gv, bv = float(parts[0]), float(parts[1]), float(parts[2])
             except ValueError:
                 continue
+            if not (math.isfinite(rv) and math.isfinite(gv) and math.isfinite(bv)):
+                return {"valid": False, "error": "Non-finite value (NaN/Infinity) in .cube table."}
+            triplets.append((rv, gv, bv))
 
     if n not in (17, 33):
         return {"valid": False, "error": "Missing LUT_3D_SIZE (expected 17 or 33)."}
@@ -3322,7 +3353,10 @@ def render_simulated_osd_png(width: int = 640, height: int = 480) -> bytes:
 # ---------------------------------------------------------------------------
 
 def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | None = None) -> dict[str, Path | None]:
-    """Locate apply_a7cii_suite.py, push_mlut_cube.py, and grab_camera_screen.py generically."""
+    """Locate suite tools strictly from trusted anchors (A7CII_MOD_ROOT, checkout root, or exe_dir).
+
+    Never walks arbitrary `Path.cwd()` or ancestor directories and never accepts bare root scripts.
+    """
     env_map = os.environ if env is None else env
     roots: list[Path] = []
     mod_root = (env_map.get("A7CII_MOD_ROOT") or "").strip()
@@ -3330,11 +3364,17 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
         roots.append(Path(mod_root).expanduser().resolve())
     if getattr(sys, "frozen", False):
         exe_dir = Path(sys.executable).resolve().parent
-        roots.extend([exe_dir, *exe_dir.parents])
-    base = (start_dir or Path(__file__).resolve().parent).resolve()
-    roots.extend([base, *base.parents])
-    cwd = Path.cwd().resolve()
-    roots.extend([cwd, *cwd.parents])
+        roots.append(exe_dir)
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass).resolve())
+    if start_dir is not None:
+        base = Path(start_dir).resolve()
+        roots.append(base)
+        if base.parent.name == "apps":
+            roots.append(base.parent.parent)
+    else:
+        roots.append(Path(__file__).resolve().parent.parent.parent)
 
     def find_first(rel_candidates: Sequence[tuple[str, ...]]) -> Path | None:
         seen: set[Path] = set()
@@ -3351,9 +3391,7 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
     return {
         "suite_script": find_first((
             ("tools", "apply_a7cii_suite.py"),
-            ("apply_a7cii_suite.py",),
             ("sony-a7cii-feature-research", "tools", "apply_a7cii_suite.py"),
-            ("sony-a7cii-feature-research", "apply_a7cii_suite.py"),
         )),
         "mlut_pusher": find_first((
             ("tools", "push_mlut_cube.py"),
@@ -3386,10 +3424,40 @@ def resolve_tool_paths(start_dir: Path | None = None, env: Mapping[str, str] | N
     }
 
 
+def find_last_applied_suite_manifest(tools: Mapping[str, Path | None] | None = None) -> Path | None:
+    """Locate session-local camera_private/last_applied_suite.json when a workspace suite script is present."""
+    if tools is not None:
+        suite_script = tools.get("suite_script")
+        if suite_script is None:
+            return None
+    else:
+        suite_script = None
+    repo_root = (
+        suite_script.parent.parent
+        if suite_script and suite_script.parent.name == "tools"
+        else (suite_script.parent if suite_script else Path(__file__).resolve().parent.parent.parent)
+    )
+    candidates = [
+        Path(os.environ["A7CII_UPSTREAM_DIR"]).expanduser()
+        if os.environ.get("A7CII_UPSTREAM_DIR") else None,
+        repo_root / "a7cii-open-gate-test",
+        repo_root / "tools" / "a7cii-open-gate-test",
+        repo_root.parent / "a7cii-open-gate-kit-v1",
+        repo_root.parent / "a7cii-open-gate-test",
+    ]
+    for up in candidates:
+        if up is None:
+            continue
+        cand = up / "windows" / "camera_private" / "last_applied_suite.json"
+        if cand.is_file() and not is_symlink_or_junction(cand):
+            return cand
+    return None
+
+
 PILOT_AP_STOCK_APPFW_SHA256 = "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
 PILOT_AP_PATCHED_APPFW_SHA256 = "2ae5a9f017a08bc39f3fbabf42943ed31f72f443025846023375868a6d4a578b"
 PILOT_AP_ACK_PHRASE = "I ACCEPT NAND BRICK RISK"
-PILOT_AP_PROFILES: tuple[str, ...] = ("ap-only", "flagship-ntsc", "flagship-pal")
+PILOT_AP_PROFILES: tuple[str, ...] = ("ap-only", "cinema-lab-core", "flagship-ntsc", "flagship-pal")
 
 
 def inspect_pilot_ap_readiness(tools: Mapping[str, Path | None]) -> dict[str, Any]:
@@ -3404,7 +3472,7 @@ def inspect_pilot_ap_readiness(tools: Mapping[str, Path | None]) -> dict[str, An
         pkg_dir
         and (pkg_dir / "pilot_a7c2.so").is_file()
         and (pkg_dir / "pilot_ap_flash_a7c2.so").is_file()
-        and (pkg_dir / "project_a7cii_bridge.so").is_file()
+        and (pkg_dir / "sd_card_root" / "pilot" / "modules" / "project_a7cii_bridge.so").is_file()
     )
     return {
         "available": bool(pilot_root is not None),
@@ -3530,32 +3598,187 @@ def inspect_workspace_readiness(
     }
 
 
-def resolve_safe_bodydata_path(raw_path: str) -> Path:
-    """Strictly validate a local BODYDATA.DAT file path (rejects traversal, NULs, symlinks, non-files)."""
-    if not isinstance(raw_path, str):
-        raise ValueError("Field 'path' must be a string.")
-    cleaned = raw_path.strip()
+_WINDOWS_RESERVED_DEVICE_NAMES: frozenset[str] = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+_MACOS_SYSTEM_SYMLINKS: frozenset[Path] = frozenset({
+    Path("/tmp"),
+    Path("/var"),
+    Path("/etc"),
+})
+def _os_isjunction(p: Path) -> bool:
+    fn = getattr(os.path, "isjunction", None)
+    if callable(fn) and fn(p):
+        return True
+    try:
+        st = p.lstat()
+    except OSError:
+        return False
+    attrs = getattr(st, "st_file_attributes", 0)
+    if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        return True
+    return False
+
+_QUOTED_HOST_PATH_RE = re.compile(
+    r"""(["'])(?:[A-Za-z]:[\\/][^"'\r\n]+|\\\\[^"'\r\n]+|//[^"'\r\n]+|/(?:[Uu]sers|home|mnt/[a-zA-Z]|private/(?:var|tmp|etc)|var/folders|Volumes)/[^"'\r\n]*)\1"""
+)
+_WIN_DRIVE_PATH_RE = re.compile(
+    r"""[A-Za-z]:(?:\\+|/)(?:[^\\/:\r\n"'<>|,;=()]+(?:\\+|/))*[^\s"'<>|,;)]+"""
+)
+_WIN_USERS_PATH_RE = re.compile(
+    r"""[A-Za-z]:(?:\\+|/)[Uu]sers(?:\\+|/)[^\\/:\r\n"'<>|,;=()]+"""
+)
+_POSIX_USERS_PATH_RE = re.compile(
+    r"""(?<![A-Za-z0-9_])/(?:[Uu]sers|home)/(?:[^/:\r\n"'<>|,;=()]+/)*[^\s"'<>|,;)]+"""
+)
+_UNC_PATH_RE = re.compile(
+    r"""(?<![A-Za-z0-9_:])(?:\\\\|//)[^\s"'<>|,;)]+"""
+)
+_POSIX_SYS_HOST_PATH_RE = re.compile(
+    r"""(?<![A-Za-z0-9_])/(?:mnt/[a-zA-Z]|private/(?:var|tmp|etc)|var/folders|Volumes)/[^\s"'<>|,;)]+"""
+)
+
+
+def redact_error_paths(msg: str) -> str:
+    """Strip host filesystem paths (including usernames with spaces & arbitrary drive roots) from error text."""
+    out = str(msg or "")
+    if not out:
+        return ""
+    host_roots: list[str] = []
+    seen: set[str] = set()
+    raw_roots = [os.environ.get("USERPROFILE"), os.environ.get("HOME")]
+    try:
+        raw_roots.append(str(Path.home()))
+    except Exception:
+        pass
+    try:
+        td = tempfile.gettempdir()
+        if td and td.rstrip("\\/") not in ("/tmp", "/var/tmp"):
+            raw_roots.append(td)
+    except Exception:
+        pass
+    for raw in raw_roots:
+        if not raw or len(raw.strip()) < 4:
+            continue
+        clean = raw.strip().rstrip("\\/")
+        for cand in (clean, clean.replace("\\", "/"), clean.replace("\\", "\\\\")):
+            if cand and len(cand) >= 4 and cand not in seen:
+                seen.add(cand)
+                host_roots.append(cand)
+    host_roots.sort(key=len, reverse=True)
+    for root in host_roots:
+        out = re.sub(re.escape(root) + r"""(?:[\\/][^\s"'<>|,;)]*)?""", "<redacted-path>", out, flags=re.IGNORECASE)
+    out = _QUOTED_HOST_PATH_RE.sub(r"\1<redacted-path>\1", out)
+    out = _WIN_DRIVE_PATH_RE.sub("<redacted-path>", out)
+    out = _WIN_USERS_PATH_RE.sub("<redacted-path>", out)
+    out = _POSIX_USERS_PATH_RE.sub("<redacted-path>", out)
+    out = _UNC_PATH_RE.sub("<redacted-path>", out)
+    out = _POSIX_SYS_HOST_PATH_RE.sub("<redacted-path>", out)
+    out = re.sub(r"""(?<![A-Za-z0-9_])/tmp/(?!jiritsu(?:/|\b))[^\s"'<>|,;)]+""", "<redacted-path>", out)
+    return out
+
+def reject_unsafe_local_path(raw: Any, *, field_name: str = "path") -> str:
+    r"""Strictly validate a local path string BEFORE any filesystem syscall.
+
+    Rejects UNC shares, Windows device prefixes (\\?\, \\.\), drive-relative paths (C:foo),
+    Windows reserved DOS device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9), control chars, and '..'.
+    """
+    if not isinstance(raw, str):
+        raise ValueError(f"Field '{field_name}' must be a string.")
+    cleaned = raw.strip()
     if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in ('"', "'"):
         cleaned = cleaned[1:-1].strip()
-    if not cleaned or "\x00" in cleaned:
-        raise ValueError("BODYDATA.DAT path is empty or contains invalid NUL characters.")
+    if not cleaned or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError(f"Field '{field_name}' is empty or contains invalid control characters.")
+    if cleaned.startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ValueError(f"UNC network shares and Windows device paths are forbidden in '{field_name}'.")
+    if (
+        len(cleaned) >= 2
+        and cleaned[0].isascii()
+        and cleaned[0].isalpha()
+        and cleaned[1] == ":"
+        and (len(cleaned) == 2 or cleaned[2] not in ("\\", "/"))
+    ):
+        raise ValueError(f"Drive-relative Windows paths are forbidden in '{field_name}'.")
     segments = re.split(r"[\\/]+", cleaned)
     if ".." in segments:
-        raise ValueError("Path traversal ('..') is forbidden in BODYDATA.DAT path.")
+        raise ValueError(f"Path traversal ('..') is forbidden in '{field_name}'.")
+    for idx, seg in enumerate(segments):
+        if not seg:
+            continue
+        if idx == 0 and len(seg) == 2 and seg[0].isascii() and seg[0].isalpha() and seg[1] == ":":
+            continue
+        if ":" in seg:
+            raise ValueError(f"Colon / alternate data stream syntax is forbidden in '{field_name}'.")
+        base = seg.rstrip(" .").split(".", 1)[0].upper()
+        if base in _WINDOWS_RESERVED_DEVICE_NAMES:
+            raise ValueError(f"Windows reserved device name '{base}' is forbidden in '{field_name}'.")
+    return cleaned
+
+
+def is_symlink_or_junction(p: Path) -> bool:
+    """Return True if `p` is a symbolic link or Windows NTFS directory junction."""
+    try:
+        if p.is_symlink():
+            return True
+    except OSError:
+        return True
+    try:
+        if _os_isjunction(p):
+            return True
+    except OSError:
+        return True
+    return False
+
+
+def _is_allowed_macos_system_alias(p: Path) -> bool:
+    """Allow ONLY literal macOS /tmp, /var, /etc -> /private/{tmp,var,etc} aliases."""
+    if sys.platform != "darwin":
+        return False
+    if p not in _MACOS_SYSTEM_SYMLINKS:
+        return False
+    try:
+        return str(p.resolve(strict=True)) == f"/private{p.as_posix()}"
+    except OSError:
+        return False
+
+
+def reject_symlink_or_junction_ancestors(
+    target: Path,
+    *,
+    stop_at: Path | None = None,
+    context_label: str = "path",
+) -> None:
+    """Walk ALL ancestors of `target`, rejecting any symlink or Windows NTFS junction."""
+    cur = target if target.is_absolute() else Path(os.path.abspath(str(target)))
+    stop_norm = (
+        (stop_at if stop_at.is_absolute() else Path(os.path.abspath(str(stop_at))))
+        if stop_at is not None
+        else None
+    )
+    seen: set[Path] = set()
+    while cur not in seen:
+        seen.add(cur)
+        if is_symlink_or_junction(cur) and not _is_allowed_macos_system_alias(cur):
+            raise ValueError(f"Symlink or junction rejected in {context_label}: {cur.name or 'path'}")
+        if stop_norm is not None and cur == stop_norm:
+            break
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+
+
+def resolve_safe_bodydata_path(raw_path: str) -> Path:
+    """Strictly validate a local BODYDATA.DAT file path (rejects UNC/device, traversal, NULs, symlinks/junctions, non-files)."""
+    cleaned = reject_unsafe_local_path(raw_path, field_name="path")
     p = Path(cleaned).expanduser()
+    if is_symlink_or_junction(p):
+        raise ValueError(f"Symlink or junction rejected for BODYDATA.DAT: {p.name or 'BODYDATA.DAT'}")
+    reject_symlink_or_junction_ancestors(p, context_label="BODYDATA.DAT path")
     if not p.exists():
         raise FileNotFoundError(f"File not found: {p.name or 'BODYDATA.DAT'}")
-    if p.is_symlink():
-        raise ValueError(f"Symlink file rejected for BODYDATA.DAT: {p.name}")
-    # Reject symlinked immediate parent directories (allowing macOS /private system aliases)
-    parent = p.parent
-    if parent.is_symlink():
-        try:
-            pres = str(parent.resolve(strict=True))
-        except OSError:
-            pres = ""
-        if not pres.startswith("/private/"):
-            raise ValueError("Symlinked directory rejected for BODYDATA.DAT.")
     resolved = p.resolve(strict=True)
     st = resolved.stat()
     if not stat.S_ISREG(st.st_mode):

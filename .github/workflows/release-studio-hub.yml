@@ -7,7 +7,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-studio-hub-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
@@ -22,6 +26,25 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Verify documentation guides & links
+        run: python3 -B scripts/check_docs.py
+
+      - name: Verify GitHub Pages site, contrast, JS syntax & zero-leak gates
+        run: python3 -B docs/site/verify_site.py
+
+      - name: Verify Git tag matches Studio Hub APP_VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          python3 -B - <<'PY'
+          import os, sys
+          sys.path.insert(0, "apps/studio_hub")
+          import hub_model as M
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          expected = f"v{M.APP_VERSION}"
+          assert ref_name == expected, f"Release tag {ref_name!r} does not match hub_model.APP_VERSION ({expected!r})"
+          print(f"Release tag / APP_VERSION parity OK: {ref_name}")
+          PY
 
       - name: Run Studio Hub REST/SSE & Zero-Leak Audit
         run: python3 -B apps/studio_hub/test_studio_hub.py
@@ -52,8 +75,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install PyInstaller & Pillow
-        run: python -m pip install --upgrade pip pyinstaller pillow
+      - name: Install PyInstaller
+        run: python -m pip install --upgrade pip pyinstaller
 
       - name: Package a7cii-studio-hub-windows-x64.exe
         shell: pwsh
@@ -66,7 +89,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '44.2'; assert len(M.MODULE_TOGGLES) >= 53; assert M.EXPECTED_HELPERS_TOTAL == 388; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '44.3'; assert len(M.MODULE_TOGGLES) >= 53; assert M.EXPECTED_HELPERS_TOTAL == 388; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path
@@ -77,50 +100,73 @@ jobs:
               'last_err = None'
               'for _ in range(40):'
               '    try:'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:'
+              '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
+              '            assert r2.status == 200'
+              '            html = r2.read().decode("utf-8")'
+              '            assert "v44.3" in html'
+              '            m_tok = re.search(r''hub-session-token"\s+content="([^"]+)"'', html)'
+              '            assert m_tok, "missing hub-session-token"'
+              '            tok = m_tok.group(1)'
+              '        req_evil = urllib.request.Request("http://127.0.0.1:18766/", headers={"Host": "evil.com"})'
+              '        try:'
+              '            urllib.request.urlopen(req_evil, timeout=2)'
+              '            raise AssertionError("Non-loopback Host header should be rejected with 403")'
+              '        except urllib.error.HTTPError as he:'
+              '            assert he.code == 403, he.code'
+              '        hdr_tok = {"X-Hub-Token": tok}'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/status", headers=hdr_tok), timeout=2) as r:'
               '            assert r.status == 200'
               '            data = json.loads(r.read().decode("utf-8"))'
-              '            assert data["app_version"] == "44.2", data'
+              '            assert data["app_version"] == "44.3", data'
               '            assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/luts/recipes", headers=hdr_tok), timeout=2) as r3:'
               '            assert r3.status == 200'
               '            assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 17'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/profile/status", headers=hdr_tok), timeout=2) as r4:'
               '            assert r4.status == 200'
               '            p = json.loads(r4.read().decode("utf-8"))'
               '            assert p["volatile_ram_only"] is True and p["nand_writes"] == 0'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/watch/status", timeout=2) as r6:'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/profile/watch/status", headers=hdr_tok), timeout=2) as r6:'
               '            assert r6.status == 200'
               '            w = json.loads(r6.read().decode("utf-8"))'
               '            assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo?format=fcpxml", timeout=2) as r5:'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/post-bridge/demo?format=fcpxml", headers=hdr_tok), timeout=2) as r5:'
               '            assert r5.status == 200'
               '            assert "<fcpxml" in json.loads(r5.read().decode("utf-8")).get("content", "")'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/thermal-demo", timeout=2) as r7:'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/doctor/thermal-demo", headers=hdr_tok), timeout=2) as r7:'
               '            assert r7.status == 200'
               '            td = json.loads(r7.read().decode("utf-8"))'
               '            assert td.get("valid") is True and len(td.get("series", [])) >= 10, td'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/export-zip", timeout=2) as rz:'
+              '        try:'
+              '            urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/export-zip", timeout=2)'
+              '            raise AssertionError("GET /api/doctor/export-zip should require X-Hub-Token")'
+              '        except urllib.error.HTTPError as he:'
+              '            assert he.code == 401, he.code'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/doctor/export-zip", headers=hdr_tok), timeout=2) as rz:'
               '            assert rz.status == 200'
               '            zraw = rz.read()'
               '            with zipfile.ZipFile(io.BytesIO(zraw), "r") as zf:'
               '                zm = json.loads(zf.read("manifest.json").decode("utf-8"))'
-              '                assert zm.get("app_version") == "44.2" and zm.get("privacy_scrubbed") is True, zm'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:'
+              '                assert zm.get("app_version") == "44.3" and zm.get("privacy_scrubbed") is True, zm'
+              '        with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", headers=hdr_tok), timeout=2) as r8:'
               '            assert r8.status == 200'
               '            sr = json.loads(r8.read().decode("utf-8"))'
               '            assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr'
-              '        with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:'
-              '            assert r2.status == 200'
-              '            html = r2.read().decode("utf-8")'
-              '            assert "v44.2" in html'
-              '            m_tok = re.search(r''hub-session-token"\s+content="([^"]+)"'', html)'
-              '            assert m_tok, "missing hub-session-token"'
-              '            req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})'
-              '            with urllib.request.urlopen(req_qr, timeout=2) as rqr:'
-              '                assert rqr.status == 200'
-              '                qrd = json.loads(rqr.read().decode("utf-8"))'
-              '                assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd'
+              '        req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": tok})'
+              '        with urllib.request.urlopen(req_qr, timeout=2) as rqr:'
+              '            assert rqr.status == 200'
+              '            qrd = json.loads(rqr.read().decode("utf-8"))'
+              '            assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd'
+              '        req_plan_noauth = urllib.request.Request("http://127.0.0.1:18766/api/plan", data=b"{}", headers={"Content-Type": "application/json"})'
+              '        try:'
+              '            urllib.request.urlopen(req_plan_noauth, timeout=2)'
+              '            raise AssertionError("POST /api/plan should require X-Hub-Token")'
+              '        except urllib.error.HTTPError as he:'
+              '            assert he.code == 401, he.code'
+              '        req_plan_auth = urllib.request.Request("http://127.0.0.1:18766/api/plan", data=b"{}", headers={"Content-Type": "application/json", "X-Hub-Token": tok})'
+              '        with urllib.request.urlopen(req_plan_auth, timeout=2) as rp:'
+              '            assert rp.status == 200'
+              '            assert json.loads(rp.read().decode("utf-8")).get("valid") is True'
               '        for asset_path in ("/studio.ico", "/geist.woff2", "/ridge.webp", "/alpenglow.webp", "/wave.webp", "/valley.webp"):'
               '            with urllib.request.urlopen("http://127.0.0.1:18766" + asset_path, timeout=2) as ra:'
               '                assert ra.status == 200 and len(ra.read()) > 0, asset_path'
@@ -130,7 +176,7 @@ jobs:
               '            raise AssertionError("choose-bodydata should require auth")'
               '        except urllib.error.HTTPError as he:'
               '            assert he.code == 401, he.code'
-              '        print("Live smoke test OK: v44.2")'
+              '        print("Live smoke test OK: v44.3")'
               '        break'
               '    except Exception as exc:'
               '        last_err = exc'
@@ -194,51 +240,75 @@ jobs:
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           python3 -B - <<'PY'
           import io, json, re, time, urllib.error, urllib.request, zipfile
+          last_err = None
           for _ in range(40):
               try:
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
-                      assert r.status == 200
-                      data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "44.2", data
-                      assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
-                      assert r3.status == 200
-                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 17
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:
-                      assert r4.status == 200
-                      p = json.loads(r4.read().decode("utf-8"))
-                      assert p["volatile_ram_only"] is True and p["nand_writes"] == 0
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/watch/status", timeout=2) as r6:
-                      assert r6.status == 200
-                      w = json.loads(r6.read().decode("utf-8"))
-                      assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo?format=fcpxml", timeout=2) as r5:
-                      assert r5.status == 200
-                      assert "<fcpxml" in json.loads(r5.read().decode("utf-8")).get("content", "")
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/thermal-demo", timeout=2) as r7:
-                      assert r7.status == 200
-                      td = json.loads(r7.read().decode("utf-8"))
-                      assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/export-zip", timeout=2) as rz:
-                      assert rz.status == 200
-                      with zipfile.ZipFile(io.BytesIO(rz.read()), "r") as zf:
-                          zm = json.loads(zf.read("manifest.json").decode("utf-8"))
-                          assert zm.get("app_version") == "44.2" and zm.get("privacy_scrubbed") is True, zm
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:
-                      assert r8.status == 200
-                      sr = json.loads(r8.read().decode("utf-8"))
-                      assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
                       html = r2.read().decode("utf-8")
-                      assert "v44.2" in html
+                      assert "v44.3" in html
                       m_tok = re.search(r'hub-session-token"\s+content="([^"]+)"', html)
                       assert m_tok, "missing hub-session-token"
-                      req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})
-                      with urllib.request.urlopen(req_qr, timeout=2) as rqr:
-                          assert rqr.status == 200
-                          qrd = json.loads(rqr.read().decode("utf-8"))
-                          assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd
+                      tok = m_tok.group(1)
+                  req_evil = urllib.request.Request("http://127.0.0.1:18766/", headers={"Host": "evil.com"})
+                  try:
+                      urllib.request.urlopen(req_evil, timeout=2)
+                      raise AssertionError("Non-loopback Host header should be rejected with 403")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 403, he.code
+                  hdr_tok = {"X-Hub-Token": tok}
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/status", headers=hdr_tok), timeout=2) as r:
+                      assert r.status == 200
+                      data = json.loads(r.read().decode("utf-8"))
+                      assert data["app_version"] == "44.3", data
+                      assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/luts/recipes", headers=hdr_tok), timeout=2) as r3:
+                      assert r3.status == 200
+                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 17
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/profile/status", headers=hdr_tok), timeout=2) as r4:
+                      assert r4.status == 200
+                      p = json.loads(r4.read().decode("utf-8"))
+                      assert p["volatile_ram_only"] is True and p["nand_writes"] == 0
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/profile/watch/status", headers=hdr_tok), timeout=2) as r6:
+                      assert r6.status == 200
+                      w = json.loads(r6.read().decode("utf-8"))
+                      assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/post-bridge/demo?format=fcpxml", headers=hdr_tok), timeout=2) as r5:
+                      assert r5.status == 200
+                      assert "<fcpxml" in json.loads(r5.read().decode("utf-8")).get("content", "")
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/doctor/thermal-demo", headers=hdr_tok), timeout=2) as r7:
+                      assert r7.status == 200
+                      td = json.loads(r7.read().decode("utf-8"))
+                      assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
+                  try:
+                      urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/export-zip", timeout=2)
+                      raise AssertionError("GET /api/doctor/export-zip should require X-Hub-Token")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 401, he.code
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/doctor/export-zip", headers=hdr_tok), timeout=2) as rz:
+                      assert rz.status == 200
+                      with zipfile.ZipFile(io.BytesIO(rz.read()), "r") as zf:
+                          zm = json.loads(zf.read("manifest.json").decode("utf-8"))
+                          assert zm.get("app_version") == "44.3" and zm.get("privacy_scrubbed") is True, zm
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", headers=hdr_tok), timeout=2) as r8:
+                      assert r8.status == 200
+                      sr = json.loads(r8.read().decode("utf-8"))
+                      assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr
+                  req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": tok})
+                  with urllib.request.urlopen(req_qr, timeout=2) as rqr:
+                      assert rqr.status == 200
+                      qrd = json.loads(rqr.read().decode("utf-8"))
+                      assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd
+                  req_plan_noauth = urllib.request.Request("http://127.0.0.1:18766/api/plan", data=b"{}", headers={"Content-Type": "application/json"})
+                  try:
+                      urllib.request.urlopen(req_plan_noauth, timeout=2)
+                      raise AssertionError("POST /api/plan should require X-Hub-Token")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 401, he.code
+                  req_plan_auth = urllib.request.Request("http://127.0.0.1:18766/api/plan", data=b"{}", headers={"Content-Type": "application/json", "X-Hub-Token": tok})
+                  with urllib.request.urlopen(req_plan_auth, timeout=2) as rp:
+                      assert rp.status == 200
+                      assert json.loads(rp.read().decode("utf-8")).get("valid") is True
                   for asset_path in ("/studio.ico", "/geist.woff2", "/ridge.webp", "/alpenglow.webp", "/wave.webp", "/valley.webp"):
                       with urllib.request.urlopen("http://127.0.0.1:18766" + asset_path, timeout=2) as ra:
                           assert ra.status == 200 and len(ra.read()) > 0, asset_path
@@ -248,12 +318,13 @@ jobs:
                       raise AssertionError("choose-bodydata should require auth")
                   except urllib.error.HTTPError as he:
                       assert he.code == 401, he.code
-                  print("macOS live smoke test OK: v44.2")
+                  print("macOS live smoke test OK: v44.3")
                   break
-              except Exception:
+              except Exception as exc:
+                  last_err = exc
                   time.sleep(0.25)
           else:
-              raise SystemExit("Timed out waiting for macOS Studio Hub")
+              raise SystemExit(f"Timed out waiting for macOS Studio Hub (last_err={last_err!r})")
           PY
           kill "$PID" 2>/dev/null || true
           wait "$PID" 2>/dev/null || true
@@ -304,51 +375,75 @@ jobs:
           trap 'kill "$PID" 2>/dev/null || true' EXIT
           python3 -B - <<'PY'
           import io, json, re, time, urllib.error, urllib.request, zipfile
+          last_err = None
           for _ in range(40):
               try:
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/status", timeout=2) as r:
-                      assert r.status == 200
-                      data = json.loads(r.read().decode("utf-8"))
-                      assert data["app_version"] == "44.2", data
-                      assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/luts/recipes", timeout=2) as r3:
-                      assert r3.status == 200
-                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 17
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/status", timeout=2) as r4:
-                      assert r4.status == 200
-                      p = json.loads(r4.read().decode("utf-8"))
-                      assert p["volatile_ram_only"] is True and p["nand_writes"] == 0
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/profile/watch/status", timeout=2) as r6:
-                      assert r6.status == 200
-                      w = json.loads(r6.read().decode("utf-8"))
-                      assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/post-bridge/demo?format=fcpxml", timeout=2) as r5:
-                      assert r5.status == 200
-                      assert "<fcpxml" in json.loads(r5.read().decode("utf-8")).get("content", "")
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/thermal-demo", timeout=2) as r7:
-                      assert r7.status == 200
-                      td = json.loads(r7.read().decode("utf-8"))
-                      assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/export-zip", timeout=2) as rz:
-                      assert rz.status == 200
-                      with zipfile.ZipFile(io.BytesIO(rz.read()), "r") as zf:
-                          zm = json.loads(zf.read("manifest.json").decode("utf-8"))
-                          assert zm.get("app_version") == "44.2" and zm.get("privacy_scrubbed") is True, zm
-                  with urllib.request.urlopen("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", timeout=2) as r8:
-                      assert r8.status == 200
-                      sr = json.loads(r8.read().decode("utf-8"))
-                      assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr
                   with urllib.request.urlopen("http://127.0.0.1:18766/", timeout=2) as r2:
                       assert r2.status == 200
                       html = r2.read().decode("utf-8")
-                      assert "v44.2" in html
+                      assert "v44.3" in html
                       m_tok = re.search(r'hub-session-token"\s+content="([^"]+)"', html)
                       assert m_tok, "missing hub-session-token"
-                      req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": m_tok.group(1)})
-                      with urllib.request.urlopen(req_qr, timeout=2) as rqr:
-                          assert rqr.status == 200
-                          qrd = json.loads(rqr.read().decode("utf-8"))
-                          assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd
+                      tok = m_tok.group(1)
+                  req_evil = urllib.request.Request("http://127.0.0.1:18766/", headers={"Host": "evil.com"})
+                  try:
+                      urllib.request.urlopen(req_evil, timeout=2)
+                      raise AssertionError("Non-loopback Host header should be rejected with 403")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 403, he.code
+                  hdr_tok = {"X-Hub-Token": tok}
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/status", headers=hdr_tok), timeout=2) as r:
+                      assert r.status == 200
+                      data = json.loads(r.read().decode("utf-8"))
+                      assert data["app_version"] == "44.3", data
+                      assert "needs_setup" in data and isinstance(data["needs_setup"], bool), data
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/luts/recipes", headers=hdr_tok), timeout=2) as r3:
+                      assert r3.status == 200
+                      assert len(json.loads(r3.read().decode("utf-8"))["recipes"]) >= 17
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/profile/status", headers=hdr_tok), timeout=2) as r4:
+                      assert r4.status == 200
+                      p = json.loads(r4.read().decode("utf-8"))
+                      assert p["volatile_ram_only"] is True and p["nand_writes"] == 0
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/profile/watch/status", headers=hdr_tok), timeout=2) as r6:
+                      assert r6.status == 200
+                      w = json.loads(r6.read().decode("utf-8"))
+                      assert "watching" in w and w.get("volatile_ram_only") is True and w.get("nand_writes") == 0, w
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/post-bridge/demo?format=fcpxml", headers=hdr_tok), timeout=2) as r5:
+                      assert r5.status == 200
+                      assert "<fcpxml" in json.loads(r5.read().decode("utf-8")).get("content", "")
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/doctor/thermal-demo", headers=hdr_tok), timeout=2) as r7:
+                      assert r7.status == 200
+                      td = json.loads(r7.read().decode("utf-8"))
+                      assert td.get("valid") is True and len(td.get("series", [])) >= 10, td
+                  try:
+                      urllib.request.urlopen("http://127.0.0.1:18766/api/doctor/export-zip", timeout=2)
+                      raise AssertionError("GET /api/doctor/export-zip should require X-Hub-Token")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 401, he.code
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/doctor/export-zip", headers=hdr_tok), timeout=2) as rz:
+                      assert rz.status == 200
+                      with zipfile.ZipFile(io.BytesIO(rz.read()), "r") as zf:
+                          zm = json.loads(zf.read("manifest.json").decode("utf-8"))
+                          assert zm.get("app_version") == "44.3" and zm.get("privacy_scrubbed") is True, zm
+                  with urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18766/api/lut-lab/sooc-recipes", headers=hdr_tok), timeout=2) as r8:
+                      assert r8.status == 200
+                      sr = json.loads(r8.read().decode("utf-8"))
+                      assert sr.get("valid") is True and sr.get("recipe_count") == 12, sr
+                  req_qr = urllib.request.Request("http://127.0.0.1:18766/api/qr/generate", data=json.dumps({"mode": "timecode", "unix_ms": 1735123456789}).encode("utf-8"), headers={"Content-Type": "application/json", "X-Hub-Token": tok})
+                  with urllib.request.urlopen(req_qr, timeout=2) as rqr:
+                      assert rqr.status == 200
+                      qrd = json.loads(rqr.read().decode("utf-8"))
+                      assert qrd.get("valid") is True and qrd.get("payload") == "!T1735123456789" and "<svg" in qrd.get("svg", ""), qrd
+                  req_plan_noauth = urllib.request.Request("http://127.0.0.1:18766/api/plan", data=b"{}", headers={"Content-Type": "application/json"})
+                  try:
+                      urllib.request.urlopen(req_plan_noauth, timeout=2)
+                      raise AssertionError("POST /api/plan should require X-Hub-Token")
+                  except urllib.error.HTTPError as he:
+                      assert he.code == 401, he.code
+                  req_plan_auth = urllib.request.Request("http://127.0.0.1:18766/api/plan", data=b"{}", headers={"Content-Type": "application/json", "X-Hub-Token": tok})
+                  with urllib.request.urlopen(req_plan_auth, timeout=2) as rp:
+                      assert rp.status == 200
+                      assert json.loads(rp.read().decode("utf-8")).get("valid") is True
                   for asset_path in ("/studio.ico", "/geist.woff2", "/ridge.webp", "/alpenglow.webp", "/wave.webp", "/valley.webp"):
                       with urllib.request.urlopen("http://127.0.0.1:18766" + asset_path, timeout=2) as ra:
                           assert ra.status == 200 and len(ra.read()) > 0, asset_path
@@ -358,12 +453,13 @@ jobs:
                       raise AssertionError("choose-bodydata should require auth")
                   except urllib.error.HTTPError as he:
                       assert he.code == 401, he.code
-                  print("Linux live smoke test OK: v44.2")
+                  print("Linux live smoke test OK: v44.3")
                   break
-              except Exception:
+              except Exception as exc:
+                  last_err = exc
                   time.sleep(0.25)
           else:
-              raise SystemExit("Timed out waiting for Linux Studio Hub")
+              raise SystemExit(f"Timed out waiting for Linux Studio Hub (last_err={last_err!r})")
           PY
           kill "$PID" 2>/dev/null || true
           wait "$PID" 2>/dev/null || true
@@ -382,15 +478,21 @@ jobs:
   release:
     name: Aggregate SHA256SUMS & Publish Release Assets
     needs: [build-windows, build-macos, build-linux]
-    if: always() && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success' || needs.build-linux.result == 'success') && needs.build-windows.result != 'failure' && needs.build-macos.result != 'failure' && needs.build-linux.result != 'failure'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Report platform build matrix outcomes
+      - name: Verify all 3 platform builds succeeded
         run: |
+          set -euo pipefail
           echo "build-windows: ${{ needs.build-windows.result }}"
           echo "build-macos:   ${{ needs.build-macos.result }}"
           echo "build-linux:   ${{ needs.build-linux.result }}"
+          if [ "${{ needs.build-windows.result }}" != "success" ] || [ "${{ needs.build-macos.result }}" != "success" ] || [ "${{ needs.build-linux.result }}" != "success" ]; then
+            echo "[FAIL] Refusing partial release: all 3 platform builds must succeed."
+            exit 1
+          fi
 
       - name: Download built artifacts
         uses: actions/download-artifact@v4
@@ -398,24 +500,28 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Aggregate & verify SHA256SUMS.txt
+      - name: Aggregate & verify SHA256SUMS.txt (strict 3/3 platform gate)
         run: |
           set -euo pipefail
           cd release-assets
-          shopt -s nullglob
-          sha_files=(windows.sha256 macos.sha256 linux.sha256)
-          present_sha=()
-          for f in "${sha_files[@]}"; do
-            if [ -f "$f" ]; then
-              present_sha+=("$f")
+          required_sha=(windows.sha256 macos.sha256 linux.sha256)
+          required_bins=(
+            a7cii-studio-hub-windows-x64.exe
+            Project-a7CII-Studio-Hub-macos-arm64.zip
+            a7cii-studio-hub-linux-x64
+          )
+          for f in "${required_sha[@]}" "${required_bins[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "[FAIL] Missing required platform release asset: $f"
+              exit 1
             fi
           done
-          if [ "${#present_sha[@]}" -eq 0 ]; then
-            echo "[FAIL] No platform .sha256 files found in release-assets"
+          cat "${required_sha[@]}" | sort -k2 > SHA256SUMS.txt
+          rm -f "${required_sha[@]}"
+          if [ "$(wc -l < SHA256SUMS.txt)" -ne 3 ]; then
+            echo "[FAIL] Expected exactly 3 checksum entries in SHA256SUMS.txt"
             exit 1
           fi
-          cat "${present_sha[@]}" | sort -k2 > SHA256SUMS.txt
-          rm -f "${present_sha[@]}"
           cat SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
@@ -433,31 +539,29 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
+          required_uploads=(
+            release-assets/a7cii-studio-hub-windows-x64.exe
+            release-assets/Project-a7CII-Studio-Hub-macos-arm64.zip
+            release-assets/a7cii-studio-hub-linux-x64
+            release-assets/SHA256SUMS.txt
+          )
+          for f in "${required_uploads[@]}"; do
+            if [ ! -f "$f" ]; then
+              echo "[FAIL] Refusing to create/upload release — missing required asset: $f"
+              exit 1
+            fi
+          done
+          if [ "$(wc -l < release-assets/SHA256SUMS.txt)" -ne 3 ]; then
+            echo "[FAIL] Refusing to create/upload release — SHA256SUMS.txt does not contain 3 platform hashes"
+            exit 1
+          fi
           if ! gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release create "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "Project a7C II ${TAG} — Cinema Lab Studio Hub" \
               --generate-notes
           fi
-          candidates=(
-            release-assets/a7cii-studio-hub-windows-x64.exe
-            release-assets/Project-a7CII-Studio-Hub-macos-arm64.zip
-            release-assets/a7cii-studio-hub-linux-x64
-            release-assets/SHA256SUMS.txt
-          )
-          upload_files=()
-          for f in "${candidates[@]}"; do
-            if [ -f "$f" ]; then
-              upload_files+=("$f")
-            else
-              echo "[WARN] Skipping absent release asset (runner cancelled/skipped): $f"
-            fi
-          done
-          if [ "${#upload_files[@]}" -le 1 ]; then
-            echo "[FAIL] No platform binary assets found to upload"
-            exit 1
-          fi
           gh release upload "$TAG" \
-            "${upload_files[@]}" \
+            "${required_uploads[@]}" \
             --repo "${GITHUB_REPOSITORY}" \
             --clobber

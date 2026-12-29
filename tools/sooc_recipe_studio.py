@@ -34,6 +34,7 @@ import math
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
 from typing import Any, Mapping, Sequence
@@ -931,15 +932,22 @@ def evaluate_grading_rgb(r: float, g: float, b: float, gp: GradingParams) -> tup
     return (pr, pg, pb)
 
 
+def _sanitize_cube_title(raw_name: str) -> str:
+    cleaned = raw_name.replace("\r", " ").replace("\n", " ").replace('"', "'")
+    cleaned = "".join(ch for ch in cleaned if 0x20 <= ord(ch) <= 0x7E).strip()
+    return cleaned[:64] or "SOOC_RECIPE"
+
+
 def generate_cube_text(spec: SoocRecipeSpec, lut_size: int = 33) -> str:
     """Generate a calibrated Adobe `.cube` 3D LUT (17^3 or 33^3, R-fastest) for a SOOC recipe."""
     if lut_size not in (17, 33):
         raise ValueError(f"Unsupported lut_size={lut_size}; Sony BIONZ XR IPSX requires 17 or 33")
+    safe_title = _sanitize_cube_title(spec.name)
     lines: list[str] = [
         f"# Sony a7C II Beat-Fuji SOOC Recipe LUT ({STUDIO_VERSION})",
         f"# Recipe: {spec.recipe_id} | Roll {spec.roll_index} ({spec.creative_look_code}) | "
         f"Mist={spec.optical_mist} | ColorChrome={spec.color_chrome} | Grain={spec.stock_grain_level}",
-        f'TITLE "{spec.name}"',
+        f'TITLE "{safe_title}"',
         f"LUT_3D_SIZE {lut_size}",
         "DOMAIN_MIN 0.0 0.0 0.0",
         "DOMAIN_MAX 1.0 1.0 1.0",
@@ -1003,16 +1011,48 @@ def _validate_spec_bounds(spec: SoocRecipeSpec) -> None:
     if spec.dro_level not in DRO_MODES:
         raise ValueError(f"Unsupported dro_level {spec.dro_level!r}")
     gp = spec.grading
-    if not (-1.5 <= gp.exposure_ev <= 1.5):
-        raise ValueError(f"grading.exposure_ev out of range: {gp.exposure_ev}")
-    if not (0.0 <= gp.saturation <= 1.6):
-        raise ValueError(f"grading.saturation out of range: {gp.saturation}")
-    if not (0.0 <= gp.color_chrome_strength <= 1.0):
-        raise ValueError(f"grading.color_chrome_strength out of range: {gp.color_chrome_strength}")
-    for fld in ("anti_green_shadow", "specular_amber_sheen", "mixed_tone_balance"):
+    float_bounds: tuple[tuple[str, float, float], ...] = (
+        ("exposure_ev", -1.5, 1.5),
+        ("contrast", -0.8, 0.8),
+        ("shadow_lift", 0.0, 0.25),
+        ("highlight_rolloff", 0.0, 0.9),
+        ("warmth", -0.5, 0.5),
+        ("tint_gm", -0.4, 0.4),
+        ("saturation", 0.0, 1.6),
+        ("color_chrome_strength", 0.0, 1.0),
+        ("shadow_tint_r", -0.2, 0.2),
+        ("shadow_tint_g", -0.2, 0.2),
+        ("shadow_tint_b", -0.2, 0.2),
+        ("hi_tint_r", -0.2, 0.2),
+        ("hi_tint_g", -0.2, 0.2),
+        ("hi_tint_b", -0.2, 0.2),
+        ("anti_green_shadow", 0.0, 1.0),
+        ("specular_amber_sheen", 0.0, 1.0),
+        ("mixed_tone_balance", 0.0, 1.0),
+    )
+    for fld, lo, hi in float_bounds:
         v = getattr(gp, fld)
-        if not (0.0 <= v <= 1.0):
-            raise ValueError(f"grading.{fld} out of range [0..1]: {v}")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) or not (lo <= float(v) <= hi):
+            raise ValueError(f"grading.{fld} must be finite in [{lo}..{hi}]: {v!r}")
+
+    if not isinstance(gp.channel_mix, (tuple, list)) or len(gp.channel_mix) != 3:
+        raise ValueError("grading.channel_mix must be a 3x3 matrix")
+    for r_idx, row in enumerate(gp.channel_mix):
+        if not isinstance(row, (tuple, list)) or len(row) != 3:
+            raise ValueError(f"grading.channel_mix row {r_idx} must have 3 elements")
+        for v in row:
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) or not (-2.0 <= float(v) <= 2.0):
+                raise ValueError(f"grading.channel_mix value must be finite in [-2.0..2.0]: {v!r}")
+
+    if not isinstance(gp.mono_weights, (tuple, list)) or len(gp.mono_weights) != 3:
+        raise ValueError("grading.mono_weights must have 3 elements")
+    mw_sum = 0.0
+    for v in gp.mono_weights:
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(float(v)) or not (0.0 <= float(v) <= 2.0):
+            raise ValueError(f"grading.mono_weights value must be finite in [0.0..2.0]: {v!r}")
+        mw_sum += float(v)
+    if mw_sum <= 0.0:
+        raise ValueError("grading.mono_weights sum must be > 0")
 
 
 def spec_from_dict(data: Mapping[str, Any]) -> SoocRecipeSpec:
@@ -1047,8 +1087,71 @@ def spec_from_dict(data: Mapping[str, Any]) -> SoocRecipeSpec:
     return spec
 
 
-def _atomic_write_bytes(path: Path, payload: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+_DARWIN_SYSTEM_LINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_symlink_between(path: Path, root: Path) -> bool:
+    if _is_symlink_or_junction(root):
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if _is_symlink_or_junction(cur):
+            return True
+    return False
+
+
+def _ensure_safe_dir_under_root(target_dir: Path, root: Path, *, create: bool = True) -> Path:
+    if _has_symlink_between(target_dir, root) or not target_dir.is_relative_to(root):
+        raise ValueError(f"Symlink or path escape rejected under SD root: {target_dir.name}")
+    rel_parts = target_dir.relative_to(root).parts
+    cur = root
+    for part in rel_parts:
+        cur = cur / part
+        if _is_symlink_or_junction(cur):
+            raise ValueError(f"Refusing symlink directory under SD root: {part}")
+        if create and not cur.exists():
+            cur.mkdir()
+        if cur.exists() and (_is_symlink_or_junction(cur) or not cur.is_dir()):
+            raise ValueError(f"Refusing symlink or non-directory under SD root: {part}")
+    root_res = root.resolve(strict=True)
+    if cur.exists():
+        cur_res = cur.resolve(strict=True)
+        if not cur_res.is_relative_to(root_res):
+            raise ValueError(f"Directory escapes SD root: {target_dir.name}")
+        return cur_res
+    return target_dir
+
+
+def _atomic_write_bytes(path: Path, payload: bytes, *, containment_root: Path | None = None) -> None:
+    if containment_root is not None:
+        _ensure_safe_dir_under_root(path.parent, containment_root, create=True)
+        if _is_symlink_or_junction(path):
+            raise ValueError(f"Refusing symlink destination file: {path.name}")
+    else:
+        if _is_symlink_or_junction(path.parent) or _is_symlink_or_junction(path):
+            raise ValueError(f"Refusing symlink destination: {path.name}")
+        path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
     tmp_path = Path(tmp_name)
     try:
@@ -1056,6 +1159,8 @@ def _atomic_write_bytes(path: Path, payload: bytes) -> None:
             f.write(payload)
             f.flush()
             os.fsync(f.fileno())
+        if _is_symlink_or_junction(path):
+            raise ValueError(f"Refusing symlink destination file: {path.name}")
         os.replace(tmp_path, path)
     except BaseException:
         try:
@@ -1146,6 +1251,7 @@ def build_recipe_bundle(
     emit_ipsx: bool = True,
     pro_lut_dir: Path | None = None,
     dry_run: bool = False,
+    containment_root: Path | None = None,
 ) -> dict[str, Any]:
     """Build `<slug>.json`, `<SLUG>.cube`, and optional 48 KB IPSX `<SLUG>.bin` atomically."""
     _validate_spec_bounds(spec)
@@ -1163,12 +1269,12 @@ def build_recipe_bundle(
 
     if not dry_run:
         json_bytes = (json.dumps(manifest, indent=2, sort_keys=False) + "\n").encode("utf-8")
-        _atomic_write_bytes(json_path, json_bytes)
-        _atomic_write_bytes(cube_path, cube_bytes)
+        _atomic_write_bytes(json_path, json_bytes, containment_root=containment_root)
+        _atomic_write_bytes(cube_path, cube_bytes, containment_root=containment_root)
         if ipsx_bytes is not None:
-            _atomic_write_bytes(ipsx_path, ipsx_bytes)
+            _atomic_write_bytes(ipsx_path, ipsx_bytes, containment_root=containment_root)
         if pro_path is not None:
-            _atomic_write_bytes(pro_path, cube_bytes)
+            _atomic_write_bytes(pro_path, cube_bytes, containment_root=containment_root)
 
     return {
         "recipe_id": slug,
@@ -1193,6 +1299,7 @@ def build_sooc_pack(
     emit_ipsx: bool = True,
     pro_lut_dir: Path | None = None,
     dry_run: bool = False,
+    containment_root: Path | None = None,
 ) -> dict[str, Any]:
     """Build a complete Beat-Fuji SOOC Recipe Pack + `PACK_INDEX.JSON`."""
     selected_ids = list(recipe_ids) if recipe_ids else list(BUILTIN_RECIPES.keys())
@@ -1211,6 +1318,7 @@ def build_sooc_pack(
             emit_ipsx=emit_ipsx,
             pro_lut_dir=pro_lut_dir,
             dry_run=dry_run,
+            containment_root=containment_root,
         )
         m = res["manifest"]
         results.append({k: v for k, v in res.items() if k != "manifest"})
@@ -1243,7 +1351,11 @@ def build_sooc_pack(
     }
     index_path = out_dir / "PACK_INDEX.JSON"
     if not dry_run:
-        _atomic_write_bytes(index_path, (json.dumps(pack_index, indent=2) + "\n").encode("utf-8"))
+        _atomic_write_bytes(
+            index_path,
+            (json.dumps(pack_index, indent=2) + "\n").encode("utf-8"),
+            containment_root=containment_root,
+        )
 
     return {
         "ok": True,
@@ -1265,11 +1377,21 @@ def export_pack_to_sd(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """Export SOOC Recipe Pack straight into a Sony SD root (`/PRIVATE/CINEMALAB/RECIPES` + `/PRIVATE/SONY/PRO/LUT`)."""
-    root = sd_root.resolve()
-    if not root.exists() or not root.is_dir():
-        raise FileNotFoundError(f"SD root directory does not exist: {sd_root}")
-    recipes_dir = root / SD_RECIPES_REL
-    pro_lut_dir = root / SD_PRO_LUT_REL
+    raw_str = str(sd_root)
+    if not raw_str.strip() or any(ord(ch) < 0x20 for ch in raw_str):
+        raise ValueError("Invalid SD root path.")
+    if raw_str.strip().startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ValueError("UNC or device SD root path rejected.")
+    raw_root = Path(raw_str.strip())
+    if ".." in raw_root.parts:
+        raise ValueError("Path traversal ('..') rejected in SD root.")
+    if _is_symlink_or_junction(raw_root):
+        raise ValueError("Refusing symlink or junction SD root.")
+    if not raw_root.exists() or not raw_root.is_dir():
+        raise FileNotFoundError(f"SD root directory does not exist: {raw_root.name}")
+    root = raw_root.resolve(strict=True)
+    recipes_dir = _ensure_safe_dir_under_root(root / SD_RECIPES_REL, root, create=not dry_run)
+    pro_lut_dir = _ensure_safe_dir_under_root(root / SD_PRO_LUT_REL, root, create=not dry_run)
     return build_sooc_pack(
         recipes_dir,
         recipe_ids=recipe_ids,
@@ -1277,6 +1399,7 @@ def export_pack_to_sd(
         emit_ipsx=emit_ipsx,
         pro_lut_dir=pro_lut_dir,
         dry_run=dry_run,
+        containment_root=root,
     )
 
 

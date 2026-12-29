@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import struct
 import sys
 from dataclasses import dataclass, field
@@ -32,8 +33,10 @@ sys.dont_write_bytecode = True
 MLV_CLASS_RAW_UNCOMP = 0x01
 MLV_CLASS_FLAG_LJ92  = 0x20
 MAX_DIM              = 16384
+MAX_PIXELS           = 36_000_000          # 36 MP hard pixel cap (prevents 16384x16384 OOM)
 MAX_FRAMES           = 200000
-MAX_BLOCK_BYTES      = 128 * 1024 * 1024  # 128 MiB per block ceiling
+MAX_BLOCK_BYTES      = 128 * 1024 * 1024   # 128 MiB per block ceiling
+MAX_MLV_BYTES        = 512 * 1024 * 1024   # 512 MiB whole-file safety cap
 
 # Sony ILCE-7CM2 (IMX710 33MP BSI) DNG 1.4 Dual-Illuminant Color Matrices (x10000 SRATIONAL)
 IMX710_CM1_STDA = (
@@ -105,6 +108,25 @@ def _reject_unsafe_raw_path(raw: str, label: str) -> str:
     return stripped
 
 
+_DARWIN_SYSTEM_LINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
 def _check_no_symlink_ancestors(p: Path, label: str) -> None:
     cur = p
     checked = set()
@@ -113,7 +135,8 @@ def _check_no_symlink_ancestors(p: Path, label: str) -> None:
         if s in checked:
             break
         checked.add(s)
-        if cur.is_symlink():
+        skip_sys = sys.platform == "darwin" and s in _DARWIN_SYSTEM_LINKS
+        if not skip_sys and _is_symlink_or_junction(cur):
             raise ValueError(f"{label}: symlink rejected ({cur.name})")
         if cur.parent == cur:
             break
@@ -178,7 +201,7 @@ def sanitize_reel_name(reel: str) -> str:
 # =========================================================================
 def unpack_12bit_frame(raw: bytes, width: int, height: int, pitch: int) -> bytes:
     """Unpack Sony encType=0x07 12-bit packed Bayer (2 px -> 3 B LE, 16-px aligned pitch) into u16 LE."""
-    if width <= 0 or height <= 0 or (width & 1) != 0:
+    if width <= 0 or height <= 0 or (width & 1) != 0 or width * height > MAX_PIXELS:
         raise ValueError(f"Invalid 12-bit Bayer geometry: {width}x{height}")
     min_row = ((width + 1) // 2) * 3
     if pitch < min_row:
@@ -206,6 +229,8 @@ def unpack_12bit_frame(raw: bytes, width: int, height: int, pitch: int) -> bytes
 
 def unpack_16bit_frame(raw: bytes, width: int, height: int, pitch: int) -> bytes:
     """Extract 16-bit little-endian Bayer rows respecting pitch."""
+    if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
+        raise ValueError(f"Invalid 16-bit Bayer geometry: {width}x{height}")
     row_bytes = width * 2
     if pitch < row_bytes:
         raise ValueError(f"16-bit pitch {pitch} < row bytes {row_bytes}")
@@ -280,8 +305,8 @@ def decode_lj92(data: bytes) -> tuple[int, int, int, bytes]:
     if prec < 8 or prec > 16 or ncomp != 2:
         raise ValueError(f"LJ92: unsupported precision={prec} ncomp={ncomp}")
     width = comp_w * 2
-    if width == 0 or height == 0 or width > MAX_DIM or height > MAX_DIM:
-        raise ValueError(f"LJ92: invalid geometry {width}x{height}")
+    if width == 0 or height == 0 or width > MAX_DIM or height > MAX_DIM or width * height > MAX_PIXELS:
+        raise ValueError(f"LJ92: invalid geometry {width}x{height} (max {MAX_PIXELS} pixels)")
 
     # Build fast canonical Huffman lookup map: (length, code) -> ssss
     lut: dict[tuple[int, int], int] = {}
@@ -418,7 +443,13 @@ class MlvClip:
 
 
 def parse_mlv(path: Path) -> MlvClip:
-    buf = path.read_bytes()
+    st = path.stat()
+    if st.st_size > MAX_MLV_BYTES:
+        raise ValueError(f"MLV exceeds max file size ({MAX_MLV_BYTES} bytes): {path.name}")
+    with path.open("rb") as fh:
+        buf = fh.read(MAX_MLV_BYTES + 1)
+    if len(buf) > MAX_MLV_BYTES:
+        raise ValueError(f"MLV exceeds max file size ({MAX_MLV_BYTES} bytes): {path.name}")
     n = len(buf)
     if n < 52 or buf[:4] != b"MLVI":
         raise ValueError(f"Not a valid MLV v2.0 file (missing MLVI header): {path.name}")
@@ -459,7 +490,13 @@ def parse_mlv(path: Path) -> MlvClip:
             clip.black_level = black
             clip.white_level = white
             clip.cfa_pattern, = struct.unpack_from("<I", blk, 76)
-            if clip.width == 0 or clip.height == 0 or clip.width > MAX_DIM or clip.height > MAX_DIM:
+            if (
+                clip.width == 0
+                or clip.height == 0
+                or clip.width > MAX_DIM
+                or clip.height > MAX_DIM
+                or clip.width * clip.height > MAX_PIXELS
+            ):
                 raise ValueError(f"RAWI invalid geometry {clip.width}x{clip.height}")
             if (clip.width & 1) != 0 or (clip.height & 1) != 0:
                 raise ValueError(f"RAWI non-even Bayer geometry {clip.width}x{clip.height}")
@@ -697,18 +734,47 @@ def validate_cinemadng_file(path: Path) -> dict:
     if missing:
         raise ValueError(f"{path.name}: missing required CinemaDNG 1.4 tags: {missing}")
 
-    w, = struct.unpack("<I", tags_map[256][2])
-    h, = struct.unpack("<I", tags_map[257][2])
-    bps, = struct.unpack("<H", tags_map[258][2])
-    comp, = struct.unpack("<H", tags_map[259][2])
-    photo, = struct.unpack("<H", tags_map[262][2])
-    soff, = struct.unpack("<I", tags_map[273][2])
-    sbc, = struct.unpack("<I", tags_map[279][2])
+    def _unpack_tag(tid: int, allowed_types: tuple[int, ...], expected_len: int, fmt: str) -> tuple:
+        ft, _cnt, raw_b = tags_map[tid]
+        if ft not in allowed_types or len(raw_b) != expected_len:
+            raise ValueError(f"{path.name}: tag {tid} invalid TIFF type {ft} or length {len(raw_b)} != {expected_len}")
+        return struct.unpack(fmt, raw_b)
+
+    def _unpack_int_scalar(tid: int) -> int:
+        ft, cnt, raw_b = tags_map[tid]
+        if cnt != 1:
+            raise ValueError(f"{path.name}: tag {tid} expected count=1, got {cnt}")
+        if ft == 4 and len(raw_b) == 4:
+            return int(struct.unpack("<I", raw_b)[0])
+        if ft == 3 and len(raw_b) == 2:
+            return int(struct.unpack("<H", raw_b)[0])
+        raise ValueError(f"{path.name}: tag {tid} expected SHORT/LONG scalar, got type={ft} len={len(raw_b)}")
+
+    w = _unpack_int_scalar(256)
+    h = _unpack_int_scalar(257)
+    if w == 0 or h == 0 or w > MAX_DIM or h > MAX_DIM or w * h > MAX_PIXELS:
+        raise ValueError(f"{path.name}: invalid DNG geometry {w}x{h}")
+    bps, = _unpack_tag(258, (3,), 2, "<H")
+    comp, = _unpack_tag(259, (3,), 2, "<H")
+    photo, = _unpack_tag(262, (3,), 2, "<H")
+    soff = _unpack_int_scalar(273)
+    sbc = _unpack_int_scalar(279)
+    if tags_map[50706][0] != 1 or len(tags_map[50706][2]) != 4:
+        raise ValueError(f"{path.name}: invalid DNGVersion tag type/length")
     dng_ver = tuple(tags_map[50706][2])
-    cfa_dim = struct.unpack("<HH", tags_map[33421][2])
+    cfa_dim = _unpack_tag(33421, (3,), 4, "<HH")
+    if tags_map[33422][0] != 1 or len(tags_map[33422][2]) != 4:
+        raise ValueError(f"{path.name}: invalid CFAPattern tag type/length")
     cfa_pat = tuple(tags_map[33422][2])
-    fps_n, fps_d = struct.unpack("<ii", tags_map[51044][2])
-    reel = tags_map[51081][2].rstrip(b"\x00").decode("ascii")
+    fps_n, fps_d = _unpack_tag(51044, (10,), 8, "<ii")
+    if tags_map[51081][0] != 2 or not tags_map[51081][2]:
+        raise ValueError(f"{path.name}: invalid ReelName tag type/length")
+    try:
+        reel = tags_map[51081][2].rstrip(b"\x00").decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path.name}: ReelName not valid ASCII") from exc
+    if tags_map[51043][0] != 1 or len(tags_map[51043][2]) != 8:
+        raise ValueError(f"{path.name}: invalid TimeCodes tag type/length")
     tc = tags_map[51043][2]
 
     if dng_ver != (1, 4, 0, 0):
@@ -858,7 +924,17 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(rep, indent=2))
             return 0
         if p.is_dir():
-            dngs = sorted(p.glob("*.dng"))
+            dngs = []
+            for d in sorted(p.glob("*.dng")):
+                if _is_symlink_or_junction(d):
+                    continue
+                try:
+                    rd = d.resolve(strict=True)
+                except OSError:
+                    continue
+                if not rd.is_relative_to(p) or not rd.is_file():
+                    continue
+                dngs.append(rd)
             if not dngs:
                 raise FileNotFoundError("No .dng files found in directory")
             reps = [validate_cinemadng_file(d) for d in dngs]

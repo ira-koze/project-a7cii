@@ -16,7 +16,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 /**
- * Pure-JVM unit tests for Sony USB transport verdicts & Wave 43 (v43.0) SuitePlan parity.
+ * Pure-JVM unit tests for Sony USB transport verdicts & Wave 44 (v44.3) SuitePlan parity.
  */
 class SonyUsbAndSuitePlanTest {
 
@@ -216,7 +216,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("43.0", SuitePlan.APP_VERSION)
+        assertEquals("44.3", SuitePlan.APP_VERSION)
         assertEquals(45, ModuleToggle.entries.size)
         assertEquals("--no-rec-mag", ModuleToggle.REC_MAG.cliFlag)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
@@ -356,8 +356,13 @@ class SonyUsbAndSuitePlanTest {
         assertTrue(tcPlan.buildSteps().any { it.design == "tc_jamsync_c2_v1" })
         assertEquals(50, baseMenus.copy(freedVp = true).buildSteps().size)
         assertEquals(50, baseMenus.copy(midiFiz = true).buildSteps().size)
+        val instaxPlan = baseMenus.copy(instaxPrint = true)
+        assertTrue(instaxPlan.validate().isEmpty())
+        assertEquals(50, instaxPlan.buildSteps().size)
+        assertTrue(instaxPlan.buildSteps().any { it.design == "instax_print_c2_v1" })
+        assertTrue(instaxPlan.toCliArgs().contains("--instax-print"))
 
-        // Wave 36-43 frontier opt-ins + shared avcam_bt_audio_c2_v1 deduplication
+        // Wave 36-44 frontier opt-ins + shared avcam_bt_audio_c2_v1 deduplication
         val frontierPlan = baseMenus.copy(
             btA2dp = true,
             btEarbudMic = true,
@@ -375,11 +380,12 @@ class SonyUsbAndSuitePlanTest {
             tcJamsync = true,
             freedVp = true,
             midiFiz = true,
+            instaxPrint = true,
         )
         assertTrue(frontierPlan.validate().isEmpty())
-        assertEquals(66, frontierPlan.buildSteps().size)
+        assertEquals(67, frontierPlan.buildSteps().size)
         assertEquals(1, frontierPlan.buildSteps().count { it.design == "avcam_bt_audio_c2_v1" })
-        for (fl in listOf("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz")) {
+        for (fl in listOf("--bt-a2dp", "--bt-earbud-mic", "--field-triggers", "--vintage-lens", "--wifi-gallery", "--apple-live-photo", "--face-af-burst", "--melanin-lab", "--af-pro", "--usb-mic", "--qr-labs", "--srt-monitor", "--anamorphic-ibis", "--tc-jamsync", "--freed-vp", "--midi-fiz", "--instax-print")) {
             assertTrue(fl, frontierPlan.toCliArgs().contains(fl))
         }
 
@@ -422,6 +428,9 @@ class SonyUsbAndSuitePlanTest {
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, tcJamsync = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, freedVp = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, midiFiz = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, instaxPrint = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, anamorphicIbis = true, highfpsScope = true).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, wakeHeal = false, anamorphicIbis = true, afSpot = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, lab58k50p = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, lab58k50p = true, labSq240p = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, afSpot = true).validate().isNotEmpty())

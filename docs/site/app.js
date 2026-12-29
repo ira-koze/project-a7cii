@@ -92,7 +92,10 @@
     frameRequest = null;
     viewfinder.classList.remove("is-playing");
     frameDescription.setAttribute("aria-live", "polite");
-    if (!paused) elapsed = 0;
+    if (!paused) {
+      elapsed = 0;
+      if (frameClock) frameClock.textContent = "00:00:00:00";
+    }
     if (elapsed) frameControl("play", "Resume framing comparison");
     else frameControl("replay", "Replay framing comparison");
   }
@@ -137,14 +140,23 @@
   // Draw the luminance distribution of the actual water photo, once.
   // A waveform column corresponds to the same horizontal position in the shot.
   function drawWaveform(image, target) {
+    if (!image || !target) return;
     const w = target.width, h = target.height;
+    if (w <= 0 || h <= 0 || !image.naturalWidth || !image.naturalHeight) return;
     const source = document.createElement("canvas");
     source.width = w;
-    source.height = Math.round(image.naturalHeight * w / image.naturalWidth);
+    source.height = Math.max(1, Math.round(image.naturalHeight * w / image.naturalWidth));
     const ctx = source.getContext("2d");
-    ctx.drawImage(image, 0, 0, w, source.height);
-    const data = ctx.getImageData(0, 0, w, source.height).data;
     const trace = target.getContext("2d");
+    if (!ctx || !trace) return;
+    ctx.drawImage(image, 0, 0, w, source.height);
+    let data;
+    try {
+      data = ctx.getImageData(0, 0, w, source.height).data;
+    } catch (_) {
+      if (target.parentElement) target.parentElement.hidden = true;
+      return;
+    }
     trace.fillStyle = "#c6e2e844";
     for (let i = 0; i <= 4; i++) {
       trace.fillRect(0, Math.round((h - 1) * i / 4), w, 1);
@@ -157,12 +169,23 @@
     }
   }
   const wave = byId("wave-source");
+  const hideTrace = () => {
+    const traceCanvas = byId("luma-trace");
+    if (traceCanvas && traceCanvas.parentElement) traceCanvas.parentElement.hidden = true;
+  };
   const paintTrace = () => {
     try { drawWaveform(wave, byId("luma-trace")); }
-    catch { byId("luma-trace").parentElement.hidden = true; }
+    catch { hideTrace(); }
   };
-  if (wave.complete && wave.naturalWidth) paintTrace();
-  else wave.addEventListener("load", paintTrace, { once: true });
+  if (wave) {
+    if (wave.complete) {
+      if (wave.naturalWidth) paintTrace();
+      else hideTrace();
+    } else {
+      wave.addEventListener("load", paintTrace, { once: true });
+      wave.addEventListener("error", hideTrace, { once: true });
+    }
+  }
 
   // Each scene has a useful resting frame. Only play a scene the first
   // time it enters view, or when someone deliberately asks for it again.
@@ -192,12 +215,38 @@
       for (const card of highlights) runScene(card);
     }));
   });
+  let hubPrevSimTimer = null;
+  let hubSetupTimer = null;
+  let lutCompositeRaf = 0;
+
+  function stopHubPreviewTimers() {
+    if (hubPrevSimTimer) {
+      window.clearInterval(hubPrevSimTimer);
+      hubPrevSimTimer = null;
+      const actDot = byId("hub-prev-activity-dot");
+      if (actDot && actDot.classList.contains("is-running")) {
+        actDot.className = "hub-activity-dot";
+      }
+    }
+    if (hubSetupTimer) {
+      window.clearTimeout(hubSetupTimer);
+      hubSetupTimer = null;
+    }
+    const setupBtn = byId("hub-setup-sim-btn");
+    if (setupBtn) setupBtn.disabled = false;
+    if (lutCompositeRaf) {
+      cancelAnimationFrame(lutCompositeRaf);
+      lutCompositeRaf = 0;
+    }
+  }
+
   function syncDemos() {
     prefersReduced = motionPreference.matches;
     playFrame.hidden = replayHighlights.hidden = prefersReduced;
     if (prefersReduced || document.hidden) {
-      if (frameRequest || elapsed) stopComparison();
+      if (frameRequest || elapsed) stopComparison(false);
       for (const card of highlights) stopScene(card);
+      stopHubPreviewTimers();
     }
   }
   syncDemos();
@@ -213,8 +262,8 @@
           } else if (!played.has(target)) runScene(target);
         } else if (!entry.isIntersecting) {
           if (target === viewfinder) {
-            if (frameRequest) {
-              stopComparison();
+            if (frameRequest || elapsed) {
+              stopComparison(false);
               setFraming(frameButtons[firstFormat].dataset.ratio);
             }
           } else stopScene(target);
@@ -324,7 +373,7 @@
         url.searchParams.delete(key);
       }
     }
-    history.replaceState(history.state, "", url);
+    try { history.replaceState(history.state, "", url); } catch (_) {}
   }
 
   function renderFeatures(syncUrl = true, target = null) {
@@ -789,8 +838,6 @@
     }
   };
   let hubPrevPresetKey = "flagship";
-  let hubPrevSimTimer = null;
-  let hubSetupTimer = null;
 
   const hubSetupSimBtn = document.getElementById("hub-setup-sim-btn");
   const hubSetupPill = document.getElementById("hub-setup-pill");
@@ -1043,6 +1090,7 @@
   };
   let lutSourceFloat = null;
   let lutSourceImg = null;
+  let lutCompImg = null;
   const lutGradedCache = {};
 
   function forgeScurveCh(c, k, piv) {
@@ -1445,6 +1493,7 @@
     const sh = lutScopeCanvas.height;
     const fw = frameImg.width;
     const fh = frameImg.height;
+    if (sw <= 0 || sh <= 0 || fw <= 0 || fh <= 0) return;
     const px = frameImg.data;
 
     sctx.fillStyle = "#06070a";
@@ -1468,7 +1517,12 @@
     });
 
     // Accumulate real per-column luma histogram from the composited monitor frame
-    const outScope = sctx.getImageData(0, 0, sw, sh);
+    let outScope;
+    try {
+      outScope = sctx.getImageData(0, 0, sw, sh);
+    } catch (_) {
+      return;
+    }
     const sd = outScope.data;
     const xStep = fw / sw;
     for (let sx = 0; sx < sw; sx++) {
@@ -1543,16 +1597,30 @@
     }
   }
 
-  function compositeLutCanvas() {
+  function renderLutCanvasNow() {
     if (!lutCanvas || !lutSourceImg) return;
     const ctx = lutCanvas.getContext("2d");
     if (!ctx) return;
     const w = lutCanvas.width;
     const h = lutCanvas.height;
-    const graded = renderGradedImage(activeLutKey, w, h);
+    if (w <= 0 || h <= 0) return;
+    if (lutSourceImg.width !== w || lutSourceImg.height !== h) {
+      const rebuilt = buildProceduralSlog3Frame(w, h);
+      lutSourceFloat = rebuilt.slogBuf;
+      lutSourceImg = rebuilt.img;
+      Object.keys(lutGradedCache).forEach(function (k) { delete lutGradedCache[k]; });
+    }
+    let graded;
+    try {
+      graded = renderGradedImage(activeLutKey, w, h);
+      if (!lutCompImg || lutCompImg.width !== w || lutCompImg.height !== h) {
+        lutCompImg = new ImageData(w, h);
+      }
+    } catch (_) {
+      return;
+    }
     const splitX = Math.round((activeLutWipe / 100) * w);
-
-    const comp = new ImageData(w, h);
+    const comp = lutCompImg;
     const cd = comp.data;
     const gd = graded.data;
     const sd = lutSourceImg.data;
@@ -1601,7 +1669,11 @@
       }
     }
 
-    ctx.putImageData(comp, 0, 0);
+    try {
+      ctx.putImageData(comp, 0, 0);
+    } catch (_) {
+      return;
+    }
 
     // Draw subtle center 16x16 Spot IRE reticle on canvas
     const cx = Math.floor(w / 2);
@@ -1614,22 +1686,39 @@
     renderMiniWaveformScope(comp);
   }
 
-  function setHubLutWipe(pct) {
+  function compositeLutCanvas(immediate) {
+    if (immediate) {
+      if (lutCompositeRaf) {
+        cancelAnimationFrame(lutCompositeRaf);
+        lutCompositeRaf = 0;
+      }
+      renderLutCanvasNow();
+      return;
+    }
+    if (lutCompositeRaf) return;
+    lutCompositeRaf = requestAnimationFrame(function () {
+      lutCompositeRaf = 0;
+      renderLutCanvasNow();
+    });
+  }
+
+  function setHubLutWipe(pct, immediate) {
     activeLutWipe = Math.max(0, Math.min(100, Number(pct) || 0));
     if (lutDivider) lutDivider.style.left = activeLutWipe.toFixed(2) + "%";
     if (lutRange && String(lutRange.value) !== String(Math.round(activeLutWipe))) {
       lutRange.value = String(Math.round(activeLutWipe));
     }
-    compositeLutCanvas();
+    compositeLutCanvas(immediate);
   }
 
   function initHubLutPreview() {
     if (!lutCanvas || lutLabInitialized) return;
+    if (lutCanvas.width <= 0 || lutCanvas.height <= 0) return;
     lutLabInitialized = true;
     const built = buildProceduralSlog3Frame(lutCanvas.width, lutCanvas.height);
     lutSourceFloat = built.slogBuf;
     lutSourceImg = built.img;
-    setHubLutWipe(lutRange ? lutRange.value : 50);
+    setHubLutWipe(lutRange ? lutRange.value : 50, true);
   }
 
   lutLookBtns.forEach(function (btn) {
@@ -2213,9 +2302,9 @@
     else if (optUnlockLang && optUnlockLang.checked) flags.push("--unlock-lang");
 
     if (hubState.os === "hub") {
-      cmdMeta.textContent = "Studio Hub v44.2 · " + profileHeading + " · 0 Flash Writes";
+      cmdMeta.textContent = "Studio Hub v44.3 · " + profileHeading + " · 0 Flash Writes";
       cmdOutput.textContent =
-        "# Launch Project a7C II Studio Hub v44.2 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
+        "# Launch Project a7C II Studio Hub v44.3 (Windows / macOS Apple Silicon / Linux — 1-Click Setup, Diagnostics ZIP, MST 1-10 Canvas & Optical QR SVG)\n" +
         "python3 -B apps/studio_hub/launcher.py\n" +
         "# Selected profile equivalent: " +
         flags.join(" ");
@@ -2447,7 +2536,7 @@
       base: "appFw.so · libmpr.so · libObj.so",
       title: "AP — Cortex-A53 Linux Application Processor",
       summary:
-        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–40.0 anonymous RWX mmap Level 37 PIC modules (385 SHA-256 pinned .so modules, 46 GCC -Werror C suites + aarch64-macos Mach-O CI). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
+        "Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–40.0 anonymous RWX mmap Level 37 PIC modules (388 SHA-256 pinned .so modules, 46 GCC -Werror C suites + aarch64-macos Mach-O CI). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.",
       bullets: [
         "<strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01=16 / G02=18 / G03=8) plus Wave 40 Tab 0 G04 (0x051E0460, gid=67, Cinema Lab: Frontier) surfacing all 14 Frontier opt-ins on verified scr=(0x02E1, 0x04B7) dead-parent leaves — auto-hiding with 0 blank rows when uninstalled and 0/962 live-leaf leaks.",
         "<strong>Wave 40 Real-Silicon Fixes (/dev/mmcaa, Open-Gate Live FX, PROP_FLUSH Swipe &amp; Shutter SFX):</strong> 14-path /dev/mmcaa MBR SDHC/SDXC probe + guarded Ver. 2.01 PLT fallbacks across all 12 SD modules; Open-Gate 0..480 AdamSequencer primary + half-res NEON Live Film FX; Movie Clean Double-Swipe PROP_FLUSH (0x024CB494) clearing all 5 DISP &amp; 2 touch-icon PRMs; real e-shutter trigger (0x07E5BB38) + Row 6 Dial Switch SFX; restored Cinema Scopes icon (0x020023A3); and instant menu Snap Focus / Lock.",
@@ -2606,6 +2695,9 @@
     monitoring: "feature-zero-lag-60fps-scopes-auto-ettr",
     ecosystem: "studio-hub"
   };
+  const hashAliases = {
+    setup: "install"
+  };
 
   function renderLocation(initial = false) {
     setMenu(false);
@@ -2614,10 +2706,21 @@
     const id = location.hash.slice(1);
     const oldTab = /^g(?:tab|panel)-(video|focus|color|monitoring|ecosystem)$/.exec(id);
     const fallback = !id && filterKeys.some(k => params.has(k)) ? "capabilities" : "overview";
-    const anchor = byId(oldTab ? formerTabs[oldTab[1]] : id);
+    const resolvedId = oldTab ? formerTabs[oldTab[1]] : (hashAliases[id.toLowerCase()] || id);
+    const anchor = byId(resolvedId);
     const target = anchor && anchor.closest("[data-page]") ? anchor : byId(fallback);
     const section = target.closest("[data-page]");
     const page = section.dataset.page;
+    if (page !== "overview") {
+      if (frameRequest || elapsed) {
+        stopComparison(false);
+        setFraming(frameButtons[firstFormat].dataset.ratio);
+      }
+      for (const card of highlights) stopScene(card);
+    }
+    if (page !== "studio-hub") {
+      stopHubPreviewTimers();
+    }
     for (const item of pages) item.hidden = item.dataset.page !== page;
     for (const link of nav.querySelectorAll("a")) {
       if (link.hash === "#" + page) link.setAttribute("aria-current", "page");
@@ -2651,10 +2754,12 @@
   }
 
   function navigate(url) {
-    history.replaceState({ scroll: window.scrollY }, "", location.href);
+    try { history.replaceState({ scroll: window.scrollY }, "", location.href); } catch (_) {}
     if (url.hash !== "#capabilities") filterKeys.forEach(k => url.searchParams.delete(k));
-    if (url.href === location.href) history.replaceState(null, "", url);
-    else history.pushState(null, "", url);
+    try {
+      if (url.href === location.href) history.replaceState(null, "", url);
+      else history.pushState(null, "", url);
+    } catch (_) {}
     renderLocation();
   }
 

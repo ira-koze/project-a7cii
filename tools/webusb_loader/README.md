@@ -17,9 +17,10 @@ Standalone, zero-dependency, offline browser loader for volatile RAM modules on 
 
 ## Safety Guarantees
 
-1. **100% Volatile RAM Only (`0` NAND persistence, `0` NVRAM writes):**
-   - Strictly enforces the 4-path allowlist (`DeviceInfo.xml`, `/tmp/jiritsu/libJit.so`, `/tmp_wbshd/readcheck_result.txt`, `/tmp/jbusy`).
-   - Hard-blocks NVRAM backup writes (`0x0603`) and coprocessor NOR debug commands (`0x060B`).
+1. **100% Volatile RAM Only (`0` NAND persistence, `0` NVRAM writes) & Mandatory 5-Partition Identity Gate:**
+   - Enforces exact USB VID:PID gating (`0x054C:0x0E8A` Mass Storage before `StartSenser`, and strict `0x054C:0x0336` Service Mode ONLY — legacy `0x02A9` is hard-refused).
+   - Verifies exact byte length and SHA-256 across all **5 read-only ILCE-7CM2 Ver. 2.01 (`32014_05.2025101101`) identity files** (`DeviceInfo.xml`, `version.txt`, `chassis`, `LayoutMaster_Menu.uxc`, `DmmCfg.bin`) BEFORE any `SET_FILE2` or `FILE_DELETE2` command.
+   - Strictly restricts execution paths to the volatile allowlist (`/tmp/jiritsu/libJit.so`, `/tmp_wbshd/readcheck_result.txt`, `/tmp/jbusy`), and hard-blocks NVRAM backup writes (`0x0603`) and coprocessor NOR debug commands (`0x060B`).
    - Always deletes `/tmp/jiritsu/libJit.so` immediately after execution and verifies `ST_NO_FILE (0x10000006)`.
    - Always sends `StopSenser` in a `finally` block so the camera exits Service Mode cleanly.
    - A cold boot (battery removal) restores 100% stock firmware state.
@@ -33,7 +34,7 @@ Standalone, zero-dependency, offline browser loader for volatile RAM modules on 
 
 Matches the verified Sony PMCA-RE USB framing:
 
-- **USB IDs:** `VID 0x054C`, `PID 0x0E8A` (a7C II Mass Storage), `PID 0x0336` (Service Mode, legacy `0x02A9`)
+- **USB IDs:** `VID 0x054C`, `PID 0x0E8A` (a7C II Mass Storage), `PID 0x0336` (Service Mode ONLY; legacy `0x02A9` strictly refused)
 - **MSC Bulk-Only Transport (BBB):** 31-byte CBW (`USBC`), 13-byte CSW (`USBS`), SCSI `TEST UNIT READY` (`0x00`), `REQUEST SENSE` (`0x03`), `INQUIRY` (`0x12`), Sony `ExtCmd` (`0x7A`)
 - **Service Mode (`Senser`):** `StartSenser` `(1, 0x37FF, 0xD7AA)`, `StopSenser` `(1, 0xC800, 0x2855)`, 3-round 516-byte big-endian `AuthPacket` (SHA-1 length-mask + SHA-256), 12-byte little-endian `SenserPacketHeader`, `AdjustControl` (`0x40`) category `0x1001` (`SET_FILE_PATH 0x400F`, `SET_FILE2 0x4010`, `GET_FILE2 0x4011`, `FILE_DELETE2 0x4012`).
 

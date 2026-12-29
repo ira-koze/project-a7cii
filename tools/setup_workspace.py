@@ -52,6 +52,7 @@ UPSTREAM_COMMIT = "b5268518fcbbc1e2f92074c4a2d6edd0cf47bfe0"
 FWTOOL_REPO_URL = "https://github.com/DavidBuchanan314/fwtool.py.git"
 FWTOOL_BRANCH = "a7iv"
 FWTOOL_COMMIT = "3955d7890fc38daf942bb52827599bfe35de4a14"
+PINNED_ZIGLANG_VERSION = "0.17.1"
 
 MAX_SO_SIZE = 65520
 
@@ -484,7 +485,7 @@ def _zig_version(py_exe: Path) -> str:
 # Dependency Auto-Installer (--install-deps)
 # ---------------------------------------------------------------------------
 def install_dependencies(target_venv: bool = True) -> Path:
-    pkgs = ["ziglang", "capstone", "pyusb", "pycryptodomex", "pyyaml"]
+    pkgs = [f"ziglang=={PINNED_ZIGLANG_VERSION}", "capstone", "pyusb", "pycryptodomex", "pyyaml"]
     if sys.platform == "darwin":
         pkgs.append("libusb-package")
 
@@ -741,7 +742,8 @@ def unpack_bodydata(
         print(f"[firmware] Already unpacked at {out_dir}")
         return out_dir
 
-    # Locate or clone upstream fwtool.py (a7iv branch)
+    # Locate or clone upstream fwtool.py (a7iv branch) and enforce pinned FWTOOL_COMMIT
+    managed_fwtool_dir = (fwtool_dir is None)
     if fwtool_dir is None:
         fwtool_dir = REPO_ROOT / ".fwtool_a7iv"
     fw_script = fwtool_dir / "fwtool.py"
@@ -757,6 +759,27 @@ def unpack_bodydata(
             check=True,
         )
         subprocess.run(["git", "-C", str(fwtool_dir), "checkout", FWTOOL_COMMIT], check=True)
+
+    if (fwtool_dir / ".git").exists() or managed_fwtool_dir:
+        if not shutil.which("git") or not (fwtool_dir / ".git").exists():
+            raise SystemExit(
+                f"Refusing to execute unverified fwtool.py in {fwtool_dir} (missing git metadata to verify commit {FWTOOL_COMMIT}).\n"
+                f"Delete {fwtool_dir} to re-clone pinned commit {FWTOOL_COMMIT[:12]}, or pass a verified --fwtool-dir checkout."
+            )
+        head_proc = subprocess.run(
+            ["git", "-C", str(fwtool_dir), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        actual_head = head_proc.stdout.strip().lower()
+        if head_proc.returncode != 0 or actual_head != FWTOOL_COMMIT.lower():
+            raise SystemExit(
+                f"fwtool.py checkout commit mismatch in {fwtool_dir}!\n"
+                f"  Got:      {actual_head or '(unknown)'}\n"
+                f"  Expected: {FWTOOL_COMMIT}\n"
+                f"Run: git -C \"{fwtool_dir}\" checkout {FWTOOL_COMMIT}  (or delete {fwtool_dir} to re-clone cleanly)."
+            )
 
     mods = _check_py_mods(py_exe)
     if not mods.get("Cryptodome") or not mods.get("yaml"):

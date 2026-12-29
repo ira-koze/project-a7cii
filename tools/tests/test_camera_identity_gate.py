@@ -2090,8 +2090,14 @@ class TestCameraIdentityGate(unittest.TestCase):
             CIG.verify_raw_readback_guards_and_sites(18, des18, bad_l18_perm, self._parse_readcheck_like_ct6(18, bad_l18_perm), spec18)[0]
         )
 
-        # Positive control: scope_osd_c2_v1 dual-library header ("appFw.so + libObj.so")
+        # Positive control: scope_osd_c2_v1 dual-library header ("appFw.so + libObj.so") with r-xp mapping + libObj guards & both STOCK hooks
         spec_scope = dict(spec36, design="scope_osd_c2_v1", library="appFw.so + libObj.so")
+        scope_libobj_ok = [
+            "libObj.so mapped at 0x7f61000000-0x7f612dc000 r-xp",
+            "  libObj guards SAME, ops_ptr=0x7f60000000",
+            "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f61159c28 STOCK",
+            "  libObj ops[+0xc8] preswap  0x7f600000c8 0x7f61159d80 STOCK",
+        ]
         scope_raw = self._build_raw_l36(
             "scope_osd_c2_v1",
             guards=[("seg0", "0x00", 16, "SAME")],
@@ -2099,7 +2105,7 @@ class TestCameraIdentityGate(unittest.TestCase):
             ptrs=[("0x05a00200", "0x7f64000000", "STOCK")],
             trees=[("0x07602f70", 42, "0x6bfc00", 100, "STOCK")],
             library="appFw.so + libObj.so",
-            extra_lines=["  libObj guards SAME, ops_ptr=0x7f60000000"],
+            extra_lines=scope_libobj_ok,
         )
         ok_sc, msg_sc = CIG.verify_raw_readback_guards_and_sites(
             36, "scope_osd_c2_v1", scope_raw, self._parse_readcheck_like_ct6(36, scope_raw), spec_scope
@@ -2267,6 +2273,618 @@ class TestCameraIdentityGate(unittest.TestCase):
         # Conflicting opt-in flag rejected on verify-subset
         with self.assertRaises(SystemExit):
             SUITE.validate_cli_args(ap.parse_args(["--mode", "verify-subset", "--hevc30"]))
+
+
+
+    def test_f03_f13_scope_osd_libobj_smuggled_headers_unread_and_service_required(self) -> None:
+        """Regression suite for F-03 (scope_osd libObj.so) and F-13 (smuggled headers, UNREAD seg0/data, service_required)."""
+        spec_scope = {
+            "level": 36,
+            "design": "scope_osd_c2_v1",
+            "library": "appFw.so + libObj.so",
+            "guards": [["seg0", "0x0", 16]],
+            "sites": [["data", "0x5a00100", 4]],
+            "labels": [],
+            "pointers": ["0x5a00200"],
+            "trees": [["0x7602f70", 42, 100]],
+            "pointer_count": 1,
+            "tree_count": 1,
+        }
+        spec18 = {
+            "level": 18,
+            "design": "proxy_autogate_c2_v1",
+            "library": "appFw.so",
+            "guards": [["lm", 0, "0x100", 4]],
+            "sites": [["lm", 1, "0x200", 4]],
+            "section_counts": {
+                "av_cam": {"guards": 0, "sites": 0},
+                "libmpr": {"guards": 1, "sites": 1},
+                "data_segment": None,
+            },
+        }
+
+        def _make_scope(extra_lines: list[str], pre_lines: list[str] | None = None) -> bytes:
+            return self._build_raw_l36(
+                "scope_osd_c2_v1",
+                guards=[("seg0", "0x00", 16, "SAME")],
+                sites=[("data", "0x05a00100", 4, "STOCK")],
+                ptrs=[("0x05a00200", "0x7f64000000", "STOCK")],
+                trees=[("0x07602f70", 42, "0x6bfc00", 100, "STOCK")],
+                library="appFw.so + libObj.so",
+                extra_lines=extra_lines,
+                pre_lines=pre_lines,
+            )
+
+        base_ok = [
+            "libObj.so mapped at 0x7f61000000-0x7f612dc000 r-xp",
+            "  libObj guards SAME, ops_ptr=0x7f60000000",
+            "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f61159c28 STOCK",
+            "  libObj ops[+0xc8] preswap  0x7f600000c8 0x7f61159d80 STOCK",
+        ]
+        raw_ok = _make_scope(base_ok)
+        self.assertTrue(
+            CIG.verify_raw_readback_guards_and_sites(
+                36, "scope_osd_c2_v1", raw_ok, self._parse_readcheck_like_ct6(36, raw_ok), spec_scope
+            )[0]
+        )
+
+        # F-03 negative cases: missing/tampered libObj.so mapping, guards, or hooks MUST fail closed!
+        bad_scope_cases = [
+            ("missing_libobj_mapping", base_ok[1:]),
+            ("non_rxp_libobj_mapping", ["libObj.so mapped at 0x7f61000000-0x7f612dc000 rw-p", *base_ok[1:]]),
+            ("missing_libobj_guards", [base_ok[0], base_ok[2], base_ok[3]]),
+            ("libobj_guard_differs", [base_ok[0], "  libObj guard is_dirty DIFFERS", base_ok[1], base_ok[2], base_ok[3]]),
+            ("libobj_guard_unreadable", [base_ok[0], "  libObj guard preswap unreadable", base_ok[1], base_ok[2], base_ok[3]]),
+            ("missing_is_dirty_hook", [base_ok[0], base_ok[1], base_ok[3]]),
+            ("missing_preswap_hook", [base_ok[0], base_ok[1], base_ok[2]]),
+            ("is_dirty_target", [base_ok[0], base_ok[1], "  libObj ops[+0x20] is_dirty 0x7f60000020 0x7f70001000 TARGET (the block)", base_ok[3]]),
+            ("preswap_other", [base_ok[0], base_ok[1], base_ok[2], "  libObj ops[+0xc8] preswap  0x7f600000c8 0xdeadbeef OTHER"]),
+            ("preswap_unreadable", [base_ok[0], base_ok[1], base_ok[2], "  libObj ops[+0xc8] preswap  0x7f600000c8 unreadable"]),
+        ]
+        for label, lines in bad_scope_cases:
+            with self.subTest(scope_osd_case=label):
+                raw_bad = _make_scope(lines)
+                ok, _msg = CIG.verify_raw_readback_guards_and_sites(
+                    36, "scope_osd_c2_v1", raw_bad, self._parse_readcheck_like_ct6(36, raw_bad), spec_scope
+                )
+                self.assertFalse(ok, f"Expected F-03 rejection on {label}")
+
+        # F-13: Strict smuggled level header allowlist rejects ANY level != expected on L36 & L18
+        for smuggled in (
+            "== level 6: apply something",
+            "== level 17: write cpapp",
+            "== level 19: apply mp",
+            "== level 37: apply appFw",
+            "== level 38 verdict: READY: spoofed",
+        ):
+            with self.subTest(smuggled_l36=smuggled):
+                raw_sm = _make_scope(base_ok, pre_lines=[smuggled])
+                ok, msg = CIG.verify_raw_readback_guards_and_sites(
+                    36, "scope_osd_c2_v1", raw_sm, self._parse_readcheck_like_ct6(36, raw_sm), spec_scope
+                )
+                self.assertFalse(ok)
+                self.assertIn("smuggled level", msg)
+
+        for smuggled18 in (
+            "== level 6: write cp",
+            "== level 17: write cp",
+            "== level 37: write ap",
+            "== level 20 verdict: READY: spoofed",
+        ):
+            with self.subTest(smuggled_l18=smuggled18):
+                raw_sm18 = self._build_raw_l18(
+                    "proxy_autogate_c2_v1",
+                    guards=[("lm", 0, "0x0100", 4, "SAME")],
+                    sites=[("lm", 1, "0x0200", 4, "STOCK")],
+                    pre_lines=[smuggled18],
+                )
+                ok, msg = CIG.verify_raw_readback_guards_and_sites(
+                    18, "proxy_autogate_c2_v1", raw_sm18, self._parse_readcheck_like_ct6(18, raw_sm18), spec18
+                )
+                self.assertFalse(ok)
+                self.assertIn("smuggled level", msg)
+
+        # F-13: Terse loader UNREAD seg0 / UNREAD data lines fail closed
+        for terse_err in ("  UNREAD seg0 0x01234560", "  UNREAD data 0x05a00100"):
+            with self.subTest(terse_unread=terse_err):
+                raw_u = _make_scope([*base_ok, terse_err])
+                ok, msg = CIG.verify_raw_readback_guards_and_sites(
+                    36, "scope_osd_c2_v1", raw_u, self._parse_readcheck_like_ct6(36, raw_u), spec_scope
+                )
+                self.assertFalse(ok)
+                self.assertIn("mismatch/unread", msg)
+
+        # F-13: service_required=True fails loudly if connect is missing or module absent, and propagates via _install_identity_gate_into_kit
+        import apply_a7cii_suite as SUITE  # noqa: E402
+
+        fake_R = types.SimpleNamespace(PATHS=(), known_answer=lambda s, c: None, read=lambda c, p: (False, b""))
+        fake_c = types.SimpleNamespace(StopTest=_FakeStopTest)
+        fake_bad_svc = types.SimpleNamespace(SENSER_PIDS=(0x0336,))  # missing connect
+        with self.assertRaises(RuntimeError):
+            CIG.install_identity_gate(fake_R, fake_c, fake_bad_svc, service_required=True)
+
+        fake_P = types.SimpleNamespace(R=types.SimpleNamespace(PATHS=(), known_answer=lambda s, c: None, read=lambda c, p: (False, b"")), c=fake_c)
+        fake_OG = types.SimpleNamespace(one_session_modules=lambda: (fake_c, fake_P.R, types.SimpleNamespace()))
+        with mock.patch.dict(sys.modules, {"ct1_stage2_service": None}):
+            with self.assertRaises(RuntimeError):
+                SUITE._install_identity_gate_into_kit(fake_P, fake_OG, service_required=True)
+
+    def test_suite_conflict_guards_mkstemp_manifest_and_issue18_headers(self) -> None:
+        """Regression suite for 4 new validate_cli_args guards, mkstemp manifest, explicit --putback mismatch guard, and Issue #18."""
+        import apply_a7cii_suite as SUITE  # noqa: E402
+
+        ap = SUITE.build_arg_parser()
+        # 1. All 4 new conflict guards MUST reject cleanly
+        for bad_argv in (
+            ["--mode", "multi", "--lab-ff60p-2f", "--af-spot", "--no-wake-heal", "--anamorphic-ibis"],
+            ["--mode", "menus-only", "--highfps-scope", "--anamorphic-ibis"],
+            ["--mode", "menus-only", "--highfps-scope", "--lab-ff60p-2f"],
+            ["--mode", "multi", "--no-ff60p", "--lab-ff60p-2f"],
+            ["--mode", "multi", "--pal", "--no-ff60p", "--lab-pal50-ff"],
+            ["--mode", "menus-only", "--lab-58k-50p"],  # missing --pal
+        ):
+            with self.subTest(conflict_guard=bad_argv):
+                with self.assertRaises(SystemExit):
+                    SUITE.validate_cli_args(ap.parse_args(bad_argv))
+
+        # Valid PAL --lab-58k-50p and --force-mismatch flag parse & validate cleanly
+        SUITE.validate_cli_args(ap.parse_args(["--mode", "menus-only", "--pal", "--lab-58k-50p"]))
+        self.assertTrue(ap.parse_args(["--mode", "multi", "--putback", "--force-mismatch"]).force_mismatch)
+
+        # 2. Atomic mkstemp manifest write leaves no .tmp files and preserves valid schema
+        with tempfile.TemporaryDirectory() as td:
+            p_td = Path(td)
+            fake_OG = types.SimpleNamespace(PRIVATE=p_td)
+            steps = [(37, "scope_osd_c2_v1", "a" * 64, "level3638", "Scopes")]
+            self.assertTrue(SUITE._save_last_applied_suite(fake_OG, "verify-subset", "NTSC", steps))
+            self.assertEqual(list(p_td.glob("*.tmp")), [])
+            loaded = SUITE._load_last_applied_suite(fake_OG)
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded["steps"], [(37, "scope_osd_c2_v1", "a" * 64)])
+
+        # 3. Issue #18: zero active CP builders still emit the stale 0x01a533b4 NVRAM guard
+        for rel in (
+            "tools/builders/build_mode_a_and_og_w15.py",
+            "tools/builders/build_cp_safe_v3.py",
+            "tools/builders/build_og57_69_cp_safe_v1.py",
+            "tools/builders/build_og_multi_cp_v1.py",
+        ):
+            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn('(0x01a533b4, b"\x00")', src, f"Stale 0x01a533b4 guard still present in {rel}")
+            self.assertIn("0x004c0e04", src.lower())
+            self.assertIn("0x004c0e30", src.lower())
+
+        # 4. Stale dsqmenu_c2_v1 pruned from readback_expectations.json
+        specs = CIG.load_readback_expectations()
+        self.assertNotIn((36, "dsqmenu_c2_v1"), specs)
+        self.assertIn((36, "dsqmenu_c2_v2"), specs)
+
+    def test_pilot_ap_security_and_stager_wiring(self) -> None:
+        """Regression suite for pilot_ap_flasher.py identity/rollback/manifest-path hardening and SD stager fixes."""
+        pilot_tools = REPO_ROOT / "pilot-ap" / "tools"
+        if str(pilot_tools) not in sys.path:
+            sys.path.insert(0, str(pilot_tools))
+        import pilot_ap_flasher as PAF  # noqa: E402
+        import stage_sd_card as SSC  # noqa: E402
+        import stage_sd_cinemalab as SSCL  # noqa: E402
+
+        # 1. Level 6 classified as "cp" in both stagers
+        for mod in (SSC, SSCL):
+            self.assertEqual(mod.classify_step_kind(6), "cp")
+            self.assertEqual(mod.classify_step_kind(16), "cp")
+            self.assertEqual(mod.classify_step_kind(19), "av")
+            self.assertEqual(mod.classify_step_kind(37), "ap")
+
+        # 2. flagship-pal uses --mode multi --pal (NOT NTSC --lab-ff60p-2f!) and ap-only drops orphaned CP menus
+        for rel in ("pilot-ap/tools/stage_sd_cinemalab.py", "pilot-ap/tools/stage_sd_card.py"):
+            src = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn('["--mode", "multi", "--pal", "--lab-ff60p-2f"]', src)
+            self.assertIn('["--mode", "multi", "--pal"]', src)
+            self.assertIn("suite.validate_cli_args(parsed)", src)
+            for flag in ("--no-cineei", "--no-ff60p", "--no-focusmap-og", "--no-markers-og"):
+                self.assertIn(flag, src)
+
+        # 3. backup_manifest.json filename traversal & symlink rejection
+        with tempfile.TemporaryDirectory() as td:
+            bdir = Path(td)
+            outside = bdir.parent / "outside_escape.bin"
+            (bdir / "backup_manifest.json").write_text(
+                json.dumps({
+                    "backup_verified": True,
+                    "appfw_backup": {"file": "../outside_escape.bin", "sha256": "0" * 64},
+                    "wbi2_backup": {"file": "pilot_wbi_hdr.stock.bak", "sha256": "0" * 64},
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError) as ctx_trav:
+                PAF.verify_existing_host_backup(bdir, 16, "0" * 64)
+            self.assertIn("basename", str(ctx_trav.exception).lower())
+
+            # Absolute path also rejected
+            (bdir / "backup_manifest.json").write_text(
+                json.dumps({
+                    "backup_verified": True,
+                    "appfw_backup": {"file": str(outside.resolve()), "sha256": "0" * 64},
+                    "wbi2_backup": {"file": "pilot_wbi_hdr.stock.bak", "sha256": "0" * 64},
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError):
+                PAF.verify_existing_host_backup(bdir, 16, "0" * 64)
+
+        # 4. stage_sd_cinemalab.verify_staged_sd rejects ../ traversal in modules.json & profile.txt
+        with tempfile.TemporaryDirectory() as td:
+            sd = Path(td)
+            (sd / "pilot" / "modules" / "project_a7cii_bridge").mkdir(parents=True)
+            (sd / "pilot" / "modules.json").write_text(
+                json.dumps({
+                    "schema": "pilot.modules.v2",
+                    "model": "a7c2",
+                    "firmware": "2.01",
+                    "require_sha256": True,
+                    "modules": [{"name": "../escape.so", "model": "a7c2", "sha256": "a" * 64}],
+                }),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx_sd:
+                SSCL.verify_staged_sd(sd)
+            self.assertIn("basename", str(ctx_sd.exception).lower())
+
+        # 5. MockCameraTransport enforces USB PID gate + rollback on-camera appFw.so SHA-256 verification!
+        with tempfile.TemporaryDirectory() as td:
+            cam_dir = Path(td) / "cam"
+            cam_dir.mkdir()
+            (cam_dir / "appFw.so").write_bytes(b"FOREIGN_FW_BYTES")
+            (cam_dir / "nflasha5").write_bytes(b"WBI2" + b"\x00" * 508)
+            # Wrong USB PID (A7 IV 0x0DF3) MUST fail closed
+            (cam_dir / "camera_meta.json").write_text(
+                json.dumps({"model": "ILCE-7CM2", "firmware": "2.01", "battery_pct": 90, "usr_free_bytes": 200_000_000, "usb_vid": 0x054C, "usb_pid": 0x0DF3, "usb_mode": "msc"}),
+                encoding="utf-8",
+            )
+            tr_bad_pid = PAF.MockCameraTransport(cam_dir, allow_synthetic_fixture=True)
+            with self.assertRaises(RuntimeError) as ctx_pid:
+                tr_bad_pid.verify_identity_gate()
+            self.assertIn("IDENTITY REFUSED", str(ctx_pid.exception))
+
+            # Rollback appFw.so SHA-256 check rejects foreign on-camera binary
+            with self.assertRaises(RuntimeError) as ctx_rb:
+                tr_bad_pid.verify_rollback_appfw_sha256(16, {"a" * 64, "b" * 64})
+            self.assertIn("Rollback preflight FAILED", str(ctx_rb.exception))
+
+            # Matching stock/patched SHA passes rollback check
+            good_sha = hashlib.sha256(b"FOREIGN_FW_BYTES").hexdigest()
+            rb_ok = tr_bad_pid.verify_rollback_appfw_sha256(16, {good_sha})
+            self.assertTrue(rb_ok["verified"])
+
+        # 6. PilotCliTransport enforces USB PID + 5-partition SHA-256 BEFORE invoking pilot-cli
+        with tempfile.TemporaryDirectory() as td:
+            p_td = Path(td)
+            fake_cli = p_td / "pilot.py"
+            fake_cli.write_text("raise SystemExit('MUST NOT BE INVOKED')\n", encoding="utf-8")
+            # Minimal valid ET_DYN/AArch64 ELF64 header (64 B)
+            elf_hdr = bytearray(64)
+            elf_hdr[:6] = b"\x7fELF\x02\x01"
+            struct.pack_into("<HH", elf_hdr, 16, 3, 183)
+            writer_so = p_td / "pilot_ap_flash_a7c2.so"
+            writer_so.write_bytes(bytes(elf_hdr))
+            pilot_so = p_td / "pilot_a7c2.so"
+            pilot_so.write_bytes(bytes(elf_hdr))
+            fake_map = p_td / "patch.json"
+            fake_map.write_text("{}", encoding="utf-8")
+            tr_cli = PAF.PilotCliTransport(
+                pilot_cli=fake_cli,
+                map_path=fake_map,
+                writer_path=writer_so,
+                pilot_dso_path=pilot_so,
+                backup_dir=p_td / "bak",
+                strategy="2stage-barrier",
+            )
+            fake_ct6_c = types.SimpleNamespace(use_pmca=lambda: None, StopTest=_FakeStopTest, Session=_FakeSession)
+            fake_ct6_R = types.SimpleNamespace(PATHS=(), known_answer=lambda s, c: None, read=lambda c, p: (False, b""))
+            fake_P_mod = types.SimpleNamespace(install=lambda: None, c=fake_ct6_c, R=fake_ct6_R)
+            fake_svc_wrong = types.SimpleNamespace(
+                SENSER_PIDS=(0x0336,),
+                libusb_devices=lambda: ([types.SimpleNamespace(idVendor=0x054C, idProduct=0x0DF3)], []),
+                connect=lambda _s: (_ for _ in ()).throw(AssertionError("connect must not run on wrong PID")),
+            )
+            with (
+                mock.patch.object(PAF, "_find_ct6_dir", return_value=p_td),
+                mock.patch.dict(sys.modules, {"c2_level_run": fake_P_mod, "ct1_stage2_service": fake_svc_wrong}),
+            ):
+                with self.assertRaises(RuntimeError) as ctx_cli_pid:
+                    tr_cli.verify_identity_gate()
+                self.assertIn("IDENTITY REFUSED", str(ctx_cli_pid.exception))
+                self.assertIn("054c:0df3", str(ctx_cli_pid.exception))
+
+
+    def test_probe_build_diff_scenarios_and_zero_leak(self) -> None:
+        """Regression suite for --probe-build-diff (Issue #15): ELF section diff, -0x1000 shifts, stamp mask, verdicts & zero raw byte leakage."""
+        import struct
+
+        def make_synth_elf64(
+            *,
+            text_va: int,
+            text_bytes: bytes,
+            rodata_va: int,
+            rodata_bytes: bytes,
+            rx_tail_pad: int,
+            data_va: int,
+            data_bytes: bytes,
+            bss_size: int,
+        ) -> bytes:
+            """Build a valid minimal ELF64 LE shared object with 2 PT_LOAD segments and exact section layout."""
+            # Segment 0 (RX): file offset 0..seg0_end, vaddr 0..seg0_end
+            # Place .text at text_va, .rodata at rodata_va, optional inter-segment RX tail padding
+            ehdr_sz = 64
+            phnum = 2
+            phent = 56
+            ph_off = ehdr_sz
+            seg0_end = rodata_va + len(rodata_bytes) + rx_tail_pad
+            # Segment 1 (RW): file offset aligned to 0x1000 after seg0_end; vaddr = data_va
+            data_off = (seg0_end + 0xFFF) & ~0xFFF
+            data_end_off = data_off + len(data_bytes)
+            bss_va = data_va + len(data_bytes)
+
+            shstrtab = b"\x00.text\x00.rodata\x00.data\x00.bss\x00.shstrtab\x00"
+            shstr_off = (data_end_off + 7) & ~7
+            shoff = (shstr_off + len(shstrtab) + 7) & ~7
+            shnum = 6
+            shent = 64
+            total_sz = shoff + shnum * shent
+
+            buf = bytearray(total_sz)
+            # ELF64 header
+            buf[0:16] = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+            struct.pack_into(
+                "<HHIQQQIHHHHHH",
+                buf,
+                16,
+                3,          # ET_DYN
+                183,        # EM_AARCH64
+                1,          # EV_CURRENT
+                0,          # e_entry
+                ph_off,     # e_phoff
+                shoff,      # e_shoff
+                0,          # e_flags
+                ehdr_sz,    # e_ehsize
+                phent,      # e_phentsize
+                phnum,      # e_phnum
+                shent,      # e_shentsize
+                shnum,      # e_shnum
+                5,          # e_shstrndx (.shstrtab)
+            )
+            # PT_LOAD[0] (RX): vaddr=0, offset=0, filesz=seg0_end, memsz=seg0_end
+            struct.pack_into("<IIQQQQQQ", buf, ph_off, 1, 5, 0, 0, 0, seg0_end, seg0_end, 0x10000)
+            # PT_LOAD[1] (RW): vaddr=data_va, offset=data_off, filesz=len(data_bytes), memsz=len(data_bytes)+bss_size
+            struct.pack_into(
+                "<IIQQQQQQ",
+                buf,
+                ph_off + phent,
+                1,
+                6,
+                data_off,
+                data_va,
+                data_va,
+                len(data_bytes),
+                len(data_bytes) + bss_size,
+                0x10000,
+            )
+            # Payloads
+            buf[text_va : text_va + len(text_bytes)] = text_bytes
+            buf[rodata_va : rodata_va + len(rodata_bytes)] = rodata_bytes
+            buf[data_off : data_off + len(data_bytes)] = data_bytes
+            buf[shstr_off : shstr_off + len(shstrtab)] = shstrtab
+
+            # Section headers: [0] NULL, [1] .text, [2] .rodata, [3] .data, [4] .bss, [5] .shstrtab
+            sec_defs = [
+                (0, 0, 0, 0, 0, 0),
+                (shstrtab.index(b".text"), 1, 6, text_va, text_va, len(text_bytes)),
+                (shstrtab.index(b".rodata"), 1, 2, rodata_va, rodata_va, len(rodata_bytes)),
+                (shstrtab.index(b".data"), 1, 3, data_va, data_off, len(data_bytes)),
+                (shstrtab.index(b".bss"), 8, 3, bss_va, data_end_off, bss_size),
+                (shstrtab.index(b".shstrtab"), 3, 0, 0, shstr_off, len(shstrtab)),
+            ]
+            for idx, (nm, typ, flg, va, off, sz) in enumerate(sec_defs):
+                struct.pack_into("<IIQQQQIIQQ", buf, shoff + idx * shent, nm, typ, flg, va, off, sz, 0, 0, 1, 0)
+            return bytes(buf)
+
+        # Canonical synthetic libmpr.so matching real key offsets:
+        #   .text @ 0x083540 (0x4000 B)
+        #   .rodata @ 0x2e4000 (0x530 B) -> covers stamp window 0x2e43b4..0x2e441c
+        #   RX inter-segment tail pad 0x1000 B -> covers RX cave 0x2e4700..0x2e4ff0
+        #   .data @ 0x302000 (0x2000 B), .bss @ 0x304000, size=0x1551c0 -> bss_end=0x4591c0, page_end=0x45a000
+        lm_text = bytes([0x11] * 0x4000)
+        lm_rodata = bytearray([0x22] * 0x530)
+        stamp_rel = CIG.LIBMPR_STAMP_WINDOW[0] - 0x2E4000
+        stamp_len = CIG.LIBMPR_STAMP_WINDOW[1] - CIG.LIBMPR_STAMP_WINDOW[0]
+        lm_rodata[stamp_rel : stamp_rel + stamp_len] = b"Oct 11 2025 ".ljust(stamp_len, b"A")
+        lm_data = bytes([0x33] * 0x2000)
+        ref_lm = make_synth_elf64(
+            text_va=0x083540,
+            text_bytes=lm_text,
+            rodata_va=0x2E4000,
+            rodata_bytes=bytes(lm_rodata),
+            rx_tail_pad=0x1000,
+            data_va=0x302000,
+            data_bytes=lm_data,
+            bss_size=0x1551C0,
+        )
+
+        # Canonical synthetic appFw.so with .text @ 0x10000, .rodata @ 0x14000, .data @ 0x30000
+        af_text = bytes([0x44] * 0x4000)
+        af_rodata = bytes([0x55] * 0x2000)
+        af_data = bytes([0x66] * 0x2000)
+        ref_af = make_synth_elf64(
+            text_va=0x10000,
+            text_bytes=af_text,
+            rodata_va=0x14000,
+            rodata_bytes=af_rodata,
+            rx_tail_pad=0x100,
+            data_va=0x30000,
+            data_bytes=af_data,
+            bss_size=0x4000,
+        )
+
+        mod_sites = {
+            "libmpr.so": [
+                (0x083600, 16, "og_multi_file_w15_c2_v1", "MP:site"),
+                (CIG.LIBMPR_RX_CAVE_RANGE[0], CIG.LIBMPR_RX_CAVE_RANGE[1] - CIG.LIBMPR_RX_CAVE_RANGE[0], "libmpr_rx_cave", "rx_cave"),
+            ],
+            "appFw.so": [
+                (0x10100, 16, "cinema_lab_label_c2_v1", "L36:guards"),
+                (0x10200, 4, "cinema_lab_label_c2_v1", "L36:sites"),
+                (0x30080, 8, "cinema_lab_label_c2_v1", "L36:ptr"),
+            ],
+        }
+
+        # 1. Canonical exact match -> FULL_SUITE_CANDIDATE
+        rep_eq = CIG.evaluate_build_diff(ref_lm, ref_lm, ref_af, ref_af, mod_sites=mod_sites, camera_build_id="32014_05.2025101101")
+        self.assertEqual(rep_eq["verdict"], CIG.VERDICT_FULL_SUITE_CANDIDATE)
+        self.assertTrue(rep_eq["appfw_safe"] and rep_eq["libmpr_safe"])
+        self.assertTrue(rep_eq["libmpr_bss_tail"]["safe"])
+        self.assertEqual(rep_eq["libmpr"]["mod_sites"]["matched"], 2)
+        self.assertEqual(rep_eq["appFw"]["mod_sites"]["matched"], 3)
+
+        # 2. libmpr.so .rodata stamp-only diff inside 0x2e43b4..0x2e441c -> FULL_SUITE_CANDIDATE (excl_stamp == 0)
+        lm_rodata_sep = bytearray(lm_rodata)
+        lm_rodata_sep[stamp_rel : stamp_rel + stamp_len] = b"Sep 23 2025 ".ljust(stamp_len, b"B")
+        cam_lm_stamp = make_synth_elf64(
+            text_va=0x083540,
+            text_bytes=lm_text,
+            rodata_va=0x2E4000,
+            rodata_bytes=bytes(lm_rodata_sep),
+            rx_tail_pad=0x1000,
+            data_va=0x302000,
+            data_bytes=lm_data,
+            bss_size=0x1551C0,
+        )
+        rep_stamp = CIG.evaluate_build_diff(ref_lm, cam_lm_stamp, ref_af, ref_af, mod_sites=mod_sites, camera_build_id="32014_05.2025092301")
+        self.assertEqual(rep_stamp["verdict"], CIG.VERDICT_FULL_SUITE_CANDIDATE)
+        lm_ro_sec = next(s for s in rep_stamp["libmpr"]["elf_diff"]["sections"] if s["name"] == ".rodata")
+        self.assertEqual(lm_ro_sec["status"], "stamp_only_diff")
+        self.assertGreater(lm_ro_sec["diff_bytes"], 0)
+        self.assertEqual(lm_ro_sec["diff_bytes_excl_stamp"], 0)
+
+        # 3. libmpr.so -0x1000 .data shift (shrinks .data by 4096 B -> .bss page end drops to 0x459000) -> MENUS_ONLY_AP_CANDIDATE
+        cam_lm_data_shift = make_synth_elf64(
+            text_va=0x083540,
+            text_bytes=lm_text,
+            rodata_va=0x2E4000,
+            rodata_bytes=bytes(lm_rodata),
+            rx_tail_pad=0x1000,
+            data_va=0x302000,
+            data_bytes=lm_data[:-0x1000],
+            bss_size=0x1551C0,
+        )
+        rep_dshift = CIG.evaluate_build_diff(ref_lm, cam_lm_data_shift, ref_af, ref_af, mod_sites=mod_sites, camera_build_id="32014_05.2025092301")
+        self.assertEqual(rep_dshift["verdict"], CIG.VERDICT_MENUS_ONLY_AP_CANDIDATE)
+        self.assertTrue(rep_dshift["appfw_safe"])
+        self.assertFalse(rep_dshift["libmpr_safe"])
+        self.assertFalse(rep_dshift["libmpr_bss_tail"]["safe"])
+        lm_data_sec = next(s for s in rep_dshift["libmpr"]["elf_diff"]["sections"] if s["name"] == ".data")
+        self.assertEqual(lm_data_sec["size_delta"], -4096)
+
+        # 4. libmpr.so -0x1000 .text shift (appFw clean) -> MENUS_ONLY_AP_CANDIDATE + .text layout mismatch
+        cam_lm_text_shift = make_synth_elf64(
+            text_va=0x083540,
+            text_bytes=lm_text[:-0x1000],
+            rodata_va=0x2E3000,
+            rodata_bytes=bytes(lm_rodata),
+            rx_tail_pad=0x1000,
+            data_va=0x301000,
+            data_bytes=lm_data,
+            bss_size=0x1551C0,
+        )
+        rep_tshift = CIG.evaluate_build_diff(ref_lm, cam_lm_text_shift, ref_af, ref_af, mod_sites=mod_sites, camera_build_id="32014_05.2025092301")
+        self.assertEqual(rep_tshift["verdict"], CIG.VERDICT_MENUS_ONLY_AP_CANDIDATE)
+        self.assertTrue(rep_tshift["appfw_safe"])
+        self.assertFalse(rep_tshift["libmpr_safe"])
+        lm_txt_sec = next(s for s in rep_tshift["libmpr"]["elf_diff"]["sections"] if s["name"] == ".text")
+        self.assertEqual(lm_txt_sec["size_delta"], -4096)
+        self.assertFalse(lm_txt_sec["layout_match"])
+
+        # 5. appFw.so .text mod-site diff + sentinel leakage proof -> INCOMPATIBLE_DEDICATED_BUILD_REQUIRED & ZERO raw byte leakage!
+        sentinel_ascii = b"SECRET_SONY_BYTES"
+        sentinel_raw = b"\xde\xad\xbe\xef\xca\xfe\xba\xbe"
+        af_text_mut = bytearray(af_text)
+        af_text_mut[0x100 : 0x100 + len(sentinel_raw)] = sentinel_raw  # hits appFw guard @ 0x10100
+        af_rodata_mut = bytearray(af_rodata)
+        af_rodata_mut[0x40 : 0x40 + len(sentinel_ascii)] = sentinel_ascii
+        cam_af_mut = make_synth_elf64(
+            text_va=0x10000,
+            text_bytes=bytes(af_text_mut),
+            rodata_va=0x14000,
+            rodata_bytes=bytes(af_rodata_mut),
+            rx_tail_pad=0x100,
+            data_va=0x30000,
+            data_bytes=af_data,
+            bss_size=0x4000,
+        )
+        rep_bad = CIG.evaluate_build_diff(ref_lm, cam_lm_stamp, ref_af, cam_af_mut, mod_sites=mod_sites, camera_build_id="32014_05.2025092301")
+        self.assertEqual(rep_bad["verdict"], CIG.VERDICT_INCOMPATIBLE)
+        self.assertFalse(rep_bad["appfw_safe"])
+        self.assertEqual(rep_bad["appFw"]["mod_sites"]["matched"], 2)
+        self.assertEqual(len(rep_bad["appFw"]["mod_sites"]["failures"]), 1)
+        self.assertEqual(rep_bad["appFw"]["mod_sites"]["failures"][0]["design"], "cinema_lab_label_c2_v1")
+        self.assertEqual(rep_bad["appFw"]["mod_sites"]["failures"][0]["va"], "0x00010100")
+
+        formatted = CIG.format_build_diff_report(rep_bad)
+        serialized = json.dumps(rep_bad)
+        for blob in (formatted, serialized):
+            self.assertNotIn("SECRET_SONY_BYTES", blob)
+            self.assertNotIn("deadbeef", blob.lower())
+            self.assertNotIn("cafebabe", blob.lower())
+            self.assertNotIn("534543524554", blob.lower())
+            self.assertNotIn("Sep 23 2025", blob)
+            self.assertNotIn("Oct 11 2025", blob)
+
+        # 6. End-to-end probe_build_diff() on mocked 2025092301 camera (0 writes) + fail-closed bad reference dir + CLI mutual exclusion
+        with tempfile.TemporaryDirectory() as td:
+            bad_ref = Path(td) / "bad_unpacked"
+            bad_ref.mkdir()
+            (bad_ref / "libmpr.so").write_bytes(b"corrupt")
+            (bad_ref / "appFw.so").write_bytes(b"corrupt")
+            read_calls: list[bytes] = []
+            with self.assertRaises(_FakeStopTest):
+                CIG.probe_build_diff(
+                    _FakeSession(),
+                    object(),
+                    lambda _cam, wp: (read_calls.append(wp) or True, b""),
+                    _FakeStopTest,
+                    unpacked_dir=bad_ref,
+                )
+            self.assertEqual(read_calls, [], "Bad local reference must abort BEFORE reading camera!")
+
+        cam_fs = {
+            b"../../version.txt": b"32014_05.2025092301",
+            b"../../usr/lib/libmpr.so": cam_lm_data_shift,
+            b"../../usr/lib/appFw.so": ref_af,
+        }
+        sess = _FakeSession()
+        orig_collect = CIG.collect_mod_site_ranges
+        CIG.collect_mod_site_ranges = lambda **_kw: mod_sites
+        try:
+            live_rep = CIG.probe_build_diff(
+                sess,
+                object(),
+                lambda _cam, wp: (wp in cam_fs, cam_fs.get(wp, b"")),
+                _FakeStopTest,
+                ref_binaries=(ref_lm, ref_af),
+                tag="test_0923",
+            )
+        finally:
+            CIG.collect_mod_site_ranges = orig_collect
+        self.assertEqual(live_rep["camera_build_id"], "32014_05.2025092301")
+        self.assertEqual(live_rep["verdict"], CIG.VERDICT_MENUS_ONLY_AP_CANDIDATE)
+        self.assertIn("VERDICT: MENUS_ONLY_AP_CANDIDATE", "\n".join(sess.messages))
+
+        # CLI mutual exclusion: --probe-identity + --probe-build-diff rejected
+        import apply_a7cii_suite as suite
+        ap = suite.build_arg_parser()
+        parsed = ap.parse_args(["--probe-identity", "--probe-build-diff"])
+        with self.assertRaises(SystemExit) as ctx_cli:
+            suite.validate_cli_args(parsed)
+        self.assertNotEqual(ctx_cli.exception.code, 0)
 
 
 if __name__ == "__main__":

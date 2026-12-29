@@ -298,6 +298,52 @@ class TestSoocRecipeStudio(unittest.TestCase):
                 val = srs.validate_recipe_bundle(jp)
                 self.assertTrue(val["ok"], val)
 
+    def test_security_sd_symlink_containment_cube_title_sanitize_and_grading_bounds(self) -> None:
+        from unittest import mock
+
+        # 1. export_pack_to_sd rejects UNC paths and symlinked subdirs under SD root
+        with self.assertRaises(ValueError):
+            srs.export_pack_to_sd(Path(r"\\server\share\sd"))
+        with tempfile.TemporaryDirectory() as td_s:
+            sd = Path(td_s) / "SD"
+            (sd / "PRIVATE" / "CINEMALAB").mkdir(parents=True)
+            orig_sym = srs._is_symlink_or_junction
+            with mock.patch.object(srs, "_is_symlink_or_junction", side_effect=lambda p: p.name == "CINEMALAB" or orig_sym(p)):
+                with self.assertRaises(ValueError):
+                    srs.export_pack_to_sd(sd, recipe_ids=["classic_cuban_neg"], lut_size=17, emit_ipsx=False)
+
+        # 2. spec.name with CR/LF/quotes is sanitized before .cube TITLE directive (no directive injection)
+        injected = srs.spec_from_dict({
+            "base_recipe": "classic_cuban_neg",
+            "recipe_id": "clean_title_test",
+            "name": 'Look"\nLUT_3D_SIZE 99\r\n#evil',
+        })
+        cube_txt = srs.generate_cube_text(injected, lut_size=17)
+        title_lines = [ln for ln in cube_txt.splitlines() if ln.startswith("TITLE ")]
+        size_lines = [ln for ln in cube_txt.splitlines() if ln.startswith("LUT_3D_SIZE ")]
+        self.assertEqual(len(title_lines), 1)
+        self.assertEqual(size_lines, ["LUT_3D_SIZE 17"])
+        self.assertEqual(title_lines[0].count('"'), 2)
+
+        # 3. Out-of-bounds or non-finite contrast, channel_mix, mono_weights are rejected
+        bad_gradings = [
+            {"contrast": float("nan")},
+            {"contrast": 5.0},
+            {"channel_mix": [[1.0, 0.0], [0.0, 1.0]]},
+            {"channel_mix": [[float("inf"), 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]},
+            {"channel_mix": [[9.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]},
+            {"mono_weights": [0.0, 0.0, 0.0]},
+            {"mono_weights": [-0.5, 1.0, 0.5]},
+            {"mono_weights": [float("nan"), 0.5, 0.5]},
+        ]
+        for bad_gp in bad_gradings:
+            with self.assertRaises(ValueError, msg=f"Expected ValueError for {bad_gp}"):
+                srs.spec_from_dict({
+                    "base_recipe": "classic_cuban_neg",
+                    "recipe_id": "bad_bounds_test",
+                    "grading": bad_gp,
+                })
+
 
 if __name__ == "__main__":
     unittest.main()

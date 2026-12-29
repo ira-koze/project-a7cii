@@ -24,9 +24,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify GitHub Pages site, contrast, JS syntax & zero-leak gates
+        run: python3 -B docs/site/verify_site.py
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

@@ -256,6 +256,36 @@ class TestCleanMediaOrganizer(unittest.TestCase):
             self.assertIn("Photos/JPEG", payload["category_counts"])
             self.assertIn("Videos", payload["category_counts"])
 
+    def test_xml_dtd_and_size_cap_and_symlink_containment(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td_s:
+            td = Path(td_s)
+            xxe_xml = td / "xxe.xml"
+            xxe_xml.write_text(
+                '<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]>'
+                '<NonRealTimeMeta><CreationDate value="2026-12-22T00:00:00Z"/></NonRealTimeMeta>',
+                encoding="utf-8",
+            )
+            self.assertIsNone(cmo._extract_sony_xml_date(xxe_xml))
+
+            big_xml = td / "big.xml"
+            big_xml.write_bytes(b"<NonRealTimeMeta>" + (b"A" * (cmo.MAX_XML_BYTES + 64)) + b"</NonRealTimeMeta>")
+            self.assertIsNone(cmo._extract_sony_xml_date(big_xml))
+
+            sd = td / "SD"
+            dst = td / "OUT"
+            _build_mock_sony_sd(sd)
+            orig_sym = cmo._is_symlink_or_junction
+            with mock.patch.object(cmo, "_is_symlink_or_junction", side_effect=lambda p: p.name == "DSC00001.JPG" or orig_sym(p)):
+                items, _ = cmo.scan_sony_sd_card(sd)
+            self.assertNotIn("DSC00001.JPG", [it.dest_name for it in items])
+
+            with mock.patch.object(cmo, "_is_symlink_or_junction", side_effect=lambda p: p.name == "Photos" or orig_sym(p)):
+                res = cmo.organize_sony_sd_card(sd, dst)
+            self.assertTrue(any("symlink" in e.lower() for e in res.errors), msg=res.errors)
+            self.assertFalse((dst / "Photos" / "JPEG" / "DSC00001.JPG").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v44.2 Client
+/* Project a7C II — Cinema Lab Studio Hub v44.3 Client
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -325,22 +325,42 @@
     }, 2800);
   }
 
+  const SAFE_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
   function escapeHtml(str) {
-    return String(str)
+    return String(str ?? "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function downloadBlob(content, filename, mime) {
+    const blob = content instanceof Blob ? content : new Blob([content], { type: mime || "application/octet-stream" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function apiGet(url) {
     const res = await fetch(url, { cache: "no-store" });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      data = { error: `HTTP ${res.status}` };
+    }
+    if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
     return data;
   }
 
-  async function apiPost(url, body, auth = false) {
+  async function apiPost(url, body, auth = true) {
     const headers = { "Content-Type": "application/json" };
     if (auth) headers["X-Hub-Token"] = SESSION_TOKEN;
     const res = await fetch(url, {
@@ -348,7 +368,12 @@
       headers,
       body: JSON.stringify(body),
     });
-    const data = await res.json();
+    let data;
+    try {
+      data = await res.json();
+    } catch {
+      data = { error: `HTTP ${res.status}` };
+    }
     return { ok: res.ok, status: res.status, data };
   }
 
@@ -1702,10 +1727,10 @@
       "Can’t reach Studio Hub", "Check that the local app is running, then retry.",
     ];
     if (!state.status) return ["Checking your workspace…", "Keep the camera unplugged for setup."];
-    if (guide.planError) return ["Check your selection", "Resolve the conflict below, then check your preset again."];
     if (state.activeJobKind === "workspace_setup_run") return ["Preparing your workspace…", "Keep Studio Hub open. You can leave your camera unplugged."];
     if (state.activeJobKind === "selftest") return ["Checking your preset…", "This simulation runs on your computer. Leave USB unplugged."];
     if (state.activeJobKind === "apply") return ["Applying your session…", "Keep the camera powered on and the USB cable connected."];
+    if (guide.planError) return ["Check your selection", "Resolve the conflict below, then check your preset again."];
     if (guide.failure) return ["Check the session log", guide.failure];
     if (missingTools(ready)) return [
       ready ? "Session tools missing" : "Setup tools missing",
@@ -1731,10 +1756,11 @@
     const offline = guide.statusUnavailable || !state.catalog;
     const missing = !offline && missingTools(ready);
     const unavailable = busy || offline || missing || !state.lastPlan;
-    const step = !ready ? 0 : !verified ? 1 : 2;
+    const step = !ready ? 0 : (state.activeJobKind === "apply" || verified) ? 2 : 1;
     const done = verified && guide.applied;
     const building = state.activeJobKind === "workspace_setup_run";
-    const showSetup = !ready && Boolean(state.status) && !offline && !missing && !guide.planError;
+    const runningSession = state.activeJobKind === "selftest" || state.activeJobKind === "apply";
+    const showSetup = building || (!ready && Boolean(state.status) && !offline && !missing && !guide.planError);
     const canReview = verified && connected && !done && !missing && !guide.planError;
     const [title, copy] = guideMessage(ready, verified, connected);
     // A periodic USB status refresh must not repeat the live announcement.
@@ -1742,7 +1768,7 @@
       $("guide-title").textContent = title;
       if (!motionPreference.matches) {
         $("guide-title").parentElement.animate(
-          [{ opacity: .35, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
+          [{ opacity: 0.85, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
           { duration: 310, easing: "cubic-bezier(.19,1,.22,1)" }
         );
       }
@@ -1766,26 +1792,26 @@
     toggle.setAttribute("aria-expanded", String(guide.manualPath));
     const action = guide.manualPath ? "Use file chooser" : guide.checkedFile ? "Change file" : "Paste a file path";
     if (toggle.textContent !== action) toggle.textContent = action;
-    $("btn-ws-browse").hidden = !showSetup || guide.manualPath || Boolean(guide.checkedFile);
+    $("btn-ws-browse").hidden = !showSetup || building || guide.manualPath || Boolean(guide.checkedFile);
     $("btn-ws-browse").disabled = busy || offline;
     $("btn-ws-browse").setAttribute("aria-busy", String(guide.choosingFile || guide.checkingFile));
-    $("btn-ws-check-file").hidden = !showSetup || !guide.manualPath || Boolean(guide.checkedFile);
+    $("btn-ws-check-file").hidden = !showSetup || building || !guide.manualPath || Boolean(guide.checkedFile);
     $("btn-ws-run-build").hidden = !showSetup || !guide.checkedFile || building;
     $("guide-demo").hidden = !missing;
     for (const id of ["btn-ws-run-build", "btn-ws-check-file", "btn-ws-verify-sha", "btn-ws-check", "btn-ws-install-deps"]) {
       $(id).disabled = busy || offline;
     }
-    $("btn-guide-retry").hidden = !offline && !guide.planError && !missing;
+    $("btn-guide-retry").hidden = building || runningSession || (!offline && !guide.planError && !missing);
     $("btn-guide-retry").disabled = busy;
     $("btn-guide-retry").textContent = offline ? "Retry connection" : missing ? "Check tools again" : "Check selection again";
-    $("verify-graphic").hidden = !ready || verified || offline || missing || Boolean(guide.failure) || guide.planError;
+    $("verify-graphic").hidden = building || runningSession || !ready || verified || offline || missing || Boolean(guide.failure) || guide.planError;
     $("guide-log").hidden = !guide.failure;
     $("camera-guide").hidden = !verified || connected || done || offline || missing || busy;
     $("btn-rescan").hidden = $("camera-guide").hidden;
     $("btn-rescan").disabled = busy;
     $("verification-result").hidden = !verified;
     $("plan-duration").parentElement.hidden = !verified || done;
-    $("btn-selftest").hidden = offline || missing || guide.planError || (!ready && !state.techDetails);
+    $("btn-selftest").hidden = offline || missing || (guide.planError && state.activeJobKind !== "selftest") || (!ready && !state.techDetails);
     $("btn-selftest").disabled = unavailable;
     $("btn-selftest").classList.toggle("btn-primary", ready && !verified);
     $("btn-selftest").classList.toggle("btn-secondary", !ready || verified);
@@ -1825,7 +1851,7 @@
     $("quick-cli-preview").textContent = "";
     let res;
     try {
-      res = await apiPost("/api/plan", cloneConfigForApi("go"));
+      res = await apiPost("/api/plan", cloneConfigForApi("go"), true);
     } catch {
       res = { ok: false, data: { error: "Could not check this selection. Check the local connection and try again." } };
     }
@@ -2152,7 +2178,7 @@
       const wasReady = workspaceReady();
       guide.statusUnavailable = false;
       state.status = st;
-      if (wasReady !== workspaceReady()) {
+      if (wasReady !== workspaceReady() && state.activeJobKind !== "workspace_setup_run") {
         guide.verified = false;
         guide.applied = false;
         guide.checkedFile = "";
@@ -2190,7 +2216,7 @@
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
         const expected = Number(ws.helpers_expected || 388);
-        if (!needsSetup) {
+        if (!needsSetup && state.activeJobKind !== "workspace_setup_run") {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
             wsReadyPill.classList.remove("hidden");
@@ -2435,11 +2461,17 @@
         } else if (d.status === "succeeded") {
           setJobStateUi("passed", "Passed");
           if (finishedKind === "selftest" && checkedPlan === planSequence) showVerification(true);
-          if (finishedKind === "apply" && checkedPlan === planSequence) {
-            guide.applied = true;
-            renderGuide();
+          if (finishedKind === "apply") {
+            if (checkedPlan === planSequence) {
+              guide.applied = true;
+              renderGuide();
+              showToast("Operation completed.");
+            } else {
+              showToast("Previous session applied. Verify your updated selection before applying again.");
+            }
+          } else if (finishedKind !== "selftest") {
+            showToast(finishedKind === "workspace_setup_run" ? "Workspace build finished." : "Operation completed.");
           }
-          if (finishedKind !== "selftest") showToast(finishedKind === "workspace_setup_run" ? "Workspace build finished." : "Operation completed.");
           if (finishedKind === "workspace_setup_run" || finishedKind === "workspace_check") {
             void pollStatus();
           }
@@ -2480,7 +2512,7 @@
   }
 
   async function launchJob(kind, options = {}) {
-    if (state.activeJobId || guide.startPending || guide.checkingFile) {
+    if (state.activeJobId || guide.startPending || guide.checkingFile || guide.choosingFile) {
       showToast("An operation is already running.");
       return false;
     }
@@ -2539,7 +2571,7 @@
   }
 
   async function loadCubeText(text, filename) {
-    const res = await apiPost("/api/mlut/inspect", { cube_text: text, filename });
+    const res = await apiPost("/api/mlut/inspect", { cube_text: text, filename }, true);
     if (!res.ok || !res.data.valid) {
       showToast(res.data.error || "Invalid .cube file.");
       appendLog(`FAIL  .cube inspect: ${res.data.error || "Invalid file"}`);
@@ -2557,7 +2589,9 @@
 
     const strip = $("mlut-swatches");
     strip.innerHTML = "";
-    for (const hex of res.data.swatches || []) {
+    for (const rawHex of res.data.swatches || []) {
+      const hex = String(rawHex ?? "").trim();
+      if (!SAFE_HEX_RE.test(hex)) continue;
       const sw = document.createElement("span");
       sw.style.background = hex;
       sw.title = hex;
@@ -2678,7 +2712,22 @@
     modal.setAttribute("data-open", "false");
     modal.inert = true;
     $("hub-shell").inert = false;
-    if (modalTrigger?.isConnected && !modalTrigger.disabled) modalTrigger.focus({ preventScroll: true });
+    const canFocusTrigger =
+      modalTrigger?.isConnected &&
+      !modalTrigger.disabled &&
+      modalTrigger.getClientRects().length > 0;
+    if (canFocusTrigger) {
+      modalTrigger.focus({ preventScroll: true });
+    } else {
+      const fallback =
+        (state.activeView === "install" && $("guide-title")?.getClientRects().length ? $("guide-title") : null) ||
+        document.querySelector(`#view-${state.activeView} .view-title`) ||
+        $("guide-title");
+      if (fallback) {
+        if (!fallback.hasAttribute("tabindex")) fallback.tabIndex = -1;
+        fallback.focus({ preventScroll: true });
+      }
+    }
     modalTrigger = null;
     state.modalJobMode = false;
     state.pendingConfirm = null;
@@ -3369,28 +3418,42 @@
       const priorRequest = fileRequest;
       guide.choosingFile = true;
       renderGuide();
-      let picked;
+      let picked = null;
+      let serverError = "";
       try {
         const {ok, data} = await apiPost("/api/setup/choose-bodydata", {}, true);
-        if (data.cancelled || priorRequest !== fileRequest) return;
-        if (!ok || !data.file_ref || !data.filename) throw new Error("Picker unavailable");
+        if (data?.cancelled || priorRequest !== fileRequest) {
+          guide.choosingFile = false;
+          renderGuide();
+          return;
+        }
+        if (!ok || !data?.file_ref || !data?.filename) {
+          serverError = typeof data?.error === "string" ? data.error.trim() : "";
+          throw new Error(serverError || "Picker unavailable");
+        }
         picked = data;
       } catch {
-        if (priorRequest !== fileRequest) return;
+        guide.choosingFile = false;
+        if (priorRequest !== fileRequest) {
+          renderGuide();
+          return;
+        }
         guide.manualPath = true;
         guide.checkedFile = "";
         fileRef = null;
         pathField.value = "";
-        fileFeedback("failed", "Paste the path", "Choose “How to find the file” for instructions.");
+        fileFeedback(
+          "failed",
+          "Paste the path",
+          serverError || "Choose “How to find the file” for instructions."
+        );
         renderGuide();
         pathField.focus();
         return;
-      } finally {
-        guide.choosingFile = false;
-        renderGuide();
       }
       fileRef = picked.file_ref;
       pathField.value = picked.filename;
+      guide.choosingFile = false;
       await runBodydataCheck();
     }
 
@@ -3437,7 +3500,7 @@
     $("btn-ws-check-file").addEventListener("click", runBodydataCheck);
     $("btn-ws-verify-sha").addEventListener("click", runBodydataCheck);
     $("btn-ws-run-build").addEventListener("click", async () => {
-      if (state.activeJobId || guide.startPending || guide.checkingFile) return;
+      if (state.activeJobId || guide.startPending || guide.checkingFile || guide.choosingFile) return;
       const path = filePath();
       if (!path || path !== guide.checkedFile) return runBodydataCheck();
       guide.startPending = true;
@@ -3556,8 +3619,12 @@
     });
     $("mlut-demo-btn").addEventListener("click", async (e) => {
       e.stopPropagation();
-      const data = await apiGet("/api/mlut/demo-cube");
-      await loadCubeText(data.cube_text, "Cinema2383_Demo.cube");
+      try {
+        const data = await apiGet("/api/mlut/demo-cube");
+        await loadCubeText(data.cube_text, "Cinema2383_Demo.cube");
+      } catch (err) {
+        showToast(err?.message || "Could not load demo .cube.");
+      }
     });
     $("mlut-dryrun-btn").addEventListener("click", () => {
       clearTimeout(modalCloseTimer);
@@ -3728,28 +3795,18 @@
         showToast(res.data.error || "Export failed.");
         return;
       }
-      const blob = new Blob([JSON.stringify(res.data.bundle, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "a7cii_forensics_redacted.json";
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(JSON.stringify(res.data.bundle, null, 2), "a7cii_forensics_redacted.json", "application/json");
     });
     const downloadDiagnosticsZip = async (btnEl) => {
       if (btnEl) btnEl.disabled = true;
       try {
-        const res = await fetch("/api/doctor/export-zip", { cache: "no-store" });
+        const headers = SESSION_TOKEN ? { "X-Hub-Token": SESSION_TOKEN } : {};
+        const res = await fetch("/api/doctor/export-zip", { cache: "no-store", headers });
         if (!res.ok) {
           throw new Error(`Export failed (HTTP ${res.status})`);
         }
         const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = "a7cii-diagnostics.zip";
-        a.click();
-        URL.revokeObjectURL(url);
+        downloadBlob(blob, "a7cii-diagnostics.zip", "application/zip");
         showToast("Downloaded scrubbed a7cii-diagnostics.zip (0 PII).");
       } catch (err) {
         showToast(err?.message || "Diagnostics ZIP export failed.");
@@ -3947,16 +4004,6 @@
     $("custom-pick-open-all").addEventListener("click", () => switchView("custom"));
 
     // Wave 34 Beat-Fuji SOOC Recipe Studio (LUT Lab / Director's Monitor)
-    const downloadBlob = (content, filename, mime) => {
-      const blob = new Blob([content], { type: mime });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-    };
-
     const renderSoocInspector = () => {
       const rec = state.soocRecipes.find((r) => r.recipe_id === state.selectedSoocId) || state.soocRecipes[0];
       if (!rec) return;
@@ -3986,9 +4033,10 @@
         btn.setAttribute("role", "radio");
         btn.setAttribute("aria-checked", String(active));
         btn.dataset.recipeId = rec.recipe_id;
+        const fallbackSw = ["#1d222a", "#3f6368", "#c88d5c", "#ece2d4"];
         const sw = Array.isArray(rec.swatches) && rec.swatches.length >= 4
-          ? rec.swatches
-          : ["#1d222a", "#3f6368", "#c88d5c", "#ece2d4"];
+          ? rec.swatches.slice(0, 4).map((hx, idx) => (SAFE_HEX_RE.test(String(hx ?? "").trim()) ? String(hx).trim() : fallbackSw[idx]))
+          : fallbackSw;
         btn.innerHTML = `
           <div class="sooc-swatch-bar" aria-hidden="true">
             <span style="background:${escapeHtml(sw[0])}"></span>
@@ -4066,21 +4114,92 @@
       showToast(`Downloaded ${compiled.ipsx_filename} (${compiled.ipsx_bytes.toLocaleString()} B IPSX).`);
     });
 
-    $("sooc-push-btn").addEventListener("click", async () => {
+    const pushSoocRecipe = async (liveUsb, options = {}) => {
+      if (state.activeJobId || guide.startPending || guide.checkingFile || guide.choosingFile) {
+        showToast("An operation is already running.");
+        return false;
+      }
       const rid = state.selectedSoocId;
+      if (!rid) {
+        showToast("Select a Beat-Fuji SOOC recipe first.");
+        return false;
+      }
       const slot = Number($("sooc-slot-select").value || 1);
-      const isLive = Boolean(state.status?.camera_ready);
+      const elevateMacosUsb = liveUsb
+        ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
+        : false;
+      const macosElevationMode = liveUsb
+        ? (options.macosElevationMode || $("confirm-macos-elev-mode")?.value || "auto")
+        : "auto";
       const res = await apiPost(
         "/api/lut-lab/sooc-recipes/push",
-        { recipe_id: rid, slot, go: true, disp_lut: true, usb_send: isLive },
+        {
+          recipe_id: rid,
+          slot,
+          go: true,
+          disp_lut: true,
+          usb_send: liveUsb,
+          elevate_macos_usb: elevateMacosUsb,
+          macos_elevation_mode: macosElevationMode,
+        },
         true
       );
       if (!res.ok) {
         showToast(res.data?.error || "Failed to push SOOC recipe.");
-        return;
+        appendLog(`FAIL  ${res.data?.error || "SOOC recipe push failed."}`);
+        return false;
       }
       attachJobStream(res.data, false);
-      showToast(isLive ? `Pushing SOOC recipe to RAM Slot ${slot}…` : `Dry-run check started for RAM Slot ${slot}.`);
+      showToast(liveUsb ? `Pushing SOOC recipe to RAM Slot ${slot}…` : `Dry-run check started for RAM Slot ${slot}.`);
+      return true;
+    };
+
+    $("sooc-push-btn").addEventListener("click", () => {
+      if (state.activeJobId || guide.startPending || guide.checkingFile || guide.choosingFile) {
+        showToast("An operation is already running.");
+        return;
+      }
+      const rid = state.selectedSoocId;
+      if (!rid) {
+        showToast("Select a Beat-Fuji SOOC recipe first.");
+        return;
+      }
+      const rec = state.soocRecipes.find((r) => r.recipe_id === rid);
+      const nm = rec?.name || rid;
+      const slot = Number($("sooc-slot-select").value || 1);
+      const slotLabel = String(slot).padStart(2, "0");
+      const isLive = Boolean(state.status?.connection?.ready_for_usb);
+      if (!isLive) {
+        void pushSoocRecipe(false);
+        return;
+      }
+      openConfirmModal({
+        eyebrow: "Volatile SOOC Recipe LUT",
+        title: `Push '${nm}' to Slot ${slotLabel}`,
+        summary: `Compiles and loads '${nm}' into volatile camera RAM slot ${slot} with zero flash writes.`,
+        cliText: `python -B tools/sooc_recipe_studio.py --recipe ${rid} --slot ${slot} --go --usb-send --firmware-shown 2.01`,
+        hints: [
+          {
+            severity: "info",
+            title: "Stills mode · USB Connection Mode = Mass Storage",
+            detail: "Writes 0 bytes to /usr/data/lut — clears cleanly on battery pull.",
+          },
+        ],
+        isLiveUsb: true,
+        goLabel: "I Accept Risk — Push to Camera",
+        onConfirm: async () => {
+          const elevateMacosUsb = Boolean($("confirm-macos-admin")?.checked);
+          const macosElevationMode = $("confirm-macos-elev-mode")?.value || "auto";
+          transitionModalToProgress(`Pushing '${nm}' to Slot ${slotLabel}`);
+          const ok = await pushSoocRecipe(true, { elevateMacosUsb, macosElevationMode });
+          if (!ok) closeConfirmModal();
+        },
+        onSimulate: async () => {
+          transitionModalToProgress(`Dry-Run '${nm}'`);
+          const ok = await pushSoocRecipe(false);
+          if (!ok) closeConfirmModal();
+        },
+      });
     });
 
     // Wave 34 Clean Photos/ & Videos/ SD Organizer (Post Bridge)
@@ -4211,8 +4330,9 @@
     // Modal Controls
     for (const modal of [$("confirm-modal"), $("pilot-confirm-modal")]) modal.addEventListener("keydown", (event) => {
       if (event.key !== "Tab") return;
-      const items = [...event.currentTarget.querySelectorAll("button:enabled, input:enabled, summary")]
+      const items = [...event.currentTarget.querySelectorAll("button:enabled, input:enabled, select:enabled, summary")]
         .filter((el) => el.getClientRects().length);
+      if (!items.length) return;
       const first = items[0];
       const last = items[items.length - 1];
       if (event.shiftKey && event.target === first) {
@@ -4223,7 +4343,11 @@
         first.focus();
       }
     });
-    $("confirm-close").addEventListener("click", closeConfirmModal);
+    $("confirm-close").addEventListener("click", () => {
+      const runningInModal = Boolean(state.modalJobMode && state.activeJobId);
+      closeConfirmModal();
+      if (runningInModal) showToast("Operation continues in the Activity log.");
+    });
     $("confirm-cancel").addEventListener("click", closeConfirmModal);
     $("confirm-go").addEventListener("click", () => {
       state.pendingConfirm?.onConfirm?.();
@@ -4368,6 +4492,7 @@
             stopQrAutoTick();
             return;
           }
+          if (document.hidden) return;
           void generateOpticalQr(true);
         }, 1000);
       }
@@ -4418,6 +4543,11 @@
         stopQrAutoTick();
       }
     });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && state.qrSync.tickTimer && $("drawer-qr-sync").open && state.activeView === "post-bridge") {
+        void generateOpticalQr(true);
+      }
+    });
 
     // Global Keyboard Shortcuts: 1-5 switch main tabs; Esc closes open modal/drawers
     document.addEventListener("keydown", (e) => {
@@ -4429,6 +4559,7 @@
       if (e.key === "Escape") {
         closeOverflowMenu();
         if (!$("confirm-modal").classList.contains("hidden")) {
+          if (state.modalJobMode && state.activeJobId) return;
           closeConfirmModal();
           return;
         }
@@ -4483,7 +4614,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "44.2",
+    version: "44.3",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",
@@ -4632,7 +4763,7 @@
         "",
         "# 4. Verified 1-command stock rollback (restores stock appFw.so + WBI2)",
         rd.commands.rollback_stock,
-      ].join("\\n");
+      ].join("\n");
     }
   }
 
@@ -4819,7 +4950,12 @@
       /* keep local preference */
     }
 
-    setInterval(pollStatus, 3500);
+    setInterval(() => {
+      if (!document.hidden) void pollStatus();
+    }, 3500);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void pollStatus();
+    });
   }
 
   document.addEventListener("DOMContentLoaded", init);

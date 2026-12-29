@@ -280,6 +280,109 @@ __attribute__((noinline)) static int pb_block_ok_full(u64 b) {
 }
 #endif
 
+#if LEVEL == 36
+static void l36_emit_site(const char *tag, u32 off, u8 len, u8 kind, int st, const u8 *got) {
+    puts_("  "); puts_(tag);
+    puts_(kind == 2u ? " label " : kind ? " site " : " guard ");
+    pb_x(off); puts_(" "); putnum(len);
+    if (st == PB_UNREAD) { puts_(" !! not readable\n"); return; }
+    puts_(st == PB_STOCK ? (kind == 2u ? " FILE " : kind ? " STOCK " : " SAME ")
+          : st == PB_TARGET ? (kind == 2u ? " RUNTIME " : " TARGET ")
+          : kind ? " OTHER " : " DIFFERS ");
+    puthex(got, len); puts_("\n");
+}
+static void l36_emit_ptr(u32 va, int st, u64 got) {
+    puts_("  ptr "); pb_x(va); puts_(" ");
+    if (st == PB_UNREAD) { puts_("!! not readable\n"); return; }
+    pb_x(got);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
+}
+#endif
+
+#if LEVEL == 36
+static void l36_emit_tree(u32 va, int key, int st, u64 nd, int val) {
+    puts_("  tree "); pb_x(va); puts_(" key "); putnum(key);
+    if (st == PB_UNREAD) { puts_(" !! not found\n"); return; }
+    puts_(" node "); pb_x(nd); puts_(" value "); putnum(val);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET\n" : " OTHER\n");
+}
+#endif
+
+#if LEVEL == 36
+static int l36_check_site(const char *tag, const struct pb_site *e, int mapped) {
+    u8 got[16];
+    if (!mapped || e->len > 16u || !pb_rd(pb_lo + e->off, got, e->len)) {
+        l36_emit_site(tag, e->off, e->len, e->kind, PB_UNREAD, 0);
+        return PB_UNREAD;
+    }
+    int st;
+    if (e->kind == 2u) {
+        if (pb_eq(got, e->stock, e->len)) st = PB_STOCK;
+        else st = (e->len == 4u && got[3] == 1u) ? PB_TARGET : PB_OTHER;
+    } else if (pb_eq(got, e->stock, e->len)) {
+        st = PB_STOCK;
+    } else if (e->kind == 1u && pb_eq(got, e->changed, e->len)) {
+        st = PB_TARGET;
+    } else {
+        st = PB_OTHER;
+    }
+    l36_emit_site(tag, e->off, e->len, e->kind, st, got);
+    return st;
+}
+
+static int l36_check_ptr(const struct pb_ptr *p) {
+    u64 v = 0;
+    if (!pb_mapped(p->va, 8u, p->foff) || !pb_rd(pb_lo + p->va, &v, 8u)) {
+        l36_emit_ptr(p->va, PB_UNREAD, 0ULL);
+        return PB_UNREAD;
+    }
+    u64 want_old = p->old_target ? (pb_lo + (u64)p->old_target) : 0ULL;
+    if (v == want_old) {
+        l36_emit_ptr(p->va, PB_STOCK, v);
+        return PB_STOCK;
+    }
+    u64 b = v - (u64)p->new_off;
+    if (pb_block_at ? (b == pb_block_at) : pb_block_ok_hdr(b)) {
+        pb_block_at = b;
+        l36_emit_ptr(p->va, PB_TARGET, v);
+        return PB_TARGET;
+    }
+    l36_emit_ptr(p->va, PB_OTHER, v);
+    return PB_OTHER;
+}
+
+static int l36_check_tree(u64 i) {
+    const volatile struct pb_treev *t = &pb_trees[i];
+    u64 n = 0;
+    int k = 0, v = 0;
+    if (!pb_rd(pb_lo + (u64)t->va + 0x10u, &n, 8u)) {
+        l36_emit_tree(t->va, t->key, PB_UNREAD, 0ULL, 0);
+        return PB_UNREAD;
+    }
+    for (u32 steps = 0; n && steps < 64u; steps++) {
+        if (!pb_rd(n + 0x20u, &k, 4u)) {
+            l36_emit_tree(t->va, t->key, PB_UNREAD, 0ULL, 0);
+            return PB_UNREAD;
+        }
+        if (k == t->key) {
+            if (!pb_rd(n + 0x24u, &v, 4u)) {
+                l36_emit_tree(t->va, t->key, PB_UNREAD, 0ULL, 0);
+                return PB_UNREAD;
+            }
+            pb_node[i] = n;
+            int st = (v == t->old) ? PB_STOCK : (v == t->new) ? PB_TARGET : PB_OTHER;
+            l36_emit_tree(t->va, t->key, st, n, v);
+            return st;
+        }
+        if (!pb_rd(n + (t->key < k ? 0x10u : 0x18u), &n, 8u)) {
+            l36_emit_tree(t->va, t->key, PB_UNREAD, 0ULL, 0);
+            return PB_UNREAD;
+        }
+    }
+    l36_emit_tree(t->va, t->key, PB_UNREAD, 0ULL, 0);
+    return PB_UNREAD;
+}
+#else
 static int check_site(const struct pb_site *e, int mapped) {
     u8 got[16];
     if (!mapped || e->len > 16u || !pb_rd(pb_lo + e->off, got, e->len)) return PB_UNREAD;
@@ -320,6 +423,7 @@ static int check_tree(u64 i) {
     }
     return PB_UNREAD;
 }
+#endif
 
 #if LEVEL != 36
 __attribute__((noinline)) static int pb_put(u64 at, const void *bytes, u64 n, int undo) {
@@ -378,25 +482,41 @@ static void pb_run(void) {
     for (u64 i = 0; i < PB_N_S0; i++) {
         const struct pb_site *e = &pb_s0[i];
         int mapped = (e->off < pb_hi - pb_lo) && (e->len <= pb_hi - pb_lo - e->off);
+#if LEVEL == 36
+        st_s0[i] = (u8)l36_check_site("seg0", e, mapped);
+#else
         st_s0[i] = (u8)check_site(e, mapped);
+#endif
         if (st_s0[i] >= PB_OTHER) bad = 1;
         else if (e->kind == 1u) { if (st_s0[i]) n_target++; else n_stock++; }
     }
     for (u64 i = 0; i < PB_N_DS; i++) {
         const struct pb_site *e = &pb_ds[i];
+#if LEVEL == 36
+        st_ds[i] = (u8)l36_check_site("data", e, pb_mapped(e->off, e->len, pb_ds_foff[i]));
+#else
         st_ds[i] = (u8)check_site(e, pb_mapped(e->off, e->len, pb_ds_foff[i]));
+#endif
         if (st_ds[i] >= PB_OTHER) bad = 1;
         else if (e->kind == 2u) { if (st_ds[i]) n_runtime++; }
         else if (e->kind == 1u) { if (st_ds[i]) n_target++; else n_stock++; }
     }
     for (u64 i = 0; i < PB_N_PTR; i++) {
+#if LEVEL == 36
+        st_p[i] = (u8)l36_check_ptr(&pb_ptr[i]);
+#else
         st_p[i] = (u8)check_ptr(&pb_ptr[i]);
+#endif
         if (st_p[i] >= PB_OTHER) bad = 1;
         else if (st_p[i]) n_target++;
         else { n_stock++; p_stock++; }
     }
     for (u64 i = 0; i < PB_N_TREE; i++) {
+#if LEVEL == 36
+        st_t[i] = (u8)l36_check_tree(i);
+#else
         st_t[i] = (u8)check_tree(i);
+#endif
         if (st_t[i] >= PB_OTHER) bad = 1;
         else if (st_t[i]) n_target++;
         else n_stock++;

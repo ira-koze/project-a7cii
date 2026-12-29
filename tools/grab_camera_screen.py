@@ -485,7 +485,7 @@ def main() -> int:
     C2.install()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import camera_identity_gate as _cig
-    _cig.install_identity_gate(R, C2.c)
+    _cig.install_identity_gate(R, C2.c, service_required=bool(args.go))
 
     argv = ["c2_level_run.py", "--level", str(PROBE_LEVEL), "--design", PROBE_DESIGN]
     if args.selftest:

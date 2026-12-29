@@ -540,6 +540,50 @@ class CinemaPostBridgeTests(unittest.TestCase):
         for forbidden in ("999888777", "SECRET_SN_12345", "1234567", win_home_tok, mac_home_tok):
             self.assertNotIn(forbidden, fcpxml_text)
 
+    def test_security_unc_symlink_dropframe_edl_alnum_slate_and_csv_formula(self) -> None:
+        from unittest import mock
+
+        # 1. Reject UNC/device paths & symlinks/junctions BEFORE .resolve()
+        for bad in (r"\\server\share\card", "//server/share", r"\\?\C:\card", "/tmp/bad\x07card"):
+            with self.assertRaises(ValueError):
+                pb.validate_sd_root(bad)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(pb, "_is_symlink_or_junction", return_value=True):
+                with self.assertRaises(ValueError):
+                    pb.validate_sd_root(td)
+
+        # 2. Alphanumeric roll/scene/take + formula payload in comments/lens
+        alnum_slate = dict(
+            SAMPLE_SLATE_C0001,
+            clip="C0020",
+            roll="B007",
+            scene="14A",
+            take="3B",
+            fps="29.97",
+            tc="01:00:00;00",
+            lens_model="=CMD|' /C calc'!A0",
+            comments="+SUM(1,2) | @evil | -1+1",
+        )
+        parsed_alnum = pb.parse_slate_json_text(json.dumps(alnum_slate), "C0020_SLATE.JSON")
+        clips = pb.merge_clip_records([parsed_alnum], [])
+        self.assertEqual(len(clips), 1)
+        self.assertEqual(clips[0].reel, "B007")
+        self.assertEqual(clips[0].scene, "14A")
+        self.assertEqual(clips[0].take, "3B")
+        self.assertTrue(clips[0].drop_frame)
+
+        # 3. Drop-frame EDL with default NDF record_start_tc='01:00:00:00' MUST NOT crash!
+        edl = pb.export_cmx3600_edl(clips, record_start_tc="01:00:00:00")
+        self.assertIn("FCM: DROP FRAME", edl)
+        self.assertIn("01:00:00;00", edl)
+
+        # 4. CSV formula neutralization prefixes dangerous cells with single quote
+        csv_txt = pb.export_resolve_csv(clips)
+        rows = list(csv.DictReader(io.StringIO(csv_txt)))
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]["Lens Model"].startswith("'="))
+        self.assertTrue(rows[0]["Comments"].startswith("'"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

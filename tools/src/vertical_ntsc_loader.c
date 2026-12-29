@@ -437,6 +437,62 @@ static void restore_volatile_vd_state(void) {
 }
 #endif
 
+#if LEVEL == 36
+static void l36_emit_site(const char *tag, u32 off, u8 len, u8 kind, int st, const u8 *got) {
+    puts_("  "); puts_(tag);
+    puts_(kind == 2u ? " label " : kind ? " site " : " guard ");
+    pb_x(off); puts_(" "); putnum(len);
+    if (st == PB_UNREAD) { puts_(" !! not readable\n"); return; }
+    puts_(st == PB_STOCK ? (kind == 2u ? " FILE " : kind ? " STOCK " : " SAME ")
+          : st == PB_TARGET ? (kind == 2u ? " RUNTIME " : " TARGET ")
+          : kind ? " OTHER " : " DIFFERS ");
+    puthex(got, len); puts_("\n");
+}
+static void l36_emit_ptr(u32 va, int st, u64 got) {
+    puts_("  ptr "); pb_x(va); puts_(" ");
+    if (st == PB_UNREAD) { puts_("!! not readable\n"); return; }
+    pb_x(got);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
+}
+#endif
+
+#if LEVEL == 36
+static int pb_check_site(u64 at, const struct pb_site *s, int is_ds, u8 got[16],
+                         u64 *n_stock, u64 *n_target,
+                         u32 *bad_at, int *bad_kind, int *bad) {
+    const char *tag = is_ds ? "data" : "seg0";
+    if (!pb_rd(at, got, s->len)) {
+        l36_emit_site(tag, s->off, s->len, s->kind, PB_UNREAD, 0);
+        if (!*bad) { *bad_at = s->off; *bad_kind = 1; }
+        *bad = 1;
+        return PB_UNREAD;
+    }
+    if (s->kind == 0) {
+        if (pb_eq(got, s->stock, s->len)) {
+            l36_emit_site(tag, s->off, s->len, s->kind, PB_STOCK, got);
+            return PB_STOCK;
+        }
+        l36_emit_site(tag, s->off, s->len, s->kind, PB_OTHER, got);
+        if (!*bad) { *bad_at = s->off; *bad_kind = 2; }
+        *bad = 1;
+        return PB_OTHER;
+    }
+    if (pb_eq(got, s->stock, s->len)) {
+        l36_emit_site(tag, s->off, s->len, s->kind, PB_STOCK, got);
+        (*n_stock)++;
+        return PB_STOCK;
+    }
+    if (pb_eq(got, s->changed, s->len)) {
+        l36_emit_site(tag, s->off, s->len, s->kind, PB_TARGET, got);
+        (*n_target)++;
+        return PB_TARGET;
+    }
+    l36_emit_site(tag, s->off, s->len, s->kind, PB_OTHER, got);
+    if (!*bad) { *bad_at = s->off; *bad_kind = 3; }
+    *bad = 1;
+    return PB_OTHER;
+}
+#else
 static int pb_check_site(u64 at, const struct pb_site *s, int is_ds, u8 got[16],
                          u64 *n_stock, u64 *n_target,
                          u32 *bad_at, int *bad_kind, int *bad) {
@@ -462,6 +518,7 @@ static int pb_check_site(u64 at, const struct pb_site *s, int is_ds, u8 got[16],
     *bad = 1;
     return PB_OTHER;
 }
+#endif
 
 static void pb_run(void) {
     const u64 n_s0 = PB_N_S0, n_ds = PB_N_DS, n_p = PB_N_PTR;
@@ -484,7 +541,11 @@ static void pb_run(void) {
         u64 at = pb_lo + pb_ds[i].off;
         if (!pb_maps_lib("", 0, at, pb_ds[i].len, &mlo, &mhi, &mf, mp) ||
             (mf + (at - mlo)) != (u64)pb_ds_foff[i]) {
+#if LEVEL == 36
+            l36_emit_site("data", pb_ds[i].off, pb_ds[i].len, pb_ds[i].kind, PB_UNREAD, 0);
+#else
             puts_("  DATA MAP MISMATCH @ "); pb_x(pb_ds[i].off); puts_("\n");
+#endif
             if (!bad) { bad_at = pb_ds[i].off; bad_kind = 8; }
             st_ds[i] = PB_UNREAD; bad = 1;
             continue;
@@ -493,6 +554,41 @@ static void pb_run(void) {
                                      &n_stock, &n_target, &bad_at, &bad_kind, &bad);
     }
 
+#if LEVEL == 36
+    for (u64 i = 0; i < n_p; i++) {
+        u64 mlo = 0, mhi = 0, mf = 0, got = 0;
+        char mp[8];
+        u64 at = pb_lo + (u64)pb_ptr[i].va;
+        u64 exp_stock = pb_ptr[i].old_target ? (pb_lo + (u64)pb_ptr[i].old_target) : 0ULL;
+        u32 noff = pb_ptr[i].new_off;
+        if (!pb_maps_lib("", 0, at, 8, &mlo, &mhi, &mf, mp) ||
+            (mf + (at - mlo)) != (u64)pb_ptr[i].foff || !pb_rd(at, &got, 8)) {
+            l36_emit_ptr(pb_ptr[i].va, PB_UNREAD, 0ULL);
+            if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 1; }
+            st_p[i] = PB_UNREAD; bad = 1;
+            continue;
+        }
+        if (got == exp_stock) {
+            l36_emit_ptr(pb_ptr[i].va, PB_STOCK, got);
+            st_p[i] = PB_STOCK; n_stock++; p_stock++;
+        } else if (got > (u64)noff && pb_is_our_block(got - (u64)noff)) {
+            u64 cand = got - (u64)noff;
+            if (!pb_block_at) pb_block_at = cand;
+            if (cand == pb_block_at) {
+                l36_emit_ptr(pb_ptr[i].va, PB_TARGET, got);
+                st_p[i] = PB_TARGET; n_target++;
+            } else {
+                l36_emit_ptr(pb_ptr[i].va, PB_OTHER, got);
+                if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 4; }
+                st_p[i] = PB_OTHER; bad = 1;
+            }
+        } else {
+            l36_emit_ptr(pb_ptr[i].va, PB_OTHER, got);
+            if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 5; }
+            st_p[i] = PB_OTHER; bad = 1;
+        }
+    }
+#else
     for (u64 i = 0; i < n_p; i++) {
         u64 mlo = 0, mhi = 0, mf = 0, got = 0;
         char mp[8];
@@ -524,6 +620,7 @@ static void pb_run(void) {
             st_p[i] = PB_OTHER; bad = 1;
         }
     }
+#endif
 
     if (pb_block_at) {
         u64 data_at = 0;

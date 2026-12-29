@@ -266,6 +266,92 @@ class TestFreeDVPReceiver(unittest.TestCase):
             self.assertEqual(rc, 0)
             ast.parse(out_py.read_text(encoding="utf-8"))
 
+    def test_udp_hardening_oversized_packet_deadline_cap_and_nested_guards(self) -> None:
+        import socket
+        import threading
+        import time
+
+        # Default bind interface is loopback 127.0.0.1 (not 0.0.0.0)
+        self.assertEqual(rx.DEFAULT_BIND_IP, "127.0.0.1")
+        self.assertGreaterEqual(rx.UDP_RECV_BUF_BYTES, 2048)
+
+        # Oversized datagrams (> 256 B and > 2048 B triggering WSAEMSGSIZE on Windows) must NOT crash loop
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        captured: dict[str, object] = {}
+
+        def _rx_worker() -> None:
+            pkts, stamps, bad = rx.listen_udp(
+                bind_ip="127.0.0.1",
+                port=port,
+                max_packets=2,
+                timeout_s=2.0,
+                quiet=True,
+            )
+            captured["pkts"] = pkts
+            captured["bad"] = bad
+
+        th = threading.Thread(target=_rx_worker, daemon=True)
+        th.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx:
+            time.sleep(0.05)
+            tx.sendto(b"X" * 512, ("127.0.0.1", port))
+            tx.sendto(b"Y" * 3000, ("127.0.0.1", port))  # > 2048 B -> WSAEMSGSIZE on Windows
+            tx.sendto(rx.encode_freed_d1(cam_id=1, pitch_deg=1.0), ("127.0.0.1", port))
+            tx.sendto(rx.encode_freed_d1(cam_id=1, pitch_deg=2.0), ("127.0.0.1", port))
+        th.join(timeout=3.0)
+        self.assertEqual(len(captured["pkts"]), 2)  # type: ignore[arg-type]
+        self.assertGreaterEqual(captured["bad"], 2)  # type: ignore[arg-type]
+
+        # Retention cap bounds pkts/stamps when max_packets == 0 & wall-clock deadline terminates flood
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe2:
+            probe2.bind(("127.0.0.1", 0))
+            port2 = probe2.getsockname()[1]
+
+        cap2: dict[str, object] = {}
+
+        def _rx_cap() -> None:
+            t0 = time.monotonic()
+            pkts, stamps, bad = rx.listen_udp(
+                bind_ip="127.0.0.1",
+                port=port2,
+                max_packets=0,
+                timeout_s=0.25,
+                quiet=True,
+                max_retained=3,
+            )
+            cap2["elapsed"] = time.monotonic() - t0
+            cap2["pkts"] = pkts
+            cap2["stamps"] = stamps
+            cap2["bad"] = bad
+
+        th2 = threading.Thread(target=_rx_cap, daemon=True)
+        th2.start()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tx2:
+            time.sleep(0.04)
+            for i in range(8):
+                tx2.sendto(rx.encode_freed_d1(cam_id=1, pitch_deg=float(i)), ("127.0.0.1", port2))
+                tx2.sendto(b"bad", ("127.0.0.1", port2))
+                time.sleep(0.01)
+        th2.join(timeout=2.0)
+        self.assertLessEqual(len(cap2["pkts"]), 3)  # type: ignore[arg-type]
+        self.assertEqual(len(cap2["pkts"]), len(cap2["stamps"]))  # type: ignore[arg-type]
+        self.assertLess(cap2["elapsed"], 1.2)  # type: ignore[operator]
+
+        # Non-dict nested fields in camdkit_doc must NEVER crash with AttributeError
+        malformed_nested = {
+            "schema": "smpte.ris.camdkit.freed.v1",
+            "static": {"camera": ["not-a-dict"], "lens": "not-a-dict", "capture_frame_rate": 24},
+            "samples": [
+                {"frame": 0, "tracker": "bad", "lens": ["bad"]},
+                {"frame": 1, "tracker": {"rotation_deg": 123, "translation_mm": [1, 2, 3]}, "lens": None},
+            ],
+        }
+        py_src = rx.generate_blender_script(malformed_nested)
+        ast.parse(py_src)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -296,7 +296,7 @@ def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: st
     M.install()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import camera_identity_gate as _cig
-    _cig.install_identity_gate(R, M.c)
+    _cig.install_identity_gate(R, M.c, service_required=True)
 
     with tempfile.TemporaryDirectory(prefix="mlut_usb_") as td:
         tmp_so = Path(td) / "libJit_mlut_usb_push.so"

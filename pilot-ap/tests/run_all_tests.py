@@ -528,6 +528,7 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
         "    exp_a = opt('--expected-appfw-sha256')\n"
         "    exp_p = opt('--expected-pilot-sha256')\n"
         "    state['appfw_state'] = 'patched'\n"
+        "    state['appfw_sha256'] = exp_a\n"
         "    state['wbi_status'] = 'zero'\n"
         "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
         "    print(json.dumps({\n"
@@ -537,6 +538,7 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
         "elif sub == 'restore':\n"
         "    exp_a = opt('--expected-appfw-sha256')\n"
         "    state['appfw_state'] = 'baseline'\n"
+        "    state['appfw_sha256'] = exp_a\n"
         "    state['wbi_status'] = 'zero'\n"
         "    (HERE / 'stub_state.json').write_text(json.dumps(state), encoding='utf-8')\n"
         "    print(json.dumps({'ok': True, 'restored_appfw_sha256': exp_a, 'cp_nand_writes': 0}))\n"
@@ -572,23 +574,57 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
             "appfw_src": str(appfw),
         }), encoding="utf-8")
 
+    # 8j.0: Explicit negative assertion — UNMOCKED real pilot_ap_flasher.py MUST fail closed at
+    # the hardware USB PID + 5-partition SHA-256 identity gate before invoking --pilot-cli at all!
+    set_stub_state(90)
+    argv_log_path.unlink(missing_ok=True)
+    r_unmocked = run([py, "-B", flasher, "--preflight-only", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    j_unmocked = json.loads(r_unmocked.stdout)
+    assert j_unmocked.get("ok") is False and j_unmocked.get("nand_writes") == 0
+    err_lo = str(j_unmocked.get("error", "")).lower()
+    assert any(tok in err_lo for tok in ("usb", "identity gate", "054c", "partition", "hardware")), (
+        f"Expected fail-closed hardware identity gate refusal, got: {j_unmocked!r}"
+    )
+    assert not argv_log_path.exists(), "Unmocked hardware identity gate must abort BEFORE invoking --pilot-cli!"
+
+    # Test-only harness that mocks ONLY PilotCliTransport.verify_identity_gate for offline stub CLI runs
+    # (never adding any bypass flag/env to production pilot_ap_flasher.py).
+    stub_harness = stub_dir / "flasher_stub_harness.py"
+    stub_harness.write_text(
+        "#!/usr/bin/env python3\n"
+        "import importlib.util, sys\n"
+        "from pathlib import Path\n"
+        "sys.dont_write_bytecode = True\n"
+        "spec = importlib.util.spec_from_file_location('pilot_ap_flasher', Path(sys.argv[1]))\n"
+        "mod = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(mod)\n"
+        "def _mock_identity_gate(self):\n"
+        "    return {'verified': True, 'usb_vid_pid': '054C:0E8A', 'model': mod.EXPECTED_MODEL, 'firmware': mod.EXPECTED_FIRMWARE, 'partitions_verified': 5}\n"
+        "mod.PilotCliTransport.verify_identity_gate = _mock_identity_gate\n"
+        "sys.argv = [sys.argv[1]] + sys.argv[2:]\n"
+        "raise SystemExit(mod.main())\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    stub_flasher_cmd = [py, "-B", str(stub_harness), flasher]
+
     # 8j.1: Fail-closed aborts via --pilot-cli (low battery, unknown battery, ENOSPC, USB retry, missing --yes, backup lock)
     set_stub_state(55)
-    run([py, "-B", flasher, "--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    run(stub_flasher_cmd + ["--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
     set_stub_state(-1)
-    run([py, "-B", flasher, "--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    run(stub_flasher_cmd + ["--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
     set_stub_state(90, free_bytes=61_339_648)
-    run([py, "-B", flasher, "--preflight-only", "--strategy", "atomic-swap", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    run(stub_flasher_cmd + ["--preflight-only", "--strategy", "atomic-swap", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
     set_stub_state(90, retries=1)
-    run([py, "-B", flasher, "--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    run(stub_flasher_cmd + ["--preflight-only", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
     set_stub_state(90)
-    run([py, "-B", flasher, "--install", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=2)
-    run([py, "-B", flasher, "--install", "--yes", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
+    run(stub_flasher_cmd + ["--install", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=2)
+    run(stub_flasher_cmd + ["--install", "--yes", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=1)
     assert not (stub_bak / "backup_manifest.json").exists()
 
     # 8j.2: Clean --preflight-only via --pilot-cli -> 0 NAND writes + verified 99.96 MB appFw.stock.so & 512 B WBI2!
     argv_log_path.unlink(missing_ok=True)
-    r_p_pre = run([py, "-B", flasher, "--preflight-only", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    r_p_pre = run(stub_flasher_cmd + ["--preflight-only", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
     j_pre = json.loads(r_p_pre.stdout)
     assert j_pre["preflight_ok"] is True and j_pre["nand_writes"] == 0 and j_pre["backup_saved_and_verified"] is True
     assert (stub_bak / "appFw.stock.so").stat().st_size == 99_960_744
@@ -606,13 +642,13 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
     assert j_vb["wbi"]["verdict"] == "VALID_WBI2_HEADER" and j_vb["wbi"]["size_bytes"] == 512
 
     # 8j.4: Step 4 — --install --yes via --pilot-cli
-    r_p_ins = run([py, "-B", flasher, "--install", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    r_p_ins = run(stub_flasher_cmd + ["--install", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
     j_ins = json.loads(r_p_ins.stdout)
     assert j_ins["install_ok"] is True and j_ins["result"]["final_appfw_sha256"] == real_patched_sha
     assert j_ins["result"]["final_pilot_sha256"] == real_pilot_sha and j_ins["result"]["wbi_cleared"] is True and j_ins["result"]["cp_nand_writes"] == 0
 
     # 8j.5: Step 6 — --rollback --yes via --pilot-cli (full restore -> purge -> restore-wbi!)
-    r_p_rb = run([py, "-B", flasher, "--rollback", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
+    r_p_rb = run(stub_flasher_cmd + ["--rollback", "--yes", "--json", "--strategy", "2stage-barrier", "--map", str(real_map), "--writer", str(writer_so), "--pilot-dso", str(pilot_so), "--backup-dir", str(stub_bak), "--pilot-cli", str(stub_cli)], expect_rc=0)
     j_rb = json.loads(r_p_rb.stdout)
     assert j_rb["rollback_ok"] is True and j_rb["result"]["restored_appfw_sha256"] == real_stock_sha
     assert j_rb["result"]["pilot_purged"] is True and j_rb["result"]["wbi_restored_magic"] == "WBI2"
@@ -624,7 +660,7 @@ def gate8_host_flasher_cli_torture(py: str, appfw: Path) -> None:
     assert subcmds == [
         "preflight", "probe", "backup-pull",              # --preflight-only
         "preflight", "probe", "preflight", "install",     # --install --yes
-        "preflight", "probe", "restore", "purge", "restore-wbi",  # --rollback --yes
+        "preflight", "probe", "preflight", "restore", "purge", "restore-wbi",  # --rollback --yes (+ fresh appFw.so SHA-256 check)
     ], f"Unexpected --pilot-cli call sequence: {subcmds}"
     for call_argv in logged:
         assert "--writer" in call_argv and call_argv[call_argv.index("--writer") + 1] == str(writer_so), f"Missing --writer in {call_argv}"

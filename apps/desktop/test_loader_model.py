@@ -21,7 +21,7 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
-        self.assertEqual(M.APP_VERSION, "44.2")
+        self.assertEqual(M.APP_VERSION, "44.3")
         self.assertEqual(len(M.MODULE_TOGGLES), 53)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
@@ -31,7 +31,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         self.assertEqual(M.build_cli_args(plan, "selftest"), ["--mode", "multi", "--selftest"])
         self.assertEqual(M.build_cli_args(plan, "go"), ["--mode", "multi", "--go"])
         self.assertEqual(M.build_cli_args(plan, "dry-run"), ["--mode", "multi"])
-        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 68 steps in v44.2 (incl. default-ON rec_mag)
+        # Plain NTSC multi (Gate 1, no --lab-ff60p-2f): 68 steps in v44.3 (incl. default-ON rec_mag)
         self.assertEqual(M.estimate_step_count(plan), 68)
 
     def test_multi_pal_and_4k_ntsc(self) -> None:
@@ -44,7 +44,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
         plan_4k = M.SuitePlan(mode="4k")
         self.assertEqual(M.validate_plan(plan_4k), [])
         self.assertEqual(M.build_cli_args(plan_4k, "selftest"), ["--mode", "4k", "--selftest"])
-        # Single-res Open Gate: 65 steps in v44.2
+        # Single-res Open Gate: 65 steps in v44.3
         self.assertEqual(M.estimate_step_count(plan_4k), 65)
 
         plan_4k_pro = M.SuitePlan(mode="4k", hevc30=True, pro_bitrate=True)
@@ -236,7 +236,7 @@ class TestSuitePlanValidationAndCli(unittest.TestCase):
 
 class TestWave30StepCountsAndToggles(unittest.TestCase):
     EXPECTED: tuple[tuple[str, dict, int], ...] = (
-        # Flagship NTSC (--mode multi --lab-ff60p-2f) — v44.2: 69 default steps w/ Wake-Heal, 68 plain Gate 1, 71 with --unfilter-lens --arcade
+        # Flagship NTSC (--mode multi --lab-ff60p-2f) — v44.3: 69 default steps w/ Wake-Heal, 68 plain Gate 1, 71 with --unfilter-lens --arcade
         ("multi --lab-ff60p-2f (Wake-Heal ON)", {"lab_ff60p_2f": True, "wake_heal": True}, 69),
         ("multi --lab-ff60p-2f --unfilter-lens --arcade", {"lab_ff60p_2f": True, "wake_heal": True, "unfilter_lens": True, "arcade": True}, 71),
         ("multi --lab-ff60p-2f --no-wake-heal", {"lab_ff60p_2f": True, "wake_heal": False}, 68),
@@ -321,6 +321,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         ("menus-only --lab-og1080-120p", {"lab_og1080_120p": True}, 62),
         ("menus-only --pal --lab-og1080-120p", {"pal": True, "lab_og1080_120p": True}, 62),
         ("menus-only --pal --lab-gate3-pal50", {"pal": True, "lab_gate3_pal50": True}, 62),
+        ("menus-only --pal --lab-58k-50p", {"pal": True, "lab_58k_50p": True}, 64),
         ("menus-only --lab-scope120p", {"lab_scope120p": True}, 62),
         ("menus-only --lab-scope120p --no-wake-heal", {"lab_scope120p": True, "wake_heal": False}, 61),
         ("menus-only --highfps-scope", {"highfps_scope": True}, 61),
@@ -463,7 +464,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
             M.SuitePlan(mode="menus-only", highfps_scope=True),
             M.SuitePlan(mode="menus-only", lab_scope30p_12b=True),
             M.SuitePlan(mode="menus-only", lab_sq240p=True),
-            M.SuitePlan(mode="menus-only", lab_58k_50p=True),
+            M.SuitePlan(mode="menus-only", pal=True, lab_58k_50p=True),
         ):
             warns = M.plan_warnings(lab_plan)
             self.assertTrue(any("Smart Proxy Auto-Gate active" in w for w in warns), msg=str(lab_plan))
@@ -569,7 +570,7 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         self.assertEqual(M.estimate_step_count(plan_bt3), 73)
 
         plan_58k, act_58k, errs_58k = M.plan_from_dict(
-            {"mode": "menus-only", "lab_58k_50p": True, "action": "go"}
+            {"mode": "menus-only", "pal": True, "lab_58k_50p": True, "action": "go"}
         )
         self.assertEqual(errs_58k, [])
         assert plan_58k is not None
@@ -577,10 +578,17 @@ class TestWave30StepCountsAndToggles(unittest.TestCase):
         self.assertEqual(M.estimate_step_count(plan_58k), 64)
         self.assertEqual(
             M.build_cli_args(plan_58k, act_58k or "go"),
-            ["--mode", "menus-only", "--lab-58k-50p", "--go"],
+            ["--mode", "menus-only", "--pal", "--lab-58k-50p", "--go"],
         )
-        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", lab_58k_50p=True)))
-        self.assertTrue(M.validate_plan(M.SuitePlan(mode="menus-only", lab_58k_50p=True, lab_sq240p=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="multi", pal=True, lab_58k_50p=True)))
+        self.assertTrue(M.validate_plan(M.SuitePlan(mode="menus-only", pal=True, lab_58k_50p=True, lab_sq240p=True)))
+        # --lab-58k-50p strictly requires PAL (--pal) just like --lab-gate3-pal50
+        errs_58k_ntsc = M.validate_plan(M.SuitePlan(mode="menus-only", pal=False, lab_58k_50p=True))
+        self.assertTrue(any("--pal" in e or "PAL" in e for e in errs_58k_ntsc), msg=str(errs_58k_ntsc))
+        self.assertIsNone(M.wake_heal_family(M.SuitePlan(mode="menus-only", pal=False, lab_58k_50p=True)))
+        p_58k_ntsc, _, errs_58k_dict = M.plan_from_dict({"mode": "menus-only", "lab_58k_50p": True, "action": "go"})
+        self.assertIsNone(p_58k_ntsc)
+        self.assertTrue(any("--pal" in e or "PAL" in e for e in errs_58k_dict), msg=str(errs_58k_dict))
 
         # Wave 39 --usb-mic & Wave 43 --tc-jamsync standalone (+2 = avcam_bt_audio + module -> 71 w/ Wake-Heal) & deduplication
         plan_umic, _, errs_umic = M.plan_from_dict(
@@ -788,6 +796,76 @@ class TestResolveSuiteScript(unittest.TestCase):
                 cwd=direct_repo,
             )
             self.assertEqual(found_cwd, direct_script.resolve())
+
+
+class TestDesktopSecurityHardening(unittest.TestCase):
+    def test_anamorphic_ibis_rejects_af_spot_and_highfps_scope(self) -> None:
+        errs_af = M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, af_spot=True, wake_heal=False))
+        self.assertTrue(any("--anamorphic-ibis" in e and "--af-spot" in e for e in errs_af), msg=errs_af)
+        errs_hf = M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, highfps_scope=True, wake_heal=False))
+        self.assertTrue(any("--anamorphic-ibis" in e and "--highfps-scope" in e for e in errs_hf), msg=errs_hf)
+
+    def test_sony_service_pids_and_rec_mag_docstring(self) -> None:
+        self.assertNotIn(0x02A9, M.SONY_SERVICE_PIDS)
+        self.assertEqual(M.SONY_SERVICE_PIDS, (0x0336,))
+        state_02a9, _ = M.classify_sony_pid(0x02A9)
+        self.assertEqual(state_02a9, "other_sony")
+        rec_mag = M.MODULES_BY_KEY["rec_mag"]
+        self.assertIn("L36/L37/L38", rec_mag.description)
+        self.assertNotIn("(L19,", rec_mag.description)
+
+    def test_mask_device_id_hardened_for_short_and_non_backslash(self) -> None:
+        self.assertEqual(M.mask_device_id("USB\\VID_054C&PID_0E8A\\1234567890ABCDEF"), "USB\\VID_054C&PID_0E8A\\***EF")
+        self.assertEqual(M.mask_device_id("USB\\VID_054C&PID_0E8A\\1234"), "USB\\VID_054C&PID_0E8A\\***")
+        self.assertEqual(M.mask_device_id("USB\\VID_054C&PID_0E8A\\AB"), "USB\\VID_054C&PID_0E8A\\***")
+        hash_id = "usb#vid_054c&pid_0e8a#998877665544#{a5dcbf10-6530-11d2-901f-00c04fb951ed}"
+        masked_hash = M.mask_device_id(hash_id)
+        self.assertNotIn("9988776655", masked_hash)
+        self.assertIn("***44", masked_hash)
+        self.assertNotIn("SECRET99", M.mask_device_id("usb/054c/0e8a/SECRET99"))
+        self.assertEqual(M.mask_device_id("AB12"), "***")
+        self.assertEqual(M.mask_device_id("RAW_SERIAL_123456"), "***56")
+
+    def test_gui_cancel_escalates_to_kill_on_timeout(self) -> None:
+        import subprocess as _sp
+        import a7cii_loader_gui as G
+
+        class _StubbornProc:
+            def __init__(self) -> None:
+                self.terminated = False
+                self.killed = False
+
+            def poll(self) -> None:
+                return None
+
+            def terminate(self) -> None:
+                self.terminated = True
+
+            def wait(self, timeout: float | None = None) -> int:
+                raise _sp.TimeoutExpired(cmd=["stub"], timeout=timeout or 0.01)
+
+            def kill(self) -> None:
+                self.killed = True
+
+        proc = _StubbornProc()
+        G.A7CIILoaderApp._terminate_with_kill_fallback(proc, timeout_sec=0.01)
+        self.assertTrue(proc.terminated)
+        self.assertTrue(proc.killed)
+
+    def test_build_scripts_hardening_and_outdir(self) -> None:
+        ps1 = (HERE / "build_windows.ps1").read_text(encoding="utf-8")
+        self.assertIn("$OutDir", ps1)
+        self.assertIn("$LASTEXITCODE -ne 0", ps1)
+        self.assertGreaterEqual(ps1.count("$LASTEXITCODE -ne 0"), 2)
+        self.assertIn("--distpath", ps1)
+
+        sh_bytes = (HERE / "build_macos.sh").read_bytes()
+        self.assertNotIn(b"\r\n", sh_bytes, msg="build_macos.sh must use LF line endings")
+        sh = sh_bytes.decode("utf-8")
+        self.assertIn("--out-dir", sh)
+        self.assertIn("codesign --force --deep --sign -", sh)
+        self.assertIn("CFBundleShortVersionString", sh)
+        self.assertIn("loader_model.APP_VERSION", sh)
 
 
 if __name__ == "__main__":

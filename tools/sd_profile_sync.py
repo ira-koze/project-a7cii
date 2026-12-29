@@ -23,6 +23,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -36,7 +37,7 @@ TARGET_FIRMWARE = "2.01"
 
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
-SONY_SERVICE_PIDS = (0x0336, 0x02A9)
+SONY_SERVICE_PIDS = (0x0336,)
 SONY_STUCK_SERVICE_PID = 0x096F
 
 SD_PROFILE_REL = Path("PRIVATE") / "CINEMALAB" / "PROFILE.JSON"
@@ -63,6 +64,8 @@ ALLOWED_FF60_ENGINES: dict[str, str | None] = {
     "allfps": "--lab-allfps",
     "og6k30p_scope": "--lab-6k30p-scope",
     "sq240p": "--lab-sq240p",
+    "og58k_50p": "--lab-58k-50p",
+    "lab_raw_video": "--lab-raw-video",
 }
 
 ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
@@ -106,7 +109,16 @@ ALLOWED_MODULE_DISABLE_FLAGS: dict[str, str] = {
     "cine_fiz": "--no-cine-fiz",
     "session_snap": "--no-session-snap",
     "hw_ctrl": "--no-hw-ctrl",
+    "swipe_clean_ui": "--no-swipe-clean-ui",
+    "shutter_sound": "--no-shutter-sound",
     "vertical_ntsc": "--no-vertical-ntsc",
+    "ddx_badpixel": "--no-ddx",
+    "auto_recog": "--no-auto-recog",
+    "focus_hold": "--no-focus-hold",
+    "ultra_hdr": "--no-ultra-hdr",
+    "ibis_assist": "--no-ibis-assist",
+    "menu_icons_ux": "--no-menu-icons",
+    "rec_mag": "--no-rec-mag",
     "play2560": "--no-play2560",
     "play57proxy": "--no-play57proxy",
     "play_cinema": "--no-play-cinema",
@@ -177,10 +189,33 @@ STUDIO_HUB_PRESETS: dict[str, dict[str, Any]] = {
     },
 }
 
+WAVE33_44_OPTIN_FLAGS: tuple[tuple[str, str], ...] = (
+    ("unfilter_lens", "--unfilter-lens"),
+    ("arcade", "--arcade"),
+    ("bt_a2dp", "--bt-a2dp"),
+    ("bt_earbud_mic", "--bt-earbud-mic"),
+    ("field_triggers", "--field-triggers"),
+    ("vintage_lens", "--vintage-lens"),
+    ("wifi_gallery", "--wifi-gallery"),
+    ("apple_live_photo", "--apple-live-photo"),
+    ("face_af_burst", "--face-af-burst"),
+    ("melanin_lab", "--melanin-lab"),
+    ("af_pro", "--af-pro"),
+    ("usb_mic", "--usb-mic"),
+    ("qr_labs", "--qr-labs"),
+    ("srt_monitor", "--srt-monitor"),
+    ("anamorphic_ibis", "--anamorphic-ibis"),
+    ("tc_jamsync", "--tc-jamsync"),
+    ("freed_vp", "--freed-vp"),
+    ("midi_fiz", "--midi-fiz"),
+    ("instax_print", "--instax-print"),
+)
+
 ALLOWED_CONFIG_KEYS = frozenset({
     "mode", "pal", "ff60_engine", "wake_heal", "pro_bitrate", "hevc25", "hevc30",
     "si", "si_hevc", "legacy_4k", "precap", "af_spot", "tune_grain",
     "imola_master", "bt_mic", "unlock_lang", "force_english", "disabled_modules",
+    *(k for k, _ in WAVE33_44_OPTIN_FLAGS),
 })
 
 ALLOWED_CLAB_PREF_KEYS = frozenset({
@@ -226,6 +261,7 @@ def validate_suite_config(raw: Mapping[str, Any]) -> dict[str, Any]:
         "pal", "wake_heal", "pro_bitrate", "hevc25", "hevc30", "si", "si_hevc",
         "legacy_4k", "precap", "af_spot", "tune_grain", "imola_master", "bt_mic",
         "unlock_lang", "force_english",
+        *(k for k, _ in WAVE33_44_OPTIN_FLAGS),
     )
     out: dict[str, Any] = {"mode": mode, "ff60_engine": ff60}
     for bf in bool_fields:
@@ -257,6 +293,10 @@ def validate_suite_config(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ProfileError("imola_master and tune_grain are mutually exclusive.")
     if out["unlock_lang"] and out["force_english"]:
         raise ProfileError("unlock_lang and force_english are mutually exclusive.")
+    if out.get("anamorphic_ibis") and out.get("af_spot"):
+        raise ProfileError("anamorphic_ibis cannot be combined with af_spot (shared CP RX cave 0x00C2FF40).")
+    if out.get("anamorphic_ibis") and out.get("ff60_engine") == "highfps_scope":
+        raise ProfileError("anamorphic_ibis cannot be combined with highfps_scope (shared CP RX cave 0x00C2FF40).")
     return out
 
 
@@ -331,6 +371,9 @@ def build_apply_argv(suite_config: Mapping[str, Any], action: str = "go") -> lis
             argv.append("--tune-grain")
         if cfg["bt_mic"]:
             argv.append("--bt-mic")
+        for opt_key, opt_flag in WAVE33_44_OPTIN_FLAGS:
+            if cfg.get(opt_key):
+                argv.append(opt_flag)
         if cfg["af_spot"]:
             argv.append("--af-spot")
         if cfg.get("force_english"):
@@ -425,31 +468,81 @@ def validate_profile_dict(raw: Mapping[str, Any]) -> dict[str, Any]:
 # Safe SD Card & Host Profile Store I/O (Path-Traversal & Symlink Safe)
 # ---------------------------------------------------------------------------
 
-def resolve_sd_profile_path(sd_root: str | Path) -> Path:
-    """Resolve `<sd_root>/PRIVATE/CINEMALAB/PROFILE.JSON`, blocking path traversal & symlink escape."""
-    raw_str = str(sd_root)
-    if "\x00" in raw_str or ".." in Path(raw_str).parts:
-        raise ProfileError("Unsafe SD root path (path traversal or NUL rejected).")
-    root = Path(raw_str).resolve(strict=False)
-    if not root.is_dir():
-        raise ProfileError(f"SD root directory does not exist: {root}")
-    target = (root / SD_PROFILE_REL).resolve(strict=False)
+_DARWIN_SYSTEM_LINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True if path is a POSIX symlink or Windows NTFS junction/reparse point."""
     try:
-        target.relative_to(root)
-    except ValueError as exc:
-        raise ProfileError("Resolved SD profile path escapes SD root (symlink blocked).") from exc
-    for parent in (root / "PRIVATE", root / "PRIVATE" / "CINEMALAB"):
-        if parent.exists() and parent.is_symlink():
-            raise ProfileError(f"Refusing symlink directory inside SD root: {parent.name}")
-    if target.exists() and target.is_symlink():
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _reject_unsafe_raw_path(raw: str | Path, label: str = "path") -> Path:
+    """Reject UNC/device paths, control chars, traversal segments, and ancestor symlinks BEFORE .resolve()."""
+    raw_str = str(raw)
+    if not raw_str.strip():
+        raise ProfileError(f"Empty {label}.")
+    if any(ord(ch) < 0x20 for ch in raw_str):
+        raise ProfileError(f"Unsafe {label} (control characters rejected).")
+    if raw_str.startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ProfileError(f"Unsafe {label} (UNC or device path rejected).")
+    p = Path(raw_str)
+    if ".." in p.parts:
+        raise ProfileError(f"Unsafe {label} (path traversal rejected).")
+    # Check raw path and existing ancestors BEFORE .resolve() to defeat symlink/junction escape
+    cur = p
+    while True:
+        skip_sys = sys.platform == "darwin" and str(cur) in _DARWIN_SYSTEM_LINKS
+        if not skip_sys and _is_symlink_or_junction(cur):
+            raise ProfileError(f"Refusing symlink or junction in {label}: {cur.name or label}")
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    return p
+
+
+def resolve_sd_profile_path(sd_root: str | Path) -> Path:
+    """Resolve `<sd_root>/PRIVATE/CINEMALAB/PROFILE.JSON`, blocking UNC, traversal & symlink/junction escape."""
+    raw_root = _reject_unsafe_raw_path(sd_root, "SD root")
+    if not raw_root.is_dir():
+        raise ProfileError(f"SD root directory does not exist: {raw_root.name or 'sd_root'}")
+
+    # Check intermediate dirs AND target symlink BEFORE calling .resolve()!
+    raw_priv = raw_root / "PRIVATE"
+    raw_clab = raw_priv / "CINEMALAB"
+    raw_target = raw_root / SD_PROFILE_REL
+    for cand in (raw_priv, raw_clab):
+        if _is_symlink_or_junction(cand):
+            raise ProfileError(f"Refusing symlink directory inside SD root: {cand.name}")
+    if _is_symlink_or_junction(raw_target):
         raise ProfileError("Refusing symlink PROFILE.JSON on SD card.")
+
+    root = raw_root.resolve(strict=True)
+    target = raw_target.resolve(strict=False)
+    if not target.is_relative_to(root):
+        raise ProfileError("Resolved SD profile path escapes SD root (symlink blocked).")
     return target
 
 
 def _atomic_write_json(path: Path, data: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    raw_p = _reject_unsafe_raw_path(path, "profile path")
+    raw_p.parent.mkdir(parents=True, exist_ok=True)
+    if _is_symlink_or_junction(raw_p.parent) or _is_symlink_or_junction(raw_p):
+        raise ProfileError(f"Refusing symlink profile target: {raw_p.name}")
     text = json.dumps(data, indent=2, sort_keys=True, ensure_ascii=True) + "\n"
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".profile_", suffix=".tmp")
+    fd, tmp_name = tempfile.mkstemp(dir=str(raw_p.parent), prefix=".profile_", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(text)
@@ -458,7 +551,9 @@ def _atomic_write_json(path: Path, data: Mapping[str, Any]) -> None:
                 os.fsync(fh.fileno())
             except OSError:
                 pass
-        os.replace(tmp_name, path)
+        if _is_symlink_or_junction(raw_p):
+            raise ProfileError(f"Refusing symlink profile target: {raw_p.name}")
+        os.replace(tmp_name, raw_p)
     except Exception:
         try:
             os.unlink(tmp_name)
@@ -474,17 +569,17 @@ def save_profile_file(path: Path, profile: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def load_profile_file(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        raise ProfileError(f"Profile file not found: {path}")
-    if path.is_symlink():
-        raise ProfileError(f"Refusing symlink profile file: {path.name}")
-    raw_bytes = path.read_bytes()
+    raw_p = _reject_unsafe_raw_path(path, "profile path")
+    if not raw_p.is_file():
+        raise ProfileError(f"Profile file not found: {raw_p.name}")
+    with raw_p.open("rb") as fh:
+        raw_bytes = fh.read(65537)
     if len(raw_bytes) > 65536:
         raise ProfileError("Profile JSON exceeds 64 KiB safety limit.")
     try:
         parsed = json.loads(raw_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ProfileError(f"Malformed JSON in {path.name}: {exc}") from exc
+        raise ProfileError(f"Malformed JSON in {raw_p.name}: {exc}") from exc
     return validate_profile_dict(parsed)
 
 
@@ -826,11 +921,15 @@ class AutoRestoreWatcher:
         cooldown_sec: float = 60.0,
         dry_run: bool = False,
         enabled: bool = True,
+        session_acquire: Callable[[], bool] | None = None,
+        session_release: Callable[[], None] | None = None,
     ) -> None:
         self._profile_loader = profile_loader
         self._suite_executor = suite_executor
         self._usb_probe = usb_probe
         self._busy_check = busy_check
+        self._session_acquire = session_acquire
+        self._session_release = session_release
         self._clock = clock
         self.settle_sec = max(0.0, float(settle_sec))
         self.disconnect_debounce_sec = max(0.0, float(disconnect_debounce_sec))
@@ -839,7 +938,8 @@ class AutoRestoreWatcher:
         self.enabled = bool(enabled)
 
         self._lock = threading.Lock()
-        self._state = "disconnected"  # "disconnected" | "settling" | "restored_session" | "busy_wait"
+        self._state = "disconnected"  # "disconnected" | "settling" | "restoring" | "restored_session" | "busy_wait"
+        self._restoring = False
         self._seen_since: float | None = None
         self._absent_since: float | None = None
         self._last_restore_at: float | None = None
@@ -874,9 +974,10 @@ class AutoRestoreWatcher:
             }
 
     def poll_once(self) -> AutoRestoreEvent | None:
-        """Advance watcher state machine by one poll tick. Returns event if a transition occurred."""
+        """Advance watcher state machine by one poll tick. Releases self._lock during USB executor calls!"""
+        acquired_session = False
         with self._lock:
-            if not self.enabled:
+            if not self.enabled or self._restoring:
                 return None
             now = self._clock()
             devices = list(self._usb_probe())
@@ -947,75 +1048,105 @@ class AutoRestoreWatcher:
                     reason="cooldown_active",
                 ))
 
-            # Load & validate profile (integrity SHA-256 + volatile RAM invariant)
+            if self._session_acquire is not None:
+                if not self._session_acquire():
+                    self._state = "busy_wait"
+                    return self._record(AutoRestoreEvent(
+                        timestamp_utc=utc_now_iso(),
+                        action="skipped",
+                        reason="host_job_busy",
+                    ))
+                acquired_session = True
+
+            self._restoring = True
+            self._state = "restoring"
+            dry_run = self.dry_run
+
+        # Release self._lock during profile load & up to 120s USB executor runs so status_snapshot() never stalls!
+        ev: AutoRestoreEvent
+        restore_ok = False
+        restore_failed = False
+        update_last_at = True
+        try:
             try:
                 profile = validate_profile_dict(self._profile_loader())
             except Exception as exc:
-                self._state = "restored_session"
-                self._last_restore_at = now
-                self._restores_failed += 1
-                return self._record(AutoRestoreEvent(
+                restore_failed = True
+                ev = AutoRestoreEvent(
                     timestamp_utc=utc_now_iso(),
                     action="preflight_failed",
                     reason=f"invalid_profile: {exc}",
-                ))
-
-            pname = str(profile.get("profile_name", "default"))
-            if not profile.get("cinema_lab_preferences", {}).get("auto_restore_on_usb", True):
+                )
+            else:
+                pname = str(profile.get("profile_name", "default"))
+                if not profile.get("cinema_lab_preferences", {}).get("auto_restore_on_usb", True):
+                    update_last_at = False
+                    ev = AutoRestoreEvent(
+                        timestamp_utc=utc_now_iso(),
+                        action="skipped",
+                        profile_name=pname,
+                        reason="profile_auto_restore_disabled",
+                    )
+                else:
+                    t0 = self._clock()
+                    preflight_argv = build_apply_argv(profile["suite_config"], action="selftest")
+                    pf_rc, _pf_out = self._suite_executor(preflight_argv)
+                    if pf_rc != 0:
+                        restore_failed = True
+                        ev = AutoRestoreEvent(
+                            timestamp_utc=utc_now_iso(),
+                            action="preflight_failed",
+                            profile_name=pname,
+                            reason="offline_selftest_failed",
+                            exit_code=pf_rc,
+                            cli_args=tuple(preflight_argv),
+                            elapsed_sec=max(0.0, self._clock() - t0),
+                        )
+                    else:
+                        apply_action = "dry-run" if dry_run else "go"
+                        apply_argv = build_apply_argv(profile["suite_config"], action=apply_action)
+                        ap_rc, _ap_out = self._suite_executor(apply_argv)
+                        elapsed = max(0.0, self._clock() - t0)
+                        if ap_rc == 0:
+                            restore_ok = True
+                            ev = AutoRestoreEvent(
+                                timestamp_utc=utc_now_iso(),
+                                action="restored",
+                                profile_name=pname,
+                                reason="dry_run_ok" if dry_run else "ram_session_restored",
+                                exit_code=0,
+                                cli_args=tuple(apply_argv),
+                                elapsed_sec=elapsed,
+                            )
+                        else:
+                            restore_failed = True
+                            ev = AutoRestoreEvent(
+                                timestamp_utc=utc_now_iso(),
+                                action="apply_failed",
+                                profile_name=pname,
+                                reason="launcher_nonzero_exit",
+                                exit_code=ap_rc,
+                                cli_args=tuple(apply_argv),
+                                elapsed_sec=elapsed,
+                            )
+        finally:
+            if acquired_session and self._session_release is not None:
+                try:
+                    self._session_release()
+                except Exception:
+                    pass
+            with self._lock:
+                self._restoring = False
                 self._state = "restored_session"
-                return self._record(AutoRestoreEvent(
-                    timestamp_utc=utc_now_iso(),
-                    action="skipped",
-                    profile_name=pname,
-                    reason="profile_auto_restore_disabled",
-                ))
+                if update_last_at:
+                    self._last_restore_at = self._clock()
+                if restore_ok:
+                    self._restores_ok += 1
+                elif restore_failed:
+                    self._restores_failed += 1
 
-            t0 = self._clock()
-            preflight_argv = build_apply_argv(profile["suite_config"], action="selftest")
-            pf_rc, _pf_out = self._suite_executor(preflight_argv)
-            if pf_rc != 0:
-                self._state = "restored_session"
-                self._last_restore_at = self._clock()
-                self._restores_failed += 1
-                return self._record(AutoRestoreEvent(
-                    timestamp_utc=utc_now_iso(),
-                    action="preflight_failed",
-                    profile_name=pname,
-                    reason="offline_selftest_failed",
-                    exit_code=pf_rc,
-                    cli_args=tuple(preflight_argv),
-                    elapsed_sec=max(0.0, self._clock() - t0),
-                ))
-
-            apply_action = "dry-run" if self.dry_run else "go"
-            apply_argv = build_apply_argv(profile["suite_config"], action=apply_action)
-            ap_rc, _ap_out = self._suite_executor(apply_argv)
-            elapsed = max(0.0, self._clock() - t0)
-            self._state = "restored_session"
-            self._last_restore_at = self._clock()
-
-            if ap_rc == 0:
-                self._restores_ok += 1
-                return self._record(AutoRestoreEvent(
-                    timestamp_utc=utc_now_iso(),
-                    action="restored",
-                    profile_name=pname,
-                    reason="dry_run_ok" if self.dry_run else "ram_session_restored",
-                    exit_code=0,
-                    cli_args=tuple(apply_argv),
-                    elapsed_sec=elapsed,
-                ))
-
-            self._restores_failed += 1
-            return self._record(AutoRestoreEvent(
-                timestamp_utc=utc_now_iso(),
-                action="apply_failed",
-                profile_name=pname,
-                reason="launcher_nonzero_exit",
-                exit_code=ap_rc,
-                cli_args=tuple(apply_argv),
-                elapsed_sec=elapsed,
-            ))
+        with self._lock:
+            return self._record(ev)
 
 
 def default_host_profile_path() -> Path:

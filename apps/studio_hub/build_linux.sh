@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v44.2 into a standalone Linux x64 binary via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v44.3 into a standalone Linux x64 binary via PyInstaller.
 #
 # Prerequisites (Ubuntu / Debian / Fedora / Arch):
 #   python3 -m pip install pyinstaller
@@ -22,10 +22,18 @@ APP_BIN_NAME="${APP_BIN_NAME:-a7cii-studio-hub-linux-x64}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out-dir)
+            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+                echo "Error: --out-dir requires a non-empty path argument." >&2
+                exit 2
+            fi
             OUT_DIR="$2"
             shift 2
             ;;
         --name)
+            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+                echo "Error: --name requires a non-empty binary name." >&2
+                exit 2
+            fi
             APP_BIN_NAME="$2"
             shift 2
             ;;

@@ -816,8 +816,7 @@ _RAW_PROBLEM_LINE_RE = re.compile(rb"^.*!! .*$", re.M)
 _RAW_LEVEL1_PROC_SYS_HEADER_RE = re.compile(rb"^== (?:file|dir) /(?:proc|sys)/\S+$")
 _RAW_LEVEL1_BENIGN_BANG_RE = re.compile(rb"^!! (?:read failed -\d+|open failed -\d+|truncated at \d+ bytes)$")
 _RAW_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-_RAW_SMUGGLED_L1920_HEAD_RE = re.compile(rb"^== level (?:19|20):", re.M)
-_RAW_SMUGGLED_L3738_HEAD_RE = re.compile(rb"^== level (?:37|38):", re.M)
+_RAW_ANY_LEVEL_HEAD_RE = re.compile(rb"^== level (\d+)(?::| verdict:)", re.M)
 _RAW_L18_HEAD_RE = re.compile(rb"^== level 18: the encoder-side sites of (\S+), read-only$", re.M)
 _RAW_L18_VERDICT_RE = re.compile(rb"^== level 18 verdict: (READY|APPLIED|NOT READY): ", re.M)
 _RAW_L18_ROW_RE = re.compile(
@@ -849,9 +848,13 @@ _RAW_L36_TREE_RE = re.compile(
 _RAW_L36_CANDIDATE_LINE_RE = re.compile(rb"^  (?:(?:seg0|data) (?:site|guard|label) |ptr |tree ).*$", re.M)
 _RAW_L36_BLOCK_RE = re.compile(rb"^block (?:in place|made) at (0x[0-9a-f]+)", re.M)
 _RAW_L36_TERSE_ERR_RE = re.compile(
-    rb"^  (?:GUARD|SITE|LABEL|PTR|TREE|RELPTR|DATA MAP|PTR BLOCK) (?:MISMATCH|UNREAD)",
+    rb"^  (?:(?:GUARD|SITE|LABEL|PTR|TREE|RELPTR|DATA MAP|PTR BLOCK) (?:MISMATCH|UNREAD)|UNREAD (?:seg0|data)\b)",
     re.M,
 )
+_RAW_L36_LIBOBJ_LINE_RE = re.compile(rb"^  libObj .*$", re.M)
+_RAW_L36_LIBOBJ_GUARDS_RE = re.compile(rb"^  libObj guards SAME(?:, ops_ptr=0x[0-9a-f]+)?$")
+_RAW_L36_LIBOBJ_DIRTY_RE = re.compile(rb"^  libObj ops\[\+0x20\] is_dirty (0x[0-9a-f]+) (0x[0-9a-f]+) STOCK$")
+_RAW_L36_LIBOBJ_PRESWAP_RE = re.compile(rb"^  libObj ops\[\+0xc8\] preswap +(0x[0-9a-f]+) (0x[0-9a-f]+) STOCK$")
 
 
 def _parse_hex_offset(val: Any) -> int:
@@ -978,9 +981,12 @@ def verify_raw_readback_guards_and_sites(
     if not done_m or int(done_m.group(1)) != done_m.start(1):
         return False, f"L{level} {design} raw readcheck_result.txt missing or invalid completion trailer"
 
+    for lv_m in _RAW_ANY_LEVEL_HEAD_RE.finditer(raw):
+        seen_lv = int(lv_m.group(1))
+        if seen_lv != level:
+            return False, f"L{level} {design} raw output contains smuggled level {seen_lv} section header"
+
     if level == 36:
-        if _RAW_SMUGGLED_L3738_HEAD_RE.search(raw):
-            return False, f"L36 {design} raw output contains smuggled level 37/38 section header"
         heads = list(_RAW_L36_HEAD_RE.finditer(raw))
         if len(heads) != 1:
             return False, f"L36 {design} expected exactly 1 level 36 check header with library, found {len(heads)}"
@@ -1013,13 +1019,42 @@ def verify_raw_readback_guards_and_sites(
         if len(verdicts) != 1 or verdicts[0] != b"READY":
             return False, f"L36 {design} raw verdict is not READY ({verdicts!r})"
 
-        primary_lib = exp_lib.split(" + ", 1)[0]
-        raw_map_re = re.compile(
-            rb"^" + re.escape(primary_lib.encode("ascii")) + rb" mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) r-xp$",
-            re.M,
-        )
-        if not raw_map_re.search(part):
-            return False, f"L36 {design} raw output missing r-xp mapping line for {primary_lib}"
+        exp_libs = [s.strip() for s in exp_lib.split(" + ") if s.strip()]
+        if not exp_libs:
+            return False, f"L36 {design} expected spec missing target library list"
+        for lib_name in exp_libs:
+            raw_map_re = re.compile(
+                rb"^" + re.escape(lib_name.encode("ascii")) + rb" mapped at (0x[0-9a-f]+)-(0x[0-9a-f]+) r-xp$",
+                re.M,
+            )
+            if not raw_map_re.search(part):
+                return False, f"L36 {design} raw output missing r-xp mapping line for {lib_name}"
+
+        libobj_lines = [m.group(0) for m in _RAW_L36_LIBOBJ_LINE_RE.finditer(part)]
+        if "libObj.so" in exp_libs:
+            lo_guards_ok = 0
+            lo_dirty_ok = 0
+            lo_preswap_ok = 0
+            for lo_line in libobj_lines:
+                if _RAW_L36_LIBOBJ_GUARDS_RE.fullmatch(lo_line):
+                    lo_guards_ok += 1
+                elif _RAW_L36_LIBOBJ_DIRTY_RE.fullmatch(lo_line):
+                    lo_dirty_ok += 1
+                elif _RAW_L36_LIBOBJ_PRESWAP_RE.fullmatch(lo_line):
+                    lo_preswap_ok += 1
+                else:
+                    return (
+                        False,
+                        f"L36 {design} unexpected or non-STOCK libObj line: {lo_line.decode('ascii', 'replace')!r}",
+                    )
+            if lo_guards_ok != 1:
+                return False, f"L36 {design} expected exactly 1 '  libObj guards SAME' line, found {lo_guards_ok}"
+            if lo_dirty_ok != 1:
+                return False, f"L36 {design} expected exactly 1 '  libObj ops[+0x20] is_dirty ... STOCK' line, found {lo_dirty_ok}"
+            if lo_preswap_ok != 1:
+                return False, f"L36 {design} expected exactly 1 '  libObj ops[+0xc8] preswap ... STOCK' line, found {lo_preswap_ok}"
+        elif libobj_lines:
+            return False, f"L36 {design} unexpected libObj line for non-libObj design: {libobj_lines[0].decode('ascii', 'replace')!r}"
 
         f36 = parsed_facts.get("level3638")
         if not isinstance(f36, dict):
@@ -1251,8 +1286,6 @@ def verify_raw_readback_guards_and_sites(
         )
 
     # Level 18 exact verification
-    if _RAW_SMUGGLED_L1920_HEAD_RE.search(raw):
-        return False, f"L18 {design} raw output contains smuggled level 19/20 section header"
     heads = list(_RAW_L18_HEAD_RE.finditer(raw))
     if len(heads) != 1:
         return False, f"L18 {design} expected exactly 1 level 18 header, found {len(heads)}"
@@ -1576,4 +1609,737 @@ def install_identity_gate(
 
             service._orig_connect = orig_connect
             service.connect = _gated_connect
+        elif service_required:
+            raise RuntimeError(
+                "IDENTITY REFUSED: ct1_stage2_service.connect unavailable; cannot install MSC/Service USB PID gate."
+            )
         service._a7cii_msc_pid_gate_installed = True
+
+
+# ==============================================================================
+# Clean-Room Read-Only Build Diff Diagnostic (--probe-build-diff, Issue #15)
+# Compares live camera RAM libmpr.so & appFw.so against the user's own locally
+# unpacked canonical 2025101101 binaries. Emits ZERO PII and ZERO Sony bytes.
+# ==============================================================================
+
+LIBMPR_STAMP_WINDOW: tuple[int, int] = (0x002E43B4, 0x002E441C)   # 104 B .rodata mpr version stamp
+LIBMPR_RX_CAVE_RANGE: tuple[int, int] = (0x002E4700, 0x002E4FF0)  # inter-segment RX cave in libmpr.so
+LIBMPR_RUNTIME_BSS_TAIL: tuple[int, int] = (0x00459F00, 0x00459F38)  # runtime .bss tail registers
+
+VERDICT_FULL_SUITE_CANDIDATE = "FULL_SUITE_CANDIDATE"
+VERDICT_MENUS_ONLY_AP_CANDIDATE = "MENUS_ONLY_AP_CANDIDATE"
+VERDICT_INCOMPATIBLE = "INCOMPATIBLE_DEDICATED_BUILD_REQUIRED"
+
+_BUILD_DIFF_MP_ROW_RE = re.compile(
+    r"\{\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,"
+)
+_BUILD_DIFF_PB_SITE_RE = re.compile(
+    r"\{\s*(0x[0-9a-fA-F]+|\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*(\d+)[uUlL]*\s*,\s*\{"
+)
+_BUILD_DIFF_PB_PTR_RE = re.compile(
+    r"\{\s*(0x[0-9a-fA-F]+)[uUlL]*\s*,\s*(0x[0-9a-fA-F]+)[uUlL]*\s*,"
+)
+
+
+def parse_elf64_layout(raw: bytes) -> dict[str, Any]:
+    """Parse an ELF64 little-endian binary's PT_LOAD segments and section table (fail-closed)."""
+    n = len(raw)
+    if n < 64 or raw[:4] != b"\x7fELF" or raw[4] != 2 or raw[5] != 1:
+        raise ValueError("not a valid ELF64 little-endian binary")
+    e_phoff, e_shoff = struct.unpack_from("<QQ", raw, 32)
+    e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHHHH", raw, 54)
+    if e_phentsize < 56 or e_phoff + e_phnum * e_phentsize > n:
+        raise ValueError("truncated or invalid ELF64 program header table")
+    if e_shentsize < 64 or e_shnum == 0 or e_shoff + e_shnum * e_shentsize > n:
+        raise ValueError("truncated or invalid ELF64 section header table")
+    if e_shstrndx >= e_shnum:
+        raise ValueError("invalid ELF64 e_shstrndx")
+
+    pt_load: list[dict[str, int]] = []
+    for i in range(e_phnum):
+        p_type, p_flags, p_offset, p_vaddr, _pa, p_filesz, p_memsz, _al = struct.unpack_from(
+            "<IIQQQQQQ", raw, e_phoff + i * e_phentsize
+        )
+        if p_type == 1:  # PT_LOAD
+            if p_offset + p_filesz > n:
+                raise ValueError(f"PT_LOAD[{i}] exceeds file size")
+            pt_load.append({
+                "flags": int(p_flags),
+                "offset": int(p_offset),
+                "vaddr": int(p_vaddr),
+                "filesz": int(p_filesz),
+                "memsz": int(p_memsz),
+            })
+
+    str_sh_off = e_shoff + e_shstrndx * e_shentsize
+    shstr_off, shstr_sz = struct.unpack_from("<QQ", raw, str_sh_off + 24)
+    if shstr_off + shstr_sz > n:
+        raise ValueError("ELF64 .shstrtab exceeds file size")
+    shstr = raw[shstr_off : shstr_off + shstr_sz]
+
+    sections: list[dict[str, Any]] = []
+    by_name: dict[str, dict[str, Any]] = {}
+    for i in range(e_shnum):
+        base = e_shoff + i * e_shentsize
+        sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size = struct.unpack_from("<IIQQQQ", raw, base)
+        if sh_name >= len(shstr):
+            raise ValueError(f"ELF64 section[{i}] name offset out of range")
+        nul = shstr.find(b"\x00", sh_name)
+        name = shstr[sh_name : (nul if nul >= 0 else len(shstr))].decode("ascii", "replace")
+        if sh_type != 8 and sh_size > 0 and sh_offset + sh_size > n:
+            raise ValueError(f"ELF64 section {name!r} exceeds file size")
+        rec = {
+            "index": i,
+            "name": name,
+            "type": int(sh_type),
+            "flags": int(sh_flags),
+            "addr": int(sh_addr),
+            "offset": int(sh_offset),
+            "size": int(sh_size),
+        }
+        sections.append(rec)
+        if name and name not in by_name:
+            by_name[name] = rec
+
+    return {
+        "size": n,
+        "e_shoff": int(e_shoff),
+        "pt_load": pt_load,
+        "sections": sections,
+        "by_name": by_name,
+    }
+
+
+def _elf_va_to_file_offset(layout: dict[str, Any], va: int, ln: int) -> int | None:
+    """Translate ELF virtual address range [va, va + ln) to file offset via PT_LOAD."""
+    if va < 0 or ln < 0:
+        return None
+    end_va = va + ln
+    for seg in layout["pt_load"]:
+        lo = seg["vaddr"]
+        hi = lo + seg["filesz"]
+        if lo <= va and end_va <= hi:
+            return seg["offset"] + (va - lo)
+    return None
+
+
+def _diff_same_size_bytes(
+    ref_raw: bytes,
+    ref_off: int,
+    cam_raw: bytes,
+    cam_off: int,
+    length: int,
+    base_va: int,
+    *,
+    mask_va_window: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Fast 4 KiB chunked byte diff returning ONLY counts, hunk count, and VA span (zero raw bytes)."""
+    diff_bytes = 0
+    diff_hunks = 0
+    min_va: int | None = None
+    max_va: int | None = None
+    diff_bytes_excl_mask: int | None = 0 if mask_va_window is not None else None
+    in_hunk = False
+    chunk = 4096
+
+    m_lo, m_hi = mask_va_window if mask_va_window is not None else (0, 0)
+    pos = 0
+    while pos < length:
+        step = chunk if (length - pos) >= chunk else (length - pos)
+        r_sl = ref_raw[ref_off + pos : ref_off + pos + step]
+        c_sl = cam_raw[cam_off + pos : cam_off + pos + step]
+        if r_sl == c_sl:
+            in_hunk = False
+            pos += step
+            continue
+        for j in range(step):
+            if r_sl[j] != c_sl[j]:
+                va = base_va + pos + j
+                diff_bytes += 1
+                if not in_hunk:
+                    diff_hunks += 1
+                    in_hunk = True
+                if min_va is None:
+                    min_va = va
+                max_va = va
+                if diff_bytes_excl_mask is not None and not (m_lo <= va < m_hi):
+                    diff_bytes_excl_mask += 1
+            else:
+                in_hunk = False
+        pos += step
+
+    return {
+        "diff_bytes": diff_bytes,
+        "diff_hunks": diff_hunks,
+        "min_va": f"0x{min_va:08x}" if min_va is not None else None,
+        "max_va": f"0x{max_va:08x}" if max_va is not None else None,
+        "diff_bytes_excl_stamp": diff_bytes_excl_mask,
+    }
+
+
+def diff_elf_binary(
+    name: str,
+    ref_raw: bytes,
+    cam_raw: bytes,
+    *,
+    stamp_va_window: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Compare camera ELF64 binary against canonical 2025101101 reference (zero raw bytes emitted)."""
+    ref_layout = parse_elf64_layout(ref_raw)
+    cam_layout = parse_elf64_layout(cam_raw)
+    ref_sha = _sha256(ref_raw)
+    cam_sha = _sha256(cam_raw)
+
+    sec_reports: list[dict[str, Any]] = []
+    seen_names: set[str] = set()
+    all_layout_match = True
+
+    for rsec in ref_layout["sections"]:
+        sname = rsec["name"]
+        if not sname:
+            continue
+        seen_names.add(sname)
+        csec = cam_layout["by_name"].get(sname)
+        if csec is None:
+            all_layout_match = False
+            sec_reports.append({
+                "name": sname,
+                "status": "missing_in_camera",
+                "layout_match": False,
+                "ref_addr": f"0x{rsec['addr']:08x}",
+                "ref_off": f"0x{rsec['offset']:08x}",
+                "ref_size": rsec["size"],
+                "cam_addr": None,
+                "cam_off": None,
+                "cam_size": None,
+                "addr_delta": None,
+                "off_delta": None,
+                "size_delta": None,
+                "diff_bytes": None,
+                "diff_hunks": None,
+                "min_va": None,
+                "max_va": None,
+                "diff_bytes_excl_stamp": None,
+            })
+            continue
+
+        addr_d = csec["addr"] - rsec["addr"]
+        off_d = csec["offset"] - rsec["offset"]
+        size_d = csec["size"] - rsec["size"]
+        layout_ok = (addr_d == 0 and off_d == 0 and size_d == 0)
+        if not layout_ok:
+            all_layout_match = False
+
+        rec: dict[str, Any] = {
+            "name": sname,
+            "type": rsec["type"],
+            "layout_match": layout_ok,
+            "ref_addr": f"0x{rsec['addr']:08x}",
+            "ref_off": f"0x{rsec['offset']:08x}",
+            "ref_size": rsec["size"],
+            "cam_addr": f"0x{csec['addr']:08x}",
+            "cam_off": f"0x{csec['offset']:08x}",
+            "cam_size": csec["size"],
+            "addr_delta": addr_d,
+            "off_delta": off_d,
+            "size_delta": size_d,
+            "diff_bytes": None,
+            "diff_hunks": None,
+            "min_va": None,
+            "max_va": None,
+            "diff_bytes_excl_stamp": None,
+        }
+        if rsec["type"] == 8:  # SHT_NOBITS (.bss)
+            rec["status"] = "nobits_match" if layout_ok else "nobits_shifted"
+        elif size_d == 0:
+            mask_win = stamp_va_window if (stamp_va_window is not None and sname == ".rodata") else None
+            dinfo = _diff_same_size_bytes(
+                ref_raw,
+                rsec["offset"],
+                cam_raw,
+                csec["offset"],
+                rsec["size"],
+                rsec["addr"],
+                mask_va_window=mask_win,
+            )
+            rec.update(dinfo)
+            if dinfo["diff_bytes"] == 0 and layout_ok:
+                rec["status"] = "identical"
+            elif dinfo["diff_bytes"] == 0:
+                rec["status"] = "content_identical_shifted"
+            elif mask_win is not None and dinfo["diff_bytes_excl_stamp"] == 0 and layout_ok:
+                rec["status"] = "stamp_only_diff"
+            else:
+                rec["status"] = "differs"
+        else:
+            rec["status"] = "size_changed"
+        sec_reports.append(rec)
+
+    for csec in cam_layout["sections"]:
+        sname = csec["name"]
+        if sname and sname not in seen_names:
+            all_layout_match = False
+            sec_reports.append({
+                "name": sname,
+                "status": "extra_in_camera",
+                "layout_match": False,
+                "ref_addr": None,
+                "ref_off": None,
+                "ref_size": None,
+                "cam_addr": f"0x{csec['addr']:08x}",
+                "cam_off": f"0x{csec['offset']:08x}",
+                "cam_size": csec["size"],
+                "addr_delta": None,
+                "off_delta": None,
+                "size_delta": None,
+                "diff_bytes": None,
+                "diff_hunks": None,
+                "min_va": None,
+                "max_va": None,
+                "diff_bytes_excl_stamp": None,
+            })
+
+    return {
+        "name": name,
+        "identical": (ref_sha == cam_sha and len(ref_raw) == len(cam_raw)),
+        "ref_bytes": len(ref_raw),
+        "cam_bytes": len(cam_raw),
+        "size_delta": len(cam_raw) - len(ref_raw),
+        "ref_sha256": ref_sha,
+        "cam_sha256": cam_sha,
+        "ref_e_shoff": f"0x{ref_layout['e_shoff']:x}",
+        "cam_e_shoff": f"0x{cam_layout['e_shoff']:x}",
+        "shoff_delta": cam_layout["e_shoff"] - ref_layout["e_shoff"],
+        "all_sections_layout_match": all_layout_match,
+        "sections": sec_reports,
+        "_ref_layout": ref_layout,
+        "_cam_layout": cam_layout,
+    }
+
+
+def _find_local_kit_helper_dirs() -> list[Path]:
+    """Locate optional local helper/helper_pp directories containing expected_mp_*.h / expected_pb_*.h."""
+    roots: list[Path] = []
+    env_m = os.environ.get("A7CII_MOD_ROOT", "").strip()
+    repo_root = Path(__file__).resolve().parent.parent
+    cands = [Path(env_m)] if env_m else []
+    cands.extend([repo_root.parent, repo_root])
+    rel = Path("windows/tools/camera_tests/CT6_memory_read_check")
+    for base in cands:
+        for kit_name in ("a7cii-open-gate-kit-v1", "a7cii-open-gate-test"):
+            ct6_dir = base / kit_name / rel
+            for sub in ("helper", "helper_pp"):
+                d = ct6_dir / sub
+                if d.is_dir() and d not in roots:
+                    roots.append(d)
+    return roots
+
+
+def collect_mod_site_ranges(
+    expectations_path: Path | None = None,
+    *,
+    helper_dirs: Sequence[Path] | None = None,
+) -> dict[str, list[tuple[int, int, str, str]]]:
+    """Collect clean-room (va, len, design, kind) mod-site ranges for appFw.so and libmpr.so.
+
+    Always loads 100% of appFw.so L36/L18 guard/site/label/pointer ranges from
+    tools/readback_expectations.json plus libmpr.so RX cave 0x2e4700..0x2e4ff0, and
+    enriches with local expected_mp_*.h / expected_pb_*.h ranges when present.
+    """
+    appfw_seen: set[tuple[int, int, str, str]] = set()
+    libmpr_seen: set[tuple[int, int, str, str]] = set()
+
+    exps = load_readback_expectations(expectations_path)
+    for (lv, des), spec in sorted(exps.items()):
+        if lv == 36 and "appFw.so" in str(spec.get("library", "")):
+            for kind in ("guards", "sites", "labels"):
+                for _sec, off_s, ln in spec.get(kind, []):
+                    va = _parse_hex_offset(off_s)
+                    appfw_seen.add((va, int(ln), des, f"L36:{kind}"))
+            for va_s in spec.get("pointers", []):
+                va = _parse_hex_offset(va_s)
+                appfw_seen.add((va, 8, des, "L36:ptr"))
+        elif lv == 18:
+            for kind in ("guards", "sites"):
+                for tag, _idx, off_s, ln in spec.get(kind, []):
+                    va = _parse_hex_offset(off_s)
+                    if tag in ("lm", "ld"):
+                        appfw_seen.add((va, int(ln), des, f"L18:{tag}:{kind}"))
+
+    # Always include libmpr.so RX cave range
+    libmpr_seen.add((
+        LIBMPR_RX_CAVE_RANGE[0],
+        LIBMPR_RX_CAVE_RANGE[1] - LIBMPR_RX_CAVE_RANGE[0],
+        "libmpr_rx_cave",
+        "rx_cave",
+    ))
+
+    # Optional enrichment from local kit headers (expected_mp_*.h for libmpr.so + expected_pb_*.h)
+    dirs = list(helper_dirs) if helper_dirs is not None else _find_local_kit_helper_dirs()
+    seen_hdr_names: set[str] = set()
+    for hdir in dirs:
+        if not hdir.is_dir():
+            continue
+        for hp in sorted(hdir.glob("expected_mp_*.h")):
+            if hp.name in seen_hdr_names:
+                continue
+            seen_hdr_names.add(hp.name)
+            txt = hp.read_text(encoding="utf-8", errors="ignore")
+            m_lib = re.search(r'#define\s+MP_LIB\s+"([^"]+)"', txt)
+            target_lib = m_lib.group(1) if m_lib else "libmpr.so"
+            des = hp.stem.replace("expected_mp_", "")
+            if target_lib == "libmpr.so":
+                for off_s, ln_s, kind_s in _BUILD_DIFF_MP_ROW_RE.findall(txt):
+                    va = int(off_s, 0)
+                    ln = int(ln_s)
+                    if 0 <= va < 0x370000 and 1 <= ln <= 64:
+                        kname = "guard" if int(kind_s) == 0 else "site"
+                        libmpr_seen.add((va, ln, des, f"MP:{kname}"))
+            elif target_lib == "appFw.so":
+                for off_s, ln_s, kind_s in _BUILD_DIFF_MP_ROW_RE.findall(txt):
+                    va = int(off_s, 0)
+                    ln = int(ln_s)
+                    if 0 <= va < 0x06000000 and 1 <= ln <= 64:
+                        kname = "guard" if int(kind_s) == 0 else "site"
+                        appfw_seen.add((va, ln, des, f"MP:{kname}"))
+        for hp in sorted(hdir.glob("expected_pb_*.h")):
+            if hp.name in seen_hdr_names:
+                continue
+            seen_hdr_names.add(hp.name)
+            txt = hp.read_text(encoding="utf-8", errors="ignore")
+            des = hp.stem.replace("expected_pb_", "")
+            for arr_pat in (r"pb_s0\[[^\]]*\]\s*=\s*\{(.*?)\};", r"pb_ds\[[^\]]*\]\s*=\s*\{(.*?)\};"):
+                m_a = re.search(arr_pat, txt, re.S)
+                if m_a:
+                    for off_s, ln_s, kind_s in _BUILD_DIFF_PB_SITE_RE.findall(m_a.group(1)):
+                        va = int(off_s, 0)
+                        ln = int(ln_s)
+                        if 0 <= va < 0x06000000 and 1 <= ln <= 64:
+                            kmap = {0: "guard", 1: "site", 2: "label"}
+                            appfw_seen.add((va, ln, des, f"PB:{kmap.get(int(kind_s), 'site')}"))
+            m_p = re.search(r"pb_ptr\[[^\]]*\]\s*=\s*\{(.*?)\};", txt, re.S)
+            if m_p:
+                for va_s, _fo_s in _BUILD_DIFF_PB_PTR_RE.findall(m_p.group(1)):
+                    va = int(va_s, 16)
+                    if 0 <= va < 0x06000000:
+                        appfw_seen.add((va, 8, des, "PB:ptr"))
+
+    return {
+        "appFw.so": sorted(appfw_seen),
+        "libmpr.so": sorted(libmpr_seen),
+    }
+
+
+def check_binary_mod_sites(
+    ref_raw: bytes,
+    cam_raw: bytes,
+    ref_layout: dict[str, Any],
+    cam_layout: dict[str, Any],
+    site_ranges: Sequence[tuple[int, int, str, str]],
+) -> dict[str, Any]:
+    """Check whether every (va, len, design, kind) mod-site byte matches at the exact VA (zero raw bytes emitted)."""
+    matched = 0
+    total = 0
+    failures: list[dict[str, Any]] = []
+
+    for va, ln, design, kind in site_ranges:
+        ref_fo = _elf_va_to_file_offset(ref_layout, va, ln)
+        if ref_fo is None:
+            continue
+        total += 1
+        cam_fo = _elf_va_to_file_offset(cam_layout, va, ln)
+        if cam_fo is None:
+            failures.append({
+                "design": design,
+                "kind": kind,
+                "va": f"0x{va:08x}",
+                "len": ln,
+                "reason": "unmapped_in_camera",
+            })
+            continue
+        if ref_raw[ref_fo : ref_fo + ln] == cam_raw[cam_fo : cam_fo + ln]:
+            matched += 1
+        else:
+            failures.append({
+                "design": design,
+                "kind": kind,
+                "va": f"0x{va:08x}",
+                "len": ln,
+                "reason": "bytes_differ",
+            })
+
+    return {
+        "matched": matched,
+        "total": total,
+        "all_matched": (total > 0 and matched == total),
+        "failures": failures,
+    }
+
+
+def evaluate_build_diff(
+    ref_libmpr: bytes,
+    cam_libmpr: bytes,
+    ref_appfw: bytes,
+    cam_appfw: bytes,
+    *,
+    mod_sites: dict[str, list[tuple[int, int, str, str]]] | None = None,
+    expectations_path: Path | None = None,
+    helper_dirs: Sequence[Path] | None = None,
+    camera_build_id: str | None = None,
+) -> dict[str, Any]:
+    """Run full clean-room ELF section + mod-site diff and classify safety verdict (zero raw bytes)."""
+    lm_diff = diff_elf_binary("libmpr.so", ref_libmpr, cam_libmpr, stamp_va_window=LIBMPR_STAMP_WINDOW)
+    af_diff = diff_elf_binary("appFw.so", ref_appfw, cam_appfw)
+
+    sites = mod_sites if mod_sites is not None else collect_mod_site_ranges(
+        expectations_path=expectations_path,
+        helper_dirs=helper_dirs,
+    )
+    lm_sites = check_binary_mod_sites(
+        ref_libmpr, cam_libmpr, lm_diff["_ref_layout"], lm_diff["_cam_layout"], sites.get("libmpr.so", ())
+    )
+    af_sites = check_binary_mod_sites(
+        ref_appfw, cam_appfw, af_diff["_ref_layout"], af_diff["_cam_layout"], sites.get("appFw.so", ())
+    )
+
+    # Check libmpr.so runtime .bss tail safety (0x00459f00..0x00459f38 must sit in unused .bss tail page!)
+    cam_bss = lm_diff["_cam_layout"]["by_name"].get(".bss")
+    ref_bss = lm_diff["_ref_layout"]["by_name"].get(".bss")
+    bss_tail_lo, bss_tail_hi = LIBMPR_RUNTIME_BSS_TAIL
+    if cam_bss is not None:
+        cam_bss_end = cam_bss["addr"] + cam_bss["size"]
+        cam_bss_page_end = (cam_bss_end + 0xFFF) & ~0xFFF
+        libmpr_bss_tail_safe = (
+            cam_bss["addr"] <= bss_tail_lo
+            and cam_bss_end <= bss_tail_lo
+            and bss_tail_hi <= cam_bss_page_end
+        )
+        bss_info = {
+            "ref_bss_end": f"0x{(ref_bss['addr'] + ref_bss['size']):08x}" if ref_bss else None,
+            "cam_bss_end": f"0x{cam_bss_end:08x}",
+            "cam_bss_page_end": f"0x{cam_bss_page_end:08x}",
+            "tail_range": f"0x{bss_tail_lo:08x}..0x{bss_tail_hi:08x}",
+            "safe": libmpr_bss_tail_safe,
+        }
+    else:
+        libmpr_bss_tail_safe = False
+        bss_info = {"ref_bss_end": None, "cam_bss_end": None, "cam_bss_page_end": None, "tail_range": f"0x{bss_tail_lo:08x}..0x{bss_tail_hi:08x}", "safe": False}
+
+    # Check libmpr.so .text & .rodata layout (must not shift in VA/offset/size)
+    lm_by_name = {s["name"]: s for s in lm_diff["sections"]}
+    lm_text_ok = bool(lm_by_name.get(".text", {}).get("layout_match"))
+    lm_rodata_ok = bool(lm_by_name.get(".rodata", {}).get("layout_match"))
+
+    # Strip internal layouts before returning JSON-safe report
+    lm_diff.pop("_ref_layout", None)
+    lm_diff.pop("_cam_layout", None)
+    af_diff.pop("_ref_layout", None)
+    af_diff.pop("_cam_layout", None)
+
+    appfw_safe = (
+        af_diff["size_delta"] == 0
+        and af_diff["shoff_delta"] == 0
+        and af_diff["all_sections_layout_match"]
+        and af_sites["all_matched"]
+    )
+    libmpr_safe = (
+        lm_text_ok
+        and lm_rodata_ok
+        and lm_sites["all_matched"]
+        and libmpr_bss_tail_safe
+    )
+
+    if appfw_safe and libmpr_safe:
+        verdict = VERDICT_FULL_SUITE_CANDIDATE
+    elif appfw_safe and not libmpr_safe:
+        verdict = VERDICT_MENUS_ONLY_AP_CANDIDATE
+    else:
+        verdict = VERDICT_INCOMPATIBLE
+
+    return {
+        "camera_build_id": camera_build_id,
+        "reference_build_id": EXPECTED_BUILD_ID,
+        "verdict": verdict,
+        "appfw_safe": appfw_safe,
+        "libmpr_safe": libmpr_safe,
+        "libmpr_bss_tail": bss_info,
+        "libmpr": {"elf_diff": lm_diff, "mod_sites": lm_sites},
+        "appFw": {"elf_diff": af_diff, "mod_sites": af_sites},
+    }
+
+
+def format_build_diff_report(report: dict[str, Any]) -> str:
+    """Format a strictly zero-PII, zero-Sony-byte diagnostic summary for terminal / Issue #15 reporting."""
+    lines: list[str] = []
+    lines.append("=" * 78)
+    lines.append(
+        f"READ-ONLY BUILD DIFF DIAGNOSTIC (0 camera writes, 0 disk writes, 0 PII, 0 Sony bytes)"
+    )
+    lines.append(
+        f"  Camera build: {report.get('camera_build_id') or 'unknown'}  |  "
+        f"Reference build: {report.get('reference_build_id', EXPECTED_BUILD_ID)}"
+    )
+    lines.append("=" * 78)
+
+    for key in ("libmpr", "appFw"):
+        entry = report[key]
+        ed = entry["elf_diff"]
+        ms = entry["mod_sites"]
+        lines.append(
+            f"\n[{ed['name']}] identical={ed['identical']} "
+            f"bytes={ed['cam_bytes']:,} (ref={ed['ref_bytes']:,}, delta={ed['size_delta']:+d} B) "
+            f"e_shoff={ed['cam_e_shoff']} (ref={ed['ref_e_shoff']}, delta={ed['shoff_delta']:+#x})"
+        )
+        lines.append(
+            f"  sha256: cam={ed['cam_sha256'][:16]}... ref={ed['ref_sha256'][:16]}... "
+            f"all_sections_layout_match={ed['all_sections_layout_match']}"
+        )
+        changed_secs = [s for s in ed["sections"] if s["status"] not in ("identical", "nobits_match")]
+        if not changed_secs:
+            lines.append(f"  sections: ALL {len(ed['sections'])} ELF sections 100% identical (0 differing bytes).")
+        else:
+            lines.append(f"  changed/shifted ELF sections ({len(changed_secs)}/{len(ed['sections'])}):")
+            for s in changed_secs:
+                parts = [
+                    f"    {s['name']:18s} [{s['status']}]",
+                    f"addr={s['cam_addr']}(d={s['addr_delta']})",
+                    f"off={s['cam_off']}(d={s['off_delta']})",
+                    f"sz={s['cam_size']}(d={s['size_delta']})",
+                ]
+                if s["diff_bytes"] is not None:
+                    parts.append(f"diff_bytes={s['diff_bytes']} hunks={s['diff_hunks']}")
+                    if s["min_va"] is not None:
+                        parts.append(f"va_span={s['min_va']}..{s['max_va']}")
+                if s["diff_bytes_excl_stamp"] is not None:
+                    parts.append(f"excl_stamp_diff_bytes={s['diff_bytes_excl_stamp']}")
+                lines.append(" ".join(parts))
+
+        if key == "libmpr":
+            bi = report["libmpr_bss_tail"]
+            lines.append(
+                f"  runtime .bss tail ({bi['tail_range']}): safe={bi['safe']} "
+                f"(cam_bss_end={bi['cam_bss_end']}, page_end={bi['cam_bss_page_end']}, ref_end={bi['ref_bss_end']})"
+            )
+
+        lines.append(f"  mod sites: {ms['matched']}/{ms['total']} matched (all_matched={ms['all_matched']})")
+        for fail in ms["failures"][:25]:
+            lines.append(
+                f"    FAIL {fail['design']} [{fail['kind']}] va={fail['va']} len={fail['len']} reason={fail['reason']}"
+            )
+        if len(ms["failures"]) > 25:
+            lines.append(f"    ... (+{len(ms['failures']) - 25} more site mismatches)")
+
+    lines.append("")
+    lines.append("-" * 78)
+    lines.append(
+        f"VERDICT: {report['verdict']}  "
+        f"(appFw_safe={report['appfw_safe']}, libmpr_safe={report['libmpr_safe']})"
+    )
+    lines.append("-" * 78)
+    return "\n".join(lines)
+
+
+def load_verified_reference_binaries(unpacked_dir: str | Path | None = None) -> tuple[bytes, bytes]:
+    """Load and SHA-256-verify canonical 2025101101 libmpr.so & appFw.so from local unpacked firmware."""
+    root: Path | None = None
+    if unpacked_dir is not None and str(unpacked_dir).strip():
+        cand = Path(unpacked_dir)
+        if not cand.is_dir():
+            raise ValueError(f"--unpacked-dir is not an existing directory: {cand}")
+        if (cand / "firmware.tar_unpacked").is_dir():
+            root = cand / "firmware.tar_unpacked"
+        elif (cand / "0700_part_image").is_dir():
+            root = cand
+        else:
+            root = cand
+    else:
+        root = _find_unpacked_root()
+    if root is None:
+        raise ValueError(
+            "Local unpacked canonical Ver. 2.01 (2025101101) firmware directory not found. "
+            "Pass --unpacked-dir <path-to-unpacked_201> or run setup_workspace.py first."
+        )
+
+    probe_by_name = {bp.name: bp for bp in BINARY_FINGERPRINT_PROBES}
+    loaded: dict[str, bytes] = {}
+    for bname in ("libmpr.so", "appFw.so"):
+        bp = probe_by_name[bname]
+        fp = root / bp.unpacked_rel
+        if not fp.is_file():
+            direct = root / bname
+            if direct.is_file():
+                fp = direct
+            else:
+                raise ValueError(
+                    f"Canonical reference {bname} not found under {root} "
+                    f"(expected {bp.unpacked_rel} or {bname})"
+                )
+        raw = fp.read_bytes()
+        got_sha = _sha256(raw)
+        if len(raw) != bp.expected_len or got_sha != bp.expected_sha256:
+            raise ValueError(
+                f"Local reference {bname} failed canonical {EXPECTED_BUILD_ID} SHA-256 verification: "
+                f"got {len(raw)} B sha256={got_sha[:16]}..., expected {bp.expected_len} B sha256={bp.expected_sha256[:16]}..."
+            )
+        loaded[bname] = raw
+    return loaded["libmpr.so"], loaded["appFw.so"]
+
+
+def probe_build_diff(
+    session: Any,
+    camera: Any,
+    read_fn: Callable[[Any, bytes], tuple[bool, bytes]],
+    stop_exc: type[BaseException],
+    *,
+    unpacked_dir: str | Path | None = None,
+    ref_binaries: tuple[bytes, bytes] | None = None,
+    expectations_path: Path | None = None,
+    helper_dirs: Sequence[Path] | None = None,
+    tag: str = "build_diff",
+) -> dict[str, Any]:
+    """Read-only camera RAM diff of libmpr.so & appFw.so against canonical 2025101101 (0 writes)."""
+    if ref_binaries is not None:
+        ref_libmpr, ref_appfw = ref_binaries
+    else:
+        try:
+            ref_libmpr, ref_appfw = load_verified_reference_binaries(unpacked_dir=unpacked_dir)
+        except Exception as exc:
+            raise stop_exc(f"BUILD DIFF ABORTED (reference verification failed): {exc}") from exc
+
+    # Read version.txt strictly read-only for labeling (tolerates non-canonical builds such as 2025092301)
+    cam_build_id: str | None = None
+    try:
+        ok_v, v_bytes = read_fn(camera, b"../../version.txt")
+        if ok_v and isinstance(v_bytes, (bytes, bytearray)) and v_bytes:
+            cam_build_id = _sanitize_ascii_stamp(bytes(v_bytes[:64]))
+    except Exception:
+        cam_build_id = None
+
+    cam_bins: dict[str, bytes] = {}
+    for bname, wire_path in (("libmpr.so", b"../../usr/lib/libmpr.so"), ("appFw.so", b"../../usr/lib/appFw.so")):
+        if session is not None and hasattr(session, "say"):
+            session.say(f"[{tag}] Reading {bname} via read-only GET_FILE2 into RAM (0 writes)...")
+        there, data = read_fn(camera, wire_path)
+        if not there or not isinstance(data, (bytes, bytearray)) or len(data) == 0:
+            raise stop_exc(
+                f"BUILD DIFF ABORTED ({tag}: failed to read {bname} via read-only GET_FILE2): "
+                "nothing was staged, written, or deleted."
+            )
+        cam_bins[bname] = bytes(data)
+
+    report = evaluate_build_diff(
+        ref_libmpr,
+        cam_bins["libmpr.so"],
+        ref_appfw,
+        cam_bins["appFw.so"],
+        expectations_path=expectations_path,
+        helper_dirs=helper_dirs,
+        camera_build_id=cam_build_id,
+    )
+    txt = format_build_diff_report(report)
+    if session is not None and hasattr(session, "say"):
+        for ln in txt.splitlines():
+            session.say(ln)
+    else:
+        print(txt)
+    return report

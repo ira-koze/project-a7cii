@@ -426,7 +426,7 @@ def verify_ver201_truth():
         (651, 0x294), (664, 0x2A4), (1005, 0x3FA), (1075, 0x440), (610, 0x26B),
         (631, 0x280), (648, 0x291), (646, 0x28F), (160, 0x0A1), (608, 0x269),
         (609, 0x26A), (1022, 0x40B), (1024, 0x40D), (653, 0x296),
-        (1425, 0x59F), (611, 0x26C), (612, 0x26D), (780, 0x319), (668, 0x2A8),
+        (1425, 0x59F), (611, 0x26C), (1004, 0x3F9), (780, 0x319), (668, 0x2A8),
     ):
         assert grp_to_didx.get(g_id) == d_want, f"0x3df8d40[{g_id}] mismatch: {grp_to_didx.get(g_id)} vs 0x{d_want:x}"
     for nm, didx, lva in TAB0_G04_CHILDREN:

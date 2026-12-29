@@ -66,11 +66,72 @@ def resolve_helper_c2_dir(explicit: Path | None, a7cii_repo: Path) -> Path:
 
 
 def classify_step_kind(level: int) -> str:
-    if level in (5, 13, 16, 17):
+    if level in (5, 6, 7, 13, 14, 16, 17):
         return "cp"
     if level in (18, 19, 20):
         return "av"
     return "ap"
+
+
+def _safe_child_file(base_dir: Path, raw_name: object, label: str) -> Path:
+    """Enforce basename-only, non-symlink, and strict containment under base_dir."""
+    if not isinstance(raw_name, str) or not raw_name or raw_name in (".", ".."):
+        raise ValueError(f"Unsafe {label} filename: {raw_name!r}")
+    if "/" in raw_name or "\\" in raw_name or "\x00" in raw_name or Path(raw_name).name != raw_name:
+        raise ValueError(f"Unsafe {label} filename (must be basename only): {raw_name!r}")
+    if base_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked directory for {label}: {base_dir}")
+    base_resolved = base_dir.resolve()
+    cand = base_dir / raw_name
+    if cand.is_symlink():
+        raise ValueError(f"Refusing symlinked {label} file: {raw_name!r}")
+    resolved = cand.resolve()
+    if not resolved.is_relative_to(base_resolved):
+        raise ValueError(f"{label} escapes directory root: {raw_name!r}")
+    return resolved
+
+
+def verify_staged_sd_files(sd_root: Path) -> None:
+    """Audit modules.json and profile.txt filenames for basename-only, non-symlink, and containment."""
+    if sd_root.is_symlink():
+        raise ValueError(f"Refusing symlinked SD root: {sd_root}")
+    pilot_dir = sd_root / "pilot"
+    if pilot_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked pilot directory: {pilot_dir}")
+    manifest_path = _safe_child_file(pilot_dir, "modules.json", "modules.json")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    mods_dir = pilot_dir / "modules"
+    if mods_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked modules directory: {mods_dir}")
+    for entry in manifest.get("modules", []):
+        if not isinstance(entry, dict):
+            raise ValueError("Malformed module entry in modules.json")
+        mp = _safe_child_file(mods_dir, entry.get("name"), "modules.json module")
+        if not mp.is_file():
+            raise FileNotFoundError(f"Staged module missing: {mp}")
+        if sha256_file(mp) != str(entry.get("sha256", "")).lower():
+            raise ValueError(f"SHA-256 mismatch on staged module: {mp.name}")
+    bridge_dir = mods_dir / "project_a7cii_bridge"
+    if bridge_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked bridge directory: {bridge_dir}")
+    prof_path = _safe_child_file(bridge_dir, "profile.txt", "profile.txt")
+    for raw_line in prof_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, v = line.split("=", 1)
+        if k == "step":
+            parts = v.split()
+            if len(parts) != 3:
+                raise ValueError(f"Malformed step line in profile.txt: {line!r}")
+            fname, exp_sha, kind = parts
+            if kind not in ("ap", "av", "cp") or not re.fullmatch(r"[0-9a-f]{64}", exp_sha.lower()):
+                raise ValueError(f"Invalid step kind/sha in profile.txt: {line!r}")
+            sp = _safe_child_file(bridge_dir, fname, "profile.txt step")
+            if not sp.is_file():
+                raise FileNotFoundError(f"Missing step module: {sp}")
+            if sha256_file(sp) != exp_sha.lower():
+                raise ValueError(f"SHA-256 mismatch on staged step: {sp.name}")
 
 
 def safe_step_filename(idx: int, level: int, design: str) -> str:
@@ -109,15 +170,19 @@ def main() -> int:
 
     cli_args: list[str]
     if args.profile == "ap-only":
-        # Pure AP-only menus/scopes/rolls/textures/slate/vitals (0 CP RAM steps)
-        cli_args = ["--mode", "menus-only", "--no-dsq", "--no-shutter", "--no-wake-heal", "--no-xpan"]
+        # Pure AP-only menus/scopes/rolls/textures/slate/vitals (0 CP RAM steps, 0 orphaned CP menus)
+        cli_args = [
+            "--mode", "menus-only", "--no-dsq", "--no-shutter", "--no-wake-heal", "--no-xpan",
+            "--no-cineei", "--no-ff60p", "--no-focusmap-og", "--no-markers-og",
+        ]
     elif args.profile == "flagship-ntsc":
         cli_args = ["--mode", "multi", "--lab-ff60p-2f"]
     else:
-        cli_args = ["--mode", "multi", "--pal", "--lab-ff60p-2f"]
+        cli_args = ["--mode", "multi", "--pal"]
 
     parser = suite.build_arg_parser()
     parsed = parser.parse_args(cli_args)
+    suite.validate_cli_args(parsed)
     raw_steps = suite.build_plan(parsed, OG)
 
     # Filter strictly if ap-only requested (belt-and-suspenders: exclude any CP level)
@@ -139,9 +204,13 @@ def main() -> int:
             raise ValueError(f"Pin mismatch on {src_so.name}: disk={actual_sha[:16]} != suite={expected_pin[:16]}")
         staged_steps.append((lvl, design, src_so, kind, actual_sha))
 
+    if args.out_sd.is_symlink():
+        raise ValueError(f"Refusing symlinked --out-sd root: {args.out_sd}")
     out_pilot = args.out_sd / "pilot"
     out_mods = out_pilot / "modules"
     out_data = out_mods / "project_a7cii_bridge"
+    if out_pilot.is_symlink():
+        raise ValueError(f"Refusing symlinked staging directory: {out_pilot}")
     if out_pilot.exists():
         shutil.rmtree(out_pilot)
     out_data.mkdir(parents=True, exist_ok=True)
@@ -210,6 +279,7 @@ def main() -> int:
         newline="\n",
     )
 
+    verify_staged_sd_files(args.out_sd)
     print(f"Staged SD card tree ({args.profile}, {len(manifest_steps)} steps, 0 CP NAND writes) at: {out_pilot}")
     return 0
 

@@ -21,6 +21,8 @@ import sys
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
 _FROZEN_ROOT = Path(getattr(sys, "_MEIPASS", HERE))
 for _cand in (
     HERE.parent / "tools",
@@ -36,6 +38,7 @@ for _cand in (
         break
 
 import cinema_post_bridge as PB  # noqa: E402
+import hub_model as M  # noqa: E402
 
 try:
     import cinema_dng_packager as CDNG  # noqa: E402
@@ -51,11 +54,6 @@ MAX_UPLOAD_FILES = 128
 MAX_TOTAL_UPLOAD_BYTES = 4 * 1024 * 1024
 MAX_CDNG_RESPONSE_FRAMES = 200
 
-_USER_PATH_RE = re.compile(
-    r"(?:[A-Za-z]:\\[Uu]sers\\[^\\/\s\"']+|[A-Za-z]:/[Uu]sers/[^\\/\s\"']+|/[Uu]sers/[^/\s\"']+|/home/[^/\s\"']+)",
-)
-
-
 def _strip_quotes(raw: str) -> str:
     s = raw.strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
@@ -65,7 +63,52 @@ def _strip_quotes(raw: str) -> str:
 
 def _sanitize_error_no_pii(exc: Exception) -> str:
     msg = str(exc) or type(exc).__name__
-    return _USER_PATH_RE.sub("<redacted-path>", msg)
+    return M.redact_error_paths(msg)
+
+
+def _validate_safe_local_dir(raw: Any, *, must_exist: bool, field_name: str) -> Path:
+    """Validate a local directory path BEFORE any filesystem syscall (rejects UNC/device/symlinks/junctions)."""
+    cleaned = M.reject_unsafe_local_path(raw, field_name=field_name)
+    p = Path(cleaned).expanduser()
+    if M.is_symlink_or_junction(p):
+        raise ValueError(f"Symlink or junction rejected in '{field_name}': {p.name or 'folder'}")
+    if must_exist:
+        M.reject_symlink_or_junction_ancestors(p, context_label=field_name)
+        if not p.exists():
+            raise FileNotFoundError(f"Directory not found for '{field_name}': {p.name or 'folder'}")
+        if not p.is_dir():
+            raise ValueError(f"Field '{field_name}' must point to an existing directory.")
+        return p.resolve(strict=True)
+    pending_parts: list[str] = []
+    cur = p
+    while not cur.exists() and not M.is_symlink_or_junction(cur):
+        if cur.parent == cur:
+            break
+        pending_parts.append(cur.name)
+        cur = cur.parent
+    if M.is_symlink_or_junction(cur):
+        raise ValueError(f"Symlink or junction rejected in '{field_name}': {cur.name or 'folder'}")
+    if not cur.exists():
+        raise FileNotFoundError(f"Parent location not found for '{field_name}'.")
+    M.reject_symlink_or_junction_ancestors(cur, context_label=field_name)
+    if p.exists() and not p.is_dir():
+        raise ValueError(f"Field '{field_name}' points to an existing file, not a directory.")
+    base_resolved = cur.resolve(strict=True)
+    return base_resolved.joinpath(*reversed(pending_parts)) if pending_parts else base_resolved
+
+
+def _validate_safe_local_file(raw: Any, *, field_name: str) -> Path:
+    """Validate an existing local regular file path BEFORE any filesystem syscall."""
+    cleaned = M.reject_unsafe_local_path(raw, field_name=field_name)
+    p = Path(cleaned).expanduser()
+    if M.is_symlink_or_junction(p):
+        raise ValueError(f"Symlink or junction rejected in '{field_name}': {p.name or 'file'}")
+    M.reject_symlink_or_junction_ancestors(p, context_label=field_name)
+    if not p.exists():
+        raise FileNotFoundError(f"File not found for '{field_name}': {p.name or 'file'}")
+    if not p.is_file():
+        raise ValueError(f"Field '{field_name}' must point to a regular file.")
+    return p.resolve(strict=True)
 
 
 def _format_fps_ratio(fps_num: int, fps_den: int) -> str:
@@ -209,7 +252,7 @@ def _parse_common_options(body: dict[str, Any]) -> tuple[float, str, str, int, s
     cam_id = re.sub(r"[^A-Za-z0-9]+", "", str(body.get("camera_id") or "A").upper())[:4] or "A"
 
     raw_off = body.get("clap_offset_frames", 0)
-    if isinstance(raw_off, bool):
+    if isinstance(raw_off, bool) or (isinstance(raw_off, float) and not math.isfinite(raw_off)):
         raise ValueError("Field 'clap_offset_frames' must be an integer.")
     clap_off = max(0, min(6000, int(raw_off)))
 
@@ -246,9 +289,10 @@ def _resolve_clips(body: dict[str, Any]) -> tuple[list[PB.ClipMetadata], list[st
         )
         return clips, warnings, opts
 
-    if sd_path is not None and str(sd_path).strip():
+    if sd_path is not None and (not isinstance(sd_path, str) or sd_path.strip()):
+        safe_sd = _validate_safe_local_dir(sd_path, must_exist=True, field_name="sd_path")
         clips, warnings = PB.scan_sd_card(
-            str(sd_path).strip(),
+            str(safe_sd),
             anamorphic_par=par,
             default_fps=default_fps,
             camera_id=cam_id,
@@ -277,8 +321,8 @@ def scan_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "JSON object expected."}
     try:
         clips, warnings, (par, default_fps, cam_id, clap_off, title) = _resolve_clips(body)
-    except (FileNotFoundError, ValueError, TypeError) as exc:
-        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": str(exc)}
+    except (FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": _sanitize_error_no_pii(exc)}
 
     gf = PB.build_gyroflow_report(clips)
     peak_c = max((c.sensor_temp_c for c in clips if c.sensor_temp_c is not None), default=None)
@@ -316,8 +360,8 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         }
     try:
         clips, warnings, (_, default_fps, _, _, title) = _resolve_clips(body)
-    except (FileNotFoundError, ValueError, TypeError) as exc:
-        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": str(exc)}
+    except (FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
+        return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": _sanitize_error_no_pii(exc)}
 
     gf = PB.build_gyroflow_report(clips)
     if fmt == "csv":
@@ -436,12 +480,13 @@ def cdng_validate_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         }
 
     try:
+        safe_seq_dir = _validate_safe_local_dir(seq_dir, must_exist=True, field_name="seq_dir")
         res = CDNG.validate_cinemadng_sequence(
-            seq_dir,
+            str(safe_seq_dir),
             expected_frames=expected_frames,
             check_pixels=check_pixels,
         )
-    except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
+    except (FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
         return int(HTTPStatus.BAD_REQUEST), {
             "valid": False,
             "ok": False,
@@ -543,18 +588,27 @@ def cdng_package_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         slate_path = cleaned_slate or None
 
     try:
+        safe_in = _validate_safe_local_dir(raw_in, must_exist=True, field_name="input_dir")
+        safe_out = _validate_safe_local_dir(raw_out, must_exist=False, field_name="output_dir")
+        safe_slate = str(_validate_safe_local_file(slate_path, field_name="slate_path")) if slate_path else None
+        has_arw = any(
+            child.is_file() and not M.is_symlink_or_junction(child) and child.suffix.lower() == ".arw"
+            for child in safe_in.iterdir()
+        )
+        if not has_arw:
+            raise ValueError("No uncompressed .ARW files found in input_dir.")
         res = CDNG.package_arw_burst(
-            input_dir=_strip_quotes(raw_in),
-            output_dir=_strip_quotes(raw_out),
+            input_dir=str(safe_in),
+            output_dir=str(safe_out),
             clip_id=clip_id,
             reel_name=reel_name,
             fps=fps,
             start_tc=start_tc,
             drop_frame=drop_frame,
-            slate_path=slate_path,
+            slate_path=safe_slate,
             clamp14=clamp14,
         )
-    except (FileNotFoundError, ValueError, TypeError, OSError) as exc:
+    except (FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
         return int(HTTPStatus.BAD_REQUEST), {
             "valid": False,
             "ok": False,
@@ -627,7 +681,10 @@ def _resolve_w32_shoot_bundle(body: dict[str, Any]) -> Any:
     par, default_fps, cam_id, _, title = _parse_common_options(body)
     raw_files = body.get("files")
     sd_path = body.get("sd_path")
-    use_demo = bool(body.get("demo", False))
+    raw_demo = body.get("demo", False)
+    if not isinstance(raw_demo, bool):
+        raise ValueError("Field 'demo' must be a boolean.")
+    use_demo = raw_demo
 
     if raw_files is not None:
         if not isinstance(raw_files, list) or len(raw_files) > MAX_UPLOAD_FILES:
@@ -650,9 +707,10 @@ def _resolve_w32_shoot_bundle(body: dict[str, Any]) -> Any:
             camera_id=cam_id,
         )
 
-    if sd_path is not None and str(sd_path).strip():
+    if sd_path is not None and (not isinstance(sd_path, str) or sd_path.strip()):
+        safe_sd = _validate_safe_local_dir(sd_path, must_exist=True, field_name="sd_path")
         return PRV.scan_shoot_folder(
-            _strip_quotes(str(sd_path)),
+            str(safe_sd),
             title=title,
             default_fps=default_fps,
             default_par=par,

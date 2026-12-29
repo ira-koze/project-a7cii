@@ -263,6 +263,72 @@ static int pb_maps_lib(
     return found;
 }
 
+#if LEVEL == 36
+static void l36_emit_site(const char *tag, u32 off, u8 len, u8 kind, int st, const u8 *got) {
+    puts_("  "); puts_(tag);
+    puts_(kind == 2u ? " label " : kind ? " site " : " guard ");
+    pb_x(off); puts_(" "); putnum(len);
+    if (st == PB_UNREAD) { puts_(" !! not readable\n"); return; }
+    puts_(st == PB_STOCK ? (kind == 2u ? " FILE " : kind ? " STOCK " : " SAME ")
+          : st == PB_TARGET ? (kind == 2u ? " RUNTIME " : " TARGET ")
+          : kind ? " OTHER " : " DIFFERS ");
+    puthex(got, len); puts_("\n");
+}
+static void l36_emit_ptr(u32 va, int st, u64 got) {
+    puts_("  ptr "); pb_x(va); puts_(" ");
+    if (st == PB_UNREAD) { puts_("!! not readable\n"); return; }
+    pb_x(got);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
+}
+#endif
+
+#if LEVEL == 36
+static void l36_emit_tree(u32 va, int key, int st, u64 nd, int val) {
+    puts_("  tree "); pb_x(va); puts_(" key "); putnum(key);
+    if (st == PB_UNREAD) { puts_(" !! not found\n"); return; }
+    puts_(" node "); pb_x(nd); puts_(" value "); putnum(val);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET\n" : " OTHER\n");
+}
+#endif
+
+#if LEVEL == 36
+static int pb_site_check(u64 at, u32 off, u8 len, u8 kind,
+                         const u8 *stock, const u8 *changed, u8 *got_out,
+                         int *st_out)
+{
+    (void)off;
+    u8 got[16];
+    for (int i = 0; i < 16; i++) got[i] = 0;
+    if (!pb_rd(at, got, len)) {
+
+        *st_out = PB_UNREAD;
+        return 1;
+    }
+    if (got_out) for (u8 i = 0; i < len; i++) got_out[i] = got[i];
+    if (kind == 0) {
+        if (!pb_eq(got, stock, len)) {
+
+            *st_out = PB_OTHER;
+            return 1;
+        }
+        *st_out = PB_STOCK;
+        return 0;
+    }
+    if (kind == 2) {
+        u32 v = (u32)got[0] | ((u32)got[1] << 8) | ((u32)got[2] << 16) | ((u32)got[3] << 24);
+        if (pb_eq(got, stock, len)) { *st_out = PB_STOCK; return 0; }
+        if ((v >> 24) == 1u)        { *st_out = PB_TARGET; return 0; }
+
+        *st_out = PB_OTHER;
+        return 1;
+    }
+    if (pb_eq(got, stock, len))   { *st_out = PB_STOCK; return 0; }
+    if (pb_eq(got, changed, len)) { *st_out = PB_TARGET; return 0; }
+
+    *st_out = PB_OTHER;
+    return 1;
+}
+#else
 static int pb_site_check(u64 at, u32 off, u8 len, u8 kind,
                          const u8 *stock, const u8 *changed, u8 *got_out,
                          int *st_out)
@@ -298,6 +364,7 @@ static int pb_site_check(u64 at, u32 off, u8 len, u8 kind,
     *st_out = PB_OTHER;
     return 1;
 }
+#endif
 
 static int pb_is_our_block(u64 blk) {
     if (blk < 0x10000ULL || (blk & 0xfffULL) != 0ULL) return 0;
@@ -470,6 +537,20 @@ static void pb_run(void) {
     (void)p_stock;
 
     /* 1. Check seg0 sites (ELF guard, RX cave 0x01656750, BL hook 0x01e79e7c, CK Focus slot) */
+#if LEVEL == 36
+    for (u64 i = 0; i < n_s0; i++) {
+        u8 l36_got[16];
+        int b = pb_site_check(pb_lo + pb_s0[i].off, pb_s0[i].off, pb_s0[i].len, pb_s0[i].kind,
+                              pb_s0[i].stock, pb_s0[i].changed, l36_got, &st_s0[i]);
+        l36_emit_site("seg0", pb_s0[i].off, pb_s0[i].len, pb_s0[i].kind, st_s0[i], l36_got);
+        if (b && !bad) { bad_at = pb_s0[i].off; bad_kind = 1; }
+        bad |= b;
+        if (pb_s0[i].kind == 1) {
+            if (st_s0[i] == PB_STOCK)  n_stock++;
+            if (st_s0[i] == PB_TARGET) n_target++;
+        }
+    }
+#else
     for (u64 i = 0; i < n_s0; i++) {
         int b = pb_site_check(pb_lo + pb_s0[i].off, pb_s0[i].off, pb_s0[i].len, pb_s0[i].kind,
                               pb_s0[i].stock, pb_s0[i].changed, 0, &st_s0[i]);
@@ -480,8 +561,25 @@ static void pb_run(void) {
             if (st_s0[i] == PB_TARGET) n_target++;
         }
     }
+#endif
 
     /* 2. Check data/RELRO sites (guards, row visibility, label slots, leaf fields) */
+#if LEVEL == 36
+    for (u64 i = 0; i < n_ds; i++) {
+        int b = pb_site_check(pb_lo + pb_ds[i].off, pb_ds[i].off, pb_ds[i].len, pb_ds[i].kind,
+                              pb_ds[i].stock, pb_ds[i].changed, pb_got_ds[i], &st_ds[i]);
+        l36_emit_site("data", pb_ds[i].off, pb_ds[i].len, pb_ds[i].kind, st_ds[i], pb_got_ds[i]);
+        if (b && !bad) { bad_at = pb_ds[i].off; bad_kind = 2; }
+        bad |= b;
+        if (pb_ds[i].kind == 1) {
+            if (st_ds[i] == PB_STOCK)  n_stock++;
+            if (st_ds[i] == PB_TARGET) n_target++;
+        } else if (pb_ds[i].kind == 2) {
+            if (st_ds[i] == PB_STOCK)  n_file++;
+            if (st_ds[i] == PB_TARGET) n_runtime++;
+        }
+    }
+#else
     for (u64 i = 0; i < n_ds; i++) {
         int b = pb_site_check(pb_lo + pb_ds[i].off, pb_ds[i].off, pb_ds[i].len, pb_ds[i].kind,
                               pb_ds[i].stock, pb_ds[i].changed, pb_got_ds[i], &st_ds[i]);
@@ -495,8 +593,52 @@ static void pb_run(void) {
             if (st_ds[i] == PB_TARGET) n_runtime++;
         }
     }
+#endif
 
     /* 3. Check pointer slots (supports R_AARCH64_RELATIVE -> pb_block, stock-NULL, AND appFw-internal ptrs via 0x80000000 flag!) */
+#if LEVEL == 36
+    for (u64 i = 0; i < n_p; i++) {
+        u64 got = 0;
+        u64 exp_stock = pb_ptr[i].old_target ? (pb_lo + (u64)pb_ptr[i].old_target) : 0ULL;
+        u32 noff = pb_ptr[i].new_off;
+        if (!pb_rd(pb_lo + (u64)pb_ptr[i].va, &got, 8)) {
+            l36_emit_ptr(pb_ptr[i].va, PB_UNREAD, 0ULL);
+            if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 3; }
+            st_p[i] = PB_UNREAD; bad = 1;
+            continue;
+        }
+        if (got == exp_stock) {
+            l36_emit_ptr(pb_ptr[i].va, PB_STOCK, got);
+            st_p[i] = PB_STOCK; n_stock++;
+            if ((noff & 0x80000000u) == 0u) p_stock++;
+        } else if ((noff & 0x80000000u) != 0u) {
+            u64 exp_tgt = pb_lo + (u64)(noff & 0x7FFFFFFFu);
+            if (got == exp_tgt) {
+                l36_emit_ptr(pb_ptr[i].va, PB_TARGET, got);
+                st_p[i] = PB_TARGET; n_target++;
+            } else {
+                l36_emit_ptr(pb_ptr[i].va, PB_OTHER, got);
+                if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 5; }
+                st_p[i] = PB_OTHER; bad = 1;
+            }
+        } else if (got > (u64)noff && pb_is_our_block(got - (u64)noff)) {
+            u64 cand = got - (u64)noff;
+            if (!pb_block_at) pb_block_at = cand;
+            if (cand == pb_block_at) {
+                l36_emit_ptr(pb_ptr[i].va, PB_TARGET, got);
+                st_p[i] = PB_TARGET; n_target++;
+            } else {
+                l36_emit_ptr(pb_ptr[i].va, PB_OTHER, got);
+                if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 4; }
+                st_p[i] = PB_OTHER; bad = 1;
+            }
+        } else {
+            l36_emit_ptr(pb_ptr[i].va, PB_OTHER, got);
+            if (!bad) { bad_at = pb_ptr[i].va; bad_kind = 5; }
+            st_p[i] = PB_OTHER; bad = 1;
+        }
+    }
+#else
     for (u64 i = 0; i < n_p; i++) {
         u64 got = 0;
         u64 exp_stock = pb_ptr[i].old_target ? (pb_lo + (u64)pb_ptr[i].old_target) : 0ULL;
@@ -535,8 +677,33 @@ static void pb_run(void) {
             st_p[i] = PB_OTHER; bad = 1;
         }
     }
+#endif
 
     /* 4. Check RB-tree nodes (0x7603030 EV_ON/EV_OFF -> grp 597) */
+#if LEVEL == 36
+    for (u64 i = 0; i < n_t; i++) {
+        u64 nd = 0;
+        int val = 0;
+        if (!pb_tree_find(pb_trees[i].va, pb_trees[i].key, &nd, &val)) {
+            l36_emit_tree(pb_trees[i].va, pb_trees[i].key, PB_UNREAD, 0ULL, 0);
+            if (!bad) { bad_at = (u32)pb_trees[i].key; bad_kind = 6; }
+            st_t[i] = PB_UNREAD; bad = 1;
+            continue;
+        }
+        pb_node[i] = nd;
+        if (val == pb_trees[i].old) {
+            l36_emit_tree(pb_trees[i].va, pb_trees[i].key, PB_STOCK, nd, val);
+            st_t[i] = PB_STOCK; n_stock++;
+        } else if (val == pb_trees[i].new) {
+            l36_emit_tree(pb_trees[i].va, pb_trees[i].key, PB_TARGET, nd, val);
+            st_t[i] = PB_TARGET; n_target++;
+        } else {
+            l36_emit_tree(pb_trees[i].va, pb_trees[i].key, PB_OTHER, nd, val);
+            if (!bad) { bad_at = (u32)pb_trees[i].key; bad_kind = 7; }
+            st_t[i] = PB_OTHER; bad = 1;
+        }
+    }
+#else
     for (u64 i = 0; i < n_t; i++) {
         u64 nd = 0;
         int val = 0;
@@ -556,6 +723,7 @@ static void pb_run(void) {
             st_t[i] = PB_OTHER; bad = 1;
         }
     }
+#endif
 
     /* 5. Diagnostic dump if our PIC block is currently mapped */
     if (pb_block_at) {
@@ -590,7 +758,7 @@ static void pb_run(void) {
 
 #if LEVEL == 36
     if (bad) { puts_("== level 36 verdict: NOT READY: kind="); putnum(bad_kind); puts_(" at="); pb_x(bad_at); puts_("\n"); }
-    else if (!n_target) puts_("== level 36 verdict: READY: every guard is as in the file and every site holds the stock bytes\n");
+    else if (!n_target && !n_runtime) puts_("== level 36 verdict: READY: every guard is as in the file and every site holds the stock bytes\n");
     else if (!n_stock) puts_("== level 36 verdict: APPLIED: every site holds the design's bytes\n");
     else puts_("== level 36 verdict: PARTLY APPLIED: some sites hold the stock bytes, some the design's\n");
 #else

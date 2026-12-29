@@ -64,3 +64,19 @@ pilot-ap/build/
 pilot-ap/dist/
 pilot-ap/device-state/
 pilot-ap/sd_card_staged/
+
+# Local Studio Hub, Desktop & Android build/packaging artifacts
+apps/studio_hub/dist/
+apps/studio_hub/build/
+apps/studio_hub/spec/
+apps/desktop/dist/
+apps/desktop/build/
+*.spec
+*.app/
+*.dylib
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android-bt-mic/.gradle/
+apps/android-bt-mic/build/
+apps/android-bt-mic/app/build/

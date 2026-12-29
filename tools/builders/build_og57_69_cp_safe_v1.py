@@ -384,12 +384,12 @@ def build_cp_variant(design: str, target_fr: int, mod_w: int, mod_h: int, enable
 
     # --- Guards (strictly disjoint from all writes AND live across apply + putback!) ---
     guards = [
-        (0x01a533b4, b"\x00"),                                                   # Stock 0x1a533b4==0 ONLY (BKID 0x00030072 NVRAM; #14)
         (0x025b8668, bytes.fromhex("4504000068a65b02")),                         # DMM row 240 (0x445)
         (0x025b8748, bytes.fromhex("9804000048a75b02")),                         # DMM row 0x498
         (0x025ba748, bytes.fromhex("f2050000ffffffff")),                         # Key list 0x5f2 (30.8 MB units)
         (0x01a531c0, bytes.fromhex("000f70083e040000000f7008d9020000")),         # Stock SIZE_TABLE[3] (3840x2160, 0x2d9)
         (0x004c0e04, cp[0x4c0e04 - BASE : 0x4c0e14 - BASE]),                     # Before scaler override
+        (0x004c0e30, cp[0x4c0e30 - BASE : 0x4c0e40 - BASE]),                     # After scaler override (replaces NVRAM 0x01a533b4; #18)
         (0x004be71c, cp[0x4be71c - BASE : 0x4be72c - BASE]),                     # YC Case 3 head
         (0x004d4374, cp[0x4d4374 - BASE : 0x4d4384 - BASE]),                     # SyncRCCalc tbh table
         (0x004d43a0, cp[0x4d43a0 - BASE : 0x4d43b0 - BASE]),                     # Case 1 end + Case 2

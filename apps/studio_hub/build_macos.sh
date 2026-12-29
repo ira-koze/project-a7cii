@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages Project a7C II — Cinema Lab Studio Hub v44.2 into a native macOS .app bundle via PyInstaller.
+# Packages Project a7C II — Cinema Lab Studio Hub v44.3 into a native macOS .app bundle via PyInstaller.
 #
 # Prerequisites (macOS 12+, Apple Silicon or Intel):
 #   brew install libusb
@@ -22,6 +22,10 @@ OUT_DIR="${OUT_DIR:-}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out-dir)
+            if [[ $# -lt 2 || -z "${2:-}" ]]; then
+                echo "Error: --out-dir requires a non-empty path argument." >&2
+                exit 2
+            fi
             OUT_DIR="$2"
             shift 2
             ;;
@@ -83,6 +87,21 @@ cd "$SCRIPT_DIR"
     --add-data "${TOOLS_DIR}/sooc_recipe_studio.py:tools" \
     --add-data "${TOOLS_DIR}/qr_labs_gen.py:tools" \
     "${SCRIPT_DIR}/launcher.py"
+
+APP_VERSION="$("$PYTHON_BIN" -B -c "import sys; sys.path.insert(0, sys.argv[1]); import hub_model; print(hub_model.APP_VERSION)" "$SCRIPT_DIR")"
+if [[ -z "$APP_VERSION" ]]; then
+    echo "Error: failed to read APP_VERSION from hub_model.py" >&2
+    exit 1
+fi
+
+INFO_PLIST="${DIST_DIR}/Project-a7CII-Studio-Hub.app/Contents/Info.plist"
+if [[ -f "$INFO_PLIST" && -x /usr/libexec/PlistBuddy ]]; then
+    echo "Stamping Info.plist version ${APP_VERSION}..."
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "$INFO_PLIST" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string ${APP_VERSION}" "$INFO_PLIST"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_VERSION}" "$INFO_PLIST" 2>/dev/null \
+        || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${APP_VERSION}" "$INFO_PLIST"
+fi
 
 # Apple Silicon arm64 requires at least an ad-hoc Mach-O signature to launch without SIGKILL
 if command -v codesign >/dev/null 2>&1; then

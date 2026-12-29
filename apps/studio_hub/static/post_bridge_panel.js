@@ -20,7 +20,8 @@
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
   }
 
   function getSessionToken() {
@@ -74,8 +75,10 @@
     const a = document.createElement("a");
     a.href = url;
     a.download = filename;
+    document.body.appendChild(a);
     a.click();
-    URL.revokeObjectURL(url);
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   async function initPostBridgePanel(hooks) {
@@ -340,12 +343,20 @@
       return payload;
     }
 
+    async function parseJsonSafe(res) {
+      try {
+        return await res.json();
+      } catch {
+        return { error: `HTTP ${res.status}` };
+      }
+    }
+
     async function postJson(url, body) {
       const headers = { "Content-Type": "application/json" };
-      const tok = h.token || getSessionToken();
+      const tok = h.token || h.sessionToken || getSessionToken();
       if (tok) headers["X-Hub-Token"] = tok;
       const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok || data.valid === false) throw new Error(data.error || `HTTP ${res.status}`);
       return data;
     }
@@ -394,7 +405,7 @@
       try {
         if (state.sourceKind === "demo") {
           const res = await fetch("/api/post-bridge/demo", { cache: "no-store" });
-          const data = await res.json();
+          const data = await parseJsonSafe(res);
           if (!res.ok || !data.valid) throw new Error(data.error || "Demo scan failed");
           // Store demo clips' source info via re-scan override or keep demo mode
           renderScanResult(data);
@@ -457,7 +468,7 @@
           // For demo mode, request server demo export using synthetic files via GET demo -> re-export
           try {
             const demoRes = await fetch(`/api/post-bridge/demo?format=${encodeURIComponent(fmt)}`, { cache: "no-store" });
-            const d = await demoRes.json();
+            const d = await parseJsonSafe(demoRes);
             if (demoRes.ok && d.content && d.filename) {
               triggerDownload(d.filename, d.content, d.mime);
               statusEl.textContent = `Exported ${d.filename}`;
@@ -508,7 +519,7 @@
       const tok = h.token || h.sessionToken || getSessionToken();
       if (tok) headers["X-Hub-Token"] = tok;
       const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       return { ok: res.ok, status: res.status, data };
     }
 

@@ -73,7 +73,7 @@ def main() -> int:
     C2.install()
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import camera_identity_gate as _cig
-    _cig.install_identity_gate(R, C2.c)
+    _cig.install_identity_gate(R, C2.c, service_required=bool(args.go or args.remove_only))
 
     # Build exact argv for ct6_level1_run.main()
     argv = [

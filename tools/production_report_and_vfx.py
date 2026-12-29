@@ -30,8 +30,11 @@ import html
 import io
 import json
 import math
+import os
 from pathlib import Path
 import re
+import stat
+import sys
 from typing import Any, Mapping, Sequence
 import xml.etree.ElementTree as ET
 
@@ -403,13 +406,48 @@ def resolve_imx710_sensor_gate(
 # =========================================================================
 # 4. Secure Parsers (XML, Slate JSON, Vitals JSON, Thermal CSV, VFX JSON)
 # =========================================================================
+_DARWIN_SYSTEM_LINKS = frozenset({"/var", "/tmp", "/etc"})
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _check_no_symlink_ancestors(p: Path, label: str = "shoot path") -> None:
+    cur = p
+    while True:
+        skip_sys = sys.platform == "darwin" and str(cur) in _DARWIN_SYSTEM_LINKS
+        if not skip_sys and _is_symlink_or_junction(cur):
+            raise ValueError(f"Symlink or junction rejected in {label}: {cur.name or label}")
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+
+
 def validate_shoot_root(root_dir: str | Path) -> Path:
     raw = str(root_dir)
-    if not raw.strip() or "\x00" in raw:
-        raise ValueError("Invalid shoot path: empty or contains NUL byte.")
-    if ".." in re.split(r"[\\/]+", raw):
+    if not raw.strip() or "\x00" in raw or any(ord(ch) < 0x20 for ch in raw):
+        raise ValueError("Invalid shoot path: empty or contains NUL/control byte.")
+    stripped = raw.strip()
+    if stripped.startswith(("\\\\", "//", "\\/", "/\\")):
+        raise ValueError("Invalid shoot path: UNC or Windows device path rejected.")
+    if ".." in re.split(r"[\\/]+", stripped):
         raise ValueError("Path traversal ('..') is forbidden in shoot paths.")
-    p = Path(raw)
+    p = Path(stripped)
+    _check_no_symlink_ancestors(p, "shoot path")
     if not p.exists():
         raise FileNotFoundError(f"Shoot folder does not exist: {p.name}")
     resolved = p.resolve(strict=True)
@@ -419,6 +457,8 @@ def validate_shoot_root(root_dir: str | Path) -> Path:
 
 
 def _assert_safe_file(candidate: Path, root: Path) -> Path:
+    if _is_symlink_or_junction(candidate):
+        raise ValueError(f"Symlink escape rejected outside shoot root: {candidate.name}")
     resolved = candidate.resolve(strict=True)
     if not resolved.is_relative_to(root):
         raise ValueError(f"Symlink escape rejected outside shoot root: {candidate.name}")

@@ -571,6 +571,17 @@ class ProductionReportAndVfxTests(unittest.TestCase):
         self.assertEqual(prv.tc_to_frames("01:00:00:00", fps=23.976, drop_frame=False), 86400)
         self.assertEqual(prv.frames_to_tc(86400, fps=23.976, drop_frame=False), "01:00:00:00")
 
+    def test_validate_shoot_root_rejects_unc_control_and_symlinks(self) -> None:
+        from unittest import mock
+
+        for bad in (r"\\server\share\shoot", "//server/share/shoot", r"\\?\C:\shoot", "/tmp/bad\x07shoot"):
+            with self.assertRaises(ValueError):
+                prv.validate_shoot_root(bad)
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(prv, "_is_symlink_or_junction", return_value=True):
+                with self.assertRaises(ValueError):
+                    prv.validate_shoot_root(td)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

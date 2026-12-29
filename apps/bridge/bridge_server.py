@@ -20,12 +20,14 @@ Security controls:
 from __future__ import annotations
 
 import argparse
+import ast
 import csv
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hmac
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import inspect
 import io
 import json
 import math
@@ -35,6 +37,7 @@ import queue
 import re
 import secrets
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -59,7 +62,7 @@ except ImportError:  # pragma: no cover - optional fallback if tools/ unavailabl
     S = None  # type: ignore[assignment]
 
 BRIDGE_VERSION = "3.2.0"
-SUITE_VERSION = "44.2"
+SUITE_VERSION = "44.3"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
@@ -68,17 +71,24 @@ DEFAULT_PORT = 8742
 MAX_BODY_BYTES = 16 * 1024
 MAX_LUT_BODY_BYTES = 2 * 1024 * 1024  # Strict 2 MiB upper bound for .cube LUT uploads
 MAX_VITALS_FILE_BYTES = 512 * 1024
+MAX_SCREEN_GRAB_BYTES = 4 * 1024 * 1024  # Strict 4 MiB cap for live viewfinder PNG reads
+MAX_LAST_APPLIED_BYTES = 256 * 1024
 MAX_LOG_LINES = 500
 MAX_JOB_HISTORY = 64
 MAX_SSE_SUBSCRIBERS = 16
+MAX_CONCURRENT_CONNECTIONS = 32
+HANDLER_SOCKET_TIMEOUT_SEC = 15.0
 AUTH_FAIL_WINDOW_SEC = 60.0
 AUTH_FAIL_MAX_ATTEMPTS = 10
+AUTH_GLOBAL_FAIL_MAX = 100
 AUTH_LOCKOUT_SEC = 60.0
 AUTH_TRACKED_IPS_MAX = 256
 CANCEL_KILL_TIMEOUT_SEC = 3.0
+DEFAULT_TELEMETRY_STEPS = 58
 JOB_ID_RE = re.compile(r"^[0-9a-f]{16}$")
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+LOOPBACK_HOST_HEADER_RE = re.compile(r"^(127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$", re.IGNORECASE)
 
 STATIC_DIR = HERE / "static"
 STATIC_CONTENT_TYPES: dict[str, str] = {
@@ -144,8 +154,12 @@ V31_SUPPORTED_FLAGS: tuple[str, ...] = (
     "--no-session-snap",
     "--lab-sq240p",
     "--no-hw-ctrl",
+    "--no-swipe-clean-ui",
+    "--no-shutter-sound",
     "--no-vertical-ntsc",
     "--no-proxy-autogate",
+    "--lab-scope120p",
+    "--lab-raw-video",
     "--no-ddx",
     "--no-auto-recog",
     "--no-focus-hold",
@@ -361,6 +375,208 @@ ALL_STOCK_LUTS_BY_ID: dict[str, dict[str, str]] = {
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    """Return True if path is a POSIX symlink or Windows NTFS junction/reparse point."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_symlink_between(path: Path, root: Path) -> bool:
+    """Return True if root, path, or any component between them is a symlink/junction (before .resolve())."""
+    if _is_symlink_or_junction(root):
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if _is_symlink_or_junction(cur):
+            return True
+    return False
+
+
+def _safe_read_bounded_bytes(path: Path, max_bytes: int) -> bytes | None:
+    """Read at most max_bytes from a regular non-symlink file; return None if oversized or unreadable."""
+    if _is_symlink_or_junction(path):
+        return None
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(max_bytes + 1)
+    except OSError:
+        return None
+    if len(data) > max_bytes:
+        return None
+    return data
+
+
+def _atomic_write_text_safe(target: Path, text: str, root: Path | None = None) -> bool:
+    """Atomically write UTF-8 text via tempfile.mkstemp, rejecting symlinks/junctions & root escapes."""
+    parent = target.parent
+    if root is not None:
+        if _has_symlink_between(target, root) or not target.is_relative_to(root):
+            return False
+    else:
+        if _is_symlink_or_junction(parent) or _is_symlink_or_junction(target):
+            return False
+
+    try:
+        if root is not None:
+            rel_parent = parent.relative_to(root)
+            cur = root
+            for part in rel_parent.parts:
+                cur = cur / part
+                if _is_symlink_or_junction(cur):
+                    return False
+                if not cur.exists():
+                    cur.mkdir()
+                if _is_symlink_or_junction(cur) or not cur.is_dir():
+                    return False
+            root_resolved = root.resolve(strict=True)
+            parent_resolved = parent.resolve(strict=True)
+            if not parent_resolved.is_relative_to(root_resolved):
+                return False
+            if target.exists():
+                if _is_symlink_or_junction(target):
+                    return False
+                if not target.resolve(strict=True).is_relative_to(root_resolved):
+                    return False
+        else:
+            parent.mkdir(parents=True, exist_ok=True)
+            if _is_symlink_or_junction(parent) or _is_symlink_or_junction(target):
+                return False
+
+        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.stem}_", suffix=".tmp", dir=str(parent))
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+                fh.flush()
+                try:
+                    os.fsync(fh.fileno())
+                except OSError:
+                    pass
+            if _is_symlink_or_junction(target):
+                tmp_path.unlink(missing_ok=True)
+                return False
+            os.replace(tmp_path, target)
+            return True
+        except OSError:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+    except OSError:
+        return False
+
+
+def _estimate_telemetry_steps(suite_script: Path | None) -> int:
+    """Dynamically count build_telemetry_plan entries in apply_a7cii_suite.py without executing it."""
+    if suite_script is not None and suite_script.is_file() and not _is_symlink_or_junction(suite_script):
+        try:
+            src = suite_script.read_text(encoding="utf-8", errors="ignore")
+            tree = ast.parse(src)
+            for node in tree.body:
+                if isinstance(node, ast.FunctionDef) and node.name == "build_telemetry_plan":
+                    for stmt in node.body:
+                        if isinstance(stmt, ast.Assign):
+                            for tgt in stmt.targets:
+                                if isinstance(tgt, ast.Name) and tgt.id == "order":
+                                    if isinstance(stmt.value, (ast.Tuple, ast.List)) and len(stmt.value.elts) > 0:
+                                        return len(stmt.value.elts)
+        except (OSError, SyntaxError, ValueError):
+            pass
+    return DEFAULT_TELEMETRY_STEPS
+
+
+def _resolve_last_applied_suite_path(
+    suite_script: Path | None,
+    explicit: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> Path | None:
+    """Locate session-local camera_private/last_applied_suite.json matching apply_a7cii_suite.py."""
+    if explicit is not None:
+        return Path(explicit)
+    env_map = os.environ if env is None else env
+    candidates: list[Path] = []
+    raw_up = (env_map.get("A7CII_UPSTREAM_DIR") or "").strip()
+    if raw_up:
+        candidates.append(Path(raw_up))
+    if suite_script is not None:
+        repo_root = suite_script.parent.parent
+        candidates.extend([
+            repo_root / "a7cii-open-gate-test",
+            repo_root / "tools" / "a7cii-open-gate-test",
+            repo_root.parent / "a7cii-open-gate-kit-v1",
+            repo_root.parent / "a7cii-open-gate-test",
+        ])
+    raw_mod = (env_map.get("A7CII_MOD_ROOT") or "").strip()
+    if raw_mod:
+        mod_root = Path(raw_mod)
+        candidates.extend([
+            mod_root / "a7cii-open-gate-kit-v1",
+            mod_root / "a7cii-open-gate-test",
+        ])
+    seen: set[Path] = set()
+    for base in candidates:
+        try:
+            resolved_base = base.resolve()
+        except OSError:
+            continue
+        if resolved_base in seen:
+            continue
+        seen.add(resolved_base)
+        cand = base / "windows" / "tools" / "camera_private" / "last_applied_suite.json"
+        if not _is_symlink_or_junction(cand) and cand.is_file():
+            return cand
+    return None
+
+
+def _load_last_applied_suite(path: Path | None) -> dict[str, Any] | None:
+    """Safely load and validate last_applied_suite.json (non-symlink, bounded size, non-empty steps)."""
+    if path is None or _is_symlink_or_junction(path) or not path.is_file():
+        return None
+    raw = _safe_read_bounded_bytes(path, MAX_LAST_APPLIED_BYTES)
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    steps = data.get("steps")
+    if not isinstance(steps, list) or len(steps) == 0:
+        return None
+    return data
+
+
+def format_startup_token_lines(token: str, pairing_uri: str, from_token_file: bool) -> tuple[str, str]:
+    """Format startup Bearer Token & Pairing URI lines, redacting secrets loaded from a token file."""
+    if from_token_file:
+        return (
+            "Bearer Token : <loaded from token file; hidden from logs>",
+            "Pairing URI  : <loaded from token file; hidden from logs>",
+        )
+    return (
+        f"Bearer Token : {token}",
+        f"Pairing URI  : {pairing_uri}",
+    )
 
 
 def _sanitize_ascii_field(raw: Any, max_len: int, default: str = "") -> str:
@@ -984,38 +1200,35 @@ class JobState:
                 self.status = "failed"
                 self.error = eff_error or f"Launcher exited with code {exit_code}."
                 self.current_label = self.error
-            self._fanout_locked(
-                [
-                    (
-                        "progress",
-                        {
-                            "action": self.action,
-                            "step": self.step,
-                            "total_steps": self.total_steps,
-                            "label": self.current_label,
-                            "status": self.status,
-                            "recovery_status": self.recovery_status,
-                            "recovery_label": self.recovery_label,
-                        },
-                    ),
-                    (
-                        "done",
-                        {
-                            "action": self.action,
-                            "status": self.status,
-                            "exit_code": self.exit_code,
-                            "error": self.error,
-                            "recovery_status": self.recovery_status,
-                            "recovery_label": self.recovery_label,
-                        },
-                    ),
-                ]
-            )
-            for q in self._subscribers:
-                try:
-                    q.put_nowait(None)
-                except queue.Full:
-                    pass
+            terminal_events: list[tuple[str, dict[str, Any]] | None] = [
+                (
+                    "progress",
+                    {
+                        "action": self.action,
+                        "step": self.step,
+                        "total_steps": self.total_steps,
+                        "label": self.current_label,
+                        "status": self.status,
+                        "recovery_status": self.recovery_status,
+                        "recovery_label": self.recovery_label,
+                    },
+                ),
+                (
+                    "done",
+                    {
+                        "action": self.action,
+                        "status": self.status,
+                        "exit_code": self.exit_code,
+                        "error": self.error,
+                        "recovery_status": self.recovery_status,
+                        "recovery_label": self.recovery_label,
+                    },
+                ),
+                None,
+            ]
+            for q in list(self._subscribers):
+                for item in terminal_events:
+                    self._force_put_locked(q, item)
             self._subscribers.clear()
 
     def request_cancel(self) -> bool:
@@ -1034,6 +1247,28 @@ class JobState:
             should_kill = self._cancelled
         if should_kill and handle is not None:
             handle.terminate()
+
+    @staticmethod
+    def _force_put_locked(
+        q: queue.Queue[tuple[str, dict[str, Any]] | None],
+        item: tuple[str, dict[str, Any]] | None,
+    ) -> None:
+        """Guarantee delivery of terminal SSE events/sentinel by dropping oldest items if queue is full."""
+        try:
+            q.put_nowait(item)
+            return
+        except queue.Full:
+            pass
+        for _ in range(4):
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                q.put_nowait(item)
+                return
+            except queue.Full:
+                continue
 
     def _fanout_locked(self, events: Sequence[tuple[str, dict[str, Any]]]) -> None:
         for q in list(self._subscribers):
@@ -1139,6 +1374,7 @@ class BridgeRuntime:
         max_job_history: int = MAX_JOB_HISTORY,
         max_sse_subscribers: int = MAX_SSE_SUBSCRIBERS,
         auth_fail_max: int = AUTH_FAIL_MAX_ATTEMPTS,
+        auth_global_fail_max: int | None = None,
         auth_window_sec: float = AUTH_FAIL_WINDOW_SEC,
         auth_lockout_sec: float = AUTH_LOCKOUT_SEC,
         profile_path: Path | None = None,
@@ -1152,6 +1388,7 @@ class BridgeRuntime:
         vitals_dir: Path | None = None,
         lut_runner: LutRunnerFn | None = None,
         screen_grab_runner: ScreenGrabRunnerFn | None = None,
+        last_applied_suite_path: Path | None = None,
     ) -> None:
         self.token = token or secrets.token_urlsafe(32)
         self.suite_script: Path | None = (
@@ -1164,12 +1401,18 @@ class BridgeRuntime:
         self.max_job_history = max(1, int(max_job_history))
         self.max_sse_subscribers = max(1, int(max_sse_subscribers))
         self.auth_fail_max = max(1, int(auth_fail_max))
+        self.auth_global_fail_max = (
+            max(1, int(auth_global_fail_max))
+            if auth_global_fail_max is not None
+            else max(AUTH_GLOBAL_FAIL_MAX, self.auth_fail_max * 10)
+        )
         self.auth_window_sec = float(auth_window_sec)
         self.auth_lockout_sec = float(auth_lockout_sec)
 
         self.static_dir = Path(static_dir) if static_dir is not None else STATIC_DIR
         self.luts_dir = _resolve_luts_dir(self.suite_script, luts_dir)
         self.vitals_dir = Path(vitals_dir) if vitals_dir is not None else None
+        self.last_applied_suite_path = Path(last_applied_suite_path) if last_applied_suite_path is not None else None
         self.mlut_pusher = _resolve_tool_script(self.suite_script, "push_mlut_cube.py")
         self.screen_grabber = _resolve_tool_script(self.suite_script, "grab_camera_screen.py")
         self.lut_runner = lut_runner
@@ -1178,8 +1421,13 @@ class BridgeRuntime:
         self._lock = threading.Lock()
         self._jobs: dict[str, JobState] = {}
         self._active_job_id: str | None = None
+        self._auto_restore_usb_active: bool = False
+        self._auto_restore_usb_owner_tid: int | None = None
+        self._auto_restore_usb_depth: int = 0
         self._auth_failures: dict[str, list[float]] = {}
         self._auth_locked_until: dict[str, float] = {}
+        self._global_auth_failures: list[float] = []
+        self._global_auth_locked_until: float = 0.0
 
         self.profile_path = (
             Path(profile_path)
@@ -1205,23 +1453,39 @@ class BridgeRuntime:
         self.watcher = None
         if S is not None:
             def _load_profile() -> dict[str, Any]:
-                if self.sd_root is not None and self.sd_root.is_dir():
+                if self.sd_root is not None and not _is_symlink_or_junction(self.sd_root) and self.sd_root.is_dir():
                     try:
                         return S.sync_profiles(self.sd_root, self.profile_path)["profile"]
                     except S.ProfileError:
                         pass
                 return S.load_profile_file(self.profile_path)
 
-            self.watcher = S.AutoRestoreWatcher(
-                profile_loader=_load_profile,
-                suite_executor=auto_restore_executor or S.make_default_suite_executor(self.suite_script),
-                usb_probe=auto_restore_usb_probe or S.detect_sony_usb_devices,
-                busy_check=self.has_active_job,
-                settle_sec=1.5,
-                disconnect_debounce_sec=2.0,
-                cooldown_sec=max(5.0, float(auto_restore_cooldown)),
-                enabled=bool(auto_restore_enabled),
-            )
+            raw_executor = auto_restore_executor or S.make_default_suite_executor(self.suite_script)
+
+            def _synchronized_auto_restore_executor(cli_args: list[str]) -> tuple[int, str]:
+                if not self.acquire_auto_restore_usb():
+                    return 1, "Bridge USB session is busy with an active HTTP job."
+                try:
+                    return raw_executor(cli_args)
+                finally:
+                    self.release_auto_restore_usb()
+
+            watcher_kwargs: dict[str, Any] = {
+                "profile_loader": _load_profile,
+                "suite_executor": _synchronized_auto_restore_executor,
+                "usb_probe": auto_restore_usb_probe or S.detect_sony_usb_devices,
+                "busy_check": self.has_active_job,
+                "settle_sec": 1.5,
+                "disconnect_debounce_sec": 2.0,
+                "cooldown_sec": max(5.0, float(auto_restore_cooldown)),
+                "enabled": bool(auto_restore_enabled),
+            }
+            watcher_params = inspect.signature(S.AutoRestoreWatcher.__init__).parameters
+            if "session_acquire" in watcher_params and "session_release" in watcher_params:
+                watcher_kwargs["session_acquire"] = self.acquire_auto_restore_usb
+                watcher_kwargs["session_release"] = self.release_auto_restore_usb
+
+            self.watcher = S.AutoRestoreWatcher(**watcher_kwargs)
 
     def _load_initial_slate(self) -> dict[str, Any]:
         default_slate = {
@@ -1231,9 +1495,14 @@ class BridgeRuntime:
             "lens": "35mm T1.5",
             "updated_utc": _utc_now_iso(),
         }
-        if self.slate_path.is_file():
+        if (
+            not _is_symlink_or_junction(self.slate_path.parent)
+            and not _is_symlink_or_junction(self.slate_path)
+            and self.slate_path.is_file()
+        ):
             try:
-                raw = json.loads(self.slate_path.read_text(encoding="utf-8"))
+                raw_bytes = _safe_read_bounded_bytes(self.slate_path, MAX_BODY_BYTES)
+                raw = json.loads(raw_bytes.decode("utf-8")) if raw_bytes is not None else None
                 if isinstance(raw, dict):
                     return {
                         "roll": _sanitize_ascii_field(raw.get("roll"), 16, "A001"),
@@ -1242,12 +1511,46 @@ class BridgeRuntime:
                         "lens": _sanitize_ascii_field(raw.get("lens"), 48, "35mm T1.5"),
                         "updated_utc": _sanitize_ascii_field(raw.get("updated_utc"), 32, _utc_now_iso()),
                     }
-            except (OSError, json.JSONDecodeError):
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 pass
         return default_slate
 
+    def acquire_auto_restore_usb(self) -> bool:
+        """Atomically claim exclusive USB ownership for AutoRestoreWatcher (reentrant on same thread)."""
+        tid = threading.get_ident()
+        with self._lock:
+            active_id = self._active_job_id
+            active_job = self._jobs.get(active_id) if active_id else None
+            if active_job is not None and active_job.status == "running":
+                return False
+            if self._auto_restore_usb_active:
+                if self._auto_restore_usb_owner_tid == tid:
+                    self._auto_restore_usb_depth += 1
+                    return True
+                return False
+            self._auto_restore_usb_active = True
+            self._auto_restore_usb_owner_tid = tid
+            self._auto_restore_usb_depth = 1
+            return True
+
+    def release_auto_restore_usb(self) -> None:
+        """Release exclusive USB ownership held by AutoRestoreWatcher."""
+        tid = threading.get_ident()
+        with self._lock:
+            if not self._auto_restore_usb_active:
+                return
+            if self._auto_restore_usb_owner_tid not in (None, tid):
+                return
+            self._auto_restore_usb_depth -= 1
+            if self._auto_restore_usb_depth <= 0:
+                self._auto_restore_usb_active = False
+                self._auto_restore_usb_owner_tid = None
+                self._auto_restore_usb_depth = 0
+
     def has_active_job(self) -> bool:
         with self._lock:
+            if self._auto_restore_usb_active:
+                return True
             active_id = self._active_job_id
             active_job = self._jobs.get(active_id) if active_id else None
             return bool(active_job is not None and active_job.status == "running")
@@ -1387,18 +1690,34 @@ class BridgeRuntime:
                 return True
         return False
 
+    def _sweep_auth_state_locked(self, t: float) -> None:
+        cutoff = t - self.auth_window_sec
+        expired_locks = [ip for ip, until in self._auth_locked_until.items() if until <= t]
+        for ip in expired_locks:
+            self._auth_locked_until.pop(ip, None)
+        stale_fail_ips: list[str] = []
+        for ip, stamps in self._auth_failures.items():
+            fresh = [ts for ts in stamps if ts >= cutoff]
+            if fresh:
+                self._auth_failures[ip] = fresh
+            else:
+                stale_fail_ips.append(ip)
+        for ip in stale_fail_ips:
+            self._auth_failures.pop(ip, None)
+        if self._global_auth_locked_until <= t:
+            self._global_auth_locked_until = 0.0
+        self._global_auth_failures = [ts for ts in self._global_auth_failures if ts >= cutoff]
+
     def is_auth_throttled(self, client_ip: str, now: float | None = None) -> float:
-        """Per-IP failed-auth backoff for --lan / --bind 0.0.0.0 mode."""
+        """Per-IP + global LAN failed-auth backoff for --lan / --bind 0.0.0.0 mode."""
         if not self.lan_enabled:
             return 0.0
         t = time.monotonic() if now is None else now
         with self._lock:
-            until = self._auth_locked_until.get(client_ip, 0.0)
-            if t < until:
-                return until - t
-            if client_ip in self._auth_locked_until:
-                self._auth_locked_until.pop(client_ip, None)
-            return 0.0
+            self._sweep_auth_state_locked(t)
+            per_ip_rem = max(0.0, self._auth_locked_until.get(client_ip, 0.0) - t)
+            global_rem = max(0.0, self._global_auth_locked_until - t)
+            return max(per_ip_rem, global_rem)
 
     def record_auth_failure(self, client_ip: str, now: float | None = None) -> None:
         if not self.lan_enabled:
@@ -1406,17 +1725,25 @@ class BridgeRuntime:
         t = time.monotonic() if now is None else now
         cutoff = t - self.auth_window_sec
         with self._lock:
+            self._sweep_auth_state_locked(t)
             if client_ip not in self._auth_failures and len(self._auth_failures) >= AUTH_TRACKED_IPS_MAX:
                 oldest_ip = next(iter(self._auth_failures))
                 self._auth_failures.pop(oldest_ip, None)
-                self._auth_locked_until.pop(oldest_ip, None)
             attempts = [ts for ts in self._auth_failures.get(client_ip, []) if ts >= cutoff]
             attempts.append(t)
             if len(attempts) >= self.auth_fail_max:
+                if client_ip not in self._auth_locked_until and len(self._auth_locked_until) >= AUTH_TRACKED_IPS_MAX:
+                    earliest_ip = min(self._auth_locked_until, key=lambda k: self._auth_locked_until[k])
+                    self._auth_locked_until.pop(earliest_ip, None)
                 self._auth_locked_until[client_ip] = t + self.auth_lockout_sec
                 self._auth_failures.pop(client_ip, None)
             else:
                 self._auth_failures[client_ip] = attempts
+
+            self._global_auth_failures.append(t)
+            if len(self._global_auth_failures) >= self.auth_global_fail_max:
+                self._global_auth_locked_until = max(self._global_auth_locked_until, t + self.auth_lockout_sec)
+                self._global_auth_failures.clear()
 
     def clear_auth_failures(self, client_ip: str) -> None:
         if not self.lan_enabled:
@@ -1447,6 +1774,11 @@ class BridgeRuntime:
         worker_fn: Callable[[JobState], int],
     ) -> tuple[int, dict[str, Any]]:
         with self._lock:
+            if self._auto_restore_usb_active:
+                return HTTPStatus.CONFLICT, {
+                    "error": "Auto-restore USB session is currently running on this bridge.",
+                    "active_job_id": None,
+                }
             if self._active_job_id is not None:
                 prev = self._jobs.get(self._active_job_id)
                 if prev is not None and prev.status == "running":
@@ -1483,8 +1815,9 @@ class BridgeRuntime:
                         self._active_job_id = None
                     self._prune_jobs_locked()
 
+        initial_snap = job.snapshot()
         threading.Thread(target=worker, daemon=True).start()
-        return HTTPStatus.ACCEPTED, job.snapshot()
+        return HTTPStatus.ACCEPTED, initial_snap
 
     def status_payload(self) -> dict[str, Any]:
         cams, usb_err = self.usb_detector()
@@ -1674,8 +2007,7 @@ class BridgeRuntime:
             safe_filename,
             "--slot",
             str(slot),
-            "--name",
-            display_name,
+            f"--name={display_name}",
         ]
         if go_activate:
             cli_preview.append("--go")
@@ -1708,8 +2040,7 @@ class BridgeRuntime:
                     str(tmp_cube),
                     "--slot",
                     str(slot),
-                    "--name",
-                    display_name,
+                    f"--name={display_name}",
                 ]
                 if go_activate:
                     cmd.append("--go")
@@ -1731,19 +2062,29 @@ class BridgeRuntime:
             worker_fn=worker,
         )
 
-    def _effective_vitals_dir(self) -> Path | None:
-        if self.vitals_dir is not None and self.vitals_dir.is_dir():
-            return self.vitals_dir
+    def _effective_vitals_dir(self) -> tuple[Path, Path] | None:
+        if self.vitals_dir is not None:
+            if not _is_symlink_or_junction(self.vitals_dir) and self.vitals_dir.is_dir():
+                return self.vitals_dir, self.vitals_dir
+            return None
         if self.sd_root is not None:
             cand = self.sd_root / "PRIVATE" / "CINEMALAB"
-            if cand.is_dir():
-                return cand
+            if (
+                not _has_symlink_between(cand, self.sd_root)
+                and cand.is_relative_to(self.sd_root)
+                and cand.is_dir()
+            ):
+                try:
+                    if cand.resolve(strict=True).is_relative_to(self.sd_root.resolve(strict=True)):
+                        return cand, self.sd_root
+                except OSError:
+                    return None
         return None
 
     def remote_vitals_payload(self) -> dict[str, Any]:
         """Read latest sanitized VITALS_REPORT.JSON & THERMAL_LOG.CSV (0 PII, 0 host paths)."""
-        vdir = self._effective_vitals_dir()
-        if vdir is None:
+        resolved_pair = self._effective_vitals_dir()
+        if resolved_pair is None:
             return {
                 "status": "standby",
                 "available": False,
@@ -1755,17 +2096,26 @@ class BridgeRuntime:
                 "history": [],
                 "note": "No VITALS_REPORT.JSON or THERMAL_LOG.CSV detected yet (mount SD with --sd-root or pass --vitals-dir).",
             }
+        vdir, containment_root = resolved_pair
 
         summary: dict[str, Any] = {}
         history: list[dict[str, Any]] = []
-        vroot = vdir.resolve()
+        try:
+            vroot = containment_root.resolve(strict=True)
+        except OSError:
+            vroot = vdir.resolve()
 
         report_path = vdir / "VITALS_REPORT.JSON"
-        if report_path.is_file() and not report_path.is_symlink():
+        if (
+            not _has_symlink_between(report_path, containment_root)
+            and report_path.is_relative_to(containment_root)
+            and report_path.is_file()
+        ):
             try:
                 resolved = report_path.resolve(strict=True)
-                if resolved.is_relative_to(vroot) and resolved.stat().st_size <= MAX_VITALS_FILE_BYTES:
-                    parsed = json.loads(resolved.read_text(encoding="utf-8"))
+                if resolved.is_relative_to(vroot):
+                    raw_report = _safe_read_bounded_bytes(resolved, MAX_VITALS_FILE_BYTES)
+                    parsed = json.loads(raw_report.decode("utf-8")) if raw_report is not None else None
                     if isinstance(parsed, dict):
                         int_keys = (
                             "samples", "duration_s", "shield_triggers",
@@ -1789,50 +2139,56 @@ class BridgeRuntime:
                             summary["shield_active"] = parsed["shield_active"]
                         if isinstance(parsed.get("schema"), str) and re.fullmatch(r"[A-Za-z0-9._-]{1,32}", parsed["schema"]):
                             summary["schema"] = parsed["schema"]
-            except (OSError, json.JSONDecodeError, ValueError):
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
                 pass
 
         csv_path = vdir / "THERMAL_LOG.CSV"
-        if csv_path.is_file() and not csv_path.is_symlink():
+        if (
+            not _has_symlink_between(csv_path, containment_root)
+            and csv_path.is_relative_to(containment_root)
+            and csv_path.is_file()
+        ):
             try:
                 resolved = csv_path.resolve(strict=True)
-                if resolved.is_relative_to(vroot) and resolved.stat().st_size <= MAX_VITALS_FILE_BYTES:
-                    text = resolved.read_text(encoding="utf-8", errors="replace")
-                    reader = csv.DictReader(io.StringIO(text))
-                    rows: list[dict[str, Any]] = []
-                    for row in reader:
-                        if not isinstance(row, dict):
-                            continue
-                        try:
-                            entry = {
-                                "elapsed_s": int(row["elapsed_s"]),
-                                "temp_c": round(float(row["temp_c"]), 1),
-                                "trend_dc_min": int(row["trend_dc_min"]),
-                                "batt_mv": int(row["batt_mv"]),
-                                "batt_pct": int(row["batt_pct"]),
-                                "sd_free_mb": int(row["sd_free_mb"]),
-                                "est_rec_min": int(row["est_rec_min"]),
-                                "roll_deg10": int(row["roll_deg10"]),
-                                "pitch_deg10": int(row["pitch_deg10"]),
-                                "shield_active": bool(int(row["shield_active"])),
-                            }
-                            if math.isfinite(entry["temp_c"]):
-                                rows.append(entry)
-                        except (KeyError, ValueError, TypeError):
-                            continue
-                    history = rows[-20:]
-                    if rows:
-                        latest = rows[-1]
-                        summary.setdefault("temp_c", latest["temp_c"])
-                        summary["current_temp_c"] = latest["temp_c"]
-                        summary["trend_dc_min"] = latest["trend_dc_min"]
-                        summary.setdefault("batt_end_mv", latest["batt_mv"])
-                        summary.setdefault("batt_pct", latest["batt_pct"])
-                        summary.setdefault("sd_free_mb", latest["sd_free_mb"])
-                        summary.setdefault("est_rec_min", latest["est_rec_min"])
-                        summary.setdefault("shield_active", latest["shield_active"])
-                        summary.setdefault("peak_temp_c", max(r["temp_c"] for r in rows))
-                        summary.setdefault("min_temp_c", min(r["temp_c"] for r in rows))
+                if resolved.is_relative_to(vroot):
+                    raw_csv = _safe_read_bounded_bytes(resolved, MAX_VITALS_FILE_BYTES)
+                    if raw_csv is not None:
+                        text = raw_csv.decode("utf-8", errors="replace")
+                        reader = csv.DictReader(io.StringIO(text))
+                        rows: list[dict[str, Any]] = []
+                        for row in reader:
+                            if not isinstance(row, dict):
+                                continue
+                            try:
+                                entry = {
+                                    "elapsed_s": int(row["elapsed_s"]),
+                                    "temp_c": round(float(row["temp_c"]), 1),
+                                    "trend_dc_min": int(row["trend_dc_min"]),
+                                    "batt_mv": int(row["batt_mv"]),
+                                    "batt_pct": int(row["batt_pct"]),
+                                    "sd_free_mb": int(row["sd_free_mb"]),
+                                    "est_rec_min": int(row["est_rec_min"]),
+                                    "roll_deg10": int(row["roll_deg10"]),
+                                    "pitch_deg10": int(row["pitch_deg10"]),
+                                    "shield_active": bool(int(row["shield_active"])),
+                                }
+                                if math.isfinite(entry["temp_c"]):
+                                    rows.append(entry)
+                            except (KeyError, ValueError, TypeError):
+                                continue
+                        history = rows[-20:]
+                        if rows:
+                            latest = rows[-1]
+                            summary.setdefault("temp_c", latest["temp_c"])
+                            summary["current_temp_c"] = latest["temp_c"]
+                            summary["trend_dc_min"] = latest["trend_dc_min"]
+                            summary.setdefault("batt_end_mv", latest["batt_mv"])
+                            summary.setdefault("batt_pct", latest["batt_pct"])
+                            summary.setdefault("sd_free_mb", latest["sd_free_mb"])
+                            summary.setdefault("est_rec_min", latest["est_rec_min"])
+                            summary.setdefault("shield_active", latest["shield_active"])
+                            summary.setdefault("peak_temp_c", max(r["temp_c"] for r in rows))
+                            summary.setdefault("min_temp_c", min(r["temp_c"] for r in rows))
             except (OSError, ValueError):
                 pass
 
@@ -1894,28 +2250,18 @@ class BridgeRuntime:
             }
             self._slate = updated
 
-        saved_disk = False
-        try:
-            self.slate_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.slate_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
-            os.replace(tmp, self.slate_path)
-            saved_disk = True
-        except OSError:
-            pass
+        slate_text = json.dumps(updated, indent=2) + "\n"
+        saved_disk = _atomic_write_text_safe(self.slate_path, slate_text)
 
         sd_synced = False
-        if self.sd_root is not None and self.sd_root.is_dir():
-            try:
-                sd_dir = self.sd_root / "PRIVATE" / "CINEMALAB"
-                sd_dir.mkdir(parents=True, exist_ok=True)
-                sd_file = sd_dir / "REMOTE_SLATE.JSON"
-                sd_tmp = sd_dir / "REMOTE_SLATE.TMP"
-                sd_tmp.write_text(json.dumps(updated, indent=2) + "\n", encoding="utf-8")
-                os.replace(sd_tmp, sd_file)
-                sd_synced = True
-            except OSError:
-                pass
+        if (
+            self.sd_root is not None
+            and not _is_symlink_or_junction(self.sd_root)
+            and self.sd_root.is_dir()
+        ):
+            sd_file = self.sd_root / "PRIVATE" / "CINEMALAB" / "REMOTE_SLATE.JSON"
+            if sd_file.is_relative_to(self.sd_root):
+                sd_synced = _atomic_write_text_safe(sd_file, slate_text, root=self.sd_root)
 
         return HTTPStatus.OK, {
             "saved": True,
@@ -1992,20 +2338,42 @@ class BridgeRuntime:
             newest_png: Path | None = None
             newest_mtime = -1.0
             for root in search_roots:
-                if not root.is_dir():
+                if _is_symlink_or_junction(root) or not root.is_dir():
                     continue
-                for fname in ("camera_combined.png", "camera_osd.png"):
-                    for cand in root.rglob(fname):
-                        if cand.is_file() and not cand.is_symlink():
-                            try:
-                                mt = cand.stat().st_mtime
-                            except OSError:
+                try:
+                    root_resolved = root.resolve(strict=True)
+                except OSError:
+                    continue
+                for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+                    dpath = Path(dirpath)
+                    if _has_symlink_between(dpath, root):
+                        dirnames[:] = []
+                        continue
+                    dirnames[:] = [d for d in dirnames if not _is_symlink_or_junction(dpath / d)]
+                    for fname in ("camera_combined.png", "camera_osd.png"):
+                        if fname not in filenames:
+                            continue
+                        cand = dpath / fname
+                        if _has_symlink_between(cand, root) or not cand.is_relative_to(root):
+                            continue
+                        try:
+                            resolved = cand.resolve(strict=True)
+                            if not resolved.is_relative_to(root_resolved) or not resolved.is_file():
                                 continue
-                            if mt > newest_mtime:
-                                newest_mtime = mt
-                                newest_png = cand
+                            st = resolved.stat()
+                            if st.st_size <= 0 or st.st_size > MAX_SCREEN_GRAB_BYTES:
+                                continue
+                            mt = st.st_mtime
+                        except OSError:
+                            continue
+                        if mt > newest_mtime:
+                            newest_mtime = mt
+                            newest_png = resolved
             if newest_png is not None:
-                raw = newest_png.read_bytes()
+                raw = _safe_read_bounded_bytes(newest_png, MAX_SCREEN_GRAB_BYTES)
+                if raw is None:
+                    job.emit_line(f"WARN  Skipped live PNG exceeding {MAX_SCREEN_GRAB_BYTES // (1024 * 1024)} MiB cap.")
+                    return 1
                 with self._lock:
                     self._latest_png = raw
                     self._latest_png_meta = {
@@ -2044,7 +2412,7 @@ class BridgeRuntime:
             family="PAL" if pal else "NTSC",
             action="telemetry" if live else "telemetry-selftest",
             cli_args=cli_args,
-            total_steps=28,
+            total_steps=_estimate_telemetry_steps(self.suite_script),
             warnings=[],
             worker_fn=lambda job: self.runner(list(cli_args), job),
         )
@@ -2061,9 +2429,26 @@ class BridgeRuntime:
             return HTTPStatus.BAD_REQUEST, {"error": "Invalid 'mode' for Safe Put-Back."}
         if not isinstance(pal, bool) or not isinstance(live, bool):
             return HTTPStatus.BAD_REQUEST, {"error": "Fields 'pal' and 'live' must be booleans."}
-        cli_args = ["--mode", mode] + (["--pal"] if pal else []) + ["--putback", "--go" if live else "--selftest"]
+
+        saved_path = _resolve_last_applied_suite_path(self.suite_script, self.last_applied_suite_path)
+        saved_session = _load_last_applied_suite(saved_path)
+        use_putback_last = saved_session is not None
+        if use_putback_last:
+            assert saved_session is not None
+            cli_args = ["--putback-last", "--go" if live else "--selftest"]
+            total_steps = max(1, len(saved_session["steps"]))
+            saved_mode = saved_session.get("mode")
+            effective_mode = saved_mode if isinstance(saved_mode, str) and saved_mode in M.MODES_BY_ID else mode
+            saved_family = saved_session.get("family")
+            effective_family = saved_family if saved_family in ("NTSC", "PAL") else ("PAL" if pal else "NTSC")
+        else:
+            cli_args = ["--mode", mode] + (["--pal"] if pal else []) + ["--putback", "--go" if live else "--selftest"]
+            total_steps = max(1, M.estimate_step_count(M.SuitePlan(mode=mode, pal=pal)))
+            effective_mode = mode
+            effective_family = "PAL" if pal else "NTSC"
 
         def _run_putback(job: JobState) -> int:
+            required_flag = "--putback-last" if use_putback_last else "--putback"
             if self._is_default_runner:
                 if self.suite_script is None or not self.suite_script.is_file():
                     job.recovery_status = "unverified"
@@ -2082,7 +2467,9 @@ class BridgeRuntime:
                         "Power camera OFF and pull the battery for 10–15 seconds to restore stock."
                     )
                     return 2
-                if not _script_supports_flag(self.suite_script, "--putback"):
+                if not _script_supports_flag(self.suite_script, required_flag) and not (
+                    use_putback_last and _script_supports_flag(self.suite_script, "--putback")
+                ):
                     job.recovery_status = "unverified"
                     job.recovery_label = "Recovery unverified"
                     job.emit_line(
@@ -2120,11 +2507,11 @@ class BridgeRuntime:
             return rc if rc != 0 else 2
 
         return self._spawn_exclusive_job(
-            mode=mode,
-            family="PAL" if pal else "NTSC",
+            mode=effective_mode,
+            family=effective_family,
             action="putback" if live else "putback-selftest",
             cli_args=cli_args,
-            total_steps=12,
+            total_steps=total_steps,
             warnings=["Pulling camera battery for 10-15s also restores 100% factory stock (0 NAND writes)."],
             worker_fn=_run_putback,
         )
@@ -2133,6 +2520,30 @@ class BridgeRuntime:
 # ---------------------------------------------------------------------------
 # HTTP Handler & Server Factory
 # ---------------------------------------------------------------------------
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant not permitted: {token}")
+
+
+def is_valid_loopback_host_header(raw_host: str | None, expected_port: int | None = None) -> bool:
+    """Strictly validate HTTP Host header for loopback requests (exact bound-port match when provided)."""
+    if not raw_host or not isinstance(raw_host, str):
+        return False
+    m = LOOPBACK_HOST_HEADER_RE.fullmatch(raw_host.strip())
+    if not m:
+        return False
+    port_str = m.group(2)
+    if port_str is not None:
+        port_num = int(port_str)
+        if port_num < 1 or port_num > 65535:
+            return False
+        if expected_port is not None and port_num != int(expected_port):
+            return False
+    else:
+        if expected_port is not None and int(expected_port) != 80:
+            return False
+    return True
+
 
 def _host_without_port(raw_host: str | None) -> str:
     if not raw_host:
@@ -2147,10 +2558,38 @@ def _host_without_port(raw_host: str | None) -> str:
 def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
     class BridgeHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = HANDLER_SOCKET_TIMEOUT_SEC
+
+        def version_string(self) -> str:
+            return "A7CIIBridge"
 
         def log_message(self, format: str, *args: Any) -> None:
             # Suppress noisy stdout access logs & prevent accidental header leakage
             return
+
+        def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+            try:
+                status_int = int(code)
+            except (TypeError, ValueError):
+                status_int = 500
+            try:
+                phrase = HTTPStatus(status_int).phrase
+            except ValueError:
+                phrase = "Error"
+            err_text = (message or phrase).strip() or phrase
+            self._send_json(status_int, {"error": err_text})
+
+        def _bound_port(self) -> int | None:
+            addr = getattr(self.server, "server_address", None)
+            if isinstance(addr, tuple) and len(addr) >= 2 and isinstance(addr[1], int):
+                return int(addr[1])
+            return None
+
+        def _has_valid_single_loopback_host(self) -> bool:
+            hosts = self.headers.get_all("Host") or []
+            if len(hosts) != 1:
+                return False
+            return is_valid_loopback_host_header(hosts[0], expected_port=self._bound_port())
 
         def _is_loopback_request(self) -> bool:
             if runtime.lan_enabled:
@@ -2158,8 +2597,35 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             client_ip = (self.client_address[0] if self.client_address else "") or ""
             if client_ip not in ("127.0.0.1", "::1"):
                 return False
-            host_only = _host_without_port(self.headers.get("Host"))
-            return host_only in ("", "127.0.0.1", "localhost", "[::1]", "::1")
+            return self._has_valid_single_loopback_host()
+
+        def _enforce_loopback_host_guard(self) -> bool:
+            """Reject missing, duplicate, wrong-port, or non-loopback Host headers on loopback-bound bridges."""
+            hosts = self.headers.get_all("Host") or []
+            if not runtime.lan_enabled:
+                if not self._has_valid_single_loopback_host():
+                    self._send_json(
+                        HTTPStatus.FORBIDDEN,
+                        {"error": "Forbidden Host header on loopback bridge."},
+                    )
+                    return False
+            elif len(hosts) > 1:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": "Duplicate Host header is not permitted."},
+                )
+                return False
+            return True
+
+        def _reject_transfer_encoding(self) -> bool:
+            """Reject Transfer-Encoding on GET & POST (prevents CL/TE smuggling)."""
+            if self.headers.get_all("Transfer-Encoding"):
+                self._send_json(
+                    HTTPStatus.NOT_IMPLEMENTED,
+                    {"error": "Transfer-Encoding is not supported."},
+                )
+                return False
+            return True
 
         def _consume_small_unread_body(self) -> bool:
             """Drain a small (<= MAX_BODY_BYTES) unread POST body before replying."""
@@ -2199,8 +2665,12 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             raw: bytes,
             extra_headers: dict[str, str] | None = None,
         ) -> None:
-            fully_consumed = self._consume_small_unread_body()
-            self.send_response(int(status))
+            status_int = int(status)
+            if status_int in (400, 401, 403, 411, 413, 429, 501):
+                fully_consumed = False
+            else:
+                fully_consumed = self._consume_small_unread_body()
+            self.send_response(status_int)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(raw)))
             self._send_security_headers()
@@ -2209,8 +2679,11 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
                     self.send_header(hk, hv)
             self.end_headers()
             self.close_connection = True
-            self.wfile.write(raw)
-            self.wfile.flush()
+            try:
+                self.wfile.write(raw)
+                self.wfile.flush()
+            except OSError:
+                return
             if not fully_consumed:
                 try:
                     self.connection.shutdown(socket.SHUT_WR)
@@ -2230,7 +2703,7 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             body: dict[str, Any],
             extra_headers: dict[str, str] | None = None,
         ) -> None:
-            raw = (json.dumps(body, separators=(",", ":")) + "\n").encode("utf-8")
+            raw = (json.dumps(body, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
             self._send_raw(status, "application/json; charset=utf-8", raw, extra_headers=extra_headers)
 
         def _require_auth(self) -> bool:
@@ -2348,6 +2821,10 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             self._send_raw(HTTPStatus.OK, ctype, data)
 
         def do_GET(self) -> None:
+            if not self._enforce_loopback_host_guard():
+                return
+            if not self._reject_transfer_encoding():
+                return
             raw_target = self.path
             path = urlparse(raw_target).path
             if path == "/health":
@@ -2441,6 +2918,10 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
 
         def do_POST(self) -> None:
             self._body_consumed = False
+            if not self._enforce_loopback_host_guard():
+                return
+            if not self._reject_transfer_encoding():
+                return
             path = urlparse(self.path).path
             if not path.startswith("/api/"):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
@@ -2541,6 +3022,13 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
 
             m_cancel = re.fullmatch(r"/api/jobs/([0-9a-f]{16})/cancel", path)
             if m_cancel:
+                cl_len, cl_status, cl_err = self._validate_content_length(required=False, max_bytes=MAX_BODY_BYTES)
+                if cl_len is None:
+                    self._send_json(cl_status, {"error": cl_err})
+                    return
+                if cl_len > 0:
+                    self.rfile.read(cl_len)
+                    self._body_consumed = True
                 job = runtime.get_job(m_cancel.group(1))
                 if job is None:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Job not found."})
@@ -2554,24 +3042,37 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found."})
 
-        def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> tuple[dict[str, Any] | None, int, str]:
-            raw_len = self.headers.get("Content-Length")
-            if raw_len is None:
-                return None, HTTPStatus.LENGTH_REQUIRED, "Content-Length header is required."
-            try:
-                length = int(raw_len)
-            except ValueError:
+        def _validate_content_length(
+            self,
+            *,
+            required: bool = True,
+            max_bytes: int = MAX_BODY_BYTES,
+        ) -> tuple[int | None, int, str]:
+            cl_headers = self.headers.get_all("Content-Length") or []
+            if len(cl_headers) > 1:
+                return None, HTTPStatus.BAD_REQUEST, "Duplicate Content-Length header is not permitted."
+            if not cl_headers:
+                if required:
+                    return None, HTTPStatus.LENGTH_REQUIRED, "Content-Length header is required."
+                return 0, HTTPStatus.OK, ""
+            raw_len = cl_headers[0].strip()
+            if not re.fullmatch(r"\d+", raw_len):
                 return None, HTTPStatus.BAD_REQUEST, "Invalid Content-Length header."
-            if length < 0:
-                return None, HTTPStatus.BAD_REQUEST, "Invalid Content-Length header."
+            length = int(raw_len)
             if length > max_bytes:
                 return None, HTTPStatus.REQUEST_ENTITY_TOO_LARGE, f"Payload exceeds {max_bytes} bytes."
+            return length, HTTPStatus.OK, ""
+
+        def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> tuple[dict[str, Any] | None, int, str]:
+            length, err_status, err_msg = self._validate_content_length(required=True, max_bytes=max_bytes)
+            if length is None:
+                return None, err_status, err_msg
             raw = self.rfile.read(length)
             self._body_consumed = True
             try:
-                parsed = json.loads(raw.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return None, HTTPStatus.BAD_REQUEST, "Body must be valid UTF-8 JSON."
+                parsed = json.loads(raw.decode("utf-8"), parse_constant=_reject_json_constant)
+            except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+                return None, HTTPStatus.BAD_REQUEST, "Body must be valid UTF-8 JSON without NaN/Infinity."
             if not isinstance(parsed, dict):
                 return None, HTTPStatus.BAD_REQUEST, "JSON body must be an object."
             return parsed, HTTPStatus.OK, ""
@@ -2590,9 +3091,14 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
             self._send_security_headers()
             self.end_headers()
             self.close_connection = True
+            # Clear socket idle timeout ONLY after authentication & SSE subscription succeed.
+            try:
+                self.connection.settimeout(None)
+            except OSError:
+                pass
 
             def write_event(event_name: str, data_obj: dict[str, Any]) -> bool:
-                chunk = f"event: {event_name}\ndata: {json.dumps(data_obj, separators=(',', ':'))}\n\n"
+                chunk = f"event: {event_name}\ndata: {json.dumps(data_obj, separators=(',', ':'), allow_nan=False)}\n\n"
                 try:
                     self.wfile.write(chunk.encode("utf-8"))
                     self.wfile.flush()
@@ -2628,13 +3134,68 @@ def make_handler_class(runtime: BridgeRuntime) -> type[BaseHTTPRequestHandler]:
     return BridgeHandler
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer with bounded concurrent connections (prevents Slowloris/thread exhaustion)."""
+
+    daemon_threads = True
+    allow_reuse_address = (os.name != "nt")
+
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        RequestHandlerClass: type[BaseHTTPRequestHandler],
+        max_connections: int = MAX_CONCURRENT_CONNECTIONS,
+    ) -> None:
+        self.max_connections = max(1, int(max_connections))
+        self._conn_semaphore = threading.BoundedSemaphore(self.max_connections)
+        super().__init__(server_address, RequestHandlerClass)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self._conn_semaphore.acquire(blocking=False):
+            body = b'{"error":"Bridge connection limit reached."}\n'
+            resp = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json; charset=utf-8\r\n"
+                b"Connection: close\r\n"
+                + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+                + body
+            )
+            try:
+                request.settimeout(0.2)
+                request.sendall(resp)
+                request.shutdown(socket.SHUT_WR)
+                # Briefly drain unread request headers so Windows Winsock sends FIN instead of RST
+                request.settimeout(0.05)
+                request.recv(4096)
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._conn_semaphore.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._conn_semaphore.release()
+
+
 def create_server(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     runtime: BridgeRuntime | None = None,
-) -> tuple[ThreadingHTTPServer, BridgeRuntime]:
+    max_connections: int = MAX_CONCURRENT_CONNECTIONS,
+) -> tuple[BoundedThreadingHTTPServer, BridgeRuntime]:
     rt = runtime or BridgeRuntime(lan_enabled=(host not in LOOPBACK_HOSTS))
-    server = ThreadingHTTPServer((host, port), make_handler_class(rt))
+    server = BoundedThreadingHTTPServer(
+        (host, port),
+        make_handler_class(rt),
+        max_connections=max_connections,
+    )
     server.daemon_threads = True
     return server, rt
 
@@ -2779,8 +3340,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         f"Auto-Restore : {'ENABLED (0 NAND writes, volatile RAM only)' if args.auto_restore else 'standby (toggle in Remote UI or POST /api/remote/watch)'}"
     )
-    print(f"Bearer Token : {runtime.token}")
-    print(f"Pairing URI  : {pairing_uri}")
+    tok_line, uri_line = format_startup_token_lines(
+        runtime.token,
+        pairing_uri,
+        from_token_file=(effective_token_file is not None),
+    )
+    print(tok_line)
+    print(uri_line)
     print("=" * 72)
     print("Press Ctrl+C to stop.")
 

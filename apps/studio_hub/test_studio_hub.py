@@ -73,7 +73,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "44.2")
+        self.assertEqual(M.APP_VERSION, "44.3")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -664,7 +664,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v44.2", html)
+        self.assertIn("v44.3", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -830,7 +830,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "44.2")
+        self.assertEqual(presets["app_version"], "44.3")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -899,11 +899,13 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertNotIn("--wake-heal", default_plan["command"]["argv"])
         self.assertNotIn("--no-wake-heal", default_plan["command"]["argv"])
 
-        # POST /api/plan Wave 30 --lab-allfps + Lab Wake-Heal (49 steps, default-ON)
+        auth = {"X-Hub-Token": self.token}
+        # POST /api/plan Wave 30 --lab-allfps + Lab Wake-Heal (63 steps, default-ON)
         st_af, p_af = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "allfps", "wake_heal": True},
+            headers=auth,
         )
         self.assertEqual(st_af, 200)
         self.assertEqual(p_af["total_steps"], 63)
@@ -913,11 +915,12 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertNotIn("--no-wake-heal", p_af["command"]["argv"])
         self.assertTrue(any(h["id"] == "proxy_autogate_active" and h["severity"] == "info" for h in p_af["preflight_hints"]))
 
-        # POST /api/plan Wave 31 --lab-6k30p-scope + Lab Wake-Heal (49 steps, default-ON)
+        # POST /api/plan Wave 31 --lab-6k30p-scope + Lab Wake-Heal (64 steps, default-ON)
         st_6k, p_6k = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "og6k30p_scope", "wake_heal": True},
+            headers=auth,
         )
         self.assertEqual(st_6k, 200)
         self.assertEqual(p_6k["total_steps"], 64)
@@ -926,21 +929,23 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("--lab-6k30p-scope", p_6k["command"]["argv"])
         self.assertNotIn("--no-wake-heal", p_6k["command"]["argv"])
 
-        # POST /api/plan og1080_120p explicitly warns Set Movie -> Proxy Recording = Off & totals 47 steps
+        # POST /api/plan og1080_120p explicitly warns Set Movie -> Proxy Recording = Off & totals 61 steps
         st_120og, p_120og = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "og1080_120p", "wake_heal": False},
+            headers=auth,
         )
         self.assertEqual(st_120og, 200)
         self.assertEqual(p_120og["total_steps"], 61)
         self.assertTrue(any(h["id"] == "proxy_autogate_active" for h in p_120og["preflight_hints"]))
 
-        # POST /api/plan scope120p explicitly warns Set Movie -> Proxy Recording = Off & totals 47 steps
+        # POST /api/plan scope120p explicitly warns Set Movie -> Proxy Recording = Off & totals 61 steps
         st_120, p_120 = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "scope120p", "wake_heal": False},
+            headers=auth,
         )
         self.assertEqual(st_120, 200)
         self.assertEqual(p_120["total_steps"], 61)
@@ -949,47 +954,52 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         st_120_off, p_120_off = self._json(
             "POST", "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "scope120p", "wake_heal": False, "disabled_modules": ["proxy_autogate"]},
+            headers=auth,
         )
         self.assertEqual(st_120_off, 200)
         self.assertEqual(p_120_off["total_steps"], 60)
         self.assertIn("--no-proxy-autogate", p_120_off["command"]["argv"])
         self.assertTrue(any(h["severity"] == "warning" and "Proxy Recording = Off" in h["title"] for h in p_120_off["preflight_hints"]))
 
-        # POST /api/plan og1080_hfr explicitly warns Set Movie -> Proxy Recording = Off & totals 47 steps
+        # POST /api/plan og1080_hfr explicitly warns Set Movie -> Proxy Recording = Off & totals 61 steps
         st_hfr, p_hfr = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "og1080_hfr", "wake_heal": False},
+            headers=auth,
         )
         self.assertEqual(st_hfr, 200)
         self.assertEqual(p_hfr["total_steps"], 61)
         self.assertTrue(any(h["id"] == "proxy_autogate_active" for h in p_hfr["preflight_hints"]))
 
-        # POST /api/plan gate3_pal50 explicitly warns Set Movie -> Proxy Recording = Off & totals 47 steps
+        # POST /api/plan gate3_pal50 explicitly warns Set Movie -> Proxy Recording = Off & totals 61 steps
         st_g3, p_g3 = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": True, "ff60_engine": "gate3_pal50", "wake_heal": False},
+            headers=auth,
         )
         self.assertEqual(st_g3, 200)
         self.assertEqual(p_g3["total_steps"], 61)
         self.assertTrue(any(h["id"] == "proxy_autogate_active" for h in p_g3["preflight_hints"]))
 
-        # POST /api/plan highfps_scope also warns Proxy Recording = Off & totals 47 steps
+        # POST /api/plan highfps_scope also warns Proxy Recording = Off & totals 61 steps
         st_hf, p_hf = self._json(
             "POST",
             "/api/plan",
             {"mode": "menus-only", "pal": False, "ff60_engine": "highfps_scope", "wake_heal": False},
+            headers=auth,
         )
         self.assertEqual(st_hf, 200)
         self.assertEqual(p_hf["total_steps"], 61)
         self.assertTrue(any(h["id"] == "proxy_autogate_active" for h in p_hf["preflight_hints"]))
 
-        # POST /api/plan NTSC wake_heal OFF emits --no-wake-heal (54 steps)
+        # POST /api/plan NTSC wake_heal OFF emits --no-wake-heal (68 steps)
         st, p_off = self._json(
             "POST",
             "/api/plan",
             {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": False},
+            headers=auth,
         )
         self.assertEqual(st, 200)
         self.assertEqual(p_off["total_steps"], 68)
@@ -1001,6 +1011,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/command",
             {"mode": "multi", "pal": True, "ff60_engine": "gate1", "wake_heal": True, "action": "go"},
+            headers=auth,
         )
         self.assertEqual(st, 200)
         self.assertEqual(cmd_pal["family"], "PAL")
@@ -1017,6 +1028,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/plan",
             {"mode": "menus-only", "ff60_engine": "stock_s35", "wake_heal": True},
+            headers=auth,
         )
         self.assertEqual(st, 400)
         self.assertFalse(bad["valid"])
@@ -1027,10 +1039,17 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertEqual(st, 200)
         self.assertTrue(demo["inspection"]["valid"])
 
+        st2_u, _ = self._json(
+            "POST",
+            "/api/mlut/inspect",
+            {"cube_text": demo["cube_text"], "filename": "Cinema2383.cube"},
+        )
+        self.assertEqual(st2_u, 401)
         st2, insp = self._json(
             "POST",
             "/api/mlut/inspect",
             {"cube_text": demo["cube_text"], "filename": "Cinema2383.cube"},
+            headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st2, 200)
         self.assertEqual(insp["grid_size"], 17)
@@ -1103,7 +1122,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_tele, 202)
-        self.assertEqual(j_tele["total_steps"], 47)
+        self.assertEqual(j_tele["total_steps"], 58)
         self.block_gate.set()
         self.hold_job = False
         self._wait_job(j_tele["job_id"])
@@ -1118,7 +1137,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "44.2")
+            self.assertEqual(data["app_version"], "44.3")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1181,8 +1200,8 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 if self._picked is None:
                     return 0
                 ofn = ofn_ptr._obj
-                # Verify OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER
-                assert ofn.Flags == 0x00081808
+                # Verify OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_NODEREFERENCELINKS | OFN_DONTADDTORECENT
+                assert ofn.Flags == 0x0218180C
                 raw = ctypes.create_unicode_buffer(self._picked)
                 ctypes.memmove(ofn.lpstrFile, ctypes.addressof(raw), ctypes.sizeof(raw))
                 return 1
@@ -1530,11 +1549,15 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(data["version"], "v32.0")
             self.assertEqual(len(data["recipes"]), 17)
 
+        auth = {"X-Hub-Token": self.token}
         for ep in ("/api/lut-lab/generate", "/api/luts/generate"):
+            st_u, _ = self._json("POST", ep, {"recipe": "open_filmic_rolloff", "size": 17})
+            self.assertEqual(st_u, 401, msg=ep)
             st, gen = self._json(
                 "POST",
                 ep,
                 {"recipe": "open_filmic_rolloff", "size": 17, "contrast": 0.1, "saturation": 1.05, "pivot": 0.05},
+                headers=auth,
             )
             self.assertEqual(st, 200)
             self.assertTrue(gen["valid"])
@@ -1542,17 +1565,17 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertIn("LUT_3D_SIZE 17", gen["cube_text"])
 
         # Wave 28: 65^3 mastering cube + 17^3 preview-grid
-        st65, gen65 = self._json("POST", "/api/luts/generate", {"recipe": "slog3_to_rec709_cst", "size": 65})
+        st65, gen65 = self._json("POST", "/api/luts/generate", {"recipe": "slog3_to_rec709_cst", "size": 65}, headers=auth)
         self.assertEqual(st65, 200)
         self.assertEqual(gen65["inspection"]["grid_size"], 65)
         self.assertFalse(gen65["inspection"]["ipsx_compatible"])
 
-        st_pg, pg = self._json("POST", "/api/luts/preview-grid", {"recipe": "kodak_2383_neutral_print"})
+        st_pg, pg = self._json("POST", "/api/luts/preview-grid", {"recipe": "kodak_2383_neutral_print"}, headers=auth)
         self.assertEqual(st_pg, 200)
         self.assertTrue(pg["valid"])
         self.assertEqual(len(pg["grid_q16"]), 17 * 17 * 17 * 3)
 
-        st_bad, bad = self._json("POST", "/api/luts/generate", {"recipe": "kodak_2383_d65", "size": 99})
+        st_bad, bad = self._json("POST", "/api/luts/generate", {"recipe": "kodak_2383_d65", "size": 99}, headers=auth)
         self.assertEqual(st_bad, 400)
         self.assertFalse(bad["valid"])
 
@@ -1589,7 +1612,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "44.2")
+            self.assertEqual(pdata["app_version"], "44.3")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -1708,6 +1731,8 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         )
         self.assertEqual(st_org, 403)
 
+        st_fc_u, _ = self._json("POST", "/api/luts/forge-compile", {"base_recipe": "open_filmic_rolloff"})
+        self.assertEqual(st_fc_u, 401)
         st_fc, fc = self._json(
             "POST",
             "/api/luts/forge-compile",
@@ -1722,6 +1747,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "filmic_rolloff": 50,
                 "print_density": 45,
             },
+            headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_fc, 200)
         self.assertTrue(fc["valid"])
@@ -1868,6 +1894,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/plan",
             {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "force_english": True},
+            headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_fe, 200)
         self.assertTrue(fe_plan["valid"])
@@ -1879,6 +1906,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/plan",
             {"mode": "menus-only", "ff60_engine": "stock_s35", "wake_heal": False, "unlock_lang": True},
+            headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_ul, 200)
         self.assertTrue(ul_plan["valid"])
@@ -1890,6 +1918,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/plan",
             {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "unlock_lang": True, "force_english": True},
+            headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_both, 400)
         self.assertFalse(both_plan["valid"])
@@ -1905,6 +1934,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "POST",
                 "/api/plan",
                 {"mode": "menus-only", "pal": is_pal, "ff60_engine": "sq240p", "wake_heal": True},
+                headers={"X-Hub-Token": self.token},
             )
             self.assertEqual(st_sq, 200)
             self.assertEqual(p_sq["total_steps"], 62)
@@ -1923,7 +1953,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
 
         # 2. Wave 32 6 Wratten B&W / Zone System / RAW Headroom presets
         for rid in ("mono_25a_red", "mono_21_orange", "mono_8_yellow", "mono_11_green", "zone_system_ix", "raw_headroom"):
-            st_w, w_gen = self._json("POST", "/api/lut-lab/generate", {"recipe": rid, "size": 17})
+            st_w, w_gen = self._json("POST", "/api/lut-lab/generate", {"recipe": rid, "size": 17}, headers={"X-Hub-Token": self.token})
             self.assertEqual(st_w, 200, msg=rid)
             self.assertTrue(w_gen["valid"], msg=rid)
             self.assertIn("LUT_3D_SIZE 17", w_gen["cube_text"])
@@ -2002,7 +2032,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "44.2")
+        self.assertEqual(presets["app_version"], "44.3")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2032,7 +2062,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 body["pal"] = pal
                 if pal and body.get("mode") == "multi" and body.get("wake_heal"):
                     body["ff60_engine"] = "gate1"
-                st_p, plan = self._json("POST", "/api/plan", body)
+                st_p, plan = self._json("POST", "/api/plan", body, headers={"X-Hub-Token": self.token})
                 self.assertEqual(st_p, 200, msg=f"{qp['id']} pal={pal}: {plan}")
                 self.assertTrue(plan["valid"])
                 self.assertEqual(plan["nand_bytes"], 0)
@@ -2048,8 +2078,9 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                     self.assertEqual(plan["total_steps"], 26)
 
     def test_wave35_optin_bt_a2dp_and_58k_50p_plans_and_guards(self) -> None:
+        auth = {"X-Hub-Token": self.token}
         # Default Flagship is 69 steps (Gate 2G + Wake-Heal + Wave 43 default-ON rec_mag) with Frontier opt-ins OFF
-        st_base, base = self._json("POST", "/api/plan", {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True})
+        st_base, base = self._json("POST", "/api/plan", {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True}, headers=auth)
         self.assertEqual(st_base, 200)
         base_designs = [s["design"] for s in base["steps"]]
         self.assertEqual(base["total_steps"], 69)
@@ -2062,6 +2093,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/plan",
             {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "bt_a2dp": True},
+            headers=auth,
         )
         self.assertEqual(st_bt, 200, msg=plan_bt)
         self.assertTrue(plan_bt["wake_heal"]["active"])
@@ -2076,6 +2108,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             "POST",
             "/api/plan",
             {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, "bt_mic": True, "bt_earbud_mic": True, "bt_a2dp": True},
+            headers=auth,
         )
         self.assertEqual(st_bt3, 200, msg=plan_bt3)
         self.assertEqual(plan_bt3["total_steps"], 73)
@@ -2085,14 +2118,23 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("bt_earbud_mic_c2_v1", bt3_designs)
         self.assertIn("bt_a2dp_mon_c2_v1", bt3_designs)
 
-        st_bt_bad, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "bt_a2dp": True})
+        st_bt_bad, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "bt_a2dp": True}, headers=auth)
         self.assertEqual(st_bt_bad, 400)
 
-        # Opt-in --lab-58k-50p (menus-only + DMM + play57proxy + Universal Lab Wake-Heal = 64 steps, refused in multi)
+        # Opt-in --lab-58k-50p (PAL + menus-only + DMM + play57proxy + Universal Lab Wake-Heal = 64 steps; refused in NTSC or multi)
+        st_58k_ntsc, err_58k_ntsc = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "og58k_50p", "wake_heal": False},
+            headers=auth,
+        )
+        self.assertEqual(st_58k_ntsc, 400, msg=err_58k_ntsc)
+
         st_58k, plan_58k = self._json(
             "POST",
             "/api/plan",
-            {"mode": "menus-only", "ff60_engine": "og58k_50p", "wake_heal": True},
+            {"mode": "menus-only", "pal": True, "ff60_engine": "og58k_50p", "wake_heal": True},
+            headers=auth,
         )
         self.assertEqual(st_58k, 200, msg=plan_58k)
         self.assertTrue(plan_58k["wake_heal"]["active"])
@@ -2105,11 +2147,12 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("play57proxy_c2_v2", designs_58k)
         self.assertIn("cp_wake_heal_lab_c2_v1", designs_58k)
         self.assertIn("--lab-58k-50p", plan_58k["command"]["argv"])
+        self.assertIn("--pal", plan_58k["command"]["argv"])
 
-        st_58k_bad, _ = self._json("POST", "/api/plan", {"mode": "multi", "ff60_engine": "og58k_50p", "wake_heal": False})
+        st_58k_bad, _ = self._json("POST", "/api/plan", {"mode": "multi", "pal": True, "ff60_engine": "og58k_50p", "wake_heal": False}, headers=auth)
         self.assertEqual(st_58k_bad, 400)
 
-        # Wave 36-43 frontier opt-ins: MAX Frontier Opt-In = 87 steps (Wake-Heal ON) & all rejected in shutter-only
+        # Wave 36-43 frontier opt-ins: MAX Frontier Opt-In = 88 steps (Wake-Heal ON) & all rejected in shutter-only
         frontier_flags = [
             ("bt_earbud_mic", "--bt-earbud-mic", "bt_earbud_mic_c2_v1"),
             ("field_triggers", "--field-triggers", "field_triggers_c2_v1"),
@@ -2130,7 +2173,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         ]
         for key, _flag, design in frontier_flags:
             self.assertNotIn(design, base_designs)
-            st_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", key: True})
+            st_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", key: True}, headers=auth)
             self.assertEqual(st_sh, 400, msg=key)
 
         # Opt-in --usb-mic or --tc-jamsync alone queues shared avcam_bt_audio_c2_v1 once (+2 -> 71 steps w/ Wake-Heal)
@@ -2139,6 +2182,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "POST",
                 "/api/plan",
                 {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, audio_key: True},
+                headers=auth,
             )
             self.assertEqual(st_umic, 200, msg=plan_umic)
             self.assertEqual(plan_umic["total_steps"], 71, msg=audio_key)
@@ -2152,6 +2196,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "POST",
                 "/api/plan",
                 {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True, w43_key: True},
+                headers=auth,
             )
             self.assertEqual(st_w43, 200, msg=plan_w43)
             self.assertEqual(plan_w43["total_steps"], 70, msg=w43_key)
@@ -2183,6 +2228,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "instax_print": True,
                 "arcade": True,
             },
+            headers=auth,
         )
         self.assertEqual(st_max, 200, msg=plan_max)
         self.assertEqual(plan_max["total_steps"], 88)
@@ -2543,7 +2589,12 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         )
         self.assertEqual(st_an, 200)
 
-        st_th, _ = self._json("GET", "/api/doctor/thermal-demo")
+        st_th, _ = self._json(
+            "POST",
+            "/api/doctor/thermal-chart",
+            {"csv_text": S.build_demo_thermal_csv(), "filename": "SHOOT_THERMAL.CSV"},
+            headers={"X-Hub-Token": self.token},
+        )
         self.assertEqual(st_th, 200)
 
         self.detected_cams = [
@@ -2557,8 +2608,14 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             )
         ]
 
-        # 3. Export scrubbed diagnostics ZIP
-        st_zip, hdrs, raw_zip = self._request("GET", "/api/doctor/export-zip")
+        # 2b. Missing or wrong X-Hub-Token rejected with 401
+        st_no_tok, _, _ = self._request("GET", "/api/doctor/export-zip")
+        self.assertEqual(st_no_tok, 401)
+        st_bad_tok, _, _ = self._request("GET", "/api/doctor/export-zip", headers={"X-Hub-Token": "wrong-token"})
+        self.assertEqual(st_bad_tok, 401)
+
+        # 3. Export scrubbed diagnostics ZIP with valid X-Hub-Token
+        st_zip, hdrs, raw_zip = self._request("GET", "/api/doctor/export-zip", headers={"X-Hub-Token": self.token})
         self.assertEqual(st_zip, 200)
         self.assertIn("application/zip", hdrs.get("content-type", ""))
         self.assertEqual(hdrs.get("content-disposition"), 'attachment; filename="a7cii-diagnostics.zip"')
@@ -2584,11 +2641,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
 
             self.assertTrue(manifest["privacy_scrubbed"])
-            self.assertEqual(manifest["app_version"], "44.2")
+            self.assertEqual(manifest["app_version"], "44.3")
             self.assertEqual(manifest["nand_writes"], 0)
             self.assertEqual(manifest["nvram_writes"], 0)
 
-            self.assertEqual(env_sum["app_version"], "44.2")
+            self.assertEqual(env_sum["app_version"], "44.3")
             self.assertTrue(env_sum["os"]["system"])
             self.assertTrue(env_sum["python"]["version"])
             self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")
@@ -2640,7 +2697,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             with self.subTest(case=idx, payload=doc_obj):
                 with self.runtime._lock:
                     self.runtime._latest_doctor_report = dict(doc_obj)
-                st, _, raw_zip = self._request("GET", "/api/doctor/export-zip")
+                st, _, raw_zip = self._request("GET", "/api/doctor/export-zip", headers={"X-Hub-Token": self.token})
                 self.assertEqual(st, 200)
                 with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
                     self.assertIsNone(zf.testzip())
@@ -2669,7 +2726,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         }
         with self.runtime._lock:
             self.runtime._latest_doctor_report = combined
-        st_c, _, raw_zip_c = self._request("GET", "/api/doctor/export-zip")
+        st_c, _, raw_zip_c = self._request("GET", "/api/doctor/export-zip", headers={"X-Hub-Token": self.token})
         self.assertEqual(st_c, 200)
         with zipfile.ZipFile(io.BytesIO(raw_zip_c), "r") as zf:
             doc_text = zf.read("doctor_report.json").decode("utf-8")
@@ -2966,6 +3023,707 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertNotIn("transition: all", css)
         self.assertNotIn("scale(0)", css)
 
+    def test_security_dns_rebinding_host_origin_headers_and_json_errors(self) -> None:
+        import socket
+
+        # 1. Host header DNS rebinding guard on GET & POST (rejects evil, wrong-port, missing Host -> 403 + Connection: close)
+        for bad_host in (
+            "evil.example",
+            f"evil.example:{self.port}",
+            f"127.0.0.1.evil.example:{self.port}",
+            "127.0.0.1:1",
+            "127.0.0.1",
+            f"[::1].evil.example:{self.port}",
+        ):
+            st, hdrs, raw = self._request("GET", "/", headers={"Host": bad_host})
+            self.assertEqual(st, 403, msg=bad_host)
+            self.assertEqual(hdrs.get("connection"), "close", msg=bad_host)
+            self.assertNotIn(self.token, raw.decode("utf-8", errors="ignore"), msg=bad_host)
+            self.assertEqual(hdrs.get("server"), "StudioHub", msg=bad_host)
+
+            st_p, hdrs_p, _ = self._request(
+                "POST",
+                "/api/plan",
+                {"mode": "multi"},
+                headers={"Host": bad_host, "X-Hub-Token": self.token},
+            )
+            self.assertEqual(st_p, 403, msg=f"POST {bad_host}")
+            self.assertEqual(hdrs_p.get("connection"), "close")
+
+        # HTTP/1.0 request with missing Host header -> 403 JSON + zero token leak
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            sock.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            resp_raw = b""
+            while True:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                resp_raw += chunk
+        resp_txt = resp_raw.decode("utf-8", errors="replace")
+        self.assertTrue(resp_txt.startswith("HTTP/1.1 403"), msg=resp_txt[:120])
+        self.assertNotIn(self.token, resp_txt)
+
+        # Valid loopback Host variants (127.0.0.1, localhost, [::1]) pass
+        for good_host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"[::1]:{self.port}"):
+            st_ok, hdrs_ok, _ = self._request("GET", "/api/safety", headers={"Host": good_host})
+            self.assertEqual(st_ok, 200, msg=good_host)
+            self.assertEqual(hdrs_ok.get("server"), "StudioHub")
+            self.assertEqual(hdrs_ok.get("cross-origin-resource-policy"), "same-origin")
+            csp = hdrs_ok.get("content-security-policy", "")
+            self.assertIn("object-src 'none'", csp)
+            self.assertIn("base-uri 'none'", csp)
+            self.assertIn("form-action 'self'", csp)
+
+        # 2. Tighten _is_loopback_origin (userinfo, path/query/fragment, wrong port rejected)
+        self.assertTrue(S._is_loopback_origin(f"http://127.0.0.1:{self.port}", self.port))
+        self.assertTrue(S._is_loopback_origin(f"http://localhost:{self.port}", self.port))
+        self.assertTrue(S._is_loopback_origin(f"http://[::1]:{self.port}", self.port))
+        for bad_origin in (
+            "null",
+            "https://127.0.0.1:8765",
+            f"http://user@127.0.0.1:{self.port}",
+            f"http://user:pass@localhost:{self.port}",
+            f"http://127.0.0.1:{self.port}/path",
+            f"http://127.0.0.1:{self.port}?q=1",
+            f"http://127.0.0.1:{self.port}#frag",
+            f"http://127.0.0.1:{self.port + 1}",
+            "http://127.0.0.1",
+            "http://127.0.0.1:",
+        ):
+            self.assertFalse(S._is_loopback_origin(bad_origin, self.port), msg=bad_origin)
+
+        # Wrong-port loopback Origin rejected on POST and GET /api/doctor/export-zip
+        st_wp, _ = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi"},
+            headers={"X-Hub-Token": self.token, "Origin": f"http://127.0.0.1:{self.port + 1}"},
+        )
+        self.assertEqual(st_wp, 403)
+        st_zip_wp, _, _ = self._request(
+            "GET",
+            "/api/doctor/export-zip",
+            headers={"Origin": f"http://127.0.0.1:{self.port + 1}", "X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_zip_wp, 403)
+        st_zip_unauth, _, _ = self._request("GET", "/api/doctor/export-zip")
+        self.assertEqual(st_zip_unauth, 401)
+
+        # 3. Unsupported method -> JSON via send_error (NOT HTML), Server: StudioHub
+        st_put, hdrs_put, raw_put = self._request("PUT", "/api/safety")
+        self.assertEqual(st_put, 501)
+        self.assertEqual(hdrs_put.get("server"), "StudioHub")
+        self.assertIn("application/json", hdrs_put.get("content-type", ""))
+        self.assertEqual(hdrs_put.get("connection"), "close")
+        parsed_put = json.loads(raw_put.decode("utf-8"))
+        self.assertIn("error", parsed_put)
+
+        # 4. SSE stream emits full security headers + Connection: close
+        st_j, job = self._json(
+            "POST",
+            "/api/jobs",
+            {"kind": "selftest", "config": {"mode": "shutter-only", "ff60_engine": "stock_s35", "wake_heal": False}},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_j, 202)
+        self._wait_job(job["job_id"])
+        # Cross-origin and wrong-port loopback Origin rejected on GET /api/jobs/<id> & /stream
+        for bad_org in ("https://other.example", f"http://127.0.0.1:{self.port + 1}"):
+            st_j_bad, _, _ = self._request("GET", f"/api/jobs/{job['job_id']}", headers={"Origin": bad_org})
+            self.assertEqual(st_j_bad, 403, msg=f"job snap {bad_org}")
+            st_s_bad, _, _ = self._request("GET", f"/api/jobs/{job['job_id']}/stream", headers={"Origin": bad_org})
+            self.assertEqual(st_s_bad, 403, msg=f"job sse {bad_org}")
+
+        st_j_ok, _, _ = self._request(
+            "GET",
+            f"/api/jobs/{job['job_id']}",
+            headers={"Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st_j_ok, 200)
+
+        st_sse, hdrs_sse, _ = self._request(
+            "GET",
+            f"/api/jobs/{job['job_id']}/stream",
+            headers={"Origin": f"http://127.0.0.1:{self.port}"},
+        )
+        self.assertEqual(st_sse, 200)
+        self.assertEqual(hdrs_sse.get("connection"), "close")
+        self.assertEqual(hdrs_sse.get("x-frame-options"), "DENY")
+        self.assertEqual(hdrs_sse.get("referrer-policy"), "no-referrer")
+        self.assertEqual(hdrs_sse.get("cross-origin-resource-policy"), "same-origin")
+        self.assertIn("object-src 'none'", hdrs_sse.get("content-security-policy", ""))
+
+    def test_security_unc_device_reserved_names_and_symlink_junction_hardening(self) -> None:
+        from unittest import mock
+
+        auth = {"X-Hub-Token": self.token}
+        unsafe_paths = (
+            r"\\127.0.0.1\c$\Windows\win.ini",
+            "//attacker.example/share/BODYDATA.DAT",
+            r"\/attacker/share",
+            r"/\attacker\share",
+            r"\\?\C:\Windows\win.ini",
+            r"\\.\PhysicalDrive0",
+            "C:relative.dat",
+            "C:",
+            "CON",
+            "PRN.dat",
+            "AUX.csv",
+            "NUL",
+            r"C:\tmp\COM1\BODYDATA.DAT",
+            r"C:\tmp\LPT9.txt",
+            "bad\x00path",
+            "bad\npath",
+            "../escape",
+            "NUL:stream",
+            r"C:\tmp\BODYDATA.DAT:$DATA",
+            "clip:altstream.csv",
+        )
+        for bad in unsafe_paths:
+            with self.assertRaises(ValueError, msg=bad):
+                M.reject_unsafe_local_path(bad)
+
+        # Verify ALL local-path endpoints reject UNC / device / reserved names with 400 BEFORE any FS call
+        nonexistent_out = Path(self._tmpdir.name) / "must_not_be_created_cdng_out"
+        for ep, payload_fn in (
+            ("/api/setup/check-bodydata", lambda p: {"path": p}),
+            ("/api/setup/run", lambda p: {"path": p, "profile": "all"}),
+            ("/api/doctor/thermal-chart", lambda p: {"sd_path": p}),
+            ("/api/profile/sync-sd", lambda p: {"sd_root": p}),
+            ("/api/post-bridge/scan", lambda p: {"sd_path": p}),
+            ("/api/post-bridge/export", lambda p: {"sd_path": p, "format": "csv"}),
+            ("/api/post-bridge/cdng-validate", lambda p: {"seq_dir": p}),
+            ("/api/post-bridge/cdng-package", lambda p: {"input_dir": p, "output_dir": str(nonexistent_out)}),
+            ("/api/post/production-report", lambda p: {"sd_path": p}),
+            ("/api/post/vfx-export", lambda p: {"sd_path": p}),
+        ):
+            for probe in (r"\\127.0.0.1\c$\Windows", r"\\?\C:\Windows\win.ini", "NUL", "C:rel"):
+                st, data = self._json("POST", ep, payload_fn(probe), headers=auth)
+                self.assertEqual(st, 400, msg=f"{ep} {probe!r} -> {data}")
+        self.assertFalse(nonexistent_out.exists(), "cdng-package must NOT mkdir output_dir on rejected input!")
+
+        # Also verify empty input_dir in cdng-package does NOT create output_dir
+        empty_in = Path(self._tmpdir.name) / "empty_arw_in"
+        empty_in.mkdir()
+        st_empty, _ = self._json(
+            "POST",
+            "/api/post-bridge/cdng-package",
+            {"input_dir": str(empty_in), "output_dir": str(nonexistent_out)},
+            headers=auth,
+        )
+        self.assertEqual(st_empty, 400)
+        self.assertFalse(nonexistent_out.exists(), "cdng-package must NOT mkdir output_dir when input has 0 .ARW files!")
+
+        # Grandparent symlink & NTFS junction rejection in resolve_safe_bodydata_path & sync-sd
+        gp = Path(self._tmpdir.name) / "gp_dir"
+        child = gp / "mid_dir"
+        child.mkdir(parents=True)
+        bd = child / "BODYDATA.DAT"
+        bd.write_bytes(b"DATA")
+
+        orig_is_symlink = Path.is_symlink
+
+        def _fake_gp_symlink(self_p: Path) -> bool:
+            if self_p == gp or self_p == gp.resolve():
+                return True
+            return orig_is_symlink(self_p)
+
+        with mock.patch.object(Path, "is_symlink", _fake_gp_symlink):
+            with self.assertRaises(ValueError):
+                M.resolve_safe_bodydata_path(str(bd))
+            st_sync_sym, _ = self._json("POST", "/api/profile/sync-sd", {"sd_root": str(child)}, headers=auth)
+            self.assertEqual(st_sync_sym, 400)
+
+        # Mocked NTFS junction on grandparent must ALSO be rejected
+        def _fake_gp_junction(p: Path) -> bool:
+            return Path(p) == gp or Path(p) == gp.resolve()
+
+        with mock.patch.object(os.path, "isjunction", _fake_gp_junction, create=True):
+            with self.assertRaises(ValueError):
+                M.resolve_safe_bodydata_path(str(bd))
+            st_sync_junc, _ = self._json("POST", "/api/profile/sync-sd", {"sd_root": str(child)}, headers=auth)
+            self.assertEqual(st_sync_junc, 400)
+
+        # Windows Python 3.10/3.11 fallback: FILE_ATTRIBUTE_REPARSE_POINT via lstat() when os.path.isjunction is absent
+        import stat as _stat
+
+        orig_lstat = Path.lstat
+        reparse_bit = getattr(_stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+        class _FakeReparseStat:
+            st_file_attributes = reparse_bit
+
+        def _fake_gp_reparse_lstat(self_p: Path):
+            if self_p == gp or self_p == gp.resolve():
+                return _FakeReparseStat()
+            return orig_lstat(self_p)
+
+        with mock.patch.object(os.path, "isjunction", None, create=True), mock.patch.object(Path, "lstat", _fake_gp_reparse_lstat):
+            self.assertTrue(M._os_isjunction(gp))
+            self.assertTrue(M.is_symlink_or_junction(gp))
+            with self.assertRaises(ValueError):
+                M.resolve_safe_bodydata_path(str(bd))
+
+        # macOS /private/ alias exemption must NOT allow arbitrary paths outside literal /tmp, /var, /etc
+        self.assertFalse(M._is_allowed_macos_system_alias(Path("/private/tmp")))
+        self.assertFalse(M._is_allowed_macos_system_alias(Path("/Users_fake/tmp")))
+
+    def test_security_anti_cwd_planting_and_posix_elevation_permissions(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="a7cii_plant_") as td_s:
+            planted = Path(td_s)
+            (planted / "tools").mkdir()
+            (planted / "tools" / "apply_a7cii_suite.py").write_text("# planted\n", encoding="utf-8")
+            (planted / "apply_a7cii_suite.py").write_text("# bare planted\n", encoding="utf-8")
+            # Plant a fake .venv in CWD
+            vdir = planted / ".venv"
+            vpy = (vdir / "Scripts" / "python.exe") if os.name == "nt" else (vdir / "bin" / "python")
+            vpy.parent.mkdir(parents=True)
+            vpy.write_text("", encoding="utf-8")
+            (vdir / "pyvenv.cfg").write_text("home = /tmp\n", encoding="utf-8")
+            sp = (vdir / "Lib" / "site-packages") if os.name == "nt" else (vdir / "lib" / "python3.12" / "site-packages")
+            for mod in ("usb", "ziglang", "capstone", "Cryptodome"):
+                (sp / mod).mkdir(parents=True, exist_ok=True)
+
+            isolated_start = planted / "isolated_empty"
+            isolated_start.mkdir()
+            old_cwd = Path.cwd()
+            try:
+                os.chdir(planted)
+                # Neither planted CWD/tools nor bare planted script is resolved when start_dir is isolated & env empty
+                found = M.resolve_tool_paths(start_dir=isolated_start, env={})
+                self.assertIsNone(found["suite_script"])
+                # Bare root apply_a7cii_suite.py (not under tools/) is rejected even inside start_dir
+                bare_only = planted / "bare_only"
+                bare_only.mkdir()
+                (bare_only / "apply_a7cii_suite.py").write_text("# bare\n", encoding="utf-8")
+                self.assertIsNone(M.resolve_tool_paths(start_dir=bare_only, env={})["suite_script"])
+
+                # resolve_tool_python must NOT pick up planted CWD .venv
+                old_py_env = os.environ.pop("A7CII_PYTHON", None)
+                try:
+                    chosen = S.resolve_tool_python(tools={})
+                    self.assertNotIn(str(planted), chosen)
+                finally:
+                    if old_py_env is not None:
+                        os.environ["A7CII_PYTHON"] = old_py_env
+            finally:
+                os.chdir(old_cwd)
+
+            # POSIX group-/world-writable script rejection before macOS elevation
+            dummy = planted / "tools" / "apply_a7cii_suite.py"
+            S._check_posix_script_permissions(dummy, mode_override=0o100644)
+            with self.assertRaises(ValueError):
+                S._check_posix_script_permissions(dummy, mode_override=0o100664)
+            with self.assertRaises(ValueError):
+                S._check_posix_script_permissions(dummy, mode_override=0o100666)
+
+    def test_security_auto_restore_usb_mutex_and_path_ipv6_sse_scrubbing(self) -> None:
+        # 1. AutoRestoreWatcher atomic USB mutex blocks concurrent HTTP jobs with 409 Conflict
+        started_ev = threading.Event()
+        release_ev = threading.Event()
+
+        def blocking_watch_exec(argv: list[str]) -> tuple[int, str]:
+            started_ev.set()
+            release_ev.wait(timeout=3.0)
+            return 0, "OK"
+
+        rt_race = S.StudioHubRuntime(
+            token=self.token,
+            require_token=True,
+            tool_paths={"suite_script": None, "mlut_pusher": None, "screen_grabber": None},
+            custom_runner=lambda _k, _a, _j: 0,
+            watch_suite_executor=blocking_watch_exec,
+        )
+        SPS = S._load_profile_sync_module()
+        assert SPS is not None
+        guarded = rt_race._make_watch_suite_executor(SPS)
+        watch_res: list[tuple[int, str]] = []
+        th = threading.Thread(target=lambda: watch_res.append(guarded(["--mode", "multi", "--go"])), daemon=True)
+        th.start()
+        self.assertTrue(started_ev.wait(timeout=2.0))
+        code_conflict, conflict_resp = rt_race.start_suite_job({
+            "kind": "selftest",
+            "config": {"mode": "shutter-only", "ff60_engine": "stock_s35", "wake_heal": False},
+        })
+        self.assertEqual(code_conflict, 409)
+        self.assertIn("Auto-Restore", conflict_resp["error"])
+        release_ev.set()
+        th.join(timeout=3.0)
+        self.assertEqual(watch_res[0][0], 0)
+        code_ok, _ = rt_race.start_suite_job({
+            "kind": "selftest",
+            "config": {"mode": "shutter-only", "ff60_engine": "stock_s35", "wake_heal": False},
+        })
+        self.assertEqual(code_ok, 202)
+
+        # 2. Path redaction handles spaces in usernames & arbitrary drive roots while keeping camera SD paths
+        spaced_win = "C:\\" + "Users\\Jane Doe\\Desktop\\BODYDATA.DAT"
+        spaced_posix = "/Users" + "/Jane Doe/Documents/log.csv"
+        alt_drive = r"D:\Client Secret\Raw Shoot\clip.csv"
+        for sample in (spaced_win, spaced_posix, alt_drive):
+            red = M.redact_error_paths(f"Failed reading {sample} due to error")
+            self.assertNotIn("Jane Doe", red)
+            self.assertNotIn("Client Secret", red)
+            self.assertIn("<redacted-path>", red)
+            self.assertIn("due to error", red)
+        cam_msg = M.redact_error_paths("Missing /PRIVATE/CINEMALAB/THERMAL_LOG.CSV on card")
+        self.assertIn("/PRIVATE/CINEMALAB/THERMAL_LOG.CSV", cam_msg)
+
+        # 3. IPv6 redaction in scrub_diagnostics_text (preserves ::1, ::, timecodes, VID:PID)
+        scrubbed, counts = S.scrub_diagnostics_text(
+            "peer=2001:db8:85a3::8a2e:370:7334 ll=fe80::1ff:fe23:4567:890a%eth0 "
+            "mapped=::ffff:192.168.1.5 local=::1 unspec=:: tc=01:00:12:08 usb=054C:0E8A"
+        )
+        self.assertNotIn("2001:db8", scrubbed)
+        self.assertNotIn("fe80::", scrubbed)
+        self.assertNotIn("192.168.1.5", scrubbed)
+        self.assertIn("::1", scrubbed)
+        self.assertIn("01:00:12:08", scrubbed)
+        self.assertIn("054C:0E8A", scrubbed)
+        self.assertGreaterEqual(counts.get("ipv6", 0), 3)
+
+        # 4. JobState.emit_line scrubs host paths & session tokens before snapshot/SSE fanout
+        job = S.JobState(
+            job_id="abcdef0123456789",
+            kind="selftest",
+            title="Test",
+            mode="multi",
+            family="NTSC",
+            cli_preview=[],
+            _extra_secrets=(self.token,),
+        )
+        job.emit_line(f"FAIL  Could not open {spaced_win} with token {self.token}")
+        snap = job.snapshot()
+        joined = "\n".join(snap["lines"])
+        self.assertNotIn("Jane Doe", joined)
+        self.assertNotIn(self.token, joined)
+
+        # 5. /api/profile/sync-sd relative nonexistent path does NOT leak host CWD or username
+        st_rel, rel_err = self._json(
+            "POST",
+            "/api/profile/sync-sd",
+            {"sd_root": "definitely_nonexistent_sd_dir_qa"},
+            headers={"X-Hub-Token": self.token},
+        )
+        self.assertEqual(st_rel, 400)
+        self.assertNotIn("C:\\" + "Users\\", json.dumps(rel_err))
+        self.assertNotIn("/Users" + "/", json.dumps(rel_err))
+        self.assertNotIn(str(Path.cwd()), json.dumps(rel_err))
+
+        # 6. post_bridge_api scan/export catch OSError & redact host paths
+        from unittest import mock
+        PBA = S._load_post_bridge_module()
+        assert PBA is not None
+        with mock.patch.object(PBA, "_resolve_clips", side_effect=OSError(f"Permission denied: {spaced_win}")):
+            st_sc, d_sc = PBA.scan_payload({"files": []})
+            st_ex, d_ex = PBA.export_payload({"files": [], "format": "csv"})
+        self.assertEqual(st_sc, 400)
+        self.assertEqual(st_ex, 400)
+        self.assertNotIn("Jane Doe", d_sc["error"])
+        self.assertNotIn("Jane Doe", d_ex["error"])
+
+    def test_security_framing_keepalive_desync_timeouts_and_jobstate_queue(self) -> None:
+        import socket
+
+        # 1. Keep-alive desync check on /api/pilot-ap/lock, /api/jobs/<id>/cancel, /api/profile/watch/stop
+        smuggled = f"GET /api/safety HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n\r\n".encode("ascii")
+        for ep in ("/api/pilot-ap/lock", "/api/jobs/0123456789abcdef/cancel", "/api/profile/watch/stop"):
+            req = (
+                f"POST {ep} HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\n"
+                f"X-Hub-Token: {self.token}\r\n"
+                f"Content-Length: {len(smuggled)}\r\n"
+                f"\r\n"
+            ).encode("ascii") + smuggled
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+                sock.sendall(req)
+                out = b""
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    out += chunk
+            txt = out.decode("utf-8", errors="replace")
+            self.assertEqual(txt.count("HTTP/1.1 "), 1, msg=f"Desync on {ep}: {txt!r}")
+            self.assertTrue(txt.startswith("HTTP/1.1 400"), msg=f"{ep}: {txt[:120]}")
+
+        # 2. Transfer-Encoding -> 501 (on BOTH GET and POST), duplicate Content-Length -> 400, negative Content-Length -> 400 (NOT 413)
+        raw_cases = [
+            (
+                f"GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                501,
+            ),
+            (
+                f"POST /api/plan HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nX-Hub-Token: {self.token}\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+                501,
+            ),
+            (
+                f"POST /api/plan HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nX-Hub-Token: {self.token}\r\nContent-Length: 2\r\nContent-Length: 2\r\n\r\n{{}}",
+                400,
+            ),
+            (
+                f"POST /api/plan HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\nX-Hub-Token: {self.token}\r\nContent-Length: -1\r\n\r\n",
+                400,
+            ),
+        ]
+        for raw_req, expected_code in raw_cases:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+                sock.sendall(raw_req.encode("ascii"))
+                out = b""
+                while True:
+                    chunk = sock.recv(4096)
+                    if not chunk:
+                        break
+                    out += chunk
+            txt = out.decode("utf-8", errors="replace")
+            self.assertTrue(txt.startswith(f"HTTP/1.1 {expected_code}"), msg=f"expected {expected_code}, got {txt[:120]}")
+
+        # 3. Handler timeout & server allow_reuse_address
+        handler_cls = S.make_handler(self.runtime)
+        self.assertEqual(handler_cls.timeout, 30.0)
+        self.assertEqual(S.StudioHubHTTPServer.allow_reuse_address, os.name != "nt")
+
+        # 4. JobState.finish() guarantees done + None delivery even on a 100%-full subscriber queue
+        job = S.JobState(
+            job_id="1234567890abcdef",
+            kind="selftest",
+            title="QueueFullTest",
+            mode="multi",
+            family="NTSC",
+            cli_preview=[],
+        )
+        _, sub_q = job.subscribe()
+        assert sub_q is not None
+        for i in range(600):
+            job.emit_line(f"[{i + 1}/600] mod_{i}_c2_v1 -> verdict APPLIED")
+        # telemetry_rows must be capped at 512
+        self.assertEqual(len(job.snapshot()["telemetry_rows"]), 512)
+        self.assertTrue(sub_q.full())
+        job.finish(0)
+        drained = []
+        while not sub_q.empty():
+            drained.append(sub_q.get_nowait())
+        self.assertIsNone(drained[-1], "None sentinel must never be dropped on full queue")
+        self.assertTrue(any(isinstance(ev, tuple) and ev[0] == "done" for ev in drained))
+
+    def test_security_readonly_thermal_demo_nan_types_lut_dedup_and_mlut_dash_name(self) -> None:
+        import io
+        import zipfile
+        from unittest import mock
+
+        auth = {"X-Hub-Token": self.token}
+
+        # 1. GET /api/doctor/thermal-demo MUST stay strictly read-only (never overwrite real shoot CSV)
+        real_csv = "elapsed_s,temp_c,batt_mv\n0,35.5,8100\n60,39.2,8050\n"
+        st_up, _ = self._json(
+            "POST",
+            "/api/doctor/thermal-chart",
+            {"csv_text": real_csv, "filename": "REAL_SHOOT.CSV"},
+            headers=auth,
+        )
+        self.assertEqual(st_up, 200)
+        st_demo, demo_th = self._json("GET", "/api/doctor/thermal-demo")
+        self.assertEqual(st_demo, 200)
+        self.assertTrue(demo_th["demo"])
+        st_zip, _, raw_zip = self._request("GET", "/api/doctor/export-zip", headers=auth)
+        self.assertEqual(st_zip, 200)
+        with zipfile.ZipFile(io.BytesIO(raw_zip), "r") as zf:
+            th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
+        self.assertTrue(th_sum["has_thermal"])
+        self.assertFalse(th_sum["demo"])
+        self.assertEqual(th_sum["source"], "REAL_SHOOT.CSV")
+
+        # 2. NaN / Infinity rejected in JSON bodies (400) and in .cube files (400)
+        for bad_json in (b'{"mode":"multi","x":NaN}', b'{"mode":"multi","x":Infinity}', b'{"mode":"multi","x":-Infinity}'):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+            try:
+                conn.request(
+                    "POST",
+                    "/api/plan",
+                    body=bad_json,
+                    headers={"Content-Type": "application/json", "Content-Length": str(len(bad_json)), "X-Hub-Token": self.token},
+                )
+                r = conn.getresponse()
+                r.read()
+                self.assertEqual(r.status, 400, msg=bad_json)
+            finally:
+                conn.close()
+
+        nan_cube = "LUT_3D_SIZE 17\n" + ("NaN 0.0 0.0\n" * (17 ** 3))
+        st_nc, nc = self._json("POST", "/api/mlut/inspect", {"cube_text": nan_cube}, headers=auth)
+        self.assertEqual(st_nc, 400)
+        self.assertFalse(nc["valid"])
+        inf_domain_cube = "LUT_3D_SIZE 17\nDOMAIN_MAX Infinity 1.0 1.0\n" + ("0.0 0.0 0.0\n" * (17 ** 3))
+        self.assertFalse(M.inspect_cube_text(inf_domain_cube)["valid"])
+
+        # 3. Type confusion guards: non-dict config, non-bool usb_send/go/disp_lut/elevate_macos_usb -> 400
+        st_badcfg, _ = self._json("POST", "/api/jobs", {"kind": "selftest", "config": "not-a-dict"}, headers=auth)
+        self.assertEqual(st_badcfg, 400)
+        st_badelev, _ = self._json("POST", "/api/jobs", {"kind": "selftest", "elevate_macos_usb": "yes"}, headers=auth)
+        self.assertEqual(st_badelev, 400)
+        demo_cube = M.make_demo_cube_text("T", size=17)
+        for bkey in ("usb_send", "go", "disp_lut", "elevate_macos_usb"):
+            st_tb, _ = self._json(
+                "POST",
+                "/api/mlut/push",
+                {"cube_text": demo_cube, "slot": 1, bkey: "yes"},
+                headers=auth,
+            )
+            self.assertEqual(st_tb, 400, msg=bkey)
+
+        # 4. Top-level do_GET / do_POST exception handler returns clean 500 JSON (zero traceback leak)
+        with mock.patch.object(self.runtime, "status_payload", side_effect=RuntimeError("boom secret_trace")):
+            st_500, hdrs_500, raw_500 = self._request("GET", "/api/status")
+        self.assertEqual(st_500, 500)
+        self.assertIn("application/json", hdrs_500.get("content-type", ""))
+        self.assertNotIn("secret_trace", raw_500.decode("utf-8", errors="ignore"))
+
+        # 5. lut_lab_api eliminates duplicate generate_cube_table call & rejects Inf/NaN size cleanly
+        LLA = S._load_lut_lab_module()
+        assert LLA is not None
+        with mock.patch.object(LLA.LG, "generate_cube_table", wraps=LLA.LG.generate_cube_table) as spy_gen:
+            st_g, gen_d = LLA.generate_lut_payload({"recipe": "open_filmic_rolloff", "size": 17})
+            self.assertEqual(st_g, 200)
+            self.assertTrue(gen_d["valid"])
+            self.assertEqual(spy_gen.call_count, 1, "generate_cube_table must only be invoked ONCE per generate request")
+        for bad_sz in (float("inf"), float("-inf"), float("nan"), 17.5, True):
+            st_sz1, _ = LLA.generate_lut_payload({"recipe": "open_filmic_rolloff", "size": bad_sz})
+            st_sz2, _ = LLA.forge_compile_payload({"base_recipe": "open_filmic_rolloff", "size": bad_sz})
+            self.assertEqual(st_sz1, 400, msg=f"generate size={bad_sz!r}")
+            self.assertEqual(st_sz2, 400, msg=f"forge size={bad_sz!r}")
+
+        # 6. start_mlut_push_job passes --name=<safe_name> (safe against leading dashes)
+        st_dash, dash_job = self._json(
+            "POST",
+            "/api/mlut/push",
+            {"cube_text": demo_cube, "slot": 2, "name": "--evil-flag", "usb_send": False},
+            headers=auth,
+        )
+        self.assertEqual(st_dash, 202)
+        self.assertIn("--name=--evil-flag", dash_job["cli_preview"])
+        self.assertNotIn("--name", dash_job["cli_preview"])
+        self._wait_job(dash_job["job_id"])
+
+        # 7. _picked_update stores resolved Path and rejects non-string file_ref cleanly
+        st_badref, _ = self._json("POST", "/api/setup/check-bodydata", {"file_ref": 12345}, headers=auth)
+        self.assertEqual(st_badref, 400)
+
+    def test_camera_wiring_parity_putback_last_pilot_ap_lab_order_ibis_conflict_and_dynamic_steps(self) -> None:
+        # 1. Conflict guard rejects anamorphic_ibis with af_spot OR highfps_scope (CP cave 0x00C2FF40)
+        errs_af = M.validate_config(M.SuiteConfig(mode="multi", ff60_engine="gate2g", wake_heal=False, anamorphic_ibis=True, af_spot=True))
+        self.assertTrue(any("0x00C2FF40" in e or "--af-spot" in e for e in errs_af), msg=errs_af)
+        errs_hf = M.validate_config(M.SuiteConfig(mode="menus-only", ff60_engine="highfps_scope", wake_heal=False, anamorphic_ibis=True))
+        self.assertTrue(any("0x00C2FF40" in e or "--highfps-scope" in e for e in errs_hf), msg=errs_hf)
+
+        # 1b. PAL-only guard rejects og58k_50p on NTSC (matching apply_a7cii_suite.py)
+        og58k_spec = M.FF60_ENGINES_BY_ID["og58k_50p"]
+        self.assertTrue(og58k_spec.pal_only)
+        self.assertFalse(og58k_spec.ntsc_wake_heal_compatible)
+        self.assertTrue(og58k_spec.pal_wake_heal_compatible)
+        errs_58k_ntsc = M.validate_config(M.SuiteConfig(mode="menus-only", ff60_engine="og58k_50p", pal=False))
+        self.assertTrue(any("PAL" in e for e in errs_58k_ntsc), msg=errs_58k_ntsc)
+        self.assertFalse(M.wake_heal_eligibility(M.SuiteConfig(mode="menus-only", ff60_engine="og58k_50p", pal=False, wake_heal=True))["eligible"])
+        self.assertEqual(M.validate_config(M.SuiteConfig(mode="menus-only", ff60_engine="og58k_50p", pal=True, wake_heal=True)), [])
+
+        # 2. Lab step-order parity: dmmwb4688_c2_v1 MUST come before evffill_c2_v1 & focusmap_og_c2_v1
+        for eng in ("allfps", "og6k30p_scope", "og58k_50p"):
+            steps = M.build_plan_steps(M.SuiteConfig(mode="menus-only", pal=(eng == "og58k_50p"), ff60_engine=eng, wake_heal=True))
+            designs = [s.design for s in steps]
+            self.assertEqual(designs[0], "dmmwb4688_c2_v1", msg=eng)
+            self.assertLess(designs.index("dmmwb4688_c2_v1"), designs.index("evffill_c2_v1"), msg=eng)
+            self.assertLess(designs.index("dmmwb4688_c2_v1"), designs.index("focusmap_og_c2_v1"), msg=eng)
+
+        # 3. Pilot-AP readiness checks sd_card_root/pilot/modules/project_a7cii_bridge.so & includes cinema-lab-core
+        self.assertIn("cinema-lab-core", M.PILOT_AP_PROFILES)
+        with tempfile.TemporaryDirectory(prefix="a7cii_pilot_ready_") as td_s:
+            pilot_root = Path(td_s) / "pilot-ap"
+            build_s = pilot_root / "tools" / "build_ap_package.py"
+            build_s.parent.mkdir(parents=True)
+            build_s.write_text("# stub\n", encoding="utf-8")
+            pkg = pilot_root / "dist" / "a7c2-pilot-ap-pkg"
+            pkg.mkdir(parents=True)
+            (pkg / "pilot_a7c2.so").write_bytes(b"a")
+            (pkg / "pilot_ap_flash_a7c2.so").write_bytes(b"b")
+            # Stale old path alone must NOT report built
+            (pkg / "project_a7cii_bridge.so").write_bytes(b"old")
+            r_old = M.inspect_pilot_ap_readiness({"pilot_build_script": build_s})
+            self.assertFalse(r_old["package_built"])
+            # Real sd_card_root layout reports package_built=True
+            real_bridge = pkg / "sd_card_root" / "pilot" / "modules" / "project_a7cii_bridge.so"
+            real_bridge.parent.mkdir(parents=True)
+            real_bridge.write_bytes(b"real")
+            r_new = M.inspect_pilot_ap_readiness({"pilot_build_script": build_s})
+            self.assertTrue(r_new["package_built"])
+            self.assertIn("cinema-lab-core", r_new["profiles"])
+
+        # 4. Safe Put-Back preserves full build_cli_args when no last_applied_suite.json, and defaults to --putback-last --go when present
+        cfg_rich = M.SuiteConfig(
+            mode="multi",
+            pal=False,
+            ff60_engine="gate2g",
+            wake_heal=False,
+            bt_a2dp=True,
+            disabled_modules=frozenset({"scopes"}),
+        )
+        pb_full = M.format_cli_commands(cfg_rich, action="putback", use_putback_last=False)["argv"]
+        self.assertIn("--lab-ff60p-2f", pb_full)
+        self.assertIn("--no-wake-heal", pb_full)
+        self.assertIn("--bt-a2dp", pb_full)
+        self.assertIn("--no-scopes", pb_full)
+        self.assertIn("--putback", pb_full)
+        pb_last = M.format_cli_commands(cfg_rich, action="putback", use_putback_last=True)["argv"]
+        self.assertEqual(pb_last, ["--putback-last", "--go"])
+
+        # Live runtime putback switches automatically to --putback-last --go when last_applied_suite.json exists
+        with tempfile.TemporaryDirectory(prefix="a7cii_pblast_") as td_s:
+            ws_root = Path(td_s)
+            suite_stub = ws_root / "tools" / "apply_a7cii_suite.py"
+            suite_stub.parent.mkdir(parents=True)
+            suite_stub.write_text("# '--putback' '--putback-last'\n", encoding="utf-8")
+            seen_argv: list[list[str]] = []
+
+            def _capture_runner(_kind, argv, job):
+                seen_argv.append(list(argv))
+                job.emit_line(S.RECOVERY_TOKEN_RESTORED)
+                return 0
+
+            rt_pb = S.StudioHubRuntime(
+                require_token=False,
+                tool_paths={"suite_script": suite_stub},
+                custom_runner=_capture_runner,
+            )
+            # Without manifest -> preserves full flags
+            c1, j1 = rt_pb.start_suite_job({"kind": "putback", "config": {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": False, "bt_a2dp": True}})
+            self.assertEqual(c1, 202)
+            self.assertIn("--lab-ff60p-2f", j1["cli_preview"])
+            self.assertIn("--bt-a2dp", j1["cli_preview"])
+            # Wait for job finish
+            deadline = time.time() + 3.0
+            while time.time() < deadline and rt_pb.get_job(j1["job_id"]).snapshot()["status"] == "running":
+                time.sleep(0.02)
+
+            # With valid last_applied_suite.json -> defaults to --putback-last --go & exact saved step count
+            manifest = ws_root / "a7cii-open-gate-test" / "windows" / "camera_private" / "last_applied_suite.json"
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({
+                "mode": "multi",
+                "family": "NTSC",
+                "steps": [[19, "shutter_dial_c2_v22", "0" * 64], [37, "scope_osd_c2_v1", "1" * 64]],
+            }), encoding="utf-8")
+            c2, j2 = rt_pb.start_suite_job({"kind": "putback", "config": {"mode": "multi", "ff60_engine": "gate2g", "wake_heal": True}})
+            self.assertEqual(c2, 202)
+            self.assertEqual(j2["cli_preview"], ["--putback-last", "--go"])
+            self.assertEqual(j2["total_steps"], 2)
+
+        # 5. Dynamic setup_workspace PROFILES total_steps denominators (not hardcoded 101/62)
+        dummy_bd = Path(self._tmpdir.name) / "BODYDATA_DYN.DAT"
+        dummy_bd.write_bytes(b"TEST")
+        expected_setup = {"all": 112, "flagship": 71, "menus-only": 61, "shutter-only": 1}
+        for prof, exp_n in expected_setup.items():
+            self.assertEqual(S._dynamic_setup_total_steps(prof), exp_n, msg=prof)
+        self.assertEqual(S._dynamic_telemetry_total_steps("NTSC"), 58)
+        self.assertEqual(S._dynamic_telemetry_total_steps("PAL"), 58)
+
     def _wait_job(self, job_id: str, timeout: float = 5.0) -> dict:
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -3007,6 +3765,8 @@ class TestMacosLeastPrivilegeUsbAndVenv(unittest.TestCase):
             td = Path(td_s)
             suite = td / "apply_a7cii_suite.py"
             suite.write_text("# stub\n", encoding="utf-8")
+            if os.name == "posix":
+                os.chmod(suite, 0o644)
             other = td / "evil.py"
             other.write_text("# stub\n", encoding="utf-8")
             log_p = td / "session.log"
@@ -3098,6 +3858,8 @@ class TestMacosLeastPrivilegeUsbAndVenv(unittest.TestCase):
             td = Path(td_s)
             suite = td / "apply_a7cii_suite.py"
             suite.write_text("# stub\n", encoding="utf-8")
+            if os.name == "posix":
+                os.chmod(suite, 0o644)
             other = td / "evil.py"
             other.write_text("# stub\n", encoding="utf-8")
             py_p = td / "python3"

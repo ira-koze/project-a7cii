@@ -264,6 +264,60 @@ static void dump_data_words(int mfd, u64 blk) {
     }
 }
 
+#if LEVEL == 36
+static void l36_emit_site(const char *tag, u32 off, u8 len, u8 kind, int st, const u8 *got) {
+    puts_("  "); puts_(tag);
+    puts_(kind == 2u ? " label " : kind ? " site " : " guard ");
+    pb_x(off); puts_(" "); putnum(len);
+    if (st == PB_UNREAD) { puts_(" !! not readable\n"); return; }
+    puts_(st == PB_STOCK ? (kind == 2u ? " FILE " : kind ? " STOCK " : " SAME ")
+          : st == PB_TARGET ? (kind == 2u ? " RUNTIME " : " TARGET ")
+          : kind ? " OTHER " : " DIFFERS ");
+    puthex(got, len); puts_("\n");
+}
+static void l36_emit_ptr(u32 va, int st, u64 got) {
+    puts_("  ptr "); pb_x(va); puts_(" ");
+    if (st == PB_UNREAD) { puts_("!! not readable\n"); return; }
+    pb_x(got);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
+}
+#endif
+
+#if LEVEL == 36
+static int l36_check_site_state(int mfd, const char *tag, u64 va, const struct pb_site *s) {
+    u8 cur[16];
+    if (sys_pread(mfd, cur, s->len, va) != (i64)s->len) {
+        l36_emit_site(tag, s->off, s->len, s->kind, PB_UNREAD, 0);
+        return PB_UNREAD;
+    }
+    int st;
+    if (s->kind == 0) {
+        st = pb_eq(cur, s->stock, s->len) ? PB_STOCK : PB_OTHER;
+    } else if (s->kind == 2) {
+        if (pb_eq(cur, s->stock, s->len)) st = PB_STOCK;
+        else {
+            u32 v = (u32)cur[0] | ((u32)cur[1] << 8) | ((u32)cur[2] << 16) | ((u32)cur[3] << 24);
+            st = ((v >> 24) == 1u) ? PB_TARGET : PB_OTHER;
+        }
+    } else {
+        st = pb_eq(cur, s->stock, s->len) ? PB_STOCK : (pb_eq(cur, s->changed, s->len) ? PB_TARGET : PB_OTHER);
+    }
+    l36_emit_site(tag, s->off, s->len, s->kind, st, cur);
+    return st;
+}
+
+static int l36_check_ptr_state(int mfd, u64 base, u64 blk, const struct pb_ptr *p) {
+    u64 cur = 0;
+    if (sys_pread(mfd, &cur, 8, base + (u64)p->va) != 8) {
+        l36_emit_ptr(p->va, PB_UNREAD, 0ULL);
+        return PB_UNREAD;
+    }
+    u64 want_old = p->old_target ? (base + (u64)p->old_target) : 0ULL;
+    int st = (cur == want_old) ? PB_STOCK : (blk && cur == blk + (u64)p->new_off) ? PB_TARGET : PB_OTHER;
+    l36_emit_ptr(p->va, st, cur);
+    return st;
+}
+#else
 static int check_site_state(int mfd, u64 va, const struct pb_site *s) {
     u8 cur[16];
     if (sys_pread(mfd, cur, s->len, va) != (i64)s->len) return PB_UNREAD;
@@ -286,6 +340,7 @@ static int check_ptr_state(int mfd, u64 base, u64 blk, const struct pb_ptr *p) {
     if (blk && cur == blk + (u64)p->new_off) return PB_TARGET;
     return PB_OTHER;
 }
+#endif
 
 #if LEVEL == 37
 static u64 pb_make_block(u64 base, u64 *out_data) {
@@ -346,21 +401,33 @@ static void run_pb(void) {
 
     u32 n_stock = 0, n_tgt = 0, n_runtime = 0, n_file = 0, n_other = 0, n_unr = 0;
     for (u32 i = 0; i < PB_N_S0; i++) {
+#if LEVEL == 36
+        int st = l36_check_site_state(mfd, "seg0", base + (u64)pb_s0[i].off, &pb_s0[i]);
+#else
         int st = check_site_state(mfd, base + (u64)pb_s0[i].off, &pb_s0[i]);
+#endif
         if (st == PB_UNREAD) n_unr++;
         else if (st == PB_OTHER) n_other++;
         else if (pb_s0[i].kind == 2) { if (st == PB_TARGET) n_runtime++; else n_file++; }
         else if (pb_s0[i].kind == 1) { if (st == PB_TARGET) n_tgt++; else n_stock++; }
     }
     for (u32 i = 0; i < PB_N_DS; i++) {
+#if LEVEL == 36
+        int st = l36_check_site_state(mfd, "data", base + (u64)pb_ds[i].off, &pb_ds[i]);
+#else
         int st = check_site_state(mfd, base + (u64)pb_ds[i].off, &pb_ds[i]);
+#endif
         if (st == PB_UNREAD) n_unr++;
         else if (st == PB_OTHER) n_other++;
         else if (pb_ds[i].kind == 2) { if (st == PB_TARGET) n_runtime++; else n_file++; }
         else if (pb_ds[i].kind == 1) { if (st == PB_TARGET) n_tgt++; else n_stock++; }
     }
     for (u32 i = 0; i < PB_N_PTR; i++) {
+#if LEVEL == 36
+        int st = l36_check_ptr_state(mfd, base, live_blk, &pb_ptr[i]);
+#else
         int st = check_ptr_state(mfd, base, live_blk, &pb_ptr[i]);
+#endif
         if (st == PB_UNREAD) n_unr++;
         else if (st == PB_OTHER) n_other++;
         else if (st == PB_TARGET) n_tgt++;

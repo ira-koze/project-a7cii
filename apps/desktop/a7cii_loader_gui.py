@@ -762,7 +762,7 @@ class A7CIILoaderApp:
         self.clear_entry.pack(fill="x", pady=(2, 0))
         self.clear_result_var.trace_add("write", lambda *_: self._refresh_plan_preview())
 
-        # Feature Modules (scrollable 2-column grid for all 53 v44.2 toggles)
+        # Feature Modules (scrollable 2-column grid for all 53 v44.3 toggles)
         mod_card = self._make_card(left, f"3. CINEMA & UTILITY MODULES ({len(M.MODULE_TOGGLES)})")
         mod_card.pack(fill="both", expand=True)
         mod_canvas = tk.Canvas(mod_card, bg=PALETTE["surface"], highlightthickness=0, height=200)
@@ -962,8 +962,11 @@ class A7CIILoaderApp:
 
     def _on_family_change(self) -> None:
         is_pal = self.family_var.get() == "PAL"
-        if not is_pal and self.lab_gate3_pal50_var.get():
-            self.lab_gate3_pal50_var.set(False)
+        if not is_pal:
+            if self.lab_gate3_pal50_var.get():
+                self.lab_gate3_pal50_var.set(False)
+            if self.lab_58k_50p_var.get():
+                self.lab_58k_50p_var.set(False)
         if is_pal:
             if self.lab_og30p_4k_var.get():
                 self.lab_og30p_4k_var.set(False)
@@ -1025,7 +1028,7 @@ class A7CIILoaderApp:
                     var.set(False)
             if active in ("lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_58k_50p", "lab_og30p_4k", "lab_scope30p_12b", "lab_og1080_hfr", "lab_og1080_120p", "lab_gate3_pal50", "lab_scope120p"):
                 self.mode_var.set("menus-only")
-                if active == "lab_gate3_pal50":
+                if active in ("lab_gate3_pal50", "lab_58k_50p"):
                     self.family_var.set("PAL")
                 elif active in ("lab_og30p_4k", "lab_scope30p_12b", "lab_6k30p_scope"):
                     self.family_var.set("NTSC")
@@ -1166,7 +1169,7 @@ class A7CIILoaderApp:
         self.lab_allfps_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
         self.lab_6k30p_scope_cb.configure(state="normal" if (spec.id == "menus-only" and not is_pal) else "disabled")
         self.lab_sq240p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
-        self.lab_58k_50p_cb.configure(state="normal" if spec.id == "menus-only" else "disabled")
+        self.lab_58k_50p_cb.configure(state="normal" if (spec.id == "menus-only" and is_pal) else "disabled")
         self.force_english_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.unlock_lang_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
         self.unfilter_lens_cb.configure(state="disabled" if spec.id == "shutter-only" else "normal")
@@ -1354,14 +1357,34 @@ class A7CIILoaderApp:
         self._worker = threading.Thread(target=worker, daemon=True)
         self._worker.start()
 
+    @staticmethod
+    def _terminate_with_kill_fallback(proc: Any, timeout_sec: float = 3.0) -> None:
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            proc.terminate()
+        except OSError:
+            return
+        try:
+            proc.wait(timeout=timeout_sec)
+        except subprocess.TimeoutExpired:
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
     def _cancel_run(self) -> None:
         proc = self._proc
         if proc is not None and proc.poll() is None:
             self._append_log("Stopping subprocess at user request...", "err")
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+            threading.Thread(
+                target=self._terminate_with_kill_fallback,
+                args=(proc, 3.0),
+                daemon=True,
+            ).start()
 
     def _schedule_queue_drain(self) -> None:
         try:

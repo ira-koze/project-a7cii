@@ -20,8 +20,10 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import sys
 from typing import Any, Iterable, Sequence
 
@@ -246,14 +248,23 @@ _REDACT_RULES: tuple[tuple[str, re.Pattern[str], Any], ...] = (
         re.compile(r"\b000000[0-9A-Fa-f]{10,16}\b"),
         "<REDACTED_SERIAL>",
     ),
-    # Session / auth tokens (Studio Hub X-Hub-Token, Bearer, etc.)
+    # Wireless Bridge pairing URI tokens (a7cii-bridge://host:port?token=<tok>) — run before generic auth_token
     (
-        "auth_token",
+        "bridge_pairing_uri",
         re.compile(
-            r"((?:X-Hub-Token|Authorization|hub[_-]?token|session[_-]?token)\s*[:=]\s*(?:Bearer\s+)?)([A-Za-z0-9._~+/=-]{12,})",
+            r"(a7cii-bridge://[^\s\"'<>]*?[?&]token=)([A-Za-z0-9._~+/=-]{8,})",
             re.IGNORECASE,
         ),
         r"\1<REDACTED_TOKEN>",
+    ),
+    # Session / auth tokens (Studio Hub X-Hub-Token, Bridge X-Bridge-Token, Bearer Token, JSON-quoted tokens)
+    (
+        "auth_token",
+        re.compile(
+            r'((?:\\?["\']?(?:X-Hub-Token|X-Bridge-Token|Authorization|Bearer\s+Token|hub[_-]?token|bridge[_-]?token|session[_-]?token|token)\\?["\']?)\s*[:=]\s*\\?["\']?(?:Bearer\s+)?)([A-Za-z0-9._~+/=-]{12,})(\\?["\']?)',
+            re.IGNORECASE,
+        ),
+        r"\1<REDACTED_TOKEN>\3",
     ),
     # WSL Windows user paths (/mnt/<drive>/<user-root>/<name>/... including JSON-escaped '\/')
     (
@@ -1809,28 +1820,71 @@ class ForensicsDoctor:
 # Public API (Importable by Studio Hub & CLI)
 # ---------------------------------------------------------------------------
 _DISCOVERABLE_EXTS = {".txt", ".log", ".json", ".jsonl", ".md"}
+MAX_READ_BYTES = 16 * 1024 * 1024
+
+
+def _is_symlink_or_junction(path: Path) -> bool:
+    try:
+        if path.is_symlink():
+            return True
+        is_junc = getattr(os.path, "isjunction", None)
+        if callable(is_junc) and is_junc(path):
+            return True
+        st = path.lstat()
+        attrs = getattr(st, "st_file_attributes", 0)
+        if attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _read_file_bounded(path: Path, max_bytes: int = MAX_READ_BYTES) -> bytes:
+    with path.open("rb") as fh:
+        return fh.read(max_bytes)
 
 
 def collect_input_files(paths: Sequence[str | Path]) -> list[Path]:
-    """Expand files and CT6_* directories into an ordered list of inspectable dump files."""
+    """Expand files and CT6_* directories into an ordered list of inspectable dump files (no symlinks/escapes)."""
     files: list[Path] = []
     seen: set[Path] = set()
     for raw_p in paths:
         p = Path(raw_p)
+        if _is_symlink_or_junction(p):
+            continue
         if p.is_file():
-            rp = p.resolve()
+            try:
+                rp = p.resolve(strict=True)
+            except OSError:
+                continue
             if rp not in seen:
                 seen.add(rp)
                 files.append(rp)
         elif p.is_dir():
-            for child in sorted(p.rglob("*")):
-                if not child.is_file():
+            try:
+                root_resolved = p.resolve(strict=True)
+            except OSError:
+                continue
+            for dirpath, dirnames, filenames in os.walk(p, followlinks=False):
+                dpath = Path(dirpath)
+                if _is_symlink_or_junction(dpath):
+                    dirnames[:] = []
                     continue
-                if child.suffix.lower() in _DISCOVERABLE_EXTS or "readcheck" in child.name.lower() or "ulog" in child.name.lower():
-                    rp = child.resolve()
-                    if rp not in seen:
-                        seen.add(rp)
-                        files.append(rp)
+                dirnames[:] = sorted(d for d in dirnames if not _is_symlink_or_junction(dpath / d))
+                for fname in sorted(filenames):
+                    child = dpath / fname
+                    if _is_symlink_or_junction(child) or not child.is_file():
+                        continue
+                    if child.suffix.lower() in _DISCOVERABLE_EXTS or "readcheck" in child.name.lower() or "ulog" in child.name.lower():
+                        try:
+                            rp = child.resolve(strict=True)
+                        except OSError:
+                            continue
+                        if not rp.is_relative_to(root_resolved):
+                            continue
+                        if rp not in seen:
+                            seen.add(rp)
+                            files.append(rp)
     return files
 
 
@@ -1863,8 +1917,8 @@ def analyze_paths(paths: Sequence[str | Path], *, redact: bool = True) -> dict[s
     files = collect_input_files(paths)
     items: list[tuple[str, bytes]] = []
     for f in files:
-        # Cap individual file read at 16 MB for responsiveness
-        data = f.read_bytes()[: 16 * 1024 * 1024]
+        # Bounded streaming read (max 16 MiB) — never loads multi-GB files into RAM
+        data = _read_file_bounded(f, MAX_READ_BYTES)
         items.append((str(f), data))
     return analyze_inputs(items, redact=redact)
 
@@ -1879,7 +1933,7 @@ def build_safe_issue_bundle(
     items: list[tuple[str, bytes]] = []
     if isinstance(paths_or_items, (list, tuple)) and paths_or_items and isinstance(paths_or_items[0], (str, Path)):
         for f in collect_input_files(paths_or_items):  # type: ignore[arg-type]
-            items.append((str(f), f.read_bytes()[: 16 * 1024 * 1024]))
+            items.append((str(f), _read_file_bounded(f, MAX_READ_BYTES)))
     else:
         for name, payload in paths_or_items:  # type: ignore[misc]
             raw = payload.encode("utf-8", errors="replace") if isinstance(payload, str) else bytes(payload)

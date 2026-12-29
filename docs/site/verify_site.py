@@ -389,7 +389,7 @@ def check_html(index_path: Path) -> tuple[list[str], list[str], set[str]]:
 
     actual_caps = len(re.findall(r'<article\s+class="cap-card"(?:\s|>)', text))
     if actual_caps != 69:
-        ux_errors.append(f"Expected 69 Wave 1-43.0 .cap-card entries, found {actual_caps}")
+        ux_errors.append(f"Expected 69 Wave 1-44 .cap-card entries, found {actual_caps}")
 
     # Copy hygiene: zero meta UX buzzwords and at most 1 quiet footer Ko-fi link
     buzz_re = re.compile(
@@ -668,8 +668,13 @@ def check_clean_room_zero_leaks() -> list[str]:
     # Build leak tokens dynamically so this verifier stays clean-room too
     tok_brand_a = "hr" + "nt"
     tok_brand_b = "chro" + "nos"
+    tok_brand_c = "he" + "lios"
+    tok_brand_d = "at" + "to"
+    tok_brand_e = "power" + "grade"
     tok_conv_a = "269b" + "71cd"
     tok_conv_b = "7caa" + "d0a3"
+    tok_conv_c = "a3dc" + "aad4"
+    tok_conv_d = "d1ed" + "fcbe"
     tok_serial = "d115b0" + "14fa88"
     tok_user = "ko" + "ze"
     tok_win_users = "C:\\" + "Users\\"
@@ -696,7 +701,19 @@ def check_clean_room_zero_leaks() -> list[str]:
         if path.suffix.lower() == ".png":
             # Binary image already verified metadata-free; double-check raw bytes for ASCII leak tokens
             raw = path.read_bytes()
-            for tok in (tok_brand_a, tok_brand_b, tok_conv_a, tok_serial, tok_user, tok_lic):
+            for tok in (
+                tok_brand_a,
+                tok_brand_b,
+                tok_brand_c,
+                tok_brand_e,
+                tok_conv_a,
+                tok_conv_b,
+                tok_conv_c,
+                tok_conv_d,
+                tok_serial,
+                tok_user,
+                tok_lic,
+            ):
                 if tok.encode("ascii").lower() in raw.lower():
                     errors.append(f"CLEAN-ROOM LEAK token in PNG bytes: {rel}")
             continue
@@ -707,8 +724,13 @@ def check_clean_room_zero_leaks() -> list[str]:
         checks = [
             ("brand-a token", re.compile(re.escape(tok_brand_a), re.IGNORECASE)),
             ("brand-b token", re.compile(re.escape(tok_brand_b), re.IGNORECASE)),
+            ("brand-c token", re.compile(re.escape(tok_brand_c), re.IGNORECASE)),
+            ("brand-d token", re.compile(r"\b" + re.escape(tok_brand_d) + r"\b", re.IGNORECASE)),
+            ("brand-e token", re.compile(re.escape(tok_brand_e), re.IGNORECASE)),
             ("conversation id A", re.compile(re.escape(tok_conv_a), re.IGNORECASE)),
             ("conversation id B", re.compile(re.escape(tok_conv_b), re.IGNORECASE)),
+            ("conversation id C", re.compile(re.escape(tok_conv_c), re.IGNORECASE)),
+            ("conversation id D", re.compile(re.escape(tok_conv_d), re.IGNORECASE)),
             ("camera serial token", re.compile(re.escape(tok_serial), re.IGNORECASE)),
             ("personal username", re.compile(re.escape(tok_user), re.IGNORECASE)),
             ("Windows user path", re.compile(re.escape(tok_win_users), re.IGNORECASE)),

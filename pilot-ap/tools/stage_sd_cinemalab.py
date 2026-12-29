@@ -101,11 +101,29 @@ def resolve_helper_c2_dir(explicit: Path | None, a7cii_repo: Path) -> Path:
 
 
 def classify_step_kind(level: int) -> str:
-    if level in (5, 13, 16, 17):
+    if level in (5, 6, 7, 13, 14, 16, 17):
         return "cp"
     if level in (18, 19, 20):
         return "av"
     return "ap"
+
+
+def _safe_child_file(base_dir: Path, raw_name: object, label: str) -> Path:
+    """Enforce basename-only, non-symlink, and strict containment under base_dir."""
+    if not isinstance(raw_name, str) or not raw_name or raw_name in (".", ".."):
+        raise ValueError(f"Unsafe {label} filename: {raw_name!r}")
+    if "/" in raw_name or "\\" in raw_name or "\x00" in raw_name or Path(raw_name).name != raw_name:
+        raise ValueError(f"Unsafe {label} filename (must be basename only): {raw_name!r}")
+    if base_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked directory for {label}: {base_dir}")
+    base_resolved = base_dir.resolve()
+    cand = base_dir / raw_name
+    if cand.is_symlink():
+        raise ValueError(f"Refusing symlinked {label} file: {raw_name!r}")
+    resolved = cand.resolve()
+    if not resolved.is_relative_to(base_resolved):
+        raise ValueError(f"{label} escapes directory root: {raw_name!r}")
+    return resolved
 
 
 def safe_step_filename(idx: int, level: int, design: str) -> str:
@@ -114,8 +132,12 @@ def safe_step_filename(idx: int, level: int, design: str) -> str:
 
 
 def verify_staged_sd(sd_root: Path) -> dict:
+    if sd_root.is_symlink():
+        raise ValueError(f"Refusing symlinked SD root: {sd_root}")
     pilot_dir = sd_root / "pilot"
-    manifest_path = pilot_dir / "modules.json"
+    if pilot_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked pilot directory: {pilot_dir}")
+    manifest_path = _safe_child_file(pilot_dir, "modules.json", "modules.json")
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Missing {manifest_path}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -132,15 +154,20 @@ def verify_staged_sd(sd_root: Path) -> dict:
     if not mods:
         raise ValueError("modules.json has 0 modules")
 
+    mods_dir = pilot_dir / "modules"
+    if mods_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked modules directory: {mods_dir}")
     verified_mods = []
     for entry in mods:
+        if not isinstance(entry, dict):
+            raise ValueError("Malformed module entry in modules.json")
         if entry.get("model") != EXPECTED_MODEL:
             raise ValueError(f"Module entry {entry.get('name')} wrong model tag")
-        name = entry["name"]
-        pinned_sha = entry.get("sha256", "").lower()
+        name = entry.get("name")
+        pinned_sha = str(entry.get("sha256", "")).lower()
         if not re.fullmatch(r"[0-9a-f]{64}", pinned_sha):
             raise ValueError(f"Module {name} missing valid 64-hex sha256")
-        mod_path = pilot_dir / "modules" / name
+        mod_path = _safe_child_file(mods_dir, name, "modules.json module")
         if not mod_path.is_file():
             raise FileNotFoundError(f"Staged module missing: {mod_path}")
         verify_aarch64_elf64(mod_path, max_bytes=2 * 1024 * 1024, require_a7c2_tag=True)
@@ -150,8 +177,10 @@ def verify_staged_sd(sd_root: Path) -> dict:
         verified_mods.append({"name": name, "sha256": actual_sha})
 
     # Verify Cinema Lab bridge profile.txt and every single step .so
-    bridge_dir = pilot_dir / "modules" / "project_a7cii_bridge"
-    prof_path = bridge_dir / "profile.txt"
+    bridge_dir = mods_dir / "project_a7cii_bridge"
+    if bridge_dir.is_symlink():
+        raise ValueError(f"Refusing symlinked bridge directory: {bridge_dir}")
+    prof_path = _safe_child_file(bridge_dir, "profile.txt", "profile.txt")
     if not prof_path.is_file():
         raise FileNotFoundError(f"Missing Cinema Lab profile.txt: {prof_path}")
 
@@ -163,8 +192,13 @@ def verify_staged_sd(sd_root: Path) -> dict:
             continue
         k, v = line.split("=", 1)
         if k == "step":
-            fname, exp_sha, kind = v.split()
-            sp = bridge_dir / fname
+            parts = v.split()
+            if len(parts) != 3:
+                raise ValueError(f"Malformed step line in profile.txt: {line!r}")
+            fname, exp_sha, kind = parts
+            if kind not in ("ap", "av", "cp") or not re.fullmatch(r"[0-9a-f]{64}", exp_sha.lower()):
+                raise ValueError(f"Invalid step kind/sha in profile.txt: {line!r}")
+            sp = _safe_child_file(bridge_dir, fname, "profile.txt step")
             if not sp.is_file():
                 raise FileNotFoundError(f"Missing step module: {sp}")
             verify_aarch64_elf64(sp, max_bytes=MAX_STEP_BYTES, require_a7c2_tag=False)
@@ -211,16 +245,20 @@ def stage_cinemalab_sd(
     import open_gate_apply_c2 as OG  # noqa: E402
 
     if profile == "ap-only":
-        cli_args = ["--mode", "menus-only", "--no-dsq", "--no-shutter", "--no-wake-heal", "--no-xpan"]
+        cli_args = [
+            "--mode", "menus-only", "--no-dsq", "--no-shutter", "--no-wake-heal", "--no-xpan",
+            "--no-cineei", "--no-ff60p", "--no-focusmap-og", "--no-markers-og",
+        ]
     elif profile == "cinema-lab-core":
         cli_args = ["--mode", "menus-only"]
     elif profile == "flagship-ntsc":
         cli_args = ["--mode", "multi", "--lab-ff60p-2f"]
     else:
-        cli_args = ["--mode", "multi", "--pal", "--lab-ff60p-2f"]
+        cli_args = ["--mode", "multi", "--pal"]
 
     parser = suite.build_arg_parser()
     parsed = parser.parse_args(cli_args)
+    suite.validate_cli_args(parsed)
     raw_steps = suite.build_plan(parsed, OG)
 
     staged_steps: list[tuple[int, str, Path, str, str]] = []
@@ -240,9 +278,13 @@ def stage_cinemalab_sd(
             raise ValueError(f"Pin mismatch on {src_so.name}: disk={actual_sha[:16]} != suite={expected_pin[:16]}")
         staged_steps.append((lvl, design, src_so, kind, actual_sha))
 
+    if out_sd.is_symlink():
+        raise ValueError(f"Refusing symlinked --out-sd root: {out_sd}")
     out_pilot = out_sd / "pilot"
     out_mods = out_pilot / "modules"
     out_data = out_mods / "project_a7cii_bridge"
+    if out_pilot.is_symlink():
+        raise ValueError(f"Refusing symlinked staging directory: {out_pilot}")
     if out_pilot.exists():
         shutil.rmtree(out_pilot)
     out_data.mkdir(parents=True, exist_ok=True)
