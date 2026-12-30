@@ -11,7 +11,9 @@ test_a7cii_camera_mcp.py — Offline Unit & Protocol Regression Suite for:
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
 import io
 import json
 import shutil
@@ -33,6 +35,8 @@ for _p in (TOOLS_DIR, PILOT_TOOLS_DIR):
 
 import a7cii_camera_mcp as mcp  # noqa: E402
 import pilot_ap_flasher as paf  # noqa: E402
+
+_HAS_ZIGLANG = importlib.util.find_spec("ziglang") is not None
 
 
 class CameraMcpProtocolAndToolsTests(unittest.TestCase):
@@ -155,14 +159,9 @@ class CameraMcpProtocolAndToolsTests(unittest.TestCase):
 
 
 class Ct6ReadOnlyPreflightTransportTests(unittest.TestCase):
-    def test_ct6_ro_preflight_dso_audit_and_write_refusal(self) -> None:
+    def test_ct6_ro_preflight_write_refusal(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             tpath = Path(td)
-            so_p, raw, sha = paf.build_ct6_ro_preflight_so(tpath / "probe_bld")
-            self.assertTrue(so_p.is_file())
-            self.assertLessEqual(len(raw), paf.CT6_RO_PREFLIGHT_MAX_BYTES)
-            self.assertEqual(len(sha), 64)
-
             # --install and --rollback with --transport ct6 MUST fail closed (rc=2, 0 NAND writes)
             rc_ins = paf.main([
                 "--install", "--yes", "--transport", "ct6",
@@ -181,6 +180,15 @@ class Ct6ReadOnlyPreflightTransportTests(unittest.TestCase):
                 "--backup-dir", str(tpath / "bak"),
             ])
             self.assertEqual(rc_mix, 2)
+
+    @unittest.skipUnless(_HAS_ZIGLANG, "ziglang compiler not installed in bare Python CI")
+    def test_ct6_ro_preflight_dso_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tpath = Path(td)
+            so_p, raw, sha = paf.build_ct6_ro_preflight_so(tpath / "probe_bld")
+            self.assertTrue(so_p.is_file())
+            self.assertLessEqual(len(raw), paf.CT6_RO_PREFLIGHT_MAX_BYTES)
+            self.assertEqual(len(sha), 64)
 
     def test_ct6_ro_preflight_simulated_session_saves_verified_backup(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -305,7 +313,18 @@ class Ct6ReadOnlyPreflightTransportTests(unittest.TestCase):
 
                 bak_dir = tpath / f"bak_{batt_pct}"
                 tr = paf.Ct6ReadOnlyPreflightTransport(probe_stage_dir=tpath / "probe_sim", _sim_driver=object())
+                stub_so_ctx = contextlib.nullcontext()
+                if not _HAS_ZIGLANG:
+                    stub_so = tpath / "probe_sim" / "pilot_ct6_preflight_ro.so"
+                    stub_so.parent.mkdir(parents=True, exist_ok=True)
+                    stub_raw = b"\x7fELF" + b"\x00" * 60
+                    stub_so.write_bytes(stub_raw)
+                    stub_sha = hashlib.sha256(stub_raw).hexdigest()
+                    stub_so_ctx = mock.patch.object(
+                        paf, "build_ct6_ro_preflight_so", return_value=(stub_so, stub_raw, stub_sha)
+                    )
                 with (
+                    stub_so_ctx,
                     mock.patch.object(paf, "_find_ct6_dir", return_value=tpath),
                     mock.patch.object(paf, "_import_camera_identity_gate", return_value=fake_cig),
                     mock.patch.dict(sys.modules, {"c2_level_run": fake_P, "ct1_stage2_service": fake_svc}),

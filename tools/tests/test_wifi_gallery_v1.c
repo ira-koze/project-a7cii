@@ -713,6 +713,7 @@ static void test_live_loopback_http(void) {
     CHK(strstr(resp, "Content-Security-Policy:") != NULL, "GET / has CSP");
     CHK(strstr(resp, "http://") == NULL && strstr(resp, "https://") == NULL, "GET / has 0 external CDN URLs");
     CHK(strstr(resp, "URLSearchParams") != NULL && strstr(resp, "replaceState") != NULL, "GET / supports 1-tap ?pin= auto-unlock + URL scrub");
+    CHK(strstr(resp, "id=\"lb\"") != NULL && strstr(resp, "ontouchstart") != NULL, "GET / includes fullscreen swipeable Lightbox UI");
     CHK(strstr(resp, d.auth.pin) == NULL, "GET / does NOT leak PIN");
 
     /* L2: Unauthenticated protected routes ALL return 401 */

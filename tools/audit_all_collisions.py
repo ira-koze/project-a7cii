@@ -132,6 +132,7 @@ COMMON_UI = [
     "main_control_c2_v2",
     "sleeper_pack_c2_v1",
     "battery_ui_c2_v1",
+    "auto_eshutter_c2_v1",
     "big6_pro_c2_v1",
     "cinema_pro_pack_c2_v1",
     "frontier_cinema_c2_v1",

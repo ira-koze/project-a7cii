@@ -50,6 +50,7 @@ static struct {
     u8  site_tail[4];    /* 0x00AB7B00..0x00AB7B03 (next 4 B of 0x00ab7afa) */
     u8  line_cold[64];   /* 0x00C2FF00 */
     u32 uipc_hdl;        /* *(0x01A7EAAC) */
+    u8  uipc_tail[12];   /* *(uipc_hdl + 0x18..+0x23) preserved by 16 B SenSlave WR */
     u32 uipc_fn;         /* *(uipc_hdl + 0x14) */
     u32 icache_receipt;  /* *(0x00117380) */
     u32 rec_status;
@@ -58,10 +59,13 @@ static struct {
     u32 dsq_state;
     int inject_corrupt_next_write;
     int inject_restore_fail;
+    int inject_rawpoke_rejected; /* Real Ver. 2.01 hardware AP-DMA heap rejection! */
     u32 ccache_during_swap;
     u32 raw_pokes;
     u32 raw_peeks;
     u32 cache_invs;
+    u32 dmm_writes_16;
+    u32 site_writes_after_pre_flush;
     u32 total_writes;
     char last_toast[64];
 } g_sim;
@@ -83,6 +87,7 @@ static void sim_reset_stock(void) {
     memcpy(g_sim.site_tail, ANIBIS_STOCK_SITE_10B + 6u, 4u);
     g_sim.uipc_hdl = 0x01500100u;
     g_sim.uipc_fn  = ANIBIS_CP_UIPC_STOCK_FN;
+    for (u32 i = 0u; i < 12u; i++) g_sim.uipc_tail[i] = (u8)(0xC0u + i);
     memset(&g_host_natv_bus, 0, sizeof(g_host_natv_bus));
 }
 
@@ -113,6 +118,11 @@ static int an_cp_read(struct anib_cp_io *io, u32 addr, u32 len, u8 *out) {
     if (addr == ANIBIS_CP_COLD_CAVE_VA && len == 64u) { memcpy(out, g_sim.line_cold, 64u); return 1; }
     if (addr == ANIBIS_CP_UIPC_HDL_VA && len == 4u)   { an_wr32(out, g_sim.uipc_hdl); return 1; }
     if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF && len == 4u) { an_wr32(out, g_sim.uipc_fn); return 1; }
+    if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF && len == 16u) {
+        an_wr32(out, g_sim.uipc_fn);
+        memcpy(out + 4u, g_sim.uipc_tail, 12u);
+        return 1;
+    }
     if (addr == ANIBIS_CP_RECEIPT_VA && len == 4u)    { an_wr32(out, g_sim.icache_receipt); return 1; }
     return 0;
 }
@@ -133,7 +143,12 @@ static int an_cp_write_fenced(volatile struct anib_data *d, struct anib_cp_io *i
     }
     if (addr == ANIBIS_CP_MAILBOX_VA && len == 64u)        memcpy(g_sim.line_mb, tmp, 64u);
     else if (addr == ANIBIS_CP_HOOK_CAVE_VA && len == 64u) memcpy(g_sim.line_cave, tmp, 64u);
-    else if (addr == ANIBIS_CP_SITE_LINE_VA && len == 64u) memcpy(g_sim.line_site, tmp, 64u);
+    else if (addr == ANIBIS_CP_SITE_LINE_VA && len == 64u) {
+        if (memcmp(tmp + ANIBIS_CP_SITE_LINE_OFF, ANIBIS_PATCH_BW_4B, 4u) == 0 && g_sim.icache_receipt > 0u) {
+            g_sim.site_writes_after_pre_flush++;
+        }
+        memcpy(g_sim.line_site, tmp, 64u);
+    }
     else if (addr == ANIBIS_CP_COLD_CAVE_VA && len == 64u) memcpy(g_sim.line_cold, tmp, 64u);
     else if (addr == g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF && len == 4u) {
         if (g_sim.uipc_fn != ANIBIS_CP_UIPC_STOCK_FN) g_sim.ccache_during_swap++;
@@ -170,8 +185,15 @@ static int an_cp_poke_raw32(volatile struct anib_data *d, struct anib_cp_io *io,
     }
     if (addr != g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF) return 0;
     if (g_sim.inject_restore_fail && val == ANIBIS_CP_UIPC_STOCK_FN) return 0;
-    g_sim.uipc_fn = val;
     g_sim.raw_pokes++;
+    if (g_sim.inject_rawpoke_rejected) {
+        /* Real Ver. 2.01 hardware behavior: AP-DMA to runtime heap 0x01d005d4 silently
+         * leaves RAM unchanged (raw_after_write == 0x00bef5c3), triggering Tier 2 DMM! */
+        if (d) d->dma_writes++;
+        g_sim.total_writes++;
+        return 1;
+    }
+    g_sim.uipc_fn = val;
     if (d) d->dma_writes++;
     g_sim.total_writes++;
     return 1;
@@ -181,6 +203,23 @@ static int an_cp_cache_invalidate(struct anib_cp_io *io, u32 addr, u32 len) {
     (void)addr; (void)len;
     if (!io->open_ok) return 0;
     g_sim.cache_invs++;
+    return 1;
+}
+
+static int an_cp_dmm_write_16(volatile struct anib_data *d, struct anib_cp_io *io,
+                              u32 dst, const u8 src16[16]) {
+    if (!io->open_ok || io->verified_uipc_slot == 0u || dst != io->verified_uipc_slot) {
+        if (d) d->fence_rejects++;
+        return 0;
+    }
+    if (dst != g_sim.uipc_hdl + ANIBIS_CP_UIPC_FN_OFF) return 0;
+    u32 new_fn = an_rd32(src16);
+    if (g_sim.inject_restore_fail && new_fn == ANIBIS_CP_UIPC_STOCK_FN) return 0;
+    g_sim.uipc_fn = new_fn;
+    memcpy(g_sim.uipc_tail, src16 + 4u, 12u);
+    g_sim.dmm_writes_16++;
+    if (d) d->dma_writes++;
+    g_sim.total_writes++;
     return 1;
 }
 
@@ -306,8 +345,10 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
     CHECK(anib_commit(5229u) == 1u, "commit 1.5x Anamorphic IBIS");
     CHECK(d.err == ANIBIS_ERR_OK && d.hook_installed == 1u && d.active_mode == ANIBIS_MODE_150X,
           "1.5x hook installed cleanly");
-    CHECK(g_sim.icache_receipt == 2u /* 1 rollback + 1 install */ && g_sim.uipc_fn == ANIBIS_CP_UIPC_STOCK_FN,
-          "CP I-cache flushed via receipt-verified raw-poke & UIPC fn restored to stock 0x00bef5c3");
+    CHECK(g_sim.icache_receipt == 4u /* 1 pre+1 rb + 1 pre+1 post */ && g_sim.uipc_fn == ANIBIS_CP_UIPC_STOCK_FN,
+          "CP I-cache flushed pre-branch + post-branch via receipt-verified flush & UIPC fn restored to stock");
+    CHECK(g_sim.site_writes_after_pre_flush >= 1u,
+          "0x00ab7afa b.w written STRICTLY AFTER pre-branch L1I flush of 0x00C2FF40 (0 stale-cave window!)");
     CHECK(g_sim.ccache_during_swap == 0u && g_sim.raw_pokes >= 4u && g_sim.raw_peeks >= 6u && g_sim.cache_invs >= 4u,
           "ZERO ccache(0) mid-swap; raw-poke + peek + invalidate used exclusively!");
     { u8 z64[64]; memset(z64, 0, sizeof(z64));
@@ -390,6 +431,36 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
     CHECK(an_rd32(g_sim.line_cold) == ANIBIS_ICACHE_STUB[0],
           "FAIL-SAFE: 0x00C2FF00 NOT zeroed when fn_slot restore could not be verified!");
     an_cp_close(&io);
+
+    /* 9. Real-Silicon Ver. 2.01 AP-DMA Heap Rejection -> Coherent SenSlave WR (DMM) Fallback! */
+    memset(&d, 0, sizeof(d));
+    sim_reset_stock();
+    g_sim.inject_rawpoke_rejected = 1;
+    u8 orig_tail[12];
+    memcpy(orig_tail, g_sim.uipc_tail, 12u);
+    CHECK(anib_commit(5229u /* 1.5x */) == 1u, "commit 1.5x with Ver. 2.01 AP-DMA heap rejection");
+    CHECK(d.err == ANIBIS_ERR_OK && d.hook_installed == 1u && d.icache_flushes == 2u,
+          "Tier 2 SenSlave WR (sen_control_dmm_cp) succeeded when AP-DMA rawpoke was rejected!");
+    CHECK(g_sim.dmm_writes_16 == 4u /* 2 flushes x (patch+restore) */ &&
+          g_sim.uipc_fn == ANIBIS_CP_UIPC_STOCK_FN &&
+          memcmp(g_sim.uipc_tail, orig_tail, 12u) == 0,
+          "SenSlave WR preserved all 12 neighbor bytes + restored stock 0x00bef5c3!");
+    CHECK(anib_commit(5227u /* Off */) == 1u && d.err == ANIBIS_ERR_OK && d.hook_installed == 0u,
+          "Row 0 Off restored cleanly under SenSlave WR fallback!");
+
+    /* 10. Wake-Heal Coexistence: pre-installed WH_ICACHE_STUB at 0x00C2FF00 reused & preserved! */
+    memset(&d, 0, sizeof(d));
+    sim_reset_stock();
+    g_sim.inject_rawpoke_rejected = 1;
+    for (u32 i = 0u; i < 14u; i++) an_wr32(g_sim.line_cold + i * 4u, ANIBIS_ICACHE_STUB[i]);
+    CHECK(anib_commit(5232u /* 2.0x */) == 1u && d.err == ANIBIS_ERR_OK && d.hook_installed == 1u,
+          "Anamorphic IBIS succeeds after cp_wake_heal left WH_ICACHE_STUB at 0x00C2FF00!");
+    CHECK(an_rd32(g_sim.line_cold) == ANIBIS_ICACHE_STUB[0],
+          "Pre-existing Wake-Heal stub at 0x00C2FF00 preserved (not clobbered/zeroed)!");
+    CHECK(anib_cp_dmm_buf_allowed(0x36900000ULL, 16u, 0x36900000ULL) == 1 &&
+          anib_cp_dmm_buf_allowed(0x36900000ULL, 16u, 0ULL) == 0 &&
+          anib_cp_dmm_buf_allowed(0x90000000ULL, 16u, 0x90000000ULL) == 0,
+          "DMM staging buffer whitelist strictly enforced!");
 }
 
 int main(void) {

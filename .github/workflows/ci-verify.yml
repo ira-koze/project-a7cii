@@ -109,6 +109,9 @@ jobs:
       - name: Verify Wave 45.1 Read-Only Camera MCP Server & CT6 Pilot-AP Preflight Suite
         run: python3 -B tools/tests/test_a7cii_camera_mcp.py
 
+      - name: Verify Wave 45.2 Freestanding Builder Compiler Flags (-fno-builtin / -ffreestanding)
+        run: python3 -B tools/tests/test_freestanding_builder_flags.py
+
       - name: Verify Wave 45 Clean-Room Ver. 2.01 Multi-Build Relocation Engine
         run: python3 -B tests/test_relocate_build_profile.py
 

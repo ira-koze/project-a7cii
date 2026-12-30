@@ -67,7 +67,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 115-builder DAG covering all 163 unique CUSTOM_PINS designs (393/393 pins).
+# Authoritative 116-builder DAG covering all 164 unique CUSTOM_PINS designs (396/396 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -102,6 +102,7 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_main_control_v2.py", ["main_control_c2_v2"]),
     (1, "build_sleeper_pack_v1.py", ["sleeper_pack_c2_v1"]),
     (1, "build_battery_ui_v1.py", ["battery_ui_c2_v1"]),
+    (1, "build_auto_eshutter_v1.py", ["auto_eshutter_c2_v1"]),
     (1, "build_cinema_pro_pack_v1.py", ["cinema_pro_pack_c2_v1"]),
     (1, "build_frontier_cinema_v1.py", ["frontier_cinema_c2_v1"]),
     (1, "build_bitrate_4k_pro_v1.py", ["bitrate_4k_pro_c2_v1"]),
@@ -245,6 +246,7 @@ MENUS_ONLY_BUILDERS = [
     "build_main_control_v2.py",
     "build_sleeper_pack_v1.py",
     "build_battery_ui_v1.py",
+    "build_auto_eshutter_v1.py",
     "build_big6_pro_v1.py",
     "build_cinema_pro_pack_v1.py",
     "build_frontier_cinema_v1.py",

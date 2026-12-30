@@ -48,6 +48,7 @@ typedef u64   (*sc_alloc_t)(u32 size, u32 *handle);
 typedef u64   (*sc_free_t)(u32 handle);
 typedef u32   (*sc_xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
 typedef int   (*sc_ccache_t)(int dir, u64 addr, u32 size);
+typedef int   (*sc_dmmcp_t)(int mode, int op, u64 *ptr, u32 size);
 typedef int   (*pt_attr_init_t)(void *attr);
 typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
@@ -165,11 +166,13 @@ _Static_assert(sizeof(struct anib_data) <= 4096u, "anib_data must fit in 4 KB pa
 
 struct anib_cp_io {
     u32 verified_uipc_slot;
+    u64 verified_dmm_buf;
 #ifndef HOST_TEST
     sc_alloc_t  alloc;
     sc_free_t   dfree;
     sc_xfer_t   xfer;
     sc_ccache_t ccache;
+    sc_dmmcp_t  dmm_cp;
     u32         dmm_handle;
     u64         dma_phys;
     i64         fd_mem;
@@ -460,12 +463,14 @@ static u32 an_cp_open(volatile struct anib_data *d, struct anib_cp_io *io) {
         !an_check_words(sb + LIBSC_ALLOC,  G_SC_ALLOC,  4u) ||
         !an_check_words(sb + LIBSC_FREE,   G_SC_FREE,   4u) ||
         !an_check_words(sb + LIBSC_CCACHE, G_SC_CCACHE, 4u) ||
+        !an_check_words(sb + LIBSC_DMMCP,  G_SC_DMMCP,  4u) ||
         !an_check_words(sb + LIBSC_XFER,   G_SC_XFER,   4u)) {
         return ANIBIS_ERR_NO_SENCORE;
     }
     io->alloc  = (sc_alloc_t)(sb + LIBSC_ALLOC);
     io->dfree  = (sc_free_t)(sb + LIBSC_FREE);
     io->ccache = (sc_ccache_t)(sb + LIBSC_CCACHE);
+    io->dmm_cp = (sc_dmmcp_t)(sb + LIBSC_DMMCP);
     io->xfer   = (sc_xfer_t)(sb + LIBSC_XFER);
 
     io->dmm_yielded = scope_dmm_yield_acquire((sdy_u64)H.base);
@@ -616,6 +621,63 @@ static int an_cp_cache_invalidate(struct anib_cp_io *io, u32 addr, u32 len) {
     return (io->ccache(1, lo, n) == 0) ? 1 : 0;
 }
 
+/* Silicon-proven coherent CP-side SenSlave WR (sen_control_dmm_cp mode=1 op=1/8):
+ * Allocates a DMA-writable CP DMM staging buffer (~0x36900000), DMA-writes + readback-verifies
+ * the 16-byte UIPC node window, and commits via CP's own Cortex-R5 memcpy(dst, buf, 16) —
+ * bypassing Ver. 2.01 AP-DMA rejection on runtime heap slot uipc_node+0x14 (0x01d005d4)! */
+static int an_cp_dmm_write_16(volatile struct anib_data *d, struct anib_cp_io *io,
+                              u32 dst, const u8 src16[16]) {
+    if (!io->dmm_cp || io->verified_uipc_slot == 0u || dst != io->verified_uipc_slot) {
+        if (d) d->fence_rejects++;
+        return 0;
+    }
+    if ((dst & 3u) != 0u || dst < ANIBIS_CP_RAM_LO || (u64)dst + 16ULL > ANIBIS_CP_RAM_HI) return 0;
+
+    u64 buf = (u64)dst;
+    if (io->dmm_cp(1, 1, &buf, 16u) != 0) return 0;
+    if (buf < (u64)ANIBIS_CP_RAM_LO || buf + 16ULL > (u64)ANIBIS_CP_DMM_HI) return 0;
+
+    io->verified_dmm_buf = buf;
+    if (!anib_cp_dmm_buf_allowed(buf, 16u, io->verified_dmm_buf)) {
+        io->verified_dmm_buf = 0ULL;
+        if (d) d->fence_rejects++;
+        return 0;
+    }
+
+    u64 lo = buf & ~63ULL;
+    u64 hi = (buf + 16ULL + 63ULL) & ~63ULL;
+    u32 n  = (u32)(hi - lo);
+    u32 off = (u32)(buf - lo);
+    int ok = 0;
+    if (n <= 4096u) {
+        int prep_ok = 1;
+        if (off != 0u || off + 16u != n) {
+            if (io->ccache(0, lo, n) != 0 || io->xfer(0u, lo, io->dma_phys, n) != 0u) prep_ok = 0;
+            else AN_DSB_SY();
+        }
+        if (prep_ok) {
+            for (u32 i = 0u; i < 16u; i++) io->dma_buf[off + i] = src16[i];
+            AN_DSB_SY();
+            if (io->xfer(1u, io->dma_phys, lo, n) == 0u && io->ccache(1, lo, n) == 0) {
+                /* Raw readback of staging buffer before committing to CP heap! */
+                if (io->xfer(0u, lo, io->dma_phys, n) == 0u) {
+                    AN_DSB_SY();
+                    u8 rb[16];
+                    for (u32 i = 0u; i < 16u; i++) rb[i] = io->dma_buf[off + i];
+                    if (an_eq(rb, src16, 16u)) ok = 1;
+                }
+            }
+        }
+    }
+    io->verified_dmm_buf = 0ULL;
+    if (!ok) return 0;
+
+    u64 dummy = (u64)dst;
+    if (io->dmm_cp(1, 8, &dummy, 16u) != 0) return 0;
+    if (d) d->dma_writes++;
+    return 1;
+}
+
 static int an_spawn_worker(volatile struct anib_data *d) {
     dlsym_t sym = an_get_dlsym();
     if (!sym) { d->err = ANIBIS_ERR_PTHREAD; return 0; }
@@ -670,6 +732,8 @@ static int  an_cp_trigger_clean(struct anib_cp_io *io, u32 addr, u32 len);
 static int  an_cp_peek_raw32(struct anib_cp_io *io, u32 addr, u32 *out);
 static int  an_cp_poke_raw32(volatile struct anib_data *d, struct anib_cp_io *io, u32 addr, u32 val);
 static int  an_cp_cache_invalidate(struct anib_cp_io *io, u32 addr, u32 len);
+static int  an_cp_dmm_write_16(volatile struct anib_data *d, struct anib_cp_io *io,
+                               u32 dst, const u8 src16[16]);
 static int  an_spawn_worker(volatile struct anib_data *d);
 #endif
 
@@ -753,31 +817,38 @@ static int an_try_cp_icache_flush(volatile struct anib_data *d, struct anib_cp_i
     an_zero(zeros, 64u);
     if (!an_cp_read(io, ANIBIS_CP_UIPC_HDL_VA, 4u, b4)) return 0;
     u32 uipc_node = an_rd32(b4);
-    if ((uipc_node & 3u) || uipc_node < ANIBIS_CP_RAM_LO || uipc_node + 0x20u >= ANIBIS_CP_RAM_HI) return 0;
+    if ((uipc_node & 3u) || uipc_node < ANIBIS_CP_RAM_LO || uipc_node + 0x24u >= ANIBIS_CP_RAM_HI) return 0;
 
     u32 fn_slot = uipc_node + ANIBIS_CP_UIPC_FN_OFF;
     if (!an_cp_read(io, fn_slot, 4u, b4)) return 0;
     if (an_rd32(b4) != ANIBIS_CP_UIPC_STOCK_FN) return 0;
 
-    if (!an_cp_read(io, ANIBIS_CP_COLD_CAVE_VA, 64u, cold)) return 0;
-    if (!an_eq(cold, zeros, 64u)) return 0;
-
     an_zero(stub64, 64u);
     for (u32 i = 0u; i < 14u; i++) an_wr32(stub64 + i * 4u, ANIBIS_ICACHE_STUB[i]);
-    if (!an_cp_write_verify_64(d, io, ANIBIS_CP_COLD_CAVE_VA, stub64)) {
-        (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
-        return 0;
+
+    /* Coexist cleanly with cp_wake_heal: 0x00C2FF00 may be either all-zero stock OR already
+     * hold the exact identical 56 B ICIALLUIS+BPIALLIS tail-call stub left by Wake-Heal! */
+    if (!an_cp_read(io, ANIBIS_CP_COLD_CAVE_VA, 64u, cold)) return 0;
+    int cold_was_zero = an_eq(cold, zeros, 64u);
+    int cold_has_stub = an_eq(cold, stub64, 64u);
+    if (!cold_was_zero && !cold_has_stub) return 0;
+
+    if (cold_was_zero) {
+        if (!an_cp_write_verify_64(d, io, ANIBIS_CP_COLD_CAVE_VA, stub64)) {
+            (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
+            return 0;
+        }
     }
 
     if (!an_cp_read(io, ANIBIS_CP_RECEIPT_VA, 4u, b4)) {
-        (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
+        if (cold_was_zero) (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
         return 0;
     }
     u32 r_before = an_rd32(b4);
 
     io->verified_uipc_slot = fn_slot;
 
-    /* Raw-poke fn_slot -> 0x00C2FF00 WITHOUT calling ccache(0) mid-swap! */
+    /* Tier 1: Fast raw-poke fn_slot -> 0x00C2FF00 WITHOUT calling ccache(0) mid-swap! */
     int flushed = 0;
     int rp_ok = an_cp_poke_raw32(d, io, fn_slot, ANIBIS_CP_COLD_CAVE_VA);
     u32 rp_rb = 0u;
@@ -798,7 +869,7 @@ static int an_try_cp_icache_flush(volatile struct anib_data *d, struct anib_cp_i
         }
     }
 
-    /* Immediate raw-poke restore fn_slot -> 0x00BEF5C3 + invalidate + dual readback verify! */
+    /* Immediate restore after Tier 1 attempt + dual readback verify */
     int rest_ok = an_cp_poke_raw32(d, io, fn_slot, ANIBIS_CP_UIPC_STOCK_FN);
     u32 rest_rb = 0u, final_rb = 0u;
     int rest_rb_ok  = rest_ok ? an_cp_peek_raw32(io, fn_slot, &rest_rb) : 0;
@@ -814,17 +885,53 @@ static int an_try_cp_icache_flush(volatile struct anib_data *d, struct anib_cp_i
         final_rb_ok = an_cp_peek_raw32(io, fn_slot, &final_rb);
         rest_verified = (wr_ok && final_rb_ok && final_rb == ANIBIS_CP_UIPC_STOCK_FN) ? 1 : 0;
     }
-    if (rest_verified) {
+    if (!rest_verified) {
+        /* If Tier 1 rawpoke never took effect (e.g. Ver. 2.01 AP-DMA heap rejection),
+         * cached read confirms fn_slot is still stock 0x00BEF5C3 so Tier 2 can run cleanly. */
+        if (an_cp_read(io, fn_slot, 4u, b4) && an_rd32(b4) == ANIBIS_CP_UIPC_STOCK_FN) {
+            rest_verified = 1;
+        }
+    } else {
         if (!an_cp_read(io, fn_slot, 4u, b4) || an_rd32(b4) != ANIBIS_CP_UIPC_STOCK_FN) {
             rest_verified = 0;
         }
     }
 
+    /* Tier 2 (Silicon-Proven Ver. 2.01 Path): On physical ILCE-7CM2 hardware, direct AP-DMA
+     * writes to runtime heap uipc_node+0x14 (0x01d005d4) are silently ignored. Fall back to
+     * CP's own coherent SenSlave WR (sen_control_dmm_cp mode=1 op=1/8, Cortex-R5 memcpy)! */
+    if (!flushed && rest_verified) {
+        u8 node_orig[16], node_patch[16];
+        if (an_cp_read(io, fn_slot, 16u, node_orig) && an_rd32(node_orig) == ANIBIS_CP_UIPC_STOCK_FN) {
+            for (u32 i = 0u; i < 16u; i++) node_patch[i] = node_orig[i];
+            an_wr32(node_patch, ANIBIS_CP_COLD_CAVE_VA);
+            if (an_cp_dmm_write_16(d, io, fn_slot, node_patch)) {
+                if (an_cp_trigger_clean(io, ANIBIS_CP_RECEIPT_VA, 64u)) {
+                    for (u32 poll = 0u; poll < 4u; poll++) {
+                        if (an_cp_read(io, ANIBIS_CP_RECEIPT_VA, 4u, b4) && an_rd32(b4) > r_before) {
+                            flushed = 1;
+                            break;
+                        }
+                    }
+                }
+                int dmm_rest_ok = an_cp_dmm_write_16(d, io, fn_slot, node_orig);
+                int rb_stock = (an_cp_read(io, fn_slot, 4u, b4) && an_rd32(b4) == ANIBIS_CP_UIPC_STOCK_FN) ? 1 : 0;
+                if (!dmm_rest_ok || !rb_stock) {
+                    u8 stock_b[4];
+                    an_wr32(stock_b, ANIBIS_CP_UIPC_STOCK_FN);
+                    (void)an_cp_write_fenced(d, io, fn_slot, stock_b, 4u);
+                    rb_stock = (an_cp_read(io, fn_slot, 4u, b4) && an_rd32(b4) == ANIBIS_CP_UIPC_STOCK_FN) ? 1 : 0;
+                }
+                rest_verified = rb_stock;
+            }
+        }
+    }
+
     io->verified_uipc_slot = 0u;
 
-    /* CRITICAL FAIL-SAFE: ONLY zero 0x00C2FF00 once fn_slot == 0x00BEF5C3 is verified!
-     * Leaving the valid tail-call stub intact is safe; zeroing live code crashes CP! */
-    if (rest_verified) {
+    /* CRITICAL FAIL-SAFE: ONLY zero 0x00C2FF00 if it was originally zero AND fn_slot == 0x00BEF5C3
+     * is verified! Leaving the valid tail-call stub intact is safe; zeroing live code crashes CP! */
+    if (cold_was_zero && rest_verified) {
         (void)an_cp_write_fenced(d, io, ANIBIS_CP_COLD_CAVE_VA, zeros, 64u);
     }
     if (flushed && rest_verified) {
@@ -986,11 +1093,13 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
     }
     d->snap_valid = 1u;
 
-    /* Ordered install:
+    /* Ordered crash-proof install (ZERO stale-L1I window!):
      *   Step 1: Write & verify 64 B pure-data mailbox (0x001158C0)
-     *   Step 2: Write & verify 52 B executable Thumb-2 hook (0x00C2FF40)
-     *   Step 3: Write & verify 4 B b.w #0x00C2FF40 at 0x00ab7afa (via 64 B line RMW)
-     *   Step 4: Hardware receipt-verified CP L1 I-cache + branch predictor flush!
+     *   Step 2: Write & verify 56 B zero-clobber executable Thumb-2 hook (0x00C2FF40)
+     *   Step 3: Pre-branch CP L1 I-cache flush -> guarantees 0x00C2FF40 is live in L1I
+     *           BEFORE 0x00ab7afa ever jumps to it (0 stale-zero execution risk!)
+     *   Step 4: Write & verify 4 B b.w #0x00C2FF40 at 0x00ab7afa (via 64 B line RMW)
+     *   Step 5: Post-branch CP L1 I-cache flush -> activates 0x00ab7afa immediately!
      * Any failure rolls back ALL cache lines cleanly from snapshot! */
     u8 mb64[64], cave64[64], patched_site[64];
     u32 next_seq = d->mb_seq + 1u;
@@ -1005,6 +1114,11 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
         an_rollback_from_snap(d, &io, 0);
         an_cp_close(&io);
         return ANIBIS_ERR_VERIFY;
+    }
+    if (!an_try_cp_icache_flush(d, &io)) {
+        an_rollback_from_snap(d, &io, 0);
+        an_cp_close(&io);
+        return ANIBIS_ERR_ICACHE;
     }
     if (!an_cp_write_verify_64(d, &io, ANIBIS_CP_SITE_LINE_VA, patched_site)) {
         an_rollback_from_snap(d, &io, 1);

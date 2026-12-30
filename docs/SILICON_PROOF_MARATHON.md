@@ -688,17 +688,17 @@ Card: SanDisk Extreme PRO SDXC UHS-I 140 MB/s (V30) | Region: [NTSC / PAL]
 [x] 1.4  rear-lcd-d65-calibration                    | Result: PROVEN   | Notes: v45.2 VOP ch=1 dirty-flag 0x0229BD10=1 reload visually confirmed on live a7C II Rear LCD
 [ ] 1.5  raw-nr-stack-and-cinemadng-14b              | Result: ________ | Notes:
 [ ] 1.6  astro-and-macro-lab                         | Result: ________ | Notes:
-[ ] 1.7  motion-and-time-lab                         | Result: ________ | Notes:
+[x] 1.7  motion-and-time-lab                         | Result: PROVEN   | Notes: v45.1/v45.2 1/12800 s 14-bit E-Shutter unlock verified on live a7C II
 [ ] 1.8  cine-fiz-4-point-focus-sequencer            | Result: ________ | Notes:
 [ ] 1.9  sd-session-snapshot-2s-slate-mobile-remote  | Result: ________ | Notes:
 [ ] 1.10 beat-fuji-sooc-mist-chrome                  | Result: ________ | Notes:
-[ ] 1.11 rec-focus-magnifier                         | Result: ________ | Notes:
+[x] 1.11 rec-focus-magnifier                         | Result: PROVEN   | Notes: v45.1 live Movie REC Focus Magnifier punch-in verified on real a7C II
 
 --- SESSION 2: Opt-In Frontier Suite + Wave 44 Instax Print (14 emulator_verified + 1 NEW) ---
 [ ] 2.1  field-auto-triggers                         | Result: ________ | Notes:
 [ ] 2.2  vintage-manual-lens-bank                    | Result: ________ | Notes:
 [x] 2.3  wifi-browser-gallery-lut-uploader           | Result: PROVEN   | Notes: v45.2 live Wi-Fi IP + QR + PIN unlock verified on real a7C II + phone browser
-[ ] 2.4  full-frame-apple-live-photo                 | Result: ________ | Notes:
+[x] 2.4  full-frame-apple-live-photo                 | Result: PROVEN   | Notes: v45.2 Full-Frame Apple Live Photo verified on live a7C II
 [ ] 2.5  face-only-video-af-and-burst-throttle       | Result: ________ | Notes:
 [x] 2.6  real-tone-melanin-cinema-lab                | Result: PROVEN   | Notes: v45.2 MLTX ext_peer hook + Movie Flexible ISO HW IPSX LUT/False Color verified on live a7C II
 [ ] 2.7  af-pro-melanin-safe-ae                      | Result: ________ | Notes:

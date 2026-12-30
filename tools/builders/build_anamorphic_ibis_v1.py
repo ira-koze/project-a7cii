@@ -114,6 +114,7 @@ LIBOBJ_IMPL          = 0x002EC9B8
 LIBSC_ALLOC          = 0x0000EDA0
 LIBSC_FREE           = 0x0000EFA4
 LIBSC_CCACHE         = 0x00013B9C
+LIBSC_DMMCP          = 0x00013C80
 LIBSC_XFER           = 0x00013D90
 
 # Verified Ver. 2.01 CP (cpapp-b.bin, base 0x00108000) addresses & exact stock bytes
@@ -254,6 +255,7 @@ def verify_source_invariants():
     assert "an_read_rec_status" in blk, "Missing REC guard!"
     assert "an_rollback_from_snap" in blk, "Missing snapshot rollback!"
     assert "an_cp_poke_raw32" in blk and "an_cp_peek_raw32" in blk, "Missing raw-poke I-cache flush!"
+    assert "an_cp_dmm_write_16" in blk and "anib_cp_dmm_buf_allowed" in blk, "Missing SenSlave WR DMM I-cache fallback!"
     assert "natv_card_bus.h" in blk and "natv_publish_pill" in blk and "natv_clear_pill" in blk, "Missing NATV pill wiring!"
     print("  [SOURCE AUDIT] 0 /tmp/ paths, 0 CDNs, strict CP fence + raw-poke I-cache + NATV pill + REC guard verified!")
 
@@ -431,6 +433,7 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsen: Elf
         f"#define LIBSC_ALLOC          0x{LIBSC_ALLOC:x}UL",
         f"#define LIBSC_FREE           0x{LIBSC_FREE:x}UL",
         f"#define LIBSC_CCACHE         0x{LIBSC_CCACHE:x}UL",
+        f"#define LIBSC_DMMCP          0x{LIBSC_DMMCP:x}UL",
         f"#define LIBSC_XFER           0x{LIBSC_XFER:x}UL",
         f"static const u32 ANIBIS_ALIASES[{len(ALIASES)}] = {{ " + ", ".join(f"{a}u" for a in ALIASES) + " };",
         f"static const u32 G_DLSYM[4]      = {{ {fmt_u32(g_dlsym)} }};",
@@ -442,6 +445,7 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsen: Elf
         f"static const u32 G_SC_ALLOC[4]   = {{ {fmt_u32(libsen.words(LIBSC_ALLOC, 4))} }};",
         f"static const u32 G_SC_FREE[4]    = {{ {fmt_u32(libsen.words(LIBSC_FREE, 4))} }};",
         f"static const u32 G_SC_CCACHE[4]  = {{ {fmt_u32(libsen.words(LIBSC_CCACHE, 4))} }};",
+        f"static const u32 G_SC_DMMCP[4]   = {{ {fmt_u32(libsen.words(LIBSC_DMMCP, 4))} }};",
         f"static const u32 G_SC_XFER[4]    = {{ {fmt_u32(libsen.words(LIBSC_XFER, 4))} }};",
         "static const struct anib_label_slot ANIBIS_LABELS[ANIBIS_NLABELS] = {",
     ]

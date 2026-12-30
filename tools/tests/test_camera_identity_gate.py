@@ -1886,7 +1886,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertIn((lv, des), specs, f"missing readback expectation for L{lv}:{des}")
 
         # Validate every entry strictly for structural clean-room schema, uniqueness & 64-hex SHA-256 digests
-        self.assertEqual(len(specs), 69, f"expected 69 designs (65 L36 + 4 L18), got {len(specs)}")
+        self.assertEqual(len(specs), 70, f"expected 70 designs (65 L36 + 5 L18), got {len(specs)}")
         base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "relptrs", "trees", "pointer_count", "tree_count"}
         opt_36_keys = {"libobj_hooks", "libobj_guards"}
         allowed_18_keys = {"level", "design", "library", "guards", "sites", "section_counts"}
@@ -2145,13 +2145,16 @@ class TestCameraIdentityGate(unittest.TestCase):
                 txt = _strip_comments(hdr.read_text(encoding="utf-8", errors="replace"))
                 av = _parse_sites_full(_brace_body(txt, r"struct\s+mp_site\s+mp_av\s*\[[^\]]*\]\s*=\s*\{"))
                 lm = _parse_sites_full(_brace_body(txt, r"struct\s+mp_site\s+mp_lm\s*\[[^\]]*\]\s*=\s*\{"))
+                ld = _parse_sites_full(_brace_body(txt, r"struct\s+mp_site\s+mp_ld\s*\[[^\]]*\]\s*=\s*\{")) if re.search(r"struct\s+mp_site\s+mp_ld\s*\[", txt) else []
                 exp_g = (
                     [["av", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "av", i, "guard", o, l, hx)] for i, (o, l, k, hx) in enumerate(av) if k == 0]
                     + [["lm", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "lm", i, "guard", o, l, hx)] for i, (o, l, k, hx) in enumerate(lm) if k == 0]
+                    + [["ld", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "ld", i, "guard", o, l, hx)] for i, (o, l, k, hx) in enumerate(ld) if k == 0]
                 )
                 exp_s = (
                     [["av", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "av", i, "site", o, l, hx)] for i, (o, l, k, hx) in enumerate(av) if k == 1]
                     + [["lm", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "lm", i, "site", o, l, hx)] for i, (o, l, k, hx) in enumerate(lm) if k == 1]
+                    + [["ld", i, f"0x{o:x}", l, CIG.compute_l18_row_digest(des, "ld", i, "site", o, l, hx)] for i, (o, l, k, hx) in enumerate(ld) if k == 1]
                 )
                 self.assertEqual(spec["guards"], exp_g, f"L18 guards/digest mismatch for {des}")
                 self.assertEqual(spec["sites"], exp_s, f"L18 sites/digest mismatch for {des}")
@@ -2159,15 +2162,18 @@ class TestCameraIdentityGate(unittest.TestCase):
                 syn_g18 = (
                     [("av", i, _c_hex_u64(o), l, "SAME", hx) for i, (o, l, k, hx) in enumerate(av) if k == 0]
                     + [("lm", i, _c_hex_u64(o), l, "SAME", hx) for i, (o, l, k, hx) in enumerate(lm) if k == 0]
+                    + [("ld", i, _c_hex_u64(o), l, "SAME", hx) for i, (o, l, k, hx) in enumerate(ld) if k == 0]
                 )
                 syn_s18 = (
                     [("av", i, _c_hex_u64(o), l, "STOCK", hx) for i, (o, l, k, hx) in enumerate(av) if k == 1]
                     + [("lm", i, _c_hex_u64(o), l, "STOCK", hx) for i, (o, l, k, hx) in enumerate(lm) if k == 1]
+                    + [("ld", i, _c_hex_u64(o), l, "STOCK", hx) for i, (o, l, k, hx) in enumerate(ld) if k == 1]
                 )
                 syn_raw18 = self._build_raw_l18(
                     des,
                     guards=syn_g18,
                     sites=syn_s18,
+                    has_data_segment=bool(ld),
                     library=spec["library"],
                     map_start=rand_app_lo,
                     map_end=rand_app_hi,
@@ -2175,10 +2181,10 @@ class TestCameraIdentityGate(unittest.TestCase):
                 ok_syn18, msg_syn18 = CIG.verify_raw_readback_guards_and_sites(
                     18, des, syn_raw18, self._parse_readcheck_like_ct6(18, syn_raw18), spec
                 )
-                self.assertTrue(ok_syn18, f"69-design L18 self-consistency failed for {des}: {msg_syn18}")
+                self.assertTrue(ok_syn18, f"70-design L18 self-consistency failed for {des}: {msg_syn18}")
                 verified_69 += 1
 
-        self.assertEqual(verified_69, 69)
+        self.assertEqual(verified_69, 70)
 
         # Real saved L36 midi_fiz_c2_v1 result cross-check (if present locally)
         real_midi = ct6_dir.parents[2] / "camera_private" / "CT6_20261226T182712Z_level36_run_midi_fiz_c2_v1" / "readcheck_result.txt"

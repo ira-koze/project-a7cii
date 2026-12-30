@@ -2,7 +2,7 @@
 
 # Feature guide
 
-**[Search all 69 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
+**[Search all 70 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
 
 | Label | What the project checked |
 | --- | --- |
@@ -91,7 +91,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 </details>
 
 <details>
-<summary><strong>Stills and RAW files</strong> (8)</summary>
+<summary><strong>Stills and RAW files</strong> (9)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -100,9 +100,10 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Pixel Shift](https://ira-koze.github.io/project-a7cii/#feature-zero-nvram-pixel-shift) | Camera tested |
 | [RAW stacking and CinemaDNG](https://ira-koze.github.io/project-a7cii/#feature-raw-nr-stack-and-cinemadng-14b) | Software tested |
 | [Macro and night photography](https://ira-koze.github.io/project-a7cii/#feature-astro-and-macro-lab) | Software tested |
-| [Time-lapse and long exposures](https://ira-koze.github.io/project-a7cii/#feature-motion-and-time-lab) | Software tested |
+| [Time-lapse and long exposures](https://ira-koze.github.io/project-a7cii/#feature-motion-and-time-lab) | Camera tested |
 | [Automatic photo triggers](https://ira-koze.github.io/project-a7cii/#feature-field-auto-triggers) | Software tested |
-| [Apple Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Software tested |
+| [Apple Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Camera tested |
+| [Electronic shutter in AUTO mode](https://ira-koze.github.io/project-a7cii/#feature-auto-mode-electronic-shutter) | Software tested |
 
 </details>
 

@@ -69,6 +69,7 @@ typedef unsigned long long ai_u64;
 #define ANIBIS_CP_RECEIPT_VA    0x00117380u
 #define ANIBIS_CP_RAM_LO        0x00108000u
 #define ANIBIS_CP_RAM_HI        0x10000000u
+#define ANIBIS_CP_DMM_HI        0x80000000u /* Ver. 2.01 CP SenSlave WR staging ceiling (e.g. 0x36900000) */
 
 /* Peer dsqmenu_c2_v2 ABI (Ver. 2.01) */
 #define ANIBIS_PEER_DSQ_LEAF    0x05A10C08ULL
@@ -325,6 +326,15 @@ static inline int anib_cp_write_allowed(ai_u32 addr, ai_u32 len, ai_u32 verified
         return 1;
     }
     return 0;
+}
+
+/* Strict whitelist fence for transient CP SenSlave WR DMM staging buffer returned by
+ * sen_control_dmm_cp(1, 1, &buf, 16) (proven on Ver. 2.01 silicon: buf ~= 0x36900000). */
+static inline int anib_cp_dmm_buf_allowed(ai_u64 buf, ai_u32 len, ai_u64 verified_dmm_buf) {
+    if (verified_dmm_buf == 0ULL || len == 0u || len > 64u) return 0;
+    if (buf != verified_dmm_buf) return 0;
+    if (buf < (ai_u64)ANIBIS_CP_RAM_LO || buf + (ai_u64)len > (ai_u64)ANIBIS_CP_DMM_HI) return 0;
+    return 1;
 }
 
 /* Format concise OSD toast string for active Anamorphic IBIS state */

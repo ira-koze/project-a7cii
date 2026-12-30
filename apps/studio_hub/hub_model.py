@@ -36,8 +36,8 @@ TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 393  # Wave 45 unified pin set (393 SHA-256 verified .so helpers)
-MIN_FLAGSHIP_HELPERS = 243
+EXPECTED_HELPERS_TOTAL = 396  # Wave 45.3 unified pin set (396 SHA-256 verified .so helpers)
+MIN_FLAGSHIP_HELPERS = 246
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
     "og6k30p_scope",
@@ -625,6 +625,17 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         label="3rd-Party Battery % Display Fix",
         short_label="Battery % Fix",
         description="Restores real percentage readout & clears caution nag while keeping charging/thermal 100% stock.",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~4 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="auto_eshutter",
+        cli_flag="--no-auto-eshutter",
+        category="ergonomics",
+        label="Electronic Shutter & Silent Mode in AUTO",
+        short_label="AUTO E-Shutter",
+        description="Unlocks Electronic Shutter, Silent Mode, and Shutter Type custom key in AUTO (iAUTO) mode with Flash & Long Exposure NR safeguards intact.",
         hw_tag="AP / L19",
         ram_impact="+1 step · ~4 KB",
         step_weight=1,
@@ -1323,6 +1334,7 @@ FILM_STILLS_KEEP_MODULES: frozenset[str] = frozenset({
     "fx3",
     "sleepers",
     "battery",
+    "auto_eshutter",
     "evf_auto_debounce",
     "proxy_autogate",
     "session_snap",
@@ -2200,6 +2212,8 @@ def _append_core_ergonomics(raw: list[tuple[int, str, str, str, str]], cfg: Suit
         raw.append((19, "sleeper_pack_c2_v1", "AP", "ergonomics", "14 Non-Licensed Cinema & AF Sleepers Pack"))
     if "battery" not in d:
         raw.append((19, "battery_ui_c2_v1", "AP", "ergonomics", "3rd-Party Battery % Restore & Caution Suppress"))
+    if "auto_eshutter" not in d:
+        raw.append((19, "auto_eshutter_c2_v1", "AP", "ergonomics", "Electronic Shutter & Silent Mode in AUTO (iAUTO)"))
     if "big6_pro" not in d:
         raw.append((19, "big6_pro_c2_v1", "AP", "ergonomics", "Big6 Pro UX (HOME CK, Movie Fn Swipe, Focus/Zoom Presets)"))
     if "cinema_pro" not in d:
@@ -4088,6 +4102,7 @@ _MODULE_SUMMARIES = {
     "main_ctrl": "Put scopes and Open Gate controls on the camera’s main screens.",
     "sleepers": "Add controls for frame markers, face memory, audio volume and playback.",
     "battery": "Show the battery percentage without changing charging or temperature controls.",
+    "auto_eshutter": "Use Electronic Shutter and Silent Mode in AUTO mode while keeping Flash and Long Exposure NR safeguards intact.",
     "cinema_pro": "Add shortcuts for the function menu, dials and monitor.",
     "frontier": "Use focus magnification in Bright Monitoring and add recall shortcuts.",
     "cinema_lab": "Group video settings, monitoring and optional tools in the camera menu.",

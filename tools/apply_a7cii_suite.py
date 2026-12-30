@@ -189,6 +189,10 @@ CUSTOM_PINS = {
     (20, "sleeper_pack_c2_v1"):          "b64dd45e7742755dfbce4ed24ac24f7ea1200c00fb19814fe0cfe360381cde50",
     (19, "battery_ui_c2_v1"):            "48294d631396f4dab09ca90656a3d9f79ee0af9d38390eb08bf0cca32b333f12",
     (20, "battery_ui_c2_v1"):            "75dc39f4a7588f609ea6232c6c3b0978c6dce8ef3eafd1ba35aec0ab6b864f42",
+    # Wave 45.3 (Discussion #22): Electronic Shutter & Silent Mode in AUTO / iAUTO (0 RX, 0 CP, 0 NVRAM, L18+L19+L20)
+    (18, "auto_eshutter_c2_v1"):         "2f9060f7fbe336b5fa050298eedfa187c9f4f4266f95d36263a61d18fcde83a0",
+    (19, "auto_eshutter_c2_v1"):         "eeb078e1f26883b76aa3d7cdbd28eaa1e7fdc0d61015ddf2cf8c3bb3ed34a4ad",
+    (20, "auto_eshutter_c2_v1"):         "ce1dde6bfc86370464e04508cd64bba4cdbe35eca4937833657cfb0af3dba9c8",
     (19, "big6_pro_c2_v1"):              "eeaa846acf5f19110ac64f2425508122ac6962d18cdf4fe56f5c7c28d58c4e6e",
     (20, "big6_pro_c2_v1"):              "2b927d0796d15514d53caa98084f50e359adefab43af2fc10579f102a82ebc59",
     (19, "cinema_pro_pack_c2_v1"):       "2681bc251d1de7d406d7aeaec902fb6cad332a5ddc0d940f4550b529fc2a77e1",
@@ -525,9 +529,9 @@ CUSTOM_PINS = {
     (36, "vintage_lens_c2_v1"):             "44bcffaad8f72b682a1f032aa37ce1d4ae362431d9ec23f8662db52de1cd0f9e",
     (37, "vintage_lens_c2_v1"):             "e4c1c7ced78b7429bfb7bc333720ac28c2d6668eb4194df325fb0c9e2d6b93c8",
     (38, "vintage_lens_c2_v1"):             "97f4b4ddde86c0160f737f1b10cad25ff5fc9cf52849d2bbf574918a88c04d98",
-    (36, "wifi_gallery_c2_v1"):             "6f0a9fc8642b6e1e831da734d77cfdce5d3f50165e6bc7239be5ca93a6d80335",
-    (37, "wifi_gallery_c2_v1"):             "fed819566154563cd6fa6498fcab85e067c17bfe8b5c0d85fdf550b01de09b25",
-    (38, "wifi_gallery_c2_v1"):             "e22bea927cb79d3ffde1c9714a4b33f6e1533ba6131b07febbf35d54022a2aea",
+    (36, "wifi_gallery_c2_v1"):             "69ae7f95bea10dabe92c96be850110bd1a4fb3495bb9918974350112c56a1bbb",
+    (37, "wifi_gallery_c2_v1"):             "06cb92cab697db6c4c9aec51979053ca9e62cb034b2e12dc531d96d7e3deb417",
+    (38, "wifi_gallery_c2_v1"):             "f7dd6e171073674c35cf89c4cb5375bab926f7c332a82d6cd54b3d33f51b9259",
     (36, "apple_live_photo_c2_v1"):         "943ff55454ced63ddfac5c35839da018ca63201e9fe0d483f120b5e4cc3a5cc2",
     (37, "apple_live_photo_c2_v1"):         "fcf25b85f409d0f4c21a9d87ccf2b1779c0c9a99405c2fbcb7686c31b0be77fd",
     (38, "apple_live_photo_c2_v1"):         "c469eb5f9215dadfdd18bccb82f40c05c94f1fe41478e1b2a4f627abae08c24c",
@@ -551,9 +555,9 @@ CUSTOM_PINS = {
     (36, "srt_stream_c2_v1"):               "4679708400d79fb479fb3175dbe95efa27e120be873553798fdff39d4db79579",
     (37, "srt_stream_c2_v1"):               "873dfbd00aa03ae9d972fb34c68d5e6c0533e5513e49df18be9e898169ce1030",
     (38, "srt_stream_c2_v1"):               "bb892496194dd4e4516777a58137d12f5035e56b071ca3ee39e9983af0ef41f7",
-    (36, "anamorphic_ibis_c2_v1"):          "54cb1877bff68bcddfaa0950e52224482e748c3d8ca497c1d387f5e88a07a634",
-    (37, "anamorphic_ibis_c2_v1"):          "6630c2791dd41977ed1373134246c147dfcd1f0bfbdad1d6d223bc2e4566a0ac",
-    (38, "anamorphic_ibis_c2_v1"):          "bbeeea06bb7271c5b8312a44b2868b5720adc3fcc827b6ffe2ca8931cb19e995",
+    (36, "anamorphic_ibis_c2_v1"):          "18b53644e9cc0f6c2a260660ed80ab752ce93d38efb1a078ae413ddaba37ee35",
+    (37, "anamorphic_ibis_c2_v1"):          "f98083dc26d32d13f3eae3e6bb76bc23843504d3ab38a08fac293b7967bdfbcf",
+    (38, "anamorphic_ibis_c2_v1"):          "5a9d364e89e2965e746c0f52b98995d92e6a5d90ac754abd88a5edd067660041",
     # Wave 43.0: Default-ON Live REC Focus Magnifier (0x059F @ 0x05AB4BC8, G01 #17, 200 B AP cave 0x01654800, NATV_SRC=56) + Opt-In Frontier TC Jam-Sync (0x026C, G04 #15, NATV_SRC=57), FreeD D1 60Hz VP + camdkit (0x03F9, G04 #16, NATV_SRC=58), & USB-C MIDI FIZ Deck (0x0319, G04 #17, NATV_SRC=59)
     (36, "rec_mag_c2_v1"):                  "e10e47087141a666f4967892412ee9e108e39ec61584622f96ee3309fda9de66",
     (37, "rec_mag_c2_v1"):                  "a2d1f5fc76ae6fb1ad032a88ee2e202a329e4ad14ecb90d8addfff15e99205d3",
@@ -1682,6 +1686,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-main-ctrl", action="store_true", help="Skip Main Control Cinema UX v2 + Big6 Touch/Fn/Custom Key pack")
     ap.add_argument("--no-sleepers", action="store_true", help="Skip 14 Verified Non-Licensed Cinema/AF Sleepers Pack")
     ap.add_argument("--no-battery", action="store_true", help="Skip 3rd-party battery %% display restore + caution nag fix")
+    ap.add_argument("--no-auto-eshutter", action="store_true", help="Skip Electronic Shutter & Silent Mode in AUTO (iAUTO) unlock")
     ap.add_argument("--no-big6-pro", action="store_true", help="Skip Big6 Pro UX (1-button HOME Custom Key, Swipe Down Movie Fn, Preset Focus/Zoom 1..5)")
     ap.add_argument("--no-cinema-pro", action="store_true", help="Skip Cinema Pro Gems Pack (11 non-licensed FX3/FX2/a1II cinema unlocks)")
     ap.add_argument("--no-frontier", action="store_true", help="Skip Frontier Cinema Pack (Bright Mon Focus Mag, S1/S2 Recall Custom Hold, Audio Level Display, 20s Power Save)")
@@ -1874,6 +1879,8 @@ def build_plan(args, OG) -> list:
                     "14 Non-Licensed Sleepers (Wave 11): dead MonOffDurRec removed, Shoot Timing Display Stills-only gated, 16:9 Marker, Preset Focus/Zoom, Face Mem, WB Size, Audio Vol 0-5, Vert HUD, Power OFF w/ Mon, Top Image, Index 12/25, Touch PB-Only")
     BATTERY_STEP = (19, "battery_ui_c2_v1", CUSTOM_PINS[(19, "battery_ui_c2_v1")], "level1920",
                     "3rd-Party Battery UI Fix: restore real % display + suppress 0x450 caution nag (keeps charging & thermal safety 100% stock)")
+    AUTO_ESHUTTER_STEP = (19, "auto_eshutter_c2_v1", CUSTOM_PINS[(19, "auto_eshutter_c2_v1")], "level1920",
+                          "Electronic Shutter & Silent Mode in AUTO (iAUTO): lifts legacy BEFORE_RS_MODEL exclusion rule (0 RX, 0 CP, 0 NVRAM)")
     BIG6_PRO_STEP = (19, "big6_pro_c2_v1", CUSTOM_PINS[(19, "big6_pro_c2_v1")], "level1920",
                      "Big6 Pro UX + Cinema Custom Keys & Fn (Wave 11): Swipe Down on Movie Fn + 1-button HOME Custom Key + Swipe-Up dismiss, Preset Focus/Zoom 1..5, Audio Vol")
     CINEMA_PRO_STEP = (19, "cinema_pro_pack_c2_v1", CUSTOM_PINS[(19, "cinema_pro_pack_c2_v1")], "level1920",
@@ -2420,6 +2427,8 @@ def build_plan(args, OG) -> list:
             steps.append(SLEEPER_STEP)
         if not args.no_battery:
             steps.append(BATTERY_STEP)
+        if not args.no_auto_eshutter:
+            steps.append(AUTO_ESHUTTER_STEP)
         if not args.no_big6_pro:
             steps.append(BIG6_PRO_STEP)
         if not args.no_cinema_pro:
@@ -2575,6 +2584,8 @@ def build_plan(args, OG) -> list:
             steps.append(SLEEPER_STEP)
         if not args.no_battery:
             steps.append(BATTERY_STEP)
+        if not args.no_auto_eshutter:
+            steps.append(AUTO_ESHUTTER_STEP)
         if not args.no_big6_pro:
             steps.append(BIG6_PRO_STEP)
         if not args.no_cinema_pro:

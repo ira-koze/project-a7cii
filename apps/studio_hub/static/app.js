@@ -2227,7 +2227,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 393);
+        const expected = Number(ws.helpers_expected || 396);
         if (!needsSetup && state.activeJobKind !== "workspace_setup_run") {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -2242,7 +2242,7 @@
           $("ws-status-badge").textContent = `${built} / ${expected} built`;
           $("ws-chk-upstream").textContent = `${ws.upstream_present && ws.runtime_patches_ok ? "✓" : "○"} Upstream USB transport (a7cii-open-gate-test)`;
           $("ws-chk-fw").textContent = `${ws.firmware_unpacked ? "✓" : "○"} Official Sony Ver. 2.01 firmware unpacked locally`;
-          const minFlagship = Number(ws.helpers_min_flagship || 243);
+          const minFlagship = Number(ws.helpers_min_flagship || 246);
           $("ws-chk-helpers").textContent = `${built >= minFlagship ? "✓" : "○"} Compiled local helper_c2/*.so modules (${built} / ${expected})`;
           $("ws-cli-snippet").textContent = `${ws.cli_install_deps}\n${ws.cli_bootstrap}`;
           if (ws.expected_bodydata_sha256) {

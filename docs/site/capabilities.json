@@ -29,9 +29,9 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 69,
-    "camera_tested": 32,
-    "emulator_verified": 27,
+    "total": 70,
+    "camera_tested": 34,
+    "emulator_verified": 26,
     "lab_rd": 10
   },
   "capabilities": [
@@ -550,7 +550,7 @@
       "id": "motion-and-time-lab",
       "name": "Time-lapse and long exposures",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 27",
@@ -560,7 +560,7 @@
         "tools/src/motion_lab_neon.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_SILICON_30P_AND_MOTION_LAB.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Time-lapse and long exposures",
       "summary": "Smooth moving water, adjust exposure from day to night or shift focus over a time-lapse."
     },
@@ -1062,7 +1062,7 @@
       "id": "full-frame-apple-live-photo",
       "name": "Apple Live Photos",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1072,7 +1072,7 @@
         "tools/builders/build_apple_live_photo_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Apple Live Photos",
       "summary": "Pair a full-resolution photo with a short video for playback in Apple Photos."
     },
@@ -1279,6 +1279,22 @@
       "badge": "Software tested",
       "title": "USB MIDI lens control",
       "summary": "Use a compatible controller to adjust focus, iris and zoom on supported lenses."
+    },
+    {
+      "id": "auto-mode-electronic-shutter",
+      "name": "Electronic shutter in AUTO mode",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 45.3",
+      "source_files": [
+        "tools/builders/build_auto_eshutter_v1.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Electronic shutter in AUTO mode",
+      "summary": "Use Electronic Shutter and Silent Mode in AUTO mode while keeping Flash and Long Exposure NR safeguards intact."
     }
   ],
   "wave32_parity_blueprints": [
@@ -1319,5 +1335,5 @@
     }
   ],
   "release": "v45.2",
-  "updated": "2026-12-29"
+  "updated": "2026-12-30"
 }
