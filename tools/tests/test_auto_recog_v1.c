@@ -200,19 +200,20 @@ int main(void) {
         CHECK(ar_check_ring_box_fresh(trk_ring, face_ring, &prev_t, &ttl_t, &prev_f, &ttl_f) == 1u, "fresh trk_ring box detected");
     }
 
-    /* 2. Row 1 Auto All (Live): Times Square Car/Train hit in 500ms WITHOUT S1, locks on car! */
+    /* 2. Row 1 Auto All (Live): Silent primary Human dwell (800ms) -> probes Car/Train WITHOUT S1 & ZERO scan toast! */
     {
         ar_fsm_t fsm;
         ar_fsm_init(&fsm);
         ar_telemetry_t tel = { 2u, 0u, 0u, 0u, 0u, 0u, AR_SUBJ_HUMAN, AR_FACE_AF_ON };
         ar_actions_t act;
 
-        for (u32 t = 0u; t < AR_DWELL_TICKS - 1u; t++) {
+        for (u32 t = 0u; t < AR_PRIMARY_DWELL_TICKS - 1u; t++) {
             ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
-            CHECK(act.do_set_target == 0u, "Live holds during 500ms dwell without S1");
+            CHECK(act.do_set_target == 0u && act.do_toast_subject == 0u, "Live holds Human primary dwell silently");
         }
         ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
-        CHECK(act.do_set_target == 1u && act.new_target == AR_SUBJ_CAR_TRAIN, "Row 1 Live hits Car/Train in 500ms WITHOUT S1!");
+        CHECK(act.do_set_target == 1u && act.new_target == AR_SUBJ_CAR_TRAIN && act.do_toast_subject == 0u,
+              "Row 1 Live silently probes Car/Train WITHOUT S1 and WITHOUT scan toast spam!");
         tel.current_target = act.new_target;
 
         /* Times Square taxi appears -> tracking_on=1 locks onto Car/Train after 2 ticks */
@@ -310,10 +311,11 @@ int main(void) {
         tel.face_af_mode   = AR_FACE_AF_ON;
         tel.current_target = act.new_target;
 
-        for (u32 t = 0u; t < AR_DWELL_TICKS; t++) {
+        for (u32 t = 0u; t < AR_PRIMARY_DWELL_TICKS; t++) {
             ar_fsm_step(&fsm, AR_ROW_VEHICLES, 0u, 0u, &tel, &act);
         }
-        CHECK(act.do_set_target == 1u && act.new_target == AR_SUBJ_AIRPLANE, "cycles Car/Train -> Airplane without S1");
+        CHECK(act.do_set_target == 1u && act.new_target == AR_SUBJ_AIRPLANE && act.do_toast_subject == 0u,
+              "silently cycles Car/Train -> Airplane without S1");
         tel.current_target = act.new_target;
 
         tel.sysmode = 4u;
@@ -350,14 +352,14 @@ int main(void) {
     CHECK(g_host_spawns == 1u, "worker spawned once");
     CHECK(ar_get() == AR_ROW_AUTO_LIVE, "committed get returns Row 1");
 
-    for (u32 t = 0u; t < AR_DWELL_TICKS; t++) {
+    u32 toasts_after_commit = g_host_toasts;
+    for (u32 t = 0u; t < AR_PRIMARY_DWELL_TICKS; t++) {
         (void)ar_worker_tick(&g_ar_host_data);
     }
     CHECK(g_host_face_af_mode == AR_FACE_AF_ON && g_host_face_af_ipcs == 1u, "worker auto-enabled PRM 0x7C4 via PID 0x40E8");
     CHECK(g_host_cur_target == AR_SUBJ_CAR_TRAIN, "live worker switched Human -> Car/Train via PID 0x4103");
     CHECK(g_host_ipc_calls == 1u, "1 target IPC switch issued");
-    CHECK(g_host_last_prio == UX_PRIO_ACTION && strcmp(g_host_last_toast, "AI \xC2\xB7 CAR/TRAIN") == 0,
-          "emits UX_PRIO_ACTION 'AI · CAR/TRAIN' toast");
+    CHECK(g_host_toasts == toasts_after_commit, "ZERO background scan toast spam emitted during rotation!");
 
     /* Confirm lock emits UX_PRIO_ACTION 'AI · LOCKED CAR/TRAIN' */
     g_host_tracking = 1u;
@@ -377,6 +379,56 @@ int main(void) {
     CHECK(g_host_face_af_mode == AR_FACE_AF_OFF, "L38 teardown restores original Subject Recog AF Off");
     CHECK(g_ar_host_data.teardown_done == 1u, "teardown_done stamped");
     CHECK(g_ar_host_data.mode == AR_ROW_OFF, "mode reset to Off");
+
+    /* 6. Wave 45.1 S1/AF-ON Shutter-Priority Snap-to-Human & Hold Freeze in Live Modes */
+    {
+        ar_fsm_t fsm;
+        ar_fsm_init(&fsm);
+        ar_telemetry_t tel = { 2u, 0u, 0u, 0u, 0u, 0u, AR_SUBJ_HUMAN, AR_FACE_AF_ON };
+        ar_actions_t act;
+
+        /* Advance background scan all the way to Insect (pool[5]) with detected == 0 */
+        u32 total_toasts = 0u;
+        for (u32 t = 0u; t < 25u; t++) {
+            ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+            if (act.do_set_target) tel.current_target = act.new_target;
+            if (act.do_toast_subject) total_toasts++;
+        }
+        CHECK(total_toasts == 0u, "W45.1 0 scan toasts across full 6-subject background sweep");
+        CHECK(tel.current_target == AR_SUBJ_INSECT, "background probe reached Insect");
+
+        /* User half-presses S1 with no insect detected -> MUST instantly snap to Human & freeze! */
+        tel.s1_held = 1u;
+        ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+        CHECK(act.do_set_target == 1u && act.new_target == AR_SUBJ_HUMAN && act.do_toast_subject == 0u,
+              "W45.1 S1 press on empty Insect probe instantly snaps back to Human (pool[0])!");
+        tel.current_target = act.new_target;
+
+        for (u32 t = 0u; t < 30u; t++) {
+            ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+            CHECK(act.do_set_target == 0u && tel.current_target == AR_SUBJ_HUMAN,
+                  "W45.1 S1 hold freezes Human without jumping classes!");
+        }
+
+        /* Release S1, let Bird lock, then hold AF-ON across 30 ticks of occlusion -> MUST hold Bird! */
+        tel.s1_held = 0u;
+        while (tel.current_target != AR_SUBJ_BIRD) {
+            ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+            if (act.do_set_target) tel.current_target = act.new_target;
+        }
+        tel.face_detected = 1u;
+        ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+        ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+        CHECK(fsm.locked == 1u && act.do_toast_subject == 1u && act.toast_is_lock == 1u, "Bird locked");
+
+        tel.af_on_held    = 1u;
+        tel.face_detected = 0u; /* Talent/bird blinks or turns mid-burst while AF-ON held */
+        for (u32 t = 0u; t < 30u; t++) {
+            ar_fsm_step(&fsm, AR_ROW_AUTO_LIVE, 0u, 0u, &tel, &act);
+            CHECK(fsm.locked == 1u && act.do_set_target == 0u,
+                  "W45.1 AF-ON hold keeps Bird lock frozen across > 1.5s occlusion!");
+        }
+    }
 
     printf("test_auto_recog_v1: %d passed, %d failed\n", g_pass, g_fail);
     if (g_fail == 0) {

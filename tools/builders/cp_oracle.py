@@ -35,6 +35,10 @@ CP_BASE = 0x00108000
 RAM_END = 0x02800000
 SO_LO = 0x00109000      # Boot MMU @ 0x00108398: Strongly-Ordered RW (L2 = 0x001xx433, TEX=0, C=0, B=0, XN=1)
 SO_HI = 0x00128000
+RX_BOOT_LO = 0x00108000 # Boot stub page (attr=0x2, XN=0 during boot)
+RX_BOOT_HI = 0x00109000
+RX_LO = 0x00128000      # CP MMU segment +0x12c: .text RX (0x00128000..0x00c30000, attr=0xf, XN=0)
+RX_HI = 0x00C30000      # 0x00109000..0x00127fff & >=0x00c30000 have XN=1 (Execute-Never)!
 RO_LO = 0x00128000      # .text + .rodata (Normal WB RO)
 RO_HI = 0x010C7000
 MMIO_BASE = 0x90000000
@@ -126,6 +130,15 @@ class ReadOnlyFault(Exception):
         super().__init__(f"RO MEMORY WRITE FAULT @ PC=0x{pc:08x} '{insn_str}': addr=0x{addr:08x}")
         self.pc = pc
         self.addr = addr
+
+
+class ExecuteNeverFault(Exception):
+    def __init__(self, pc: int):
+        super().__init__(
+            f"PREFETCH ABORT (MMU XN=1 Execute-Never Fault) @ PC=0x{pc:08x}: "
+            f"outside CP executable .text [0x{RX_LO:08x}..0x{RX_HI:08x})"
+        )
+        self.pc = pc
 
 
 # ---------------------------------------------------------------------------
@@ -447,6 +460,8 @@ class ARMv7ROracleSim:
         return mn, "", False
 
     def _decode(self, pc: int) -> Tuple[str, str, int, bytes]:
+        if not ((RX_BOOT_LO <= pc < RX_BOOT_HI) or (RX_LO <= pc < RX_HI)):
+            raise ExecuteNeverFault(pc)
         key = (pc, self.thumb)
         hit = self._insn_cache.get(key)
         if hit is not None:

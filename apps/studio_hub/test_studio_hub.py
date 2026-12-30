@@ -73,7 +73,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "45.0")
+        self.assertEqual(M.APP_VERSION, "45.1")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -664,7 +664,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v45.0", html)
+        self.assertIn("v45.1", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -830,7 +830,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "45.0")
+        self.assertEqual(presets["app_version"], "45.1")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -1137,7 +1137,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "45.0")
+            self.assertEqual(data["app_version"], "45.1")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1612,7 +1612,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "45.0")
+            self.assertEqual(pdata["app_version"], "45.1")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -2032,7 +2032,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "45.0")
+        self.assertEqual(presets["app_version"], "45.1")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2641,11 +2641,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
 
             self.assertTrue(manifest["privacy_scrubbed"])
-            self.assertEqual(manifest["app_version"], "45.0")
+            self.assertEqual(manifest["app_version"], "45.1")
             self.assertEqual(manifest["nand_writes"], 0)
             self.assertEqual(manifest["nvram_writes"], 0)
 
-            self.assertEqual(env_sum["app_version"], "45.0")
+            self.assertEqual(env_sum["app_version"], "45.1")
             self.assertTrue(env_sum["os"]["system"])
             self.assertTrue(env_sum["python"]["version"])
             self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")

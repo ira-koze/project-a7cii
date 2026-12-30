@@ -1142,6 +1142,152 @@ static void test_13_wave24_hyperfocal_servo_and_dof(void) {
     g_inject_tick = 3; g_inject_kind = 8; /* User exits menu -> LiveView */
     CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u && g_host_data.hyp.locked == 1u && g_host_data.defer_fires == 1u,
         "Deferred Menu-exit Snap Hyperfocal fires automatically on LiveView return");
+
+    /* 13h. Wave 45.1 FE 24mm F1.4 GM high-gain XD Linear Motor + AF-C (-1) wakeup + 60ms Event 0x1D5 lag:
+     *      MUST calibrate ud_per_step from gentle initial probe and NEVER hit infinity rail! */
+    {
+        struct fr_hyp_ctrl hc;
+        struct fr_cmd cmd;
+        /* 24mm f/2.8 FF -> H = 7118 mm */
+        u32 h_mm = 0u, nr_mm = 0u, fr_mm = 0u;
+        (void)fr_calc_dof_mm(24u, 28u, 500u, 0u, &h_mm, &nr_mm, &fr_mm);
+        fr_hyp_ctrl_init(&hc, h_mm, 3000u, 0xFFFFFFFFu /* AF-C hidden -1 */, 0x8032u);
+        u32 pos = 3000u;          /* 0.35 m close focus; pos=10000 is INF, rail=10040 */
+        u32 rail_pos = 10040u;
+        u32 pos_hist[4] = { 3000u, 3000u, 3000u, 3000u }; /* 60ms (3-tick) Event 0x1D5 telemetry lag! */
+        int hit_rail = 0;
+        u32 max_step = 0u;
+        u32 st = FR_STEP_RUNNING;
+        for (u32 t = 0u; t < 180u && st == FR_STEP_RUNNING; t++) {
+            u32 delayed_pos = pos_hist[0];
+            u32 dist_mm;
+            if (t < 5u) {
+                dist_mm = 0xFFFFFFFFu; /* AF-C hidden distance before Event 0x1D5 wakes! */
+            } else if (delayed_pos >= 10000u) {
+                dist_mm = FR_HYP_DIST_INF_MM;
+            } else {
+                u64 ud = (u64)(10000u - delayed_pos) * 400ULL;
+                dist_mm = (ud == 0ULL) ? FR_HYP_DIST_INF_MM : (u32)(1000000000ULL / ud);
+            }
+            st = fr_hyp_ctrl_step(&hc, pos, dist_mm, 0x8032u, 0u, FR_ERR_OK, 20u, &cmd);
+            if (cmd.kind == FR_CMD_MF_STEP) {
+                if (cmd.step > max_step) max_step = cmd.step;
+                /* High-gain XD linear motor: 96 encoder counts per MF step! */
+                i64 np = (i64)pos + (i64)cmd.dir * (i64)cmd.step * 96LL;
+                if (np < 0) np = 0;
+                if (np >= (i64)rail_pos) { np = (i64)rail_pos; hit_rail = 1; }
+                pos = (u32)np;
+            } else if (cmd.kind == FR_CMD_MICRO_STEP) {
+                i64 np = (i64)pos + (i64)cmd.dir * 8LL;
+                if (np < 0) np = 0;
+                if (np >= (i64)rail_pos) { np = (i64)rail_pos; hit_rail = 1; }
+                pos = (u32)np;
+            }
+            pos_hist[0] = pos_hist[1];
+            pos_hist[1] = pos_hist[2];
+            pos_hist[2] = pos;
+        }
+        CHK(st == FR_STEP_DONE, "W45.1 high-gain 24mm GM + AF-C wakeup + 60ms lag locks cleanly");
+        CHK(hit_rail == 0 && pos < rail_pos, "W45.1 ZERO motor-limit rail hits despite 96 cps + 60ms lag!");
+        CHK(hc.wake_nudges >= 1u, "W45.1 issued gentle MF wake nudge while distance was -1");
+        CHK(max_step <= 8u, "W45.1 adaptive gain damped max MF step on high-gain prime");
+    }
+
+    /* 13i. Wave 45.1 Coarse E-Mount Distance LUT Quantization (24mm f/1.4, H=14.21m, LUT jumps 12m -> 18m -> INF) */
+    {
+        static const u32 k_lut_mm[9] = { 300u, 600u, 1200u, 2500u, 5000u, 8000u, 12000u, 18000u, FR_HYP_DIST_INF_MM };
+        struct fr_hyp_ctrl hc;
+        struct fr_cmd cmd;
+        u32 h_mm = 0u, nr_mm = 0u, fr_mm = 0u;
+        (void)fr_calc_dof_mm(24u, 14u, 1000u, 0u, &h_mm, &nr_mm, &fr_mm); /* H = 14211 mm */
+        fr_hyp_ctrl_init(&hc, h_mm, 100u, k_lut_mm[1], 0x8032u);
+        u32 pos = 100u; /* bucket = pos / 100 (0..8), rail at 850 */
+        int hit_rail = 0;
+        u32 final_dist = 0u;
+        u32 st = FR_STEP_RUNNING;
+        for (u32 t = 0u; t < 160u && st == FR_STEP_RUNNING; t++) {
+            u32 b = pos / 100u;
+            if (b > 8u) b = 8u;
+            final_dist = k_lut_mm[b];
+            st = fr_hyp_ctrl_step(&hc, pos, final_dist, 0x8032u, 0u, FR_ERR_OK, 20u, &cmd);
+            if (cmd.kind == FR_CMD_MF_STEP) {
+                i64 np = (i64)pos + (i64)cmd.dir * (i64)cmd.step * 25LL;
+                if (np < 0) np = 0;
+                if (np >= 850) { np = 850; hit_rail = 1; }
+                pos = (u32)np;
+            } else if (cmd.kind == FR_CMD_MICRO_STEP) {
+                i64 np = (i64)pos + (i64)cmd.dir * 12LL;
+                if (np < 0) np = 0;
+                if (np >= 850) { np = 850; hit_rail = 1; }
+                pos = (u32)np;
+            }
+        }
+        CHK(st == FR_STEP_DONE && final_dist == 18000u && hit_rail == 0,
+            "W45.1 coarse LUT bracket locks on 18.0m (>= H=14.21m, far==INF) with 0 rail hits!");
+    }
+
+    /* 13j. Wave 45.1 Optical Infinity Soft-Stop Brake (zero_move_drives == 2 stops immediately at infinity stop) */
+    {
+        struct fr_hyp_ctrl hc;
+        struct fr_cmd cmd;
+        fr_hyp_ctrl_init(&hc, 14211u, 9800u, 13000u, 0x8032u);
+        u32 pos = 9800u; /* Physical optical infinity stop is at 9820 (reports 13500 mm) */
+        u32 st = FR_STEP_RUNNING;
+        u32 ticks = 0u;
+        for (ticks = 0u; ticks < 40u && st == FR_STEP_RUNNING; ticks++) {
+            u32 dist = (pos >= 9820u) ? 13500u : 13000u;
+            st = fr_hyp_ctrl_step(&hc, pos, dist, 0x8032u, 0u, FR_ERR_OK, 20u, &cmd);
+            if (cmd.kind == FR_CMD_MF_STEP || cmd.kind == FR_CMD_MICRO_STEP) {
+                if (cmd.dir > 0 && pos < 9820u) pos = 9820u;
+            }
+        }
+        CHK(st == FR_STEP_DONE && ticks < 15u,
+            "W45.1 optical infinity soft-stop locks cleanly in < 15 ticks without motor buzzing!");
+    }
+
+    /* 13k. Wave 45.1 FE 24mm F1.4 GM coarse 10m -> INF LUT jump (no bucket between 10m and INF, H=14.21m) */
+    {
+        static const u32 k_lut2[7] = { 300u, 600u, 1500u, 3000u, 5000u, 10000u, FR_HYP_DIST_INF_MM };
+        struct fr_hyp_ctrl hc;
+        struct fr_cmd cmd;
+        u32 h_mm = 0u, nr_mm = 0u, fr_mm = 0u;
+        (void)fr_calc_dof_mm(24u, 14u, 1000u, 0u, &h_mm, &nr_mm, &fr_mm); /* H = 14211 mm */
+        fr_hyp_ctrl_init(&hc, h_mm, 100u, k_lut2[1], 0x8024u);
+        u32 pos = 100u;
+        u32 st = FR_STEP_RUNNING;
+        u32 final_dist = 0u;
+        for (u32 t = 0u; t < 200u && st == FR_STEP_RUNNING; t++) {
+            u32 b = pos / 100u;
+            if (b > 6u) b = 6u;
+            final_dist = k_lut2[b];
+            st = fr_hyp_ctrl_step(&hc, pos, final_dist, 0x8024u, 0u, FR_ERR_OK, 20u, &cmd);
+            if (cmd.kind == FR_CMD_MF_STEP) {
+                i64 np = (i64)pos + (i64)cmd.dir * (i64)cmd.step * 25LL;
+                if (np < 0) np = 0;
+                if (np > 700) np = 700;
+                pos = (u32)np;
+            } else if (cmd.kind == FR_CMD_MICRO_STEP) {
+                i64 np = (i64)pos + (i64)cmd.dir * 12LL;
+                if (np < 0) np = 0;
+                if (np > 700) np = 700;
+                pos = (u32)np;
+            }
+        }
+        CHK(st == FR_STEP_DONE && final_dist == FR_HYP_DIST_INF_MM,
+            "W45.1 coarse 10m->INF bracket (24mm f/1.4 GM) locks cleanly instead of aborting!");
+    }
+
+    /* 13l. Wave 45.1 frozen lens motor stall -> emits exact STALLED (CHECK MF) diagnostic toast! */
+    {
+        reset_sim();
+        g_focal_x10 = 240u; g_fno_x100 = 280u; g_focus_mode = 6u;
+        g_hyp_sim_dist = 1; g_lens_pos = 3000u; g_lens_frozen = 1;
+        CHK(focus_commit(FOCUS_ALIASES[12u]) == 1u, "Frozen hyperfocal commit ran");
+        CHK(g_host_data.err == FR_ERR_STALL && g_host_data.hyp.locked == 0u,
+            "Frozen hyperfocal reports FR_ERR_STALL");
+        CHK(strcmp((const char *)g_host_data.toast_text, "HYPERFOCAL * STALLED (CHECK MF)") == 0,
+            "Frozen hyperfocal emits explicit HYPERFOCAL * STALLED (CHECK MF) toast!");
+    }
 }
 
 static void lim_tick_scenario(int tick) {

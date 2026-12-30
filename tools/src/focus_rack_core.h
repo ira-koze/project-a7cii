@@ -217,8 +217,10 @@ static u32 fr_choose_rack_target(u32 cur_pos, u32 pos_a, u32 pos_b, u32 last_tar
 #define FR_HYP_DIST_INF_MM    0x7FFFFFFFu
 #define FR_HYP_COC_FF_UM      29u   /* 0.029 mm Full-Frame CoC */
 #define FR_HYP_COC_APSC_UM    19u   /* 0.019 mm APS-C / S35 CoC */
-#define FR_HYP_MAX_TIMEOUT_MS 4500u /* Hard timeout for closed-loop hyperfocal seek */
-#define FR_HYP_STALL_LIMIT    28u   /* 560 ms stall guard */
+#define FR_HYP_MAX_TIMEOUT_MS 8000u /* Hard timeout for closed-loop hyperfocal seek (long-throw primes!) */
+#define FR_HYP_STALL_LIMIT    40u   /* 800 ms stall guard */
+#define FR_HYP_DIST_WAIT_LIM  35u   /* 700 ms AF-C -> MF NID_FOCUS_POS_DISP wakeup window */
+#define FR_HYP_WAKE_START      4u   /* 80 ms before gentle zero-net +/-2 MF wake nudges */
 
 struct fr_hyp_ctrl {
     u32 target_h_mm;        /* Exact thin-lens hyperfocal distance H (mm) */
@@ -237,6 +239,18 @@ struct fr_hyp_ctrl {
     u32 stall_ticks;
     u32 opp_ticks;
     u32 settle_ticks;
+    u32 dist_wait_ticks;    /* Ticks waiting for AF-C -> MF focus_dist_mm wakeup */
+    u32 wake_nudges;        /* Bounded zero-net +/-2 MF wake nudges issued (max 4) */
+    u32 cooldown_ticks;     /* Settle coast ticks waiting for CP Event 0x1D5 refresh */
+    u32 cmd_age_ticks;      /* Ticks elapsed since last drive command */
+    u32 lagged_pipeline;    /* 1 once Event 0x1D5 is observed lagging behind PID 0x414d */
+    u32 cmd_origin_dist;    /* focus_dist_mm when last drive step was issued */
+    u32 drive_origin_pos;   /* meas_pos when last drive step was issued */
+    u32 zero_move_drives;   /* Consecutive settled drives with 0 encoder delta (end-stop brake) */
+    u32 prev_ud;            /* Previous observed micro-diopters */
+    u32 ud_per_step;        /* Adaptive micro-diopters per PID 0x4020 step (0 = uncalibrated) */
+    i32 last_travel_dir;    /* Last error polarity (+1 Far, -1 Near) */
+    u32 crossings;          /* Sign crossings across aim_mm (coarse LUT bracket lock) */
     u32 status;
     u32 abort_reason;
 };

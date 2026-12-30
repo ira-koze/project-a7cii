@@ -1198,17 +1198,6 @@ static void run_hyperfocal_servo(volatile struct focus_data *d) {
         return;
     }
 
-    u32 start_dist = read_focus_dist_mm_direct();
-    if (start_dist == 0u) {
-        (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_UNENCODED, 0, 0, 0);
-        d->err = FR_ERR_UNENCODED_LENS;
-        d->hyp.snap_abort++;
-        d->abort_cnt++;
-        focus_emit_toast(d, "HYPERFOCAL * UNENCODED LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
-        __atomic_store_n(&d->rack_active, 0u, __ATOMIC_RELEASE);
-        return;
-    }
-
     u32 start_pos = 0u, lens_id = 0u, ipc_err = 0u;
     if (!hw_ipc_414d_get_pos(&start_pos, &lens_id, &ipc_err) || lens_id == 0u) {
         (void)focus_publish_hyp_peer(d, 0u, W24_HYP_ERR_UNENCODED, 0, 0, 0);
@@ -1220,7 +1209,10 @@ static void run_hyperfocal_servo(volatile struct focus_data *d) {
         return;
     }
 
-    /* Save current focus mode and lock volatile MF via PID 0x4023 (0 NVRAM!) */
+    /* Save current focus mode and lock volatile MF via PID 0x4023 BEFORE requiring
+     * focus_dist_mm (in AF-C, 0x07E829D8 holds -1 until MF + wake nudges wake Event 0x1D5!).
+     * If the lens truly lacks distance telemetry, fr_hyp_ctrl_step aborts cleanly and
+     * restores prev_fm via PID 0x4023 (0 NVRAM!). */
     u32 prev_fm = read_focus_mode_direct();
     d->hyp.orig_focus_mode = prev_fm;
     int switched_mf = 0;
@@ -1235,8 +1227,10 @@ static void run_hyperfocal_servo(volatile struct focus_data *d) {
             return;
         }
         switched_mf = 1;
+        sleep_ms(80u); /* Allow CP to settle AF-C/AF-S -> MF transition before driving PID 0x4020 */
     }
 
+    u32 start_dist = read_focus_dist_mm_direct();
     struct fr_hyp_ctrl hctrl;
     fr_hyp_ctrl_init(&hctrl, h_mm, start_pos, start_dist, lens_id);
     u64 prev_ms = read_monotonic_ms();
@@ -1311,7 +1305,19 @@ static void run_hyperfocal_servo(volatile struct focus_data *d) {
             if (hctrl.abort_reason == FR_ERR_RING_TOUCH) {
                 focus_emit_toast(d, "HYPERFOCAL * CANCELLED RING", FR_ACCENT_WARN, FR_TOAST_STD_MS);
             } else if (hctrl.abort_reason == FR_ERR_UNENCODED_LENS) {
-                focus_emit_toast(d, "HYPERFOCAL * UNENCODED LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+                focus_emit_toast(d, "HYPERFOCAL * NO DIST DATA", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            } else if (hctrl.abort_reason == FR_ERR_STALL) {
+                focus_emit_toast(d, "HYPERFOCAL * STALLED (CHECK MF)", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            } else if (hctrl.abort_reason == FR_ERR_TIMEOUT) {
+                focus_emit_toast(d, "HYPERFOCAL * TIMEOUT", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            } else if (hctrl.abort_reason == FR_ERR_USER_CANCEL) {
+                focus_emit_toast(d, "HYPERFOCAL * CANCELLED", FR_ACCENT_WARN, FR_TOAST_STD_MS);
+            } else if (hctrl.abort_reason == FR_ERR_NO_LENS) {
+                focus_emit_toast(d, "HYPERFOCAL * NO AF LENS", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            } else if (hctrl.abort_reason == FR_ERR_LENS_SWAP) {
+                focus_emit_toast(d, "HYPERFOCAL * LENS CHANGED", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
+            } else if (hctrl.abort_reason == FR_ERR_BAD_MODE) {
+                focus_emit_toast(d, "HYPERFOCAL * STILLS/MOVIE ONLY", FR_ACCENT_WARN, FR_TOAST_WARN_MS);
             } else if (hctrl.abort_reason != FR_ERR_SHUTDOWN) {
                 focus_emit_toast(d, "HYPERFOCAL * ABORTED", FR_ACCENT_WARN, FR_TOAST_STD_MS);
             }

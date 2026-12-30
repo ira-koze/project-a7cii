@@ -35,6 +35,7 @@ typedef void *(*dlsym_t)(void *handle, const char *name);
 typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 typedef void *(*cpw_inst_t)(void);
 typedef void  (*cpw_hide_t)(void *mgr, u32 hide);
+typedef u32   (*touch_prep_t)(void *mgr, u32 key_id, const void *raw_pkt);
 
 /* Verified Ver. 2.01 appFw 0x034C7D98 adf_sys_request Speaker SFX ABI (0 NVRAM!) */
 struct arcade_adf_req_in {
@@ -197,6 +198,11 @@ struct arcade_data {
     u32 sfx_cooldown;       /* rate-limit ticks (>= 4 ticks between UIPC calls) */
     u32 last_silent_mode;   /* cached Ver. 2.01 Silent Mode (0=ON muted, 1=OFF audible) */
     u32 last_audio_sig;     /* cached Ver. 2.01 Audio Signals (0=ON, 1=SHUTTER, 2=OTHER, 3=OFF) */
+    u32 touch_lock;         /* fast ARMv8.0 spinlock protecting touch_tr (<50 ns, 0 sleeps) */
+    u32 touch_events;       /* telemetry: total capacitive multi-touch packets captured */
+    u32 touch_move_events;  /* telemetry: MOVE/DRAG touch packets captured */
+    u32 touch_last_state;   /* telemetry: last raw Sony touch packet state (pkt+0x08) */
+    ar_touch_tracker_t touch_tr;
 
     u64 scratch_ptr;        /* volatile pointer to lazy arcade_scratch_t (0 when unmapped!) */
     u64 libobj_base;
@@ -211,6 +217,9 @@ _Static_assert(__builtin_offsetof(struct arcade_data, ready_seq)       == 0x2cu,
 _Static_assert(__builtin_offsetof(struct arcade_data, mmap_live)       == 0x30u, "dw[12] mmap_live");
 _Static_assert(__builtin_offsetof(struct arcade_data, exit_reason)     == 0x34u, "dw[13] exit_reason");
 _Static_assert(__builtin_offsetof(struct arcade_data, teardown_ok)     == 0x4cu, "dw[19] teardown_ok");
+_Static_assert(__builtin_offsetof(struct arcade_data, touch_events)    == 0x104u, "touch_events @ +0x104");
+_Static_assert(__builtin_offsetof(struct arcade_data, touch_move_events) == 0x108u, "touch_move_events @ +0x108");
+_Static_assert(__builtin_offsetof(struct arcade_data, touch_last_state)  == 0x10cu, "touch_last_state @ +0x10c");
 _Static_assert(sizeof(struct arcade_data) <= 4096u, "arcade_data must fit inside 4 KB page");
 
 /* Lock-free Ver. 2.01 LiveView screen classifier & ScreenManager z-order resolver */
@@ -250,6 +259,7 @@ static inline int ar_infra_status_valid(u32 status) {
     return ((status + 0x80000004u) > 3u) ? 1 : 0;
 }
 
+__attribute__((noinline))
 static int ar_infra_lookup_ro(u64 cfg_tbl, u32 n_keys, u64 cache_tbl,
                               u32 key_code, u32 *out_status, u32 *out_rep) {
     if (cfg_tbl < 0x10000ULL || cache_tbl < 0x10000ULL || n_keys == 0u || n_keys > 2048u) return 0;
@@ -300,9 +310,21 @@ static void ar_poll_infra_tables(volatile struct arcade_data *d,
         PHY_DIAL_REAR_SIGNED, PHY_DIAL_FRONT_SIGNED, PHY_DIAL_CTRL_SIGNED
     };
 
-    out->held       = 0u;
-    out->pressed    = 0u;
-    out->wheel_step = 0;
+    out->held        = 0u;
+    out->pressed     = 0u;
+    out->wheel_step  = 0;
+    out->touch_down  = 0u;
+    out->touch2_down = 0u;
+    out->touch_tap   = 0u;
+    out->touch2_tap  = 0u;
+    out->touch_x       = 0;
+    out->touch_y       = 0;
+    out->touch_dx      = 0;
+    out->touch_dy      = 0;
+    out->touch_start_x = 0;
+    out->touch_start_y = 0;
+    out->touch_drag_x  = 0;
+    out->touch_drag_y  = 0;
     if (cfg_tbl < 0x10000ULL || cache_tbl < 0x10000ULL || n_keys == 0u || n_keys > 2048u) return;
 
     u32 held = 0u;
@@ -395,6 +417,7 @@ static void sleep_ms(u32 ms) {
     (void)sc2(101, (long)&ts, 0L); /* SYS_nanosleep */
 }
 
+__attribute__((noinline))
 static int prologue_ok(u64 base, u64 off, const u32 *exp, u32 n) {
     if (base < 0x10000ULL) return 0;
     const volatile u32 *p = (const volatile u32 *)(base + off);
@@ -449,27 +472,54 @@ static void request_appfw_redraw(void) {
     }
 }
 
-/* 100% Read-Only Lock-Free Physical Button & Wheel Sampler via Ver. 2.01 libObj.so InfraInput */
+static void read_panel_orient_flip(u32 *out_orient, u32 *out_flip) {
+    u32 orient = 0u, flip = 0u;
+    if (H.base >= 0x10000ULL &&
+        prologue_ok(H.base, APPFW_GETTER_TOUCH_ORIENT, G_TOUCH_ORIENT, 5u) &&
+        prologue_ok(H.base, APPFW_GETTER_MON_FLIP,     G_MON_FLIP,     5u)) {
+        orient = *(const volatile u32 *)(H.base + APPFW_TOUCH_ORIENT_OFF);
+        flip   = (*(const volatile u32 *)(H.base + APPFW_MON_FLIP_OFF) == 4u) ? 1u : 0u;
+    }
+    *out_orient = orient;
+    *out_flip   = flip;
+}
+
+__attribute__((noinline))
+static int ar_touch_spin_try(volatile struct arcade_data *d) {
+    for (u32 s = 0u; s < 512u; s++) {
+        if (__atomic_exchange_n(&d->touch_lock, 1u, __ATOMIC_ACQUIRE) == 0u) return 1;
+    }
+    return 0;
+}
+static inline void ar_touch_spin_rel(volatile struct arcade_data *d) {
+    __atomic_store_n(&d->touch_lock, 0u, __ATOMIC_RELEASE);
+}
+
+/* 100% Read-Only Physical Button, Wheel & 2-Finger Touch Sampler */
 __attribute__((noinline))
 static void read_hw_input(volatile struct arcade_data *d, arcade_input_t *out) {
-    out->held       = 0u;
-    out->pressed    = 0u;
-    out->wheel_step = 0;
+    u8 *op = (u8 *)out;
+    for (u32 i = 0u; i < (u32)sizeof(*out); i++) op[i] = 0u;
 
     u64 lb = d->libobj_base;
-    if (lb < 0x10000ULL) return;
-    if (!prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) ||
-        !prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) ||
-        !prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
-        return;
+    if (lb >= 0x10000ULL &&
+        prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) &&
+        prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) &&
+        prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
+        u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
+        if (inst >= 0x10000ULL) {
+            u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20ULL);
+            u32 n_keys    = *(const volatile u32 *)(inst + 0x2CULL);
+            u64 cache_tbl = *(const volatile u64 *)(inst + 0x38ULL);
+            ar_poll_infra_tables(d, cfg_tbl, n_keys, cache_tbl, out);
+        }
     }
-    u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
-    if (inst < 0x10000ULL) return;
 
-    u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20ULL);
-    u32 n_keys    = *(const volatile u32 *)(inst + 0x2CULL);
-    u64 cache_tbl = *(const volatile u64 *)(inst + 0x38ULL);
-    ar_poll_infra_tables(d, cfg_tbl, n_keys, cache_tbl, out);
+    /* Drain event-driven capacitive 2-finger touch tracker (hooked @ 0x0179A0C8) */
+    if (ar_touch_spin_try(d)) {
+        ar_touch_drain_tick((ar_touch_tracker_t *)&d->touch_tr, out);
+        ar_touch_spin_rel(d);
+    }
 }
 
 static arcade_scratch_t *alloc_scratch_anon(volatile struct arcade_data *d) {
@@ -486,6 +536,7 @@ static void free_scratch_anon(volatile struct arcade_data *d, arcade_scratch_t *
     if (d->mmap_live > 0u) __atomic_sub_fetch(&d->mmap_live, 1u, __ATOMIC_RELAXED);
 }
 
+__attribute__((noinline))
 static void arcade_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     (void)ux_post_toast(H.base, UX_SRC_ARCADE, prio, accent, dur_ms,
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
@@ -734,9 +785,37 @@ static void request_appfw_redraw(void) { arcade_host_request_redraw(); DATA()->w
 static int  spawn_arcade_worker(void)  { return arcade_host_spawn_worker(); }
 static u32  label_make(void)           { return arcade_host_label_make(); }
 
+extern u32  arcade_host_touch_orient(void);
+extern u32  arcade_host_mon_flip(void);
+extern u32  arcade_host_touch_prep(void *mgr, u32 key_id, const void *raw_pkt);
+
+static void read_panel_orient_flip(u32 *out_orient, u32 *out_flip) {
+    *out_orient = arcade_host_touch_orient();
+    *out_flip   = (arcade_host_mon_flip() == 4u) ? 1u : 0u;
+}
+static inline int ar_touch_spin_try(volatile struct arcade_data *d) {
+    for (u32 s = 0u; s < 512u; s++) {
+        if (__atomic_exchange_n(&d->touch_lock, 1u, __ATOMIC_ACQUIRE) == 0u) return 1;
+    }
+    return 0;
+}
+static inline void ar_touch_spin_rel(volatile struct arcade_data *d) {
+    __atomic_store_n(&d->touch_lock, 0u, __ATOMIC_RELEASE);
+}
+
 static void read_hw_input(volatile struct arcade_data *d, arcade_input_t *out) {
     arcade_host_read_input(out);
-    if (out->pressed != 0u || out->wheel_step != 0) d->input_events++;
+    if (ar_touch_spin_try(d)) {
+        ar_touch_tracker_t *tr = (ar_touch_tracker_t *)&d->touch_tr;
+        if (tr->pri_down || tr->sec_down || tr->tap_latch || tr->tap2_latch ||
+            tr->accum_dx != 0 || tr->accum_dy != 0 || tr->hook_seen != 0u) {
+            ar_touch_drain_tick(tr, out);
+        }
+        ar_touch_spin_rel(d);
+    }
+    if (out->pressed != 0u || out->wheel_step != 0 || out->touch_tap || out->touch2_tap) {
+        d->input_events++;
+    }
 }
 static arcade_scratch_t *alloc_scratch_anon(volatile struct arcade_data *d) {
     arcade_scratch_t *sc = arcade_host_scratch_alloc();
@@ -862,9 +941,14 @@ static void arcade_clear_hook_latches(volatile struct arcade_data *d) {
     __atomic_store_n(&d->hook_wheel_accum, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&d->hook_dial_suppress, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->prev_comb_held, 0u, __ATOMIC_RELEASE);
+    if (ar_touch_spin_try(d)) {
+        ar_touch_tracker_reset((ar_touch_tracker_t *)&d->touch_tr);
+        ar_touch_spin_rel(d);
+    }
 }
 
 /* Non-blocking instant auto-exit for UI event thread (0 sleeps, 2-frame redraw trigger!) */
+__attribute__((noinline))
 static void arcade_request_exit_nonblock(volatile struct arcade_data *d, u32 reason) {
     __atomic_store_n(&d->exit_reason, reason, __ATOMIC_RELEASE);
     __atomic_store_n(&d->mode, ARCADE_MODE_OFF, __ATOMIC_SEQ_CST);
@@ -899,10 +983,76 @@ static void trigger_two_frame_wipe(volatile struct arcade_data *d, u32 reason) {
  *   - Returns 0u (PASSTHROUGH) for MENU/REC/PLAY (after instant non-blocking auto-exit
  *     with 2-frame wipe trigger), S1/S2 Shutter, Power, Mode Dial, EVF, or when Off/Armed!
  */
+static u32 call_stock_touch_prep(void *mgr, u32 key_id, const void *raw_pkt) {
+#ifndef HOST_TEST
+    if (H.base >= 0x10000ULL && prologue_ok(H.base, APPFW_TOUCH_PREP, G_TOUCH_PREP, 4u)) {
+        return APPFW_FN(touch_prep_t, APPFW_TOUCH_PREP)(mgr, key_id, raw_pkt) & 0xFFu;
+    }
+    return 0u;
+#else
+    return arcade_host_touch_prep(mgr, key_id, raw_pkt) & 0xFFu;
+#endif
+}
+
+/* Unified Dual Cave Entrypoint (`hdr.e_key_hook @ +0x3C`):
+ *   - kind == 0 (`tramp_arcade_key_guard` @ 0x0179A20C): (void*)a1 = const KeyEvent *ev
+ *   - kind == 1 (`tramp_arcade_touch_guard` @ 0x0179A0C8): a0 = mgr, (u32)a1 = 0x270, a2 = raw_pkt */
 __attribute__((used, noinline))
-u32 arcade_hook_key_event(const void *key_ev) {
-    if (!key_ev) return 0u;
+u32 arcade_hook_event(void *a0, u64 a1, const void *a2, u32 kind) {
     volatile struct arcade_data *d = DATA();
+    if (kind == 1u) {
+        u32 stock_sup = call_stock_touch_prep(a0, (u32)a1, a2);
+        if (!a2 || (u32)a1 != LOG_KEY_TOUCH_PANEL) return stock_sup;
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return stock_sup;
+        u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+        if (mode == ARCADE_MODE_OFF || mode >= ARCADE_NROWS) return stock_sup;
+        if (__atomic_load_n(&d->phase, __ATOMIC_ACQUIRE) != ARCADE_PHASE_ACTIVE) return stock_sup;
+
+        u32 sm  = read_sysmode();
+        u32 rec = read_rec_active();
+        u32 sid = read_active_sid();
+        u32 in_lv = ((sm == 2u || sm == 3u) && ar_is_liveview_sid(sid)) ? 1u : 0u;
+        if (!in_lv || rec != 0u) {
+            u32 rsn = rec ? ARCADE_EXIT_REC_START
+                          : ((sm == 4u) ? ARCADE_EXIT_PLAYBACK : ARCADE_EXIT_SCREEN_LEFT);
+            arcade_request_exit_nonblock(d, rsn);
+            return stock_sup;
+        }
+
+        const volatile u8 *pkt = (const volatile u8 *)a2;
+        i32 raw_w3 = (i32)(*(const volatile ar_i16 *)(pkt + 0x04u));
+        i32 raw_w2 = (i32)(*(const volatile ar_i16 *)(pkt + 0x06u));
+        u32 state  = *(const volatile u32 *)(pkt + 0x08u);
+        u32 slot   = *(const volatile u32 *)(pkt + 0x10u) & 0xFu;
+
+        u32 orient = 0u, flip = 0u;
+        read_panel_orient_flip(&orient, &flip);
+        i32 fb_x = 0, fb_y = 0;
+        ar_transform_panel_xy(raw_w2, raw_w3, orient, flip, &fb_x, &fb_y);
+
+        u32 captured = 0u, was_held = 0u;
+        if (ar_touch_spin_try(d)) {
+            ar_touch_tracker_t *tr = (ar_touch_tracker_t *)&d->touch_tr;
+            was_held = ((tr->pri_down && tr->pri_slot == (ar_u8)slot) ||
+                        (tr->sec_down && tr->sec_slot == (ar_u8)slot)) ? 1u : 0u;
+            captured = ar_touch_feed_slot_event(tr, slot, state, fb_x, fb_y);
+            ar_touch_spin_rel(d);
+        }
+        if (captured) {
+            d->touch_last_state = state;
+            __atomic_add_fetch(&d->touch_events, 1u, __ATOMIC_RELAXED);
+            if (state >= 2u || (state == 1u && was_held)) {
+                __atomic_add_fetch(&d->touch_move_events, 1u, __ATOMIC_RELAXED);
+            } else if (state == 1u) {
+                __atomic_add_fetch(&d->input_events, 1u, __ATOMIC_RELAXED);
+            }
+            return 1u; /* Suppress WidgetSystem & LiveView Touch Shutter / Touch AF! */
+        }
+        return stock_sup;
+    }
+
+    const void *key_ev = (const void *)(ar_u64)a1;
+    if (!key_ev) return 0u;
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0u;
     u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     if (mode == ARCADE_MODE_OFF || mode >= ARCADE_NROWS) return 0u;
@@ -960,6 +1110,13 @@ u32 arcade_hook_key_event(const void *key_ev) {
     }
     return 1u; /* SWALLOW before Sony LiveView sees it! */
 }
+
+#ifdef HOST_TEST
+__attribute__((unused))
+static u32 arcade_hook_key_event(const void *key_ev) {
+    return arcade_hook_event((void *)0, (u64)(uintptr_t)key_ev, (const void *)0, 0u);
+}
+#endif
 
 /* Single 33 ms (~30 Hz) arcade tick. Returns 1 to continue, 0 to exit & release scratch. */
 __attribute__((noinline))

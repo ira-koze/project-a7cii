@@ -1242,6 +1242,551 @@ def verify_staged_sd_tree_offline(sd_root: Path) -> dict:
     }
 
 
+# ==============================================================================
+# Native Read-Only CT6 USB Service Mode Preflight Transport (Wave 45.1, 0 NAND)
+# ==============================================================================
+
+CT6_RO_PREFLIGHT_MAX_BYTES = 16_384
+
+CT6_RO_PREFLIGHT_C_SRC = r"""/*
+ * ct6_ro_preflight_a7c2.c — 100% Read-Only CT6 RAM Preflight Probe for Pilot-AP
+ * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01), AArch64 Cortex-A53
+ *
+ * Strictly 0 NAND writes, 0 /usr remounts, 0 pwrite64, 0 O_RDWR on /dev/nflash*:
+ *   1. statfs("/usr") -> ext2 magic (0xef53) & free bytes on nflasha15.
+ *   2. openat("/dev/nflasha5", O_RDONLY) + pread64(512 B @ 0) -> WBI2 header hex.
+ *   3. Kernel upm.ko synchronous OSAL query (sub=0x19 InfoLITHIUM %, sub=0x04 mV)
+ *      via mapped appFw.so PLTs (with PRM 0x07E6B790 & sysfs read-only fallback).
+ *   4. Emits /tmp/Sony_Test_Result in volatile tmpfs RAM.
+ */
+typedef unsigned char      u8;
+typedef unsigned short     u16;
+typedef unsigned int       u32;
+typedef unsigned long      u64;
+typedef long               i64;
+
+#define AT_FDCWD_          (-100)
+#define O_RDONLY_          0
+#define O_WRONLY_          1
+#define O_CREAT_           0100
+#define O_TRUNC_           01000
+
+#define NR_statfs          43
+#define NR_openat          56
+#define NR_close           57
+#define NR_read            63
+#define NR_write           64
+#define NR_pread64         67
+
+#define RESULT_PATH        "/tmp/Sony_Test_Result"
+
+/* Verified Ver. 2.01 appFw.so OSAL PLTs & battery voltage PRM */
+#define APPFW_OSAL_VALLOC  0x01660060UL
+#define APPFW_OSAL_SET_SRC 0x0165D600UL
+#define APPFW_OSAL_SND_SYN 0x0165FC40UL
+#define APPFW_OSAL_FREE    0x01660350UL
+#define APPFW_BATT_MV_OFF  0x07E6B790UL
+#define UPM_QID            0x8092026Fu
+#define UPM_SRC_ID         0x00DC0000u
+#define UPM_MSG_SIZE       0x150u
+
+typedef int  (*osal_valloc_t)(u32 qid, void **out_msg, u32 sz, u32 flag);
+typedef void (*osal_set_src_t)(void *msg, u32 src_id);
+typedef int  (*osal_snd_sync_t)(u32 qid, void *msg);
+typedef int  (*osal_free_t)(u32 qid, void *msg);
+
+static inline i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3) {
+    register i64 x8 __asm__("x8") = nr;
+    register i64 x0 __asm__("x0") = a0;
+    register i64 x1 __asm__("x1") = a1;
+    register i64 x2 __asm__("x2") = a2;
+    register i64 x3 __asm__("x3") = a3;
+    __asm__ volatile("svc #0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    return x0;
+}
+
+__attribute__((noinline)) static i64 s_open_ro(const char *p) { return sc(NR_openat, AT_FDCWD_, (i64)p, O_RDONLY_, 0); }
+__attribute__((noinline)) static i64 s_close(i64 fd)          { return sc(NR_close, fd, 0, 0, 0); }
+__attribute__((noinline)) static i64 s_read(i64 fd, void *b, u64 n) { return sc(NR_read, fd, (i64)b, (i64)n, 0); }
+
+static u64 rd_u64_le(const u8 *p) {
+    u64 v = 0;
+    for (u32 i = 0; i < 8u; i++) v |= ((u64)p[i]) << (8u * i);
+    return v;
+}
+
+static u32 batt_mv_to_pct(u32 mv) {
+    if (mv >= 8200u) return 100u;
+    if (mv <= 6600u) return 0u;
+    return ((mv - 6600u) * 100u) / 1600u;
+}
+
+static int parse_hex(const char **pp, u64 *out) {
+    const char *p = *pp;
+    u64 v = 0;
+    int n = 0;
+    for (;; p++, n++) {
+        char c = *p;
+        u32 d;
+        if (c >= '0' && c <= '9') d = (u32)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (u32)(c - 'a' + 10);
+        else break;
+        v = (v << 4) | d;
+    }
+    *pp = p;
+    *out = v;
+    return n;
+}
+
+static int ends_with(const char *s, u64 n, const char *suf) {
+    u64 w = 0;
+    while (suf[w]) w++;
+    if (n < w) return 0;
+    for (u64 k = 0; k < w; k++) if (s[n - w + k] != suf[k]) return 0;
+    return 1;
+}
+
+static u64 find_appfw_base(void) {
+    i64 fd = s_open_ro("/proc/self/maps");
+    if (fd < 0) return 0;
+    char rbuf[512], line[256];
+    u64 ln = 0, base = 0;
+    int over = 0;
+    for (;;) {
+        i64 r = s_read(fd, rbuf, sizeof(rbuf));
+        if (r <= 0) break;
+        for (i64 i = 0; i < r && !base; i++) {
+            char c = rbuf[i];
+            if (c != '\n') {
+                if (ln + 1u < sizeof(line)) line[ln++] = c;
+                else over = 1;
+                continue;
+            }
+            if (!over) {
+                const char *p = line, *e = line + ln;
+                u64 a = 0, b = 0, f = 0;
+                if (parse_hex(&p, &a) && p < e && *p++ == '-' && parse_hex(&p, &b) &&
+                    p + 6 <= e && p[0] == ' ' && p[3] == 'x' && p[5] == ' ') {
+                    p += 6;
+                    if (parse_hex(&p, &f) && f == 0 && ends_with(line, ln, "/appFw.so")) {
+                        base = a;
+                    }
+                }
+            }
+            ln = 0; over = 0;
+        }
+        if (base) break;
+    }
+    s_close(fd);
+    return base;
+}
+
+static int upm_query_ro(u64 base, u8 sub, u8 arg, u8 out16[16]) {
+    if (base < 0x10000UL) return 0;
+    const volatile u32 *eh = (const volatile u32 *)base;
+    if (eh[0] != 0x464C457Fu) return 0;
+    void *msg = 0;
+    if (((osal_valloc_t)(base + APPFW_OSAL_VALLOC))(UPM_QID, &msg, UPM_MSG_SIZE, 1u) != 0 || !msg) return 0;
+    u8 *b = (u8 *)msg;
+    for (u32 i = 0; i < 0x40u; i++) b[i] = 0u;
+    ((osal_set_src_t)(base + APPFW_OSAL_SET_SRC))(msg, UPM_SRC_ID);
+    b[0x00u] = 1u;
+    b[0x01u] = 1u;
+    b[0x26u] = sub;
+    b[0x28u] = arg;
+    int rc = ((osal_snd_sync_t)(base + APPFW_OSAL_SND_SYN))(UPM_QID, msg);
+    int ok = (rc == 0 && b[0x00u] == 8u && b[0x01u] == 1u) ? 1 : 0;
+    if (ok) {
+        for (u32 i = 0; i < 16u; i++) out16[i] = b[0x1Cu + i];
+    }
+    (void)((osal_free_t)(base + APPFW_OSAL_FREE))(UPM_QID, msg);
+    return ok;
+}
+
+static int read_sysfs_pct(const char *p, int *out_pct) {
+    i64 fd = s_open_ro(p);
+    if (fd < 0) return 0;
+    char buf[24];
+    i64 n = s_read(fd, buf, sizeof(buf) - 1u);
+    s_close(fd);
+    if (n <= 0) return 0;
+    int v = 0, saw = 0;
+    for (i64 i = 0; i < n; i++) {
+        char c = buf[i];
+        if (c >= '0' && c <= '9') { saw = 1; v = v * 10 + (int)(c - '0'); if (v > 100) return 0; }
+        else if (saw) break;
+    }
+    if (!saw) return 0;
+    *out_pct = v;
+    return 1;
+}
+
+static u64 ap_str(char *dst, u64 cap, u64 pos, const char *s) {
+    while (*s && pos + 1u < cap) dst[pos++] = *s++;
+    dst[pos] = 0;
+    return pos;
+}
+
+static u64 ap_i64(char *dst, u64 cap, u64 pos, i64 v) {
+    char tmp[24];
+    u64 u;
+    if (v < 0) { if (pos + 1u < cap) dst[pos++] = '-'; u = (u64)(-(v + 1)) + 1UL; }
+    else { u = (u64)v; }
+    u32 n = 0;
+    do { tmp[n++] = (char)('0' + (u % 10UL)); u /= 10UL; } while (u > 0 && n < 22u);
+    while (n > 0 && pos + 1u < cap) dst[pos++] = tmp[--n];
+    dst[pos] = 0;
+    return pos;
+}
+
+static u64 ap_hex_bytes(char *dst, u64 cap, u64 pos, const u8 *b, u64 n) {
+    static const char H[] = "0123456789abcdef";
+    for (u64 i = 0; i < n && pos + 2u < cap; i++) {
+        dst[pos++] = H[b[i] >> 4];
+        dst[pos++] = H[b[i] & 0xFu];
+    }
+    dst[pos] = 0;
+    return pos;
+}
+
+__attribute__((constructor))
+static void ct6_ro_preflight_ctor(void) {
+    u8 sfs[120];
+    for (u32 i = 0; i < sizeof(sfs); i++) sfs[i] = 0;
+    i64 sfs_rc = sc(NR_statfs, (i64)"/usr", (i64)sfs, 0, 0);
+    u64 usr_magic = (sfs_rc == 0) ? rd_u64_le(sfs) : 0UL;
+    u64 bsz = (sfs_rc == 0) ? rd_u64_le(sfs + 8) : 0UL;
+    u64 bfr = (sfs_rc == 0) ? rd_u64_le(sfs + 24) : 0UL;
+    u64 usr_free = (sfs_rc == 0 && bsz > 0 && bfr <= (~0UL) / bsz) ? (bsz * bfr) : 0UL;
+
+    u8 wbi[512];
+    for (u32 i = 0; i < sizeof(wbi); i++) wbi[i] = 0;
+    int wbi_ok = 0;
+    i64 wfd = s_open_ro("/dev/nflasha5");
+    if (wfd >= 0) {
+        i64 pr = sc(NR_pread64, wfd, (i64)wbi, 512, 0);
+        if (pr == 512) wbi_ok = 1;
+        s_close(wfd);
+    }
+
+    int batt_pct = -1;
+    u64 base = find_appfw_base();
+    if (base >= 0x10000UL) {
+        u8 r[16];
+        for (u8 slot = 0; slot <= 1u && batt_pct < 0; slot++) {
+            if (upm_query_ro(base, 0x19u, slot, r) && r[0] >= 1u && r[0] <= 100u) {
+                batt_pct = (int)r[0];
+            }
+        }
+        if (batt_pct < 0) {
+            u32 mv = 0;
+            for (u8 slot = 0; slot <= 1u && mv == 0u; slot++) {
+                if (upm_query_ro(base, 0x04u, slot, r)) {
+                    u32 raw = (u32)r[0] | ((u32)r[1] << 8u);
+                    if (raw >= 5000u && raw <= 9000u) mv = raw;
+                    else if (raw >= 500u && raw <= 900u) mv = raw * 10u;
+                }
+            }
+            if (mv == 0u) {
+                u32 pmv = *(const volatile u32 *)(base + APPFW_BATT_MV_OFF);
+                if (pmv >= 5000u && pmv <= 9000u) mv = pmv;
+            }
+            if (mv >= 5000u) batt_pct = (int)batt_mv_to_pct(mv);
+        }
+    }
+    if (batt_pct < 0) {
+        (void)(read_sysfs_pct("/sys/class/power_supply/battery/capacity", &batt_pct) ||
+               read_sysfs_pct("/sys/class/power_supply/BAT0/capacity", &batt_pct));
+    }
+
+    static char out[1600];
+    u64 p = 0;
+    p = ap_str(out, sizeof(out), p, "A7C2PILOTFLASH\nRESULT=OK\nmode=ct6-preflight-ro\nnand_writes=0\ncp_nand_writes=0\n");
+    p = ap_str(out, sizeof(out), p, "usr_statfs_rc="); p = ap_i64(out, sizeof(out), p, sfs_rc);
+    p = ap_str(out, sizeof(out), p, "\nusr_magic_dec="); p = ap_i64(out, sizeof(out), p, (i64)usr_magic);
+    p = ap_str(out, sizeof(out), p, "\nusr_free_bytes="); p = ap_i64(out, sizeof(out), p, (i64)usr_free);
+    p = ap_str(out, sizeof(out), p, "\nbattery_pct="); p = ap_i64(out, sizeof(out), p, (i64)batt_pct);
+    p = ap_str(out, sizeof(out), p, "\nwbi_read_ok="); p = ap_i64(out, sizeof(out), p, (i64)wbi_ok);
+    p = ap_str(out, sizeof(out), p, "\nwbi_hex=");
+    if (wbi_ok) p = ap_hex_bytes(out, sizeof(out), p, wbi, 512u);
+    p = ap_str(out, sizeof(out), p, "\n");
+
+    i64 ofd = sc(NR_openat, AT_FDCWD_, (i64)RESULT_PATH, O_WRONLY_ | O_CREAT_ | O_TRUNC_, 0600);
+    if (ofd >= 0) {
+        (void)sc(NR_write, ofd, (i64)out, (i64)p, 0);
+        s_close(ofd);
+    }
+}
+"""
+
+
+def build_ct6_ro_preflight_so(out_dir: Path | None = None) -> tuple[Path, bytes, str]:
+    """Compile and Capstone-audit the 100% read-only CT6 preflight RAM DSO (0 NAND writes)."""
+    stage = out_dir or (ROOT / "build" / "ct6_ro_preflight")
+    stage.mkdir(parents=True, exist_ok=True)
+    src_p = stage / "ct6_ro_preflight_a7c2.c"
+    so_p = stage / "ct6_ro_preflight_a7c2.so"
+    src_p.write_text(CT6_RO_PREFLIGHT_C_SRC.lstrip("\n"), encoding="utf-8", newline="\n")
+
+    py_exe = sys.executable
+    try:
+        import ziglang  # noqa: F401
+    except ImportError:
+        cand_py = ROOT.parent / "a7cii-open-gate-test" / "windows" / ".venv" / "Scripts" / "python.exe"
+        if cand_py.is_file():
+            py_exe = str(cand_py)
+
+    cmd = [
+        py_exe, "-B", "-m", "ziglang", "cc",
+        "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon",
+        "-mno-outline-atomics", "-mgeneral-regs-only", "-std=gnu11", "-Oz",
+        "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
+        "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--build-id=none",
+        "-g0", "-s", "-Wl,-z,max-page-size=4096",
+        str(src_p), "-o", str(so_p),
+    ]
+    env = os.environ.copy()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
+    if r.returncode != 0:
+        raise RuntimeError(f"CT6 RO preflight probe compile failed:\n{r.stderr or r.stdout}")
+
+    raw = validate_aarch64_elf64_file(so_p, "CT6 read-only preflight probe", max_bytes=CT6_RO_PREFLIGHT_MAX_BYTES)
+    # Audit ELF .text for 0 pwrite64 (NR=68/0x44), 0 mount (NR=40/0x28), 0 unlinkat (NR=35/0x23)
+    try:
+        import capstone as _cs  # type: ignore
+        e_shoff, = struct.unpack_from("<Q", raw, 0x28)
+        e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", raw, 0x3A)
+        shstr_off, = struct.unpack_from("<Q", raw, e_shoff + e_shstr * e_shent + 24)
+        for i in range(e_shnum):
+            sh = e_shoff + i * e_shent
+            nm_o, _tp, _fl, va, off, sz = struct.unpack_from("<IIQQQQ", raw, sh)
+            nm = raw[shstr_off + nm_o : raw.index(b"\x00", shstr_off + nm_o)].decode("ascii", "ignore")
+            if nm == ".text":
+                md = _cs.Cs(_cs.CS_ARCH_ARM64, _cs.CS_MODE_ARM)
+                insns = list(md.disasm(raw[off : off + sz], va))
+                for idx, ins in enumerate(insns):
+                    if ins.mnemonic == "svc":
+                        win = " | ".join(f"{x.mnemonic} {x.op_str}" for x in insns[max(0, idx - 6) : idx])
+                        for bad_nr in ("#0x44", "#68", "#0x28", "#40", "#0x23", "#35"):
+                            if bad_nr in win:
+                                raise RuntimeError(f"SAFETY VIOLATION in ct6_ro_preflight .text ({bad_nr}): {win}")
+    except ImportError:
+        pass
+    return so_p, raw, sha256_bytes(raw)
+
+
+class Ct6ReadOnlyPreflightTransport(CameraTransport):
+    """Native 100% Read-Only CT6 USB Service Mode transport for `--preflight-only`.
+
+    Executes in ONE single CT6 Service Mode session with 0 NAND writes:
+      1. 5-partition SHA-256 + USB 054C:0E8A/0336 identity gate (`camera_identity_gate.py`).
+      2. 100 uncached read-only GET_FILE2 link-stability reads (`../../version.txt`, 0 retries).
+      3. Transient 0-write RAM preflight probe (`statfs /usr`, `/dev/nflasha5` O_RDONLY 512 B WBI2,
+         and live `upm.ko` InfoLITHIUM battery %) + immediate helper & tmpfs result removal.
+      4. Full 99,960,744 B read-only GET_FILE2 pull of `../../usr/lib/appFw.so` for cryptographic
+         4-window verification and verified host backup (`appFw.stock.so` + `pilot_wbi_hdr.stock.bak`).
+
+    Architecturally locked against `--install` and `--rollback` (`nand_writes` is always 0).
+    """
+
+    def __init__(self, *, probe_stage_dir: Path | None = None, _sim_driver=None) -> None:
+        self.nand_writes = 0
+        self._probe_stage_dir = probe_stage_dir
+        self._sim_driver = _sim_driver
+        self._snap: dict | None = None
+
+    def _ensure_snapshot(self) -> dict:
+        if self._snap is not None:
+            return self._snap
+
+        _so_p, probe_bytes, probe_sha = build_ct6_ro_preflight_so(self._probe_stage_dir)
+        cig = _import_camera_identity_gate()
+        ct6_dir = _find_ct6_dir()
+        if str(ct6_dir) not in sys.path:
+            sys.path.insert(0, str(ct6_dir))
+        import c2_level_run as P  # type: ignore
+        import ct1_stage2_service as service  # type: ignore
+
+        P.install()
+        P.c.use_pmca()
+        cig.install_identity_gate(P.R, P.c, service, service_required=(self._sim_driver is None))
+        if self._sim_driver is None:
+            msc, senser = service.libusb_devices()
+            if len(msc) + len(senser) != 1:
+                raise RuntimeError(
+                    f"PREFLIGHT REFUSED (ambiguous Sony USB device count: {len(msc)} MSC + {len(senser)} Service; "
+                    f"expected exactly 1 {EXPECTED_MODEL} device 054C:0E8A or 0336): 0 NAND bytes written."
+                )
+            if len(msc) == 1:
+                cig.verify_msc_device_id(getattr(msc[0], "idVendor", None), getattr(msc[0], "idProduct", None), stop_exc=RuntimeError)
+            else:
+                cig.verify_service_device_id(getattr(senser[0], "idVendor", None), getattr(senser[0], "idProduct", None), stop_exc=RuntimeError)
+
+        sony_res_wire = b"../../tmp/Sony_Test_Result"
+        ver_wire = b"../../version.txt"
+        appfw_wire = b"../../usr/lib/appFw.so"
+        snap_box: list[dict] = []
+        sess_cls = getattr(P.c, "JiritsuSession", P.c.Session)
+
+        with sess_cls("pilot_ap_ct6_preflight_ro_0nand", write=(self._sim_driver is None), test="CT6") as sess:
+            inner = self._sim_driver if self._sim_driver is not None else service.connect(sess)
+            prev_to = getattr(inner, "default_timeout", None)
+            if prev_to is not None:
+                try:
+                    inner.default_timeout = max(int(prev_to), PILOT_USB_TIMEOUT_MS)
+                except Exception:
+                    pass
+            try:
+                if self._sim_driver is None and hasattr(inner, "getId"):
+                    vid, pid = inner.getId()
+                    cig.verify_service_device_id(vid, pid, stop_exc=RuntimeError)
+
+                def _body(cam) -> None:
+                    guard = P.R.GUARDS[-1]
+                    allowed_paths = set(P.R.PATHS) | {sony_res_wire, ver_wire, appfw_wire}
+                    orig_rules = dict(guard.rules)
+                    orig_rules[(P.c.PFUNC_ADJUST, 0x1001, P.R.SET_FILE_PATH)] = (
+                        "SET_FILE_PATH",
+                        lambda p: len(p) > 1 and p[:1] == b"\x00" and p[1:] in allowed_paths,
+                    )
+                    orig_rules[(P.c.PFUNC_ADJUST, 0x1001, P.R.SET_FILE2)] = (
+                        "SET_FILE2",
+                        lambda p: p[:3] == b"\x00\xff\x00" and p[3:] == probe_bytes and P.c.sha256(p[3:]) == probe_sha,
+                    )
+                    guard.rules = orig_rules
+                    guard._big = len(probe_bytes) + 7
+                    orig_send = P.c.ServiceGuard.send
+                    allow_sony_del = [False]
+
+                    def _preflight_send(pFunc: int, data: bytes, oData=None):
+                        name = P.c.classify_service_packet(pFunc, data, guard.rules)
+                        if name == "FILE_DELETE2" and guard._path_set == sony_res_wire and allow_sony_del[0]:
+                            allow_sony_del[0] = False
+                            return orig_send(guard, pFunc, data, oData)
+                        return guard._prev_send(pFunc, data, oData)
+
+                    guard._prev_send = guard.send
+                    guard.send = _preflight_send
+                    guard._device.sendSenserPacket = _preflight_send
+
+                    id_rep = cig.verify_camera_identity(sess, cam, P.R.read, RuntimeError, tag="pilot_ap_ct6_preflight_ro")
+                    if P.R.read(cam, P.R.LIB_PATH)[0]:
+                        raise RuntimeError(f"{P.R.LIB_PATH.decode()} already present on camera; refusing preflight (0 writes).")
+                    if P.R.read(cam, P.R.BUSY_PATH)[0]:
+                        raise RuntimeError("/tmp/jbusy is present on camera; refusing preflight (0 writes).")
+
+                    # 100 uncached read-only GET_FILE2 link-stability reads
+                    probe_reads: list[tuple[bytes, int]] = []
+                    for _ in range(USB_PROBE_READS):
+                        ok_v, raw_v = P.R.read(cam, ver_wire)
+                        probe_reads.append((raw_v if ok_v else b"", 0 if (ok_v and raw_v) else 1))
+
+                    if P.R.read(cam, sony_res_wire)[0]:
+                        allow_sony_del[0] = True
+                        P.R.select(cam, sony_res_wire)
+                        P.R.command(cam, P.R.FILE_DELETE2, b"\x00\xff")
+
+                    out_meta: dict = {"library": "ct6_ro_preflight_a7c2.so", "sha256": probe_sha, "library_sent": True}
+                    P.R.select(cam, P.R.LIB_PATH)
+                    st, _ = P.R.command(cam, P.R.SET_FILE2, b"\x00\xff\x00" + probe_bytes)
+                    P.R.remove(sess, cam, out_meta)
+                    if st != P.R.ST_OK or out_meta.get("library_on_camera_after") is not False:
+                        raise RuntimeError(
+                            f"CT6 RO preflight probe load/remove failed (st={P.R.text(st)}, "
+                            f"still_present={out_meta.get('library_on_camera_after')}; 0 NAND writes)"
+                        )
+                    ok_res, raw_res = P.R.read(cam, sony_res_wire)
+                    if not ok_res or not raw_res:
+                        raise RuntimeError("CT6 RO preflight probe returned no /tmp/Sony_Test_Result (0 NAND writes)")
+                    allow_sony_del[0] = True
+                    P.R.select(cam, sony_res_wire)
+                    P.R.command(cam, P.R.FILE_DELETE2, b"\x00\xff")
+
+                    parsed = parse_cli_payload(raw_res.decode("utf-8", errors="replace"), "ct6-preflight-ro")
+                    if int(parsed.get("nand_writes", -1)) != 0 or int(parsed.get("cp_nand_writes", -1)) != 0:
+                        raise RuntimeError(f"SAFETY VIOLATION in ct6-preflight-ro payload: {parsed!r}")
+                    if int(parsed.get("usr_statfs_rc", -1)) != 0 or int(parsed.get("usr_magic_dec", 0)) != 0xEF53:
+                        raise RuntimeError(
+                            f"nflasha15 (/usr) statfs/ext2 magic check FAILED in CT6 preflight: {parsed!r} (0 NAND writes)"
+                        )
+                    if int(parsed.get("wbi_read_ok", 0)) != 1:
+                        raise RuntimeError("Failed to read 512 B /dev/nflasha5 WBI2 header in CT6 preflight (0 NAND writes)")
+                    wbi_hex = str(parsed.get("wbi_hex", "")).strip()
+                    if len(wbi_hex) != 1024:
+                        raise RuntimeError(f"Unexpected WBI2 hex length {len(wbi_hex)} != 1024 (0 NAND writes)")
+                    wbi_bytes = bytes.fromhex(wbi_hex)
+
+                    ok_afw, appfw_bytes = P.R.read(cam, appfw_wire)
+                    if not ok_afw or not appfw_bytes:
+                        raise RuntimeError("Read-only GET_FILE2 of ../../usr/lib/appFw.so failed (0 NAND writes)")
+
+                    snap_box.append({
+                        "identity_gate": id_rep,
+                        "model": str(id_rep.get("model") or EXPECTED_MODEL),
+                        "firmware": str(id_rep.get("firmware") or EXPECTED_FIRMWARE),
+                        "probe_reads": probe_reads,
+                        "battery_pct": int(parsed.get("battery_pct", -1)),
+                        "usr_free_bytes": int(parsed.get("usr_free_bytes", -1)),
+                        "wbi_bytes": wbi_bytes,
+                        "appfw_bytes": appfw_bytes,
+                    })
+
+                P.R.service_session(sess, inner, _body, probe_bytes)
+            finally:
+                if prev_to is not None:
+                    try:
+                        inner.default_timeout = prev_to
+                    except Exception:
+                        pass
+
+        if not snap_box:
+            raise RuntimeError("CT6 read-only preflight session did not complete (0 NAND bytes written).")
+        self._snap = snap_box[0]
+        return self._snap
+
+    def verify_identity_gate(self) -> dict:
+        return dict(self._ensure_snapshot()["identity_gate"])
+
+    def query_identity(self) -> dict:
+        s = self._ensure_snapshot()
+        return {"model": s["model"], "firmware": s["firmware"]}
+
+    def usb_stability_probe_read(self, index: int) -> tuple[bytes, int]:
+        reads = self._ensure_snapshot()["probe_reads"]
+        if index < 0 or index >= len(reads):
+            return b"", 1
+        return reads[index]
+
+    def read_battery_pct(self) -> int:
+        pct = int(self._ensure_snapshot()["battery_pct"])
+        if pct < 0 or pct > 100:
+            raise RuntimeError(f"Battery telemetry invalid/unknown ({pct}) in CT6 preflight (fail-closed; 0 NAND writes)")
+        return pct
+
+    def read_usr_free_bytes(self) -> int:
+        free_b = int(self._ensure_snapshot()["usr_free_bytes"])
+        if free_b < 0:
+            raise RuntimeError(f"Invalid /usr free-space telemetry ({free_b}) in CT6 preflight (0 NAND writes)")
+        return free_b
+
+    def read_wbi_header(self) -> bytes:
+        return bytes(self._ensure_snapshot()["wbi_bytes"])
+
+    def read_appfw_bytes(self) -> bytes:
+        return bytes(self._ensure_snapshot()["appfw_bytes"])
+
+    def verify_rollback_appfw_sha256(self, expected_size: int, allowed_shas: set[str]) -> dict:
+        raise RuntimeError("SAFETY LOCK: Ct6ReadOnlyPreflightTransport is strictly read-only (--rollback requires --pilot-cli)")
+
+    def execute_atomic_install(self, *args, **kwargs) -> dict:
+        raise RuntimeError("SAFETY LOCK: Ct6ReadOnlyPreflightTransport is strictly read-only (--install requires --pilot-cli; 0 NAND writes)")
+
+    def execute_atomic_rollback(self, *args, **kwargs) -> dict:
+        raise RuntimeError("SAFETY LOCK: Ct6ReadOnlyPreflightTransport is strictly read-only (--rollback requires --pilot-cli; 0 NAND writes)")
+
+
 def run_live_ct6_ram_rehearsal(rehearse_dso: Path, *, _sim_driver=None) -> dict:
     """Execute 0-NAND pilot_rehearse_a7c2.so in camera RAM over CT6 USB Service Mode."""
     rehearse_bytes = validate_aarch64_elf64_file(rehearse_dso, "RAM rehearsal DSO (--rehearse-dso)")
@@ -1391,6 +1936,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     ap.add_argument("--mock-camera-dir", type=Path, default=None, help="Offline mock camera directory (0 USB access)")
     ap.add_argument("--pilot-cli", type=Path, default=None, help="Path to aerospace-compatible Pilot USB CLI (tools/pilot.py)")
+    ap.add_argument(
+        "--transport",
+        choices=("auto", "pilot-cli", "ct6"),
+        default="auto",
+        help="USB transport: auto (default: CT6 read-only for preflight/rehearse, pilot-cli for NAND writes), pilot-cli, or ct6 (strictly 0-NAND read-only)",
+    )
     ap.add_argument("--transport-root", type=Path, default=None, help="Optional upstream Pilot patch/ transport root")
     ap.add_argument("--yes", action="store_true", help="Explicit confirmation required for --install or --rollback")
     ap.add_argument("--json", action="store_true", help="Print machine-readable JSON summary")
@@ -1408,11 +1959,31 @@ def main(argv: list[str] | None = None) -> int:
         print("FAIL: --backup-dir is required for --preflight-only, --install, and --rollback.", file=sys.stderr)
         return 2
 
-    if not args.rehearse_ram and args.mock_camera_dir is None and args.pilot_cli is None:
+    if args.mock_camera_dir is not None and args.transport != "auto":
         print(
-            "FAIL: No transport selected. For real Sony ILCE-7CM2 Ver. 2.01 hardware, pass "
-            "--pilot-cli <path/to/pilot.py> --writer <path/to/pilot_ap_flash_a7c2.so> "
-            "(WinUSB bound to 054C:0336), or pass --mock-camera-dir <dir> for offline simulation.",
+            f"FAIL: --mock-camera-dir cannot be combined with explicit --transport {args.transport}.",
+            file=sys.stderr,
+        )
+        return 2
+
+    if args.transport == "pilot-cli" and args.pilot_cli is None:
+        print("FAIL: --transport pilot-cli requires --pilot-cli <path/to/pilot.py>.", file=sys.stderr)
+        return 2
+
+    if args.transport == "ct6" and args.pilot_cli is not None:
+        print("FAIL: --transport ct6 cannot be combined with --pilot-cli.", file=sys.stderr)
+        return 2
+
+    use_ct6_ro = (
+        args.mock_camera_dir is None
+        and args.pilot_cli is None
+        and args.transport in ("auto", "ct6")
+    )
+    if (args.install or args.rollback) and (args.transport == "ct6" or use_ct6_ro):
+        print(
+            "FAIL: CT6 transport is strictly 100% read-only (0 NAND writes). For --install or --rollback on real "
+            "Sony ILCE-7CM2 Ver. 2.01 hardware, pass --pilot-cli <path/to/pilot.py> "
+            "--writer <path/to/pilot_ap_flash_a7c2.so> (or --mock-camera-dir <dir> for offline simulation).",
             file=sys.stderr,
         )
         return 2
@@ -1459,6 +2030,11 @@ def main(argv: list[str] | None = None) -> int:
                 sim_mid_write_power_loss=args.sim_mid_write_power_loss,
                 allow_synthetic_fixture=bool(args.allow_synthetic_fixture),
             )
+        elif use_ct6_ro and args.preflight_only:
+            if args.allow_synthetic_fixture:
+                print("FAIL: --allow-synthetic-fixture is forbidden on live CT6 hardware transport.", file=sys.stderr)
+                return 2
+            transport = Ct6ReadOnlyPreflightTransport()
         else:
             assert args.pilot_cli is not None
             assert args.backup_dir is not None or args.rehearse_ram

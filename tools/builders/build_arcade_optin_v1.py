@@ -139,6 +139,11 @@ HOOK_KEY_DISPATCH_STOCK  = 0x941B7F92  # bl #0x01E7A054
 HOOK_KEY_DISPATCH_TARGET = 0x01E7A054  # presenter_controller_manager::onKeyEvent
 HOOK_KEY_TARGET_PROL0    = 0xD111C3FF  # sub sp, sp, #0x470
 
+HOOK_TOUCH_PREP          = 0x0179A0C8  # Single callsite `bl #0x01794F30` raw 0x270 capacitive touch prep
+HOOK_TOUCH_PREP_STOCK    = 0x97FFEB9A  # bl #0x01794F30
+HOOK_TOUCH_PREP_TARGET   = 0x01794F30  # raw touch event prep -> KeyEvent + TouchOperation gate
+HOOK_TOUCH_TARGET_PROL0  = 0xA9B87BFD  # stp x29, x30, [sp, #-0x80]!
+
 # Verified Ver. 2.01 appFw.so & libObj.so VAs (100% Capstone-disassembled!)
 APPFW_DLSYM              = 0x0165E810
 APPFW_SYSTEM_MODE        = 0x0285F040
@@ -158,6 +163,11 @@ APPFW_GETTER_SILENT_MODE = 0x028680BC  # Verified Ver. 2.01 Silent Mode getter
 APPFW_SILENT_MODE_OFF    = 0x07E6F140  # 0=SILENT_ON (muted), 1=SILENT_OFF (audible)
 APPFW_GETTER_AUDIO_SIG   = 0x0286CDE8  # Verified Ver. 2.01 Audio Signals getter
 APPFW_AUDIO_SIG_OFF      = 0x07E735B8  # 0=ON, 1=SHUTTER_ONLY, 2=OTHER_ONLY, 3=OFF
+APPFW_TOUCH_PREP         = 0x01794F30  # Verified Ver. 2.01 raw touch prep
+APPFW_GETTER_TOUCH_ORIENT = 0x0289DB00 # Verified Ver. 2.01 vari-angle touch orientation getter
+APPFW_TOUCH_ORIENT_OFF   = 0x07F612C8
+APPFW_GETTER_MON_FLIP    = 0x02861C74  # Verified Ver. 2.01 monitor selfie-flip getter (4=flipped)
+APPFW_MON_FLIP_OFF       = 0x07E670D8
 
 LIBOBJ_INST              = 0x00174F78
 LIBOBJ_MKTEXT            = 0x0012459C
@@ -166,6 +176,10 @@ LIBOBJ_INFRA_GETINST     = 0x000CD77C
 LIBOBJ_INFRA_INST_PTR    = 0x002EB6F8
 LIBOBJ_INFRA_FINDIDX     = 0x000CE77C
 LIBOBJ_INFRA_GETCACHE    = 0x000CE7D0
+LIBOBJ_WS_GETINST        = 0x0017B1F4
+LIBOBJ_WS_PTR_PTR        = 0x0027D140
+LIBOBJ_WS_MOUSE_POS      = 0x0017BD40
+LIBOBJ_WS_MOUSE_ST       = 0x0017BD68
 
 FORBIDDEN_NVRAM_U32 = (
     0x036830A8, 0x01C032CC, 0x02CF195C, 0x02CF01FC,
@@ -315,13 +329,13 @@ static void out_raw(const void *b, u64 n) {
     if (r > 0) out_total += (u64)r;
 }
 
-static void puts_(const char *s) {
+__attribute__((noinline)) static void puts_(const char *s) {
     u64 n = 0;
     while (s[n]) n++;
     out_raw(s, n);
 }
 
-static void putnum(i64 v) {
+__attribute__((noinline)) static void putnum(i64 v) {
     char tmp[24], rev[24];
     u64 u;
     if (v < 0) { puts_("-"); u = (u64)(-(v + 1)) + 1ULL; } else { u = (u64)v; }
@@ -332,7 +346,7 @@ static void putnum(i64 v) {
     out_raw(rev, n);
 }
 
-static void puthex(const u8 *b, u64 n) {
+__attribute__((noinline)) static void puthex(const u8 *b, u64 n) {
     static const char H[] = "0123456789abcdef";
     char tmp[64];
     u32 pos = 0;
@@ -344,7 +358,7 @@ static void puthex(const u8 *b, u64 n) {
     if (pos) out_raw(tmp, pos);
 }
 
-static void pb_x(u64 v) {
+__attribute__((noinline)) static void pb_x(u64 v) {
     u8 be[8];
     int k = 0;
     for (int i = 0; i < 8; i++) be[i] = (u8)(v >> (8 * (7 - i)));
@@ -353,7 +367,7 @@ static void pb_x(u64 v) {
     puthex(be + k, (u64)(8 - k));
 }
 
-static int pb_eq(const u8 *a, const u8 *b, u64 n) {
+__attribute__((noinline)) static int pb_eq(const u8 *a, const u8 *b, u64 n) {
     for (u64 i = 0; i < n; i++) if (a[i] != b[i]) return 0;
     return 1;
 }
@@ -446,10 +460,17 @@ static int pb_maps_lib(const char *lib_suf, int want_base, u64 at, u64 len,
 
 static int pb_is_our_block(u64 at) {
     u8 head[64], tail[16];
+#if LEVEL == 37
+    const u8 *ref_head = pb_block;
+    const u8 *ref_tail = pb_block + PB_BLOCK_BYTES - 16ULL;
+#else
+    const u8 *ref_head = pb_block_head64;
+    const u8 *ref_tail = pb_block_tail16;
+#endif
     if ((at & 0xFFFULL) != 0 || at < 0x10000ULL) return 0;
     if (!pb_rd(at, head, 64)) return 0;
-    if (!pb_eq(head, pb_block, 8)) return 0;
-    if (!pb_eq(head + 24, pb_block + 24, 40)) return 0;
+    if (!pb_eq(head, ref_head, 8)) return 0;
+    if (!pb_eq(head + 24, ref_head + 24, 40)) return 0;
     u64 base = 0, data = 0;
     for (int i = 0; i < 8; i++) {
         base |= ((u64)head[8 + i]) << (8 * i);
@@ -457,7 +478,7 @@ static int pb_is_our_block(u64 at) {
     }
     if (base != pb_lo || data < 0x10000ULL || (data & 0xFFFULL) != 0) return 0;
     if (!pb_rd(at + PB_BLOCK_BYTES - 16ULL, tail, 16)) return 0;
-    return pb_eq(tail, pb_block + PB_BLOCK_BYTES - 16ULL, 16);
+    return pb_eq(tail, ref_tail, 16);
 }
 
 #if LEVEL != 36
@@ -475,7 +496,7 @@ static void flush_icache_range(u64 start, u64 len) {
     __asm__ volatile("dsb ish\nisb" ::: "memory");
 }
 
-static int pb_put(const char *tag, u64 off, u64 at, const void *src, u64 len, int undo) {
+__attribute__((noinline)) static int pb_put(const char *tag, u64 off, u64 at, const void *src, u64 len, int undo) {
     u8 rb[16];
     if (!pb_wr(at, src, len)) {
         puts_(undo ? "  !! undo failed for " : "  !! write/readback failed for ");
@@ -781,6 +802,14 @@ static void pb_run(void) {
             puts_(" mmap="); putnum(dw[12]); puts_(" exit="); putnum(dw[13]);
             puts_(" frames="); putnum(dw[14]); puts_(" score="); putnum(dw[16]);
             puts_(" hi="); putnum(dw[17]); puts_(" inp="); putnum(dw[18]);
+            {
+                u32 tw[3] = {0u, 0u, 0u};
+                if (pb_rd(data_at + 0x104ULL, tw, sizeof(tw))) {
+                    puts_(" tch="); putnum(tw[0]);
+                    puts_(" mv="); putnum(tw[1]);
+                    puts_(" tst="); putnum(tw[2]);
+                }
+            }
         }
         puts_("\n");
     } else {
@@ -842,7 +871,7 @@ static void pb_run(void) {
         if (pb_s0[i].kind == 1 && st_s0[i] == PB_TARGET) {
             done_s0[i] = 1;
             failed = !pb_put("seg0 site ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 0);
-            if (!failed && !hook_drained && pb_s0[i].off == 0x0179A20Cu) {
+            if (!failed && !hook_drained && pb_s0[i].off == 0x0179A0C8u) {
                 sys_sleep_ms(40u);
                 hook_drained = 1;
             }
@@ -1057,6 +1086,7 @@ def build_cave(td: Path):
     ld_p = td / "cave.ld"
     ld_p.write_text(f"""
 PROVIDE(target_key_dispatch = 0x{HOOK_KEY_DISPATCH_TARGET:x});
+PROVIDE(target_touch_prep   = 0x{HOOK_TOUCH_PREP_TARGET:x});
 SECTIONS {{
     . = 0x{CAVE_VA:x};
     .text : {{ *(.text*) }}
@@ -1078,7 +1108,7 @@ SECTIONS {{
     eb = elf_p.read_bytes()
     e_shoff, = struct.unpack_from("<Q", eb, 40)
     e_shent, e_shnum, _ = struct.unpack_from("<HHH", eb, 58)
-    want = {"cave_start", "cave_code_start", "cave_code_end", "tramp_arcade_key_guard"}
+    want = {"cave_start", "cave_code_start", "cave_code_end", "tramp_arcade_key_guard", "tramp_arcade_touch_guard"}
     syms = {}
     for i in range(e_shnum):
         sh = e_shoff + i * e_shent
@@ -1146,11 +1176,17 @@ def build_pool_header(pool_h: Path):
     g_adf_req       = struct.unpack("<6I", appfw.at(APPFW_ADF_REQUEST, 24))
     g_silent_mode   = struct.unpack("<5I", appfw.at(APPFW_GETTER_SILENT_MODE, 20))
     g_audio_sig     = struct.unpack("<5I", appfw.at(APPFW_GETTER_AUDIO_SIG, 20))
+    g_touch_prep    = struct.unpack("<4I", appfw.at(APPFW_TOUCH_PREP, 16))
+    g_touch_orient  = struct.unpack("<5I", appfw.at(APPFW_GETTER_TOUCH_ORIENT, 20))
+    g_mon_flip      = struct.unpack("<5I", appfw.at(APPFW_GETTER_MON_FLIP, 20))
     g_inst          = struct.unpack("<7I", libobj.at(LIBOBJ_INST, 28))
     g_mktext        = struct.unpack("<8I", libobj.at(LIBOBJ_MKTEXT, 32))
     g_infra_getinst = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETINST, 32))
     g_infra_findidx = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_FINDIDX, 32))
     g_infra_getcache = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETCACHE, 32))
+    g_ws_getinst    = struct.unpack("<4I", libobj.at(LIBOBJ_WS_GETINST, 16))
+    g_ws_mouse_pos  = struct.unpack("<8I", libobj.at(LIBOBJ_WS_MOUSE_POS, 32))
+    g_ws_mouse_st   = struct.unpack("<8I", libobj.at(LIBOBJ_WS_MOUSE_ST, 32))
 
     assert g_dlsym[3] == 0xD61F0220
     assert g_sysmode[4] == 0xD65F03C0
@@ -1213,6 +1249,14 @@ def build_pool_header(pool_h: Path):
     assert appfw.u32(HOOK_KEY_DISPATCH_TARGET) == HOOK_KEY_TARGET_PROL0, (
         f"0x{HOOK_KEY_DISPATCH_TARGET:08x} != 0x{HOOK_KEY_TARGET_PROL0:08x}"
     )
+    assert appfw.u32(HOOK_TOUCH_PREP) == HOOK_TOUCH_PREP_STOCK, (
+        f"0x{HOOK_TOUCH_PREP:08x} != 0x{HOOK_TOUCH_PREP_STOCK:08x}"
+    )
+    assert appfw.u32(HOOK_TOUCH_PREP_TARGET) == HOOK_TOUCH_TARGET_PROL0, (
+        f"0x{HOOK_TOUCH_PREP_TARGET:08x} != 0x{HOOK_TOUCH_TARGET_PROL0:08x}"
+    )
+    assert g_touch_orient[4] == 0xD65F03C0 and g_mon_flip[4] == 0xD65F03C0
+    assert g_ws_getinst[3] == 0xD65F03C0 and libobj.relative.get(LIBOBJ_WS_PTR_PTR) == 0x002EC9E0
 
     assert LEAF_VA not in PEER_RESERVED_LEAVES, f"Donor leaf {hex(LEAF_VA)} collides with peer set!"
 
@@ -1337,6 +1381,15 @@ def build_pool_header(pool_h: Path):
         f"#define LIBOBJ_INFRA_INST_PTR     0x{LIBOBJ_INFRA_INST_PTR:x}UL",
         f"#define LIBOBJ_INFRA_FINDIDX      0x{LIBOBJ_INFRA_FINDIDX:x}UL",
         f"#define LIBOBJ_INFRA_GETCACHE     0x{LIBOBJ_INFRA_GETCACHE:x}UL",
+        f"#define APPFW_TOUCH_PREP          0x{APPFW_TOUCH_PREP:x}UL",
+        f"#define APPFW_GETTER_TOUCH_ORIENT 0x{APPFW_GETTER_TOUCH_ORIENT:x}UL",
+        f"#define APPFW_TOUCH_ORIENT_OFF    0x{APPFW_TOUCH_ORIENT_OFF:x}UL",
+        f"#define APPFW_GETTER_MON_FLIP     0x{APPFW_GETTER_MON_FLIP:x}UL",
+        f"#define APPFW_MON_FLIP_OFF        0x{APPFW_MON_FLIP_OFF:x}UL",
+        f"#define LIBOBJ_WS_GETINST         0x{LIBOBJ_WS_GETINST:x}UL",
+        f"#define LIBOBJ_WS_PTR_PTR         0x{LIBOBJ_WS_PTR_PTR:x}UL",
+        f"#define LIBOBJ_WS_MOUSE_POS       0x{LIBOBJ_WS_MOUSE_POS:x}UL",
+        f"#define LIBOBJ_WS_MOUSE_ST        0x{LIBOBJ_WS_MOUSE_ST:x}UL",
         f"static const u32 ARCADE_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_INST[7]           = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]         = {{ {fmt_u32(g_mktext)} }};",
@@ -1353,6 +1406,9 @@ def build_pool_header(pool_h: Path):
         f"static const u32 G_INFRA_GETINST[8]  = {{ {fmt_u32(g_infra_getinst)} }};",
         f"static const u32 G_INFRA_FINDIDX[8]  = {{ {fmt_u32(g_infra_findidx)} }};",
         f"static const u32 G_INFRA_GETCACHE[8] = {{ {fmt_u32(g_infra_getcache)} }};",
+        f"static const u32 G_TOUCH_PREP[4]     = {{ {fmt_u32(g_touch_prep)} }};",
+        f"static const u32 G_TOUCH_ORIENT[5]   = {{ {fmt_u32(g_touch_orient)} }};",
+        f"static const u32 G_MON_FLIP[5]       = {{ {fmt_u32(g_mon_flip)} }};",
         f"static const struct arcade_label_slot ARCADE_LABELS[{len(labels)}] = {{",
     ]
     for va_a, va_b, ea, eb, txt in labels:
@@ -1424,6 +1480,9 @@ def build_sites(labels, cave_bytes: bytes, cave_syms: dict):
         (0x00000000,               0, appfw.buf[:16], b""),
         (APPFW_DLSYM,              0, appfw.at(APPFW_DLSYM, 16), b""),
         (APPFW_DRAW_STATE_B_FN,    0, appfw.at(APPFW_DRAW_STATE_B_FN, 16), b""),
+        (HOOK_TOUCH_PREP - 16,     0, appfw.at(HOOK_TOUCH_PREP - 16, 16), b""),
+        (HOOK_TOUCH_PREP + 4,      0, appfw.at(HOOK_TOUCH_PREP + 4, 16), b""),
+        (HOOK_TOUCH_PREP_TARGET,   0, appfw.at(HOOK_TOUCH_PREP_TARGET, 16), b""),
         (HOOK_KEY_DISPATCH - 16,   0, appfw.at(HOOK_KEY_DISPATCH - 16, 16), b""),
         (HOOK_KEY_DISPATCH + 4,    0, appfw.at(HOOK_KEY_DISPATCH + 4, 16), b""),
         (HOOK_KEY_DISPATCH_TARGET, 0, appfw.at(HOOK_KEY_DISPATCH_TARGET, 16), b""),
@@ -1435,6 +1494,8 @@ def build_sites(labels, cave_bytes: bytes, cave_syms: dict):
         assert ob != chunk
         pb_s0.append((va, 1, ob, chunk))
 
+    bl_touch = enc_bl_a64(HOOK_TOUCH_PREP, cave_syms["tramp_arcade_touch_guard"])
+    pb_s0.append((HOOK_TOUCH_PREP, 1, appfw.at(HOOK_TOUCH_PREP, 4), bl_touch))
     bl_key = enc_bl_a64(HOOK_KEY_DISPATCH, cave_syms["tramp_arcade_key_guard"])
     pb_s0.append((HOOK_KEY_DISPATCH, 1, appfw.at(HOOK_KEY_DISPATCH, 4), bl_key))
 
@@ -1490,8 +1551,10 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
     (td / "arcade_optin_cave_bytes.h").write_text(
         f"#define ARCD_HAS_CAVE_BYTES 1\n"
         f"#define ARCD_CAVE_VA        0x{CAVE_VA:x}UL\n"
-        f"#define ARCD_TRAMP_KEY_VA   0x{cave_syms['tramp_arcade_key_guard']:x}UL\n"
-        f"#define ARCD_TARGET_KEY_VA  0x{HOOK_KEY_DISPATCH_TARGET:x}UL\n"
+        f"#define ARCD_TRAMP_KEY_VA    0x{cave_syms['tramp_arcade_key_guard']:x}UL\n"
+        f"#define ARCD_TARGET_KEY_VA   0x{HOOK_KEY_DISPATCH_TARGET:x}UL\n"
+        f"#define ARCD_TRAMP_TOUCH_VA  0x{cave_syms['tramp_arcade_touch_guard']:x}UL\n"
+        f"#define ARCD_TARGET_TOUCH_VA 0x{HOOK_TOUCH_PREP_TARGET:x}UL\n"
         f"static const unsigned char ARCD_CAVE_BYTES[{len(cave_bytes)}] = {{ {hx(cave_bytes)} }};\n",
         encoding="ascii", newline="\n",
     )
@@ -1582,7 +1645,7 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fno-strict-aliasing",
         "-fPIE", "-fno-plt", "-fvisibility=hidden", "-ffixed-x18",
         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-        "-ffunction-sections", "-fdata-sections",
+        "-ffunction-sections", "-fdata-sections", "-fmerge-all-constants",
         "-Wall", "-Wextra", "-Werror", "-I", str(td),
     ]
     obj = td / "arcade.o"
@@ -1595,7 +1658,7 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
          "-Wl,-u,arcade_avail", "-Wl,-u,arcade_cond", "-Wl,-u,arcade_get",
          "-Wl,-u,arcade_set", "-Wl,-u,arcade_commit",
          "-Wl,-u,arcade_worker_main", "-Wl,-u,arcade_render_offbitmap",
-         "-Wl,-u,arcade_teardown_sync", "-Wl,-u,arcade_hook_key_event",
+         "-Wl,-u,arcade_teardown_sync", "-Wl,-u,arcade_hook_event",
          str(obj), "-o", str(elf)])
     run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf), str(raw)])
 
@@ -1605,7 +1668,7 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
     shstr_off, = struct.unpack_from("<Q", eb, e_shoff + e_shstr * e_shent + 24)
     want = ("arcade_avail", "arcade_cond", "arcade_get", "arcade_set", "arcade_commit",
             "arcade_worker_main", "arcade_render_offbitmap", "arcade_teardown_sync",
-            "arcade_hook_key_event", "__rodata_start")
+            "arcade_hook_event", "__rodata_start")
     syms, sym_sizes = {}, {}
     for i in range(e_shnum):
         sh = e_shoff + i * e_shent
@@ -1635,7 +1698,7 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
                      syms["arcade_worker_main"],
                      syms["arcade_render_offbitmap"],
                      syms["arcade_teardown_sync"],
-                     syms["arcade_hook_key_event"])
+                     syms["arcade_hook_event"])
     while len(code) % 16:
         code.append(0)
     code_bytes = bytes(code)
@@ -1668,7 +1731,7 @@ def compile_and_test(td: Path, pool_h: Path, cave_bytes: bytes, cave_syms: dict)
 
     print(f"  Capstone PIC audit PASSED: {len(code_bytes):,} B ({n_ins} insns, 0 ADRP, 0 LSE, 0 FP-arith, "
           f"0 FP/SIMD regs, 0 NVRAM, 0 ABS64, lock-free get(), e_hook=0x{syms['arcade_render_offbitmap']:x}, "
-          f"e_teardown=0x{syms['arcade_teardown_sync']:x}, e_key_hook=0x{syms['arcade_hook_key_event']:x})")
+          f"e_teardown=0x{syms['arcade_teardown_sync']:x}, e_key_hook=0x{syms['arcade_hook_event']:x})")
     return code_bytes, syms, host_out.strip().splitlines()[-1], qemu_out.strip().splitlines()[-1]
 
 
@@ -1949,6 +2012,8 @@ def main():
             out.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{ot:x}, 0x{role_off[role]:x} }},")
         out.append("};")
         out.append(f"#define PB_BLOCK_BYTES {len(code_bytes)}UL")
+        out.append(f"static const u8 pb_block_head64[64] = {{ {hx(code_bytes[:64])} }};")
+        out.append(f"static const u8 pb_block_tail16[16] = {{ {hx(code_bytes[-16:])} }};")
         out.append(f"static const u8 pb_block[{len(code_bytes)}] = {{ /* sha256 {blk_sha[:16]} */")
         for i in range(0, len(code_bytes), 16):
             out.append("    " + hx(code_bytes[i : i + 16]) + ",")
@@ -1968,7 +2033,8 @@ def main():
             "-Wall", "-Wextra", "-Werror",
             "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
             "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-            "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
+            "-ffunction-sections", "-fdata-sections", "-fmerge-all-constants",
+            "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
             "-Wl,-z,max-page-size=4096",
         ]
         pins = {}
@@ -2019,7 +2085,7 @@ def main():
         "key_guard_hook_va": f"0x{HOOK_KEY_DISPATCH:08x}",
         "key_guard_target_va": f"0x{HOOK_KEY_DISPATCH_TARGET:08x}",
         "hdr_e_key_hook_off": "0x3c",
-        "e_key_hook_val": f"0x{syms['arcade_hook_key_event']:x}",
+        "e_key_hook_val": f"0x{syms['arcade_hook_event']:x}",
         "cp_cave_bytes": 0,
         "nvram_writes": 0,
         "nand_writes": 0,

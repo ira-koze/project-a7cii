@@ -85,9 +85,11 @@ typedef unsigned long long ar_u64;
 
 /* Timing parameters at 10 Hz worker tick (100 ms / tick) */
 #define AR_TICK_MS             100u
-#define AR_DWELL_TICKS         5u   /* 500 ms minimum dwell per scanned subject */
+#define AR_PRIMARY_DWELL_TICKS 8u   /* 800 ms primary dwell on pool[0] (Human / Car) in live modes */
+#define AR_DWELL_TICKS         4u   /* 400 ms silent NPU probe on secondary classes */
 #define AR_LOCK_CONFIRM_TICKS  2u   /* 200 ms sustained detect -> lock confirmed */
-#define AR_LOSS_HYST_TICKS     8u   /* 800 ms sustained loss before resuming scan */
+#define AR_LOSS_HYST_TICKS     15u  /* 1.5 s sustained loss before resuming scan */
+#define AR_LOCK_TOAST_CD_TICKS 30u  /* 3.0 s same-subject re-lock toast cooldown */
 #define AR_S1_RELEASE_GRACE    4u   /* 400 ms grace after S1 release */
 #define AR_RING_FRESH_TTL      3u   /* 300 ms freshness TTL for live face/trk ring */
 #define AR_MAX_POOL_LEN        6u
@@ -116,7 +118,9 @@ typedef struct ar_fsm {
     ar_u32 detect_streak;
     ar_u32 loss_streak;
     ar_u32 locked;
-    ar_u32 s1_grace_ticks;
+    ar_u8  s1_grace_ticks;
+    ar_u8  last_lock_subj;
+    ar_u16 lock_toast_cd;
     ar_u32 power_saving;
     ar_u32 total_switches;
     ar_u32 total_locks;
@@ -245,6 +249,8 @@ static inline void ar_fsm_init(ar_fsm_t *f) {
     f->loss_streak         = 0u;
     f->locked              = 0u;
     f->s1_grace_ticks      = 0u;
+    f->last_lock_subj      = 0xFFu;
+    f->lock_toast_cd       = 0u;
     f->power_saving        = 0u;
     f->total_switches      = 0u;
     f->total_locks         = 0u;
@@ -419,10 +425,15 @@ static inline void ar_fsm_step(ar_fsm_t *f,
         return;
     }
 
-    ar_u32 af_pressed = (tel->s1_held != 0u || tel->af_on_held != 0u) ? 1u : 0u;
-    if (ar_mode_uses_s1_powersave(f->active_mode)) {
+    if (f->lock_toast_cd > 0u) {
+        f->lock_toast_cd--;
+    }
+
+    ar_u32 s1_save_mode = ar_mode_uses_s1_powersave(f->active_mode);
+    ar_u32 af_pressed   = (tel->s1_held != 0u || tel->af_on_held != 0u) ? 1u : 0u;
+    if (s1_save_mode) {
         if (af_pressed) {
-            f->s1_grace_ticks = AR_S1_RELEASE_GRACE;
+            f->s1_grace_ticks = (ar_u8)AR_S1_RELEASE_GRACE;
             f->power_saving   = 0u;
         } else {
             if (f->s1_grace_ticks > 0u) f->s1_grace_ticks--;
@@ -435,7 +446,7 @@ static inline void ar_fsm_step(ar_fsm_t *f,
         f->power_saving = 0u;
     }
 
-    /* Immediate pool alignment (e.g. Vehicles Only switches Human -> Car/Train on tick 0!) */
+    /* Immediate pool alignment (e.g. Vehicles Only switches Human -> Car/Train on tick 0; silent, 0 spam!) */
     ar_u32 desired = pool[f->pool_idx % plen];
     if (f->commanded_target == 0xFFu && cur_subj != desired) {
         f->commanded_target = desired;
@@ -446,21 +457,56 @@ static inline void ar_fsm_step(ar_fsm_t *f,
         f->total_switches++;
         act->do_set_target    = 1u;
         act->new_target       = desired;
-        act->do_toast_subject = 1u;
+        act->do_toast_subject = 0u;
         act->toast_is_lock    = 0u;
         return;
     }
 
     ar_u32 detected = (tel->face_detected != 0u || tel->tracking_on != 0u) ? 1u : 0u;
+
+    /* Wave 45.1 Shutter-Priority Freeze & Primary Snap in Live Modes (Auto All Live, Wildlife, Vehicles):
+     *   - If S1 / AF-ON is held while a subject is detected or locked: FREEZE target 100% (never jump mid-press!).
+     *   - If S1 / AF-ON is pressed while detected == 0 and unlocked (e.g. scanner was probing Insect/Airplane
+     *     in an empty scene): IMMEDIATELY snap back to pool[0] (Human / Car) and hold while S1 stays pressed! */
+    if (!s1_save_mode && af_pressed != 0u) {
+        if (detected == 0u && f->locked == 0u) {
+            ar_u32 prim = pool[0];
+            f->pool_idx      = 0u;
+            f->dwell_ticks   = 0u;
+            f->detect_streak = 0u;
+            f->loss_streak   = 0u;
+            if (cur_subj != prim || (f->commanded_target != 0xFFu && f->commanded_target != prim)) {
+                f->commanded_target   = prim;
+                f->total_switches++;
+                act->do_set_target    = 1u;
+                act->new_target       = prim;
+                act->do_toast_subject = 0u;
+                act->toast_is_lock    = 0u;
+            }
+            return;
+        }
+        if (detected == 0u && f->locked != 0u) {
+            /* Hold confirmed subject lock for the entire duration S1/AF-ON remains pressed! */
+            f->loss_streak = 0u;
+            f->dwell_ticks = 0u;
+            return;
+        }
+    }
+
     if (detected) {
         f->loss_streak = 0u;
         if (f->detect_streak < 1000u) f->detect_streak++;
         if (f->locked == 0u && f->detect_streak >= AR_LOCK_CONFIRM_TICKS) {
+            ar_u32 lsubj = (f->commanded_target < AR_SUBJ_COUNT) ? f->commanded_target : cur_subj;
             f->locked = 1u;
             f->total_locks++;
-            act->do_toast_subject = 1u;
-            act->toast_is_lock    = 1u;
-            act->new_target       = (f->commanded_target < AR_SUBJ_COUNT) ? f->commanded_target : cur_subj;
+            act->new_target    = lsubj;
+            act->toast_is_lock = 1u;
+            if (f->last_lock_subj != (ar_u8)lsubj || f->lock_toast_cd == 0u) {
+                act->do_toast_subject = 1u;
+                f->last_lock_subj     = (ar_u8)lsubj;
+                f->lock_toast_cd      = (ar_u16)AR_LOCK_TOAST_CD_TICKS;
+            }
         }
         return;
     }
@@ -477,8 +523,12 @@ static inline void ar_fsm_step(ar_fsm_t *f,
         return;
     }
 
+    ar_u32 req_dwell = (!s1_save_mode && (f->pool_idx % plen) == 0u)
+        ? AR_PRIMARY_DWELL_TICKS
+        : AR_DWELL_TICKS;
+
     f->dwell_ticks++;
-    if (f->dwell_ticks >= AR_DWELL_TICKS) {
+    if (f->dwell_ticks >= req_dwell) {
         f->dwell_ticks      = 0u;
         f->pool_idx         = (f->pool_idx + 1u) % plen;
         ar_u32 nxt          = pool[f->pool_idx];
@@ -486,7 +536,7 @@ static inline void ar_fsm_step(ar_fsm_t *f,
         f->total_switches++;
         act->do_set_target    = 1u;
         act->new_target       = nxt;
-        act->do_toast_subject = 1u;
+        act->do_toast_subject = 0u; /* Silent background scan: 0 UXMB toast spam! */
         act->toast_is_lock    = 0u;
     }
 }

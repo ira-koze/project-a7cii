@@ -107,6 +107,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             profile_path=self.profile_path,
             luts_dir=self.luts_dir,
             vitals_dir=self.vitals_dir,
+            last_applied_suite_path=self.tmp / "last_applied_suite.json",
         )
         self.local_srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=self.local_rt)
         self.local_port = self.local_srv.server_address[1]
@@ -124,6 +125,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
             profile_path=self.tmp / "lan_profile.json",
             luts_dir=self.luts_dir,
             vitals_dir=self.vitals_dir,
+            last_applied_suite_path=self.tmp / "lan_last_applied_suite.json",
             auth_fail_max=50,
         )
         self.lan_srv, _ = B.create_server(host="127.0.0.1", port=0, runtime=self.lan_rt)
@@ -357,7 +359,7 @@ class TestBridgeWirelessRemoteSecurity(unittest.TestCase):
         self.assertEqual(st, 200)
         data = json.loads(raw.decode("utf-8"))
         self.assertEqual(data["bridge_version"], "3.2.0")
-        self.assertEqual(data["suite_version"], "45.0")
+        self.assertEqual(data["suite_version"], "45.1")
         preset_ids = [p["id"] for p in data["presets"]]
         self.assertEqual(preset_ids, ["flagship", "menus_only", "allfps", "scope_6k30p", "lang_english"])
         for flag in (

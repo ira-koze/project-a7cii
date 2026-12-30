@@ -120,10 +120,223 @@ static inline ar_u32 arcade_sfx_kind_allowed(ar_u32 silent_mode, ar_u32 audio_si
 #endif
 
 typedef struct arcade_input {
-    ar_u32 held;       /* AR_BTN_* currently held */
-    ar_u32 pressed;    /* AR_BTN_* rising edge this tick */
-    ar_i32 wheel_step; /* signed dial ticks (-8..+8): negative=CCW/Left, positive=CW/Right */
+    ar_u32 held;         /* AR_BTN_* currently held */
+    ar_u32 pressed;      /* AR_BTN_* rising edge this tick */
+    ar_i32 wheel_step;   /* signed dial ticks (-8..+8): negative=CCW/Left, positive=CW/Right */
+    ar_u8  touch_down;   /* 1 while primary finger is touching 640x480 LCD */
+    ar_u8  touch2_down;  /* 1 while 2nd finger is simultaneously touching 640x480 LCD */
+    ar_u8  touch_tap;    /* 1 on primary finger tap (quick tap+release) */
+    ar_u8  touch2_tap;   /* 1 on 2nd-finger tap (instant two-handed fire while dragging!) */
+    ar_i16 touch_x;      /* primary finger 640x480 X (0..639; on tap = tap X) */
+    ar_i16 touch_y;      /* primary finger 640x480 Y (0..479; on tap = tap Y) */
+    ar_i16 touch_dx;     /* accumulated primary finger X delta since previous worker tick */
+    ar_i16 touch_dy;     /* accumulated primary finger Y delta since previous worker tick */
+    ar_i16 touch_start_x;/* primary touch-down anchor X (0..639) for virtual thumbstick */
+    ar_i16 touch_start_y;/* primary touch-down anchor Y (0..479) for virtual thumbstick */
+    ar_i16 touch_drag_x; /* sustained drag X offset (pri_x - pri_start_x) while touch_down */
+    ar_i16 touch_drag_y; /* sustained drag Y offset (pri_y - pri_start_y) while touch_down */
 } arcade_input_t;
+
+/* =========================================================================
+ * 1A-2. Pure-Integer 2-Finger Capacitive Multi-Touch Tracker & Flip Rotation
+ *       (Disassembly-proven Ver. 2.01 appFw 0x01797438 + 0x0179A0C8 + libObj 0x0017BD40)
+ * ========================================================================= */
+#define AR_TOUCH_NO_SLOT         0xFFu
+#define AR_TOUCH_TAP_MAX_DIST    20    /* <= 20 px max excursion qualifies as a tap */
+#define AR_TOUCH_TAP_MAX_TICKS   10u   /* <= 10 worker ticks (~330 ms) qualifies as a tap */
+#define LOG_KEY_TOUCH_PANEL      0x0270u /* UIBIZ_KEY_TOUCH_PANEL */
+
+typedef struct ar_touch_tracker {
+    ar_u16 captured_mask;  /* bitmask of hw slots (0..15) pressed while Arcade ACTIVE */
+    ar_u8  pri_slot;       /* hw slot (0..15) for primary finger, or AR_TOUCH_NO_SLOT */
+    ar_u8  sec_slot;       /* hw slot (0..15) for 2nd finger, or AR_TOUCH_NO_SLOT */
+    ar_u8  pri_down;
+    ar_u8  sec_down;
+    ar_u8  tap_latch;      /* latched primary tap (never misses <33 ms sub-frame tap!) */
+    ar_u8  tap2_latch;     /* latched 2nd-finger rising-edge tap */
+    ar_u8  pri_hold_ticks;
+    ar_u8  hook_seen;      /* >0 when event-driven raw 0x270 packets are active */
+    ar_i16 pri_x;
+    ar_i16 pri_y;
+    ar_i16 pri_start_x;
+    ar_i16 pri_start_y;
+    ar_i16 pri_max_dist;
+    ar_i16 tap_x;
+    ar_i16 tap_y;
+    ar_i16 accum_dx;
+    ar_i16 accum_dy;
+    ar_i16 sec_x;
+    ar_i16 sec_y;
+    ar_u8  ws_prev0;
+    ar_u8  ws_prev1;
+} ar_touch_tracker_t;
+
+static inline ar_i32 ar_touch_clamp_x(ar_i32 x) {
+    return (x < 0) ? 0 : ((x > 639) ? 639 : x);
+}
+static inline ar_i32 ar_touch_clamp_y(ar_i32 y) {
+    return (y < 0) ? 0 : ((y > 479) ? 479 : y);
+}
+
+/* Bit-exact match to Ver. 2.01 appFw.so:0x01797438 vari-angle flip-screen transform */
+static inline void ar_transform_panel_xy(ar_i32 w2, ar_i32 w3,
+                                         ar_u32 orient, ar_u32 flip,
+                                         ar_i32 *out_x, ar_i32 *out_y) {
+    ar_u32 f = flip & 1u;
+    if (orient == 1u) {
+        if (f == 0u) { *out_x = 479 - w3; *out_y = w2; }
+        else         { *out_x = w3;       *out_y = 639 - w2; }
+    } else if (orient == 2u) {
+        if (f != 0u) { *out_x = 479 - w3; *out_y = w2; }
+        else         { *out_x = w3;       *out_y = 639 - w2; }
+    } else {
+        *out_x = w2;
+        *out_y = w3;
+    }
+}
+
+static inline void ar_touch_tracker_reset(ar_touch_tracker_t *tr) {
+    if (!tr) return;
+    ar_u8 *p = (ar_u8 *)tr;
+    for (ar_u32 i = 0u; i < (ar_u32)sizeof(*tr); i++) p[i] = 0u;
+    tr->pri_slot = AR_TOUCH_NO_SLOT;
+    tr->sec_slot = AR_TOUCH_NO_SLOT;
+}
+
+static inline ar_i16 ar_touch_chebyshev(ar_i32 x0, ar_i32 y0, ar_i32 x1, ar_i32 y1) {
+    ar_i32 dx = (x0 >= x1) ? (x0 - x1) : (x1 - x0);
+    ar_i32 dy = (y0 >= y1) ? (y0 - y1) : (y1 - y0);
+    ar_i32 m  = (dx >= dy) ? dx : dy;
+    return (ar_i16)((m > 1000) ? 1000 : m);
+}
+
+/* Feed one raw capacitive touch event matching Ver. 2.01 appFw 0x0179A100..0x0179A1F8:
+ *   - state == 0u : RELEASE (ONLY 0 releases & evaluates tap_latch!)
+ *   - state == 1u : PRESS on fresh slot; repeated state==1 on an already-down slot -> MOVE!
+ *   - state >= 2u : MOVE/DRAG (Sony dispatches ANY non-0, non-1 state to 0x017977F4!)
+ * Returns 1u if captured by Arcade (caller swallows), 0u if pre-entry uncaptured touch. */
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_touch_feed_slot_event(ar_touch_tracker_t *tr,
+                                       ar_u32 slot, ar_u32 state,
+                                       ar_i32 fb_x, ar_i32 fb_y) {
+    if (!tr) return 0u;
+    slot &= 15u;
+    ar_u16 bit = (ar_u16)(1u << slot);
+    ar_i16 cx  = (ar_i16)ar_touch_clamp_x(fb_x);
+    ar_i16 cy  = (ar_i16)ar_touch_clamp_y(fb_y);
+
+    ar_u32 already_pri = (tr->pri_down && tr->pri_slot == (ar_u8)slot) ? 1u : 0u;
+    ar_u32 already_sec = (tr->sec_down && tr->sec_slot == (ar_u8)slot) ? 1u : 0u;
+
+    if (state == 1u && !already_pri && !already_sec) {
+        tr->captured_mask |= bit;
+        tr->hook_seen = 8u;
+        if (!tr->pri_down) {
+            tr->pri_slot       = (ar_u8)slot;
+            tr->pri_down       = 1u;
+            tr->pri_x          = cx;
+            tr->pri_y          = cy;
+            tr->pri_start_x    = cx;
+            tr->pri_start_y    = cy;
+            tr->pri_max_dist   = 0;
+            tr->pri_hold_ticks = 0u;
+        } else if (!tr->sec_down) {
+            tr->sec_slot   = (ar_u8)slot;
+            tr->sec_down   = 1u;
+            tr->sec_x      = cx;
+            tr->sec_y      = cy;
+            tr->tap2_latch = 1u; /* Instant 2nd-finger fire while dragging! */
+        }
+        return 1u;
+    }
+
+    if ((tr->captured_mask & bit) == 0u) {
+        return 0u; /* Finger was pressed before Arcade activated -> let Sony clean up! */
+    }
+    tr->hook_seen = 8u;
+
+    if (state != 0u) {
+        /* MOVE / DRAG: matches Sony appFw 0x0179A1DC (any non-0 state on held slot!) */
+        if (already_pri) {
+            ar_i32 ndx = (ar_i32)tr->accum_dx + ((ar_i32)cx - (ar_i32)tr->pri_x);
+            ar_i32 ndy = (ar_i32)tr->accum_dy + ((ar_i32)cy - (ar_i32)tr->pri_y);
+            if (ndx > 320)  ndx = 320;
+            if (ndx < -320) ndx = -320;
+            if (ndy > 240)  ndy = 240;
+            if (ndy < -240) ndy = -240;
+            tr->accum_dx = (ar_i16)ndx;
+            tr->accum_dy = (ar_i16)ndy;
+            tr->pri_x    = cx;
+            tr->pri_y    = cy;
+            ar_i16 dist  = ar_touch_chebyshev(cx, cy, tr->pri_start_x, tr->pri_start_y);
+            if (dist > tr->pri_max_dist) tr->pri_max_dist = dist;
+        } else if (already_sec) {
+            tr->sec_x = cx;
+            tr->sec_y = cy;
+        }
+        return 1u;
+    }
+
+    /* state == 0u (RELEASE) */
+    tr->captured_mask &= (ar_u16)~bit;
+    if (tr->pri_down && tr->pri_slot == (ar_u8)slot) {
+        ar_i16 dist = ar_touch_chebyshev(cx, cy, tr->pri_start_x, tr->pri_start_y);
+        if (dist > tr->pri_max_dist) tr->pri_max_dist = dist;
+        if (tr->pri_max_dist <= AR_TOUCH_TAP_MAX_DIST &&
+            tr->pri_hold_ticks <= AR_TOUCH_TAP_MAX_TICKS) {
+            tr->tap_latch = 1u;
+            tr->tap_x     = cx;
+            tr->tap_y     = cy;
+        }
+        if (tr->sec_down) {
+            /* Smooth handoff if primary lifts while 2nd finger remains down (0 snap!) */
+            tr->pri_slot       = tr->sec_slot;
+            tr->pri_down       = 1u;
+            tr->pri_x          = tr->sec_x;
+            tr->pri_y          = tr->sec_y;
+            tr->pri_start_x    = tr->sec_x;
+            tr->pri_start_y    = tr->sec_y;
+            tr->pri_max_dist   = 999;
+            tr->sec_down       = 0u;
+            tr->sec_slot       = AR_TOUCH_NO_SLOT;
+        } else {
+            tr->pri_down = 0u;
+            tr->pri_slot = AR_TOUCH_NO_SLOT;
+        }
+    } else if (tr->sec_down && tr->sec_slot == (ar_u8)slot) {
+        tr->sec_down = 0u;
+        tr->sec_slot = AR_TOUCH_NO_SLOT;
+    }
+    return 1u;
+}
+
+/* Drain accumulated touch deltas & tap latches into worker tick's arcade_input_t */
+AR_NOINLINE __attribute__((unused))
+static void ar_touch_drain_tick(ar_touch_tracker_t *tr, arcade_input_t *out) {
+    if (!tr || !out) return;
+    out->touch_down  = tr->pri_down;
+    out->touch2_down = tr->sec_down;
+    out->touch_tap   = tr->tap_latch;
+    out->touch2_tap  = tr->tap2_latch;
+    out->touch_dx      = tr->accum_dx;
+    out->touch_dy      = tr->accum_dy;
+    out->touch_x       = tr->tap_latch ? tr->tap_x : tr->pri_x;
+    out->touch_y       = tr->tap_latch ? tr->tap_y : tr->pri_y;
+    out->touch_start_x = tr->pri_start_x;
+    out->touch_start_y = tr->pri_start_y;
+    out->touch_drag_x  = tr->pri_down ? (ar_i16)((ar_i32)tr->pri_x - (ar_i32)tr->pri_start_x) : 0;
+    out->touch_drag_y  = tr->pri_down ? (ar_i16)((ar_i32)tr->pri_y - (ar_i32)tr->pri_start_y) : 0;
+    tr->tap_latch    = 0u;
+    tr->tap2_latch   = 0u;
+    tr->accum_dx     = 0;
+    tr->accum_dy     = 0;
+    if (tr->pri_down && tr->pri_hold_ticks < 250u) {
+        tr->pri_hold_ticks++;
+    }
+    if (tr->hook_seen > 0u && !tr->pri_down && !tr->sec_down) {
+        tr->hook_seen--;
+    }
+}
 
 /* =========================================================================
  * 1B. Ver. 2.01 Upstream Key-Guard Classification (appFw 0x058C1400 + 0x03706E98)
@@ -216,7 +429,8 @@ typedef struct arcade_input {
  *   - Gameplay D-pad/Joystick, Center/C1/C2/Trash, Dials/Control Wheel (0x02D8..0x02F8),
  *     and LiveView camera keys (DISP/ISO/Drive/WB/Fn/AEL/AF-ON) -> ARCADE_KEY_SWALLOW!
  *   - S1/S2 Shutter, Power, Mode Dial, EVF Sensor, Media/Battery/System -> ARCADE_KEY_PASSTHROUGH! */
-static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
+AR_NOINLINE __attribute__((unused))
+static ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
                                                ar_u32 *out_btn_bit,
                                                ar_i32 *out_wheel_delta,
                                                ar_u32 *out_exit_reason) {
@@ -342,6 +556,7 @@ static inline ar_u32 arcade_classify_key_event(ar_u32 key_id, ar_i32 status,
         case LOG_KEY_TACT_MULTI_5WAY:
         case LOG_KEY_VG_MULTI_5WAY:
         case LOG_KEY_TACT_EXP:
+        case LOG_KEY_TOUCH_PANEL:
             return ARCADE_KEY_SWALLOW;
 
         default:
@@ -554,6 +769,12 @@ typedef struct ar_doom_state {
     ar_u32 msg_code;       /* AR_MSG_* status banner */
     ar_u32 msg_ticks;
     ar_u32 dead_lock;      /* respawn cooldown after player death */
+    ar_u8  stick_active;   /* 1 while user is actively dragging virtual thumbstick */
+    ar_u8  stick_pad;
+    ar_i16 stick_cx;       /* virtual thumbstick base X (640x480) */
+    ar_i16 stick_cy;       /* virtual thumbstick base Y (640x480) */
+    ar_i16 stick_kx;       /* virtual thumbstick knob X (clamped +-40 px) */
+    ar_i16 stick_ky;       /* virtual thumbstick knob Y (clamped +-40 px) */
     ar_u16 explored[AR_MAP_H]; /* 16x16 bitmask of discovered cells for automap */
     ar_doom_door_t   doors[AR_DOOM_MAX_DOORS];
     ar_doom_enemy_t  enemies[AR_DOOM_MAX_ENEMIES];
@@ -677,7 +898,8 @@ typedef struct arcade_scratch {
 /* =========================================================================
  * 3. Deterministic PRNG, Q12 Trig LUT & 5x7 Font + Matrix Runes (Pure Integer)
  * ========================================================================= */
-static inline ar_u32 ar_xorshift32(ar_u32 *state) {
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_xorshift32(ar_u32 *state) {
     ar_u32 x = *state;
     if (x == 0u) x = 0xA7C2201Du;
     x ^= x << 13u;
@@ -704,7 +926,8 @@ static const ar_u16 k_ar_sin_q12_qtr[65] = {
     4096u
 };
 
-static inline ar_i32 ar_sin256_q12(ar_u32 a8) {
+AR_NOINLINE __attribute__((unused))
+static ar_i32 ar_sin256_q12(ar_u32 a8) {
     a8 &= 255u;
     if (a8 <= 64u)  return  (ar_i32)k_ar_sin_q12_qtr[a8];
     if (a8 <= 128u) return  (ar_i32)k_ar_sin_q12_qtr[128u - a8];
@@ -713,7 +936,8 @@ static inline ar_i32 ar_sin256_q12(ar_u32 a8) {
 }
 
 /* Smooth 1024-step (0.35 deg) Q12 sine & cosine via 2-bit linear interpolation */
-static inline ar_i32 ar_sin1024_q12(ar_u32 ang10) {
+AR_NOINLINE __attribute__((unused))
+static ar_i32 ar_sin1024_q12(ar_u32 ang10) {
     ang10 &= 1023u;
     ar_u32 idx  = ang10 >> 2u;
     ar_u32 frac = ang10 & 3u;
@@ -812,7 +1036,8 @@ typedef struct ar_fb {
     ar_u32 fmt;
 } ar_fb_t;
 
-static inline ar_u32 ar_rgba4444_to_abgr8888(ar_u16 px16) {
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_rgba4444_to_abgr8888(ar_u16 px16) {
     ar_u32 r = ((ar_u32)((px16 >> 12u) & 0xFu)) * 17u;
     ar_u32 g = ((ar_u32)((px16 >>  8u) & 0xFu)) * 17u;
     ar_u32 b = ((ar_u32)((px16 >>  4u) & 0xFu)) * 17u;
@@ -820,7 +1045,8 @@ static inline ar_u32 ar_rgba4444_to_abgr8888(ar_u16 px16) {
     return (a << 24u) | (b << 16u) | (g << 8u) | r;
 }
 
-static inline ar_u16 ar_pack_rgba4444(ar_u32 r4, ar_u32 g4, ar_u32 b4, ar_u32 a4) {
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_pack_rgba4444(ar_u32 r4, ar_u32 g4, ar_u32 b4, ar_u32 a4) {
     if (r4 > 15u) r4 = 15u;
     if (g4 > 15u) g4 = 15u;
     if (b4 > 15u) b4 = 15u;
@@ -828,7 +1054,8 @@ static inline ar_u16 ar_pack_rgba4444(ar_u32 r4, ar_u32 g4, ar_u32 b4, ar_u32 a4
     return (ar_u16)((r4 << 12u) | (g4 << 8u) | (b4 << 4u) | a4);
 }
 
-static inline ar_u16 ar_shade_px16(ar_u16 px16, ar_u32 shade) {
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_shade_px16(ar_u16 px16, ar_u32 shade) {
     if (shade >= 16u) return px16;
     ar_u32 r = (((ar_u32)((px16 >> 12u) & 0xFu)) * shade) >> 4u;
     ar_u32 g = (((ar_u32)((px16 >>  8u) & 0xFu)) * shade) >> 4u;
@@ -836,14 +1063,16 @@ static inline ar_u16 ar_shade_px16(ar_u16 px16, ar_u32 shade) {
     return (ar_u16)((r << 12u) | (g << 8u) | (b << 4u) | (px16 & 0xFu));
 }
 
-static inline ar_u16 ar_bright_px16(ar_u16 px16, ar_u32 boost) {
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_bright_px16(ar_u16 px16, ar_u32 boost) {
     ar_u32 r = ((ar_u32)((px16 >> 12u) & 0xFu)) + boost;
     ar_u32 g = ((ar_u32)((px16 >>  8u) & 0xFu)) + boost;
     ar_u32 b = ((ar_u32)((px16 >>  4u) & 0xFu)) + boost;
     return ar_pack_rgba4444(r, g, b, (ar_u32)(px16 & 0xFu));
 }
 
-static inline void ar_fb_px(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) {
+AR_NOINLINE __attribute__((unused))
+static void ar_fb_px(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) {
     if (!fb->dst || x < 0 || y < 0 || (ar_u32)x >= fb->bw || (ar_u32)y >= fb->bh) return;
     if (fb->fmt == 1u) {
         ((ar_u16 *)fb->dst)[(ar_u32)y * fb->rowpx + (ar_u32)x] = px16;
@@ -853,7 +1082,8 @@ static inline void ar_fb_px(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) 
 }
 
 /* Transparent-preserving pixel write for Rain Over LiveView (preserves opaque Sony HUD!) */
-static inline void ar_fb_px_under_hud(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) {
+AR_NOINLINE __attribute__((unused))
+static void ar_fb_px_under_hud(const ar_fb_t *fb, ar_i32 x, ar_i32 y, ar_u16 px16) {
     if (!fb->dst || x < 0 || y < 0 || (ar_u32)x >= fb->bw || (ar_u32)y >= fb->bh) return;
     if (fb->fmt == 1u) {
         ar_u16 *p = (ar_u16 *)fb->dst + (ar_u32)y * fb->rowpx + (ar_u32)x;
@@ -1128,7 +1358,7 @@ static void ar_fb_gameover(const ar_fb_t *fb, ar_i32 fx, ar_i32 fy, ar_u32 score
     p = ar_fmt_str(sbuf, p, sizeof(sbuf), "  HI:");
     p = ar_fmt_u32(sbuf, p, sizeof(sbuf), hi);
     ar_fb_text(fb, fx + 178, fy + 198, sbuf, 0xFE5Fu, 2u);
-    ar_fb_text(fb, fx + 154, fy + 234, "CENTER:PLAY * MENU:EXIT", 0xEEFFu, 2u);
+    ar_fb_text(fb, fx + 176, fy + 234, "TAP/CTR:PLAY * MENU:EXIT", 0xEEFFu, 2u);
 }
 
 /* Shared 640x64 Metallic Arcade Cabinet STBAR Chassis (accent_col=0 -> bit-exact DOOM!) */
@@ -1563,7 +1793,8 @@ static const ar_u8 k_ar_doom_digits[11][11] = {
 
 /* (ar_shade_px16 & ar_put2x2 hoisted to Section 4B for shared use across all Arcade modes) */
 
-static inline ar_u32 ar_doom_dist_shade(ar_u32 perp_q12, ar_u32 side, ar_u32 flash_ticks) {
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_doom_dist_shade(ar_u32 perp_q12, ar_u32 side, ar_u32 flash_ticks) {
     /* Smooth exponential-like integer distance lighting (16=bright near -> 3=deep corridor fog) */
     ar_u32 atten = perp_q12 >> 11u; /* 0.5-tile steps */
     ar_u32 shade = (atten < 13u) ? (16u - atten) : 3u;
@@ -1596,7 +1827,8 @@ static inline ar_i32 ar_doom_find_door(const ar_doom_state_t *ds, ar_i32 mx, ar_
     return -1;
 }
 
-static inline ar_u32 ar_doom_cell_solid(const ar_doom_state_t *ds, ar_i32 mx, ar_i32 my) {
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_doom_cell_solid(const ar_doom_state_t *ds, ar_i32 mx, ar_i32 my) {
     ar_u8 c = ar_doom_map_at(mx, my);
     if (c == AR_WALL_OPEN) return 0u;
     if (c == AR_WALL_DOOR && ds != (const ar_doom_state_t *)0) {
@@ -1606,7 +1838,8 @@ static inline ar_u32 ar_doom_cell_solid(const ar_doom_state_t *ds, ar_i32 mx, ar
     return 1u;
 }
 
-static inline ar_u32 ar_doom_can_stand_ex(const ar_doom_state_t *ds, ar_i32 x_q12, ar_i32 y_q12) {
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_doom_can_stand_ex(const ar_doom_state_t *ds, ar_i32 x_q12, ar_i32 y_q12) {
     ar_i32 m = AR_DOOM_MARGIN_Q12;
     if (x_q12 < AR_Q12 + m || y_q12 < AR_Q12 + m) return 0u;
     if (x_q12 >= ((ar_i32)(AR_MAP_W - 1u) * AR_Q12) - m) return 0u;
@@ -1833,7 +2066,8 @@ static inline void ar_doom_cast_ray(ar_i32 px_q12, ar_i32 py_q12,
 }
 
 /* Sample 16x16 palette-indexed DOOM texture with emissive CRT/Exit glow + multiplicative fog */
-static inline ar_u16 ar_doom_wall_texel_ex(ar_u8 wt, ar_u8 u, ar_u8 v, ar_u32 shade,
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_doom_wall_texel_ex(ar_u8 wt, ar_u8 u, ar_u8 v, ar_u32 shade,
                                            ar_u8 door_open, ar_u32 exit_act, ar_u32 tick) {
     ar_u32 tidx = (wt >= 1u && wt <= 5u) ? (ar_u32)(wt - 1u) : 0u;
     ar_u32 row_off = ((ar_u32)(v & 15u) << 3u) + ((ar_u32)(u & 15u) >> 1u);
@@ -1865,7 +2099,8 @@ static inline ar_u16 ar_doom_wall_texel_ex(ar_u8 wt, ar_u8 u, ar_u8 v, ar_u32 sh
 }
 
 /* Overcast Phobos Mountain & Cloud Skybox (classic DOOM E1M1 SKY1!) */
-static inline ar_u16 ar_doom_sky_px(ar_u32 sky_u, ar_i32 ry) {
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_doom_sky_px(ar_u32 sky_u, ar_i32 ry) {
     ar_i32 m1 = (ar_sin256_q12(sky_u * 4u + 18u) * 9) >> 12;
     ar_i32 m2 = (ar_sin256_q12(sky_u * 11u + 60u) * 5) >> 12;
     ar_i32 m3 = (ar_sin256_q12(sky_u * 23u + 15u) * 3) >> 12;
@@ -1894,7 +2129,8 @@ static inline ar_u16 ar_doom_sky_px(ar_u32 sky_u, ar_i32 ry) {
 }
 
 /* Perspective Sector Floor & Tech Ceiling Texels */
-static inline ar_u16 ar_doom_floor_px(ar_u8 sec, ar_u32 tu, ar_u32 tv, ar_u32 shade, ar_u32 tick) {
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_doom_floor_px(ar_u8 sec, ar_u32 tu, ar_u32 tv, ar_u32 shade, ar_u32 tick) {
     ar_u16 px;
     if (sec == AR_SEC_COMPUTER) {
         /* Iconic DOOM E1M1 Royal Blue Carpet (FLAT14)! */
@@ -1938,7 +2174,8 @@ static inline ar_u16 ar_doom_floor_px(ar_u8 sec, ar_u32 tu, ar_u32 tv, ar_u32 sh
     return ar_shade_px16(px, shade);
 }
 
-static inline ar_u16 ar_doom_ceil_px(ar_u32 tu, ar_u32 tv, ar_u32 shade) {
+AR_NOINLINE __attribute__((unused))
+static ar_u16 ar_doom_ceil_px(ar_u32 tu, ar_u32 tv, ar_u32 shade) {
     /* Recessed glowing ceiling light fixture inside E1M1 hangar panels */
     if (tu >= 6u && tu <= 9u && tv >= 5u && tv <= 10u) {
         ar_u32 ls = (shade < 11u) ? 11u : shade;
@@ -1951,7 +2188,8 @@ static inline ar_u16 ar_doom_ceil_px(ar_u32 tu, ar_u32 tv, ar_u32 shade) {
 }
 
 /* Open blast door or flip Exit Switch directly in front of player (returns 1 if triggered) */
-static inline ar_u32 ar_doom_try_use(ar_doom_state_t *ds) {
+AR_NOINLINE __attribute__((unused))
+static ar_u32 ar_doom_try_use(ar_doom_state_t *ds) {
     ar_i32 dx = ar_cos1024_q12(ds->ang10);
     ar_i32 dy = ar_sin1024_q12(ds->ang10);
     ar_i32 tx = (ds->px_q12 + ((dx * 5600) >> 12)) >> 12;
@@ -1983,7 +2221,8 @@ static inline ar_u32 ar_doom_try_use(ar_doom_state_t *ds) {
 }
 
 /* Apply damage to player with authentic 50% Green Armor absorption */
-static inline void ar_doom_hurt_player(ar_doom_state_t *ds, ar_u32 dmg) {
+AR_NOINLINE __attribute__((unused))
+static void ar_doom_hurt_player(ar_doom_state_t *ds, ar_u32 dmg) {
     if (ds->hp == 0u || dmg == 0u) return;
     ar_u32 absorbed = dmg >> 1u;
     if (absorbed > ds->armor) absorbed = ds->armor;
@@ -2016,36 +2255,62 @@ static void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) {
         if (ds->enemies[i].hurt_ticks > 0u) ds->enemies[i].hurt_ticks--;
     }
 
-    /* Toggle Automap (DISP) & Speaker SFX Mute (Fn / ISO) even while dead */
-    if (inp->pressed & AR_BTN_MAP) {
+    /* Classify primary screen tap zones (Top-Left = Automap, Bottom-Right STBAR = SFX, Viewport = Use/Fire) */
+    ar_u32 tap_map  = (inp->touch_tap && inp->touch_x < 156 && inp->touch_y < 48) ? 1u : 0u;
+    ar_u32 tap_mute = (inp->touch_tap && inp->touch_x >= 510 && inp->touch_y >= 416) ? 1u : 0u;
+    ar_u32 tap_act  = ((inp->touch_tap && !tap_map && !tap_mute) || inp->touch2_tap) ? 1u : 0u;
+
+    /* Toggle Automap (DISP or Top-Left Tap) & Speaker SFX Mute (Fn / ISO or STBAR SFX Tap) even while dead */
+    if ((inp->pressed & AR_BTN_MAP) != 0u || tap_map) {
         ds->automap_on ^= 1u;
     }
-    if (inp->pressed & AR_BTN_MUTE) {
+    if ((inp->pressed & AR_BTN_MUTE) != 0u || tap_mute) {
         ds->sfx_muted ^= 1u;
         ar_doom_set_msg(ds, ds->sfx_muted ? AR_MSG_SFX_MUTE : AR_MSG_SFX_ON, 55u);
     }
 
     /* Player Death & Clean Respawn */
     if (ds->hp == 0u) {
+        ds->stick_active = 0u;
         ds->face_state = AR_FACE_DEAD;
         if (ds->dead_lock > 0u) {
             ds->dead_lock--;
             return;
         }
-        if ((inp->pressed & AR_BTN_ACTION) != 0u) {
+        if ((inp->pressed & AR_BTN_ACTION) != 0u || tap_act) {
             ar_doom_init(ds);
         }
         return;
     }
 
-    /* 1. Turning: D-pad Left/Right + Control Wheel / Dials */
+    /* 1. Turning: D-pad Left/Right + Control Wheel / Dials + Touch Swipe & Virtual Stick X */
     ar_i32 turn = 0;
     if (inp->held & AR_BTN_LEFT)  turn -= 14;
     if (inp->held & AR_BTN_RIGHT) turn += 14;
     if (inp->wheel_step != 0)     turn += inp->wheel_step * 18;
+    if (inp->touch_down) {
+        ar_i32 t_turn = 0;
+        if (inp->touch_dx != 0) {
+            ar_i32 d_turn = ((ar_i32)inp->touch_dx * 3) / 2;
+            if (d_turn > 36)  d_turn = 36;
+            if (d_turn < -36) d_turn = -36;
+            t_turn += d_turn;
+        }
+        ar_i32 gx = (ar_i32)inp->touch_drag_x;
+        if (gx > 16 || gx < -16) {
+            ar_i32 eff_x = (gx > 0) ? (gx - 16) : (gx + 16);
+            ar_i32 s_turn = eff_x / 4;
+            if (s_turn > 22)  s_turn = 22;
+            if (s_turn < -22) s_turn = -22;
+            t_turn += s_turn;
+        }
+        if (t_turn > 48)  t_turn = 48;
+        if (t_turn < -48) t_turn = -48;
+        turn += t_turn;
+    }
     ds->ang10 = (ds->ang10 + (ar_u32)(turn + 1024)) & 1023u;
 
-    /* 2. Forward/Back + Strafe Left/Right (axis-separated wall-slide + walk bob) */
+    /* 2. Forward/Back + Strafe Left/Right (D-pad + Virtual Analog Thumbstick Drag Y!) */
     ar_i32 cos_a = ar_cos1024_q12(ds->ang10);
     ar_i32 sin_a = ar_sin1024_q12(ds->ang10);
     ar_i32 fwd_m = 0, str_m = 0;
@@ -2053,6 +2318,54 @@ static void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) {
     if (inp->held & AR_BTN_DOWN)     fwd_m -= 260;
     if (inp->held & AR_BTN_STRAFE_L) str_m -= 260;
     if (inp->held & AR_BTN_STRAFE_R) str_m += 260;
+    if (inp->touch_down) {
+        ar_i32 t_fwd = 0;
+        ar_i32 gy = (ar_i32)inp->touch_drag_y;
+        if (gy < -14) {
+            t_fwd = (-gy - 14) * 9;
+            if (t_fwd > 340) t_fwd = 340;
+        } else if (gy > 14) {
+            t_fwd = -(gy - 14) * 8;
+            if (t_fwd < -280) t_fwd = -280;
+        }
+        if (inp->touch_dy != 0) {
+            ar_i32 d_fwd = -(ar_i32)inp->touch_dy * 18;
+            if (d_fwd > 280)  d_fwd = 280;
+            if (d_fwd < -240) d_fwd = -240;
+            if ((t_fwd == 0) || (t_fwd > 0 && d_fwd > 0) || (t_fwd < 0 && d_fwd < 0)) {
+                t_fwd += d_fwd;
+            }
+        }
+        if (t_fwd > 340)  t_fwd = 340;
+        if (t_fwd < -280) t_fwd = -280;
+        fwd_m += t_fwd;
+        if (fwd_m > 360)  fwd_m = 360;
+        if (fwd_m < -300) fwd_m = -300;
+    }
+
+    /* Update visual virtual thumbstick HUD indicator while dragging */
+    if (inp->touch_down &&
+        (ar_abs_i32((ar_i32)inp->touch_drag_x) > 10 || ar_abs_i32((ar_i32)inp->touch_drag_y) > 10)) {
+        ar_i32 cx = (ar_i32)inp->touch_start_x;
+        ar_i32 cy = (ar_i32)inp->touch_start_y;
+        ar_i32 ox = (ar_i32)inp->touch_drag_x;
+        ar_i32 oy = (ar_i32)inp->touch_drag_y;
+        if (cx < 48)  cx = 48;
+        if (cx > 592) cx = 592;
+        if (cy < 48)  cy = 48;
+        if (cy > 364) cy = 364;
+        if (ox > 40)  ox = 40;
+        if (ox < -40) ox = -40;
+        if (oy > 40)  oy = 40;
+        if (oy < -40) oy = -40;
+        ds->stick_active = 1u;
+        ds->stick_cx     = (ar_i16)cx;
+        ds->stick_cy     = (ar_i16)cy;
+        ds->stick_kx     = (ar_i16)(cx + ox);
+        ds->stick_ky     = (ar_i16)(cy + oy);
+    } else {
+        ds->stick_active = 0u;
+    }
     if (fwd_m != 0 || str_m != 0) {
         ar_i32 dx = ((cos_a * fwd_m) + (-sin_a * str_m)) >> 12;
         ar_i32 dy = ((sin_a * fwd_m) + ( cos_a * str_m)) >> 12;
@@ -2111,12 +2424,12 @@ static void ar_doom_step(ar_doom_state_t *ds, const arcade_input_t *inp) {
         }
     }
 
-    /* 4. Manual Use (AF-ON / AEL / C1) & Shotgun / Backup Pistol Firing */
+    /* 4. Manual Use (AF-ON / AEL / C1 / Single-Tap on Door/Switch) & Shotgun / Pistol Firing */
     ar_u32 used_door = 0u;
-    if (inp->pressed & AR_BTN_USE) {
+    if ((inp->pressed & AR_BTN_USE) != 0u || (inp->touch_tap && !tap_map && !tap_mute && !inp->touch2_tap)) {
         used_door = ar_doom_try_use(ds);
     }
-    if (!used_door && (inp->pressed & AR_BTN_ACTION) != 0u && ds->fire_ticks == 0u) {
+    if (!used_door && ((inp->pressed & AR_BTN_ACTION) != 0u || tap_act) && ds->fire_ticks == 0u) {
         ar_u32 is_shotgun = (ds->ammo > 0u) ? 1u : 0u;
         if (is_shotgun) {
             ds->ammo--;
@@ -2553,7 +2866,7 @@ static void ar_doom_draw_automap(const ar_doom_state_t *ds, const ar_fb_t *fb, a
     for (ar_i32 s = 2; s <= 12; s += 2) {
         ar_fb_fill(fb, px + ((dx * s) >> 12) - 1, py + ((dy * s) >> 12) - 1, 3, 3, 0xAFFFu);
     }
-    ar_fb_text(fb, fx + 14, fy + 10, "E1M1 HANGAR * AUTOMAP (DISP TOGGLE)", 0x4F6Fu, 2u);
+    ar_fb_text(fb, fx + 14, fy + 10, "E1M1 HANGAR * AUTOMAP - TAP/DISP:CLOSE", 0x4F6Fu, 2u);
 }
 
 /* Z-Buffered Billboard Entry for Back-to-Front Sorting */
@@ -2574,7 +2887,7 @@ static const char k_ar_doom_msgs[8][36] = {
     "E1M1 HANGAR CLEARED!",
     "SPEAKER SFX MUTED.",
     "SPEAKER SFX ENABLED.",
-    "YOU DIED * PRESS CENTER TO RESTART",
+    "YOU DIED * TAP OR CTR TO RESTART",
 };
 
 /* Render Full 640x480 Authentic 1993 DOOM E1M1 Frame (centered inside bw x bh) */
@@ -2827,6 +3140,23 @@ static void ar_doom_render(ar_doom_state_t *ds, const ar_fb_t *fb) {
 
     if (ds->automap_on) {
         ar_doom_draw_automap(ds, fb, fx, fy);
+    } else if (ds->stick_active) {
+        /* Crisp Virtual Analog Thumbstick HUD (anchored at touch-down origin, clipped inside viewport!) */
+        ar_i32 sx = fx + (ar_i32)ds->stick_cx;
+        ar_i32 sy = fy + (ar_i32)ds->stick_cy;
+        ar_i32 kx = fx + (ar_i32)ds->stick_kx;
+        ar_i32 ky = fy + (ar_i32)ds->stick_ky;
+        if (sy + 42 < vp_bot && sy - 42 >= fy) {
+            ar_fb_fill(fb, sx - 42, sy - 42, 84, 2,  0x9ABCu);
+            ar_fb_fill(fb, sx - 42, sy + 40, 84, 2,  0x9ABCu);
+            ar_fb_fill(fb, sx - 42, sy - 40, 2,  80, 0x9ABCu);
+            ar_fb_fill(fb, sx + 40, sy - 40, 2,  80, 0x9ABCu);
+            ar_fb_fill(fb, sx - 8,  sy - 1,  16, 2,  0x678Cu);
+            ar_fb_fill(fb, sx - 1,  sy - 8,  2,  16, 0x678Cu);
+            ar_fb_fill(fb, kx - 9,  ky - 9,  18, 18, 0x222Fu);
+            ar_fb_fill(fb, kx - 7,  ky - 7,  14, 14, 0xFD5Fu);
+            ar_fb_fill(fb, kx - 3,  ky - 3,  6,  6,  0xFFFFu);
+        }
     }
 
     if (ds->pain_ticks > 0u) {
@@ -2842,7 +3172,19 @@ static void ar_doom_render(ar_doom_state_t *ds, const ar_fb_t *fb) {
     }
 
     if (ds->msg_ticks > 0u && ds->msg_code >= 1u && ds->msg_code <= 8u) {
+        ar_fb_text(fb, fx + 16, fy + 12, k_ar_doom_msgs[ds->msg_code - 1u], 0x000Fu, 2u);
         ar_fb_text(fb, fx + 14, fy + 10, k_ar_doom_msgs[ds->msg_code - 1u], 0xF43Fu, 2u);
+    } else if (!ds->automap_on) {
+        if (ds->tick <= 210u) {
+            ar_fb_fill(fb, fx + 10, fy + 4, 404, 38, 0x112Fu);
+            ar_fb_text(fb, fx + 16, fy + 10, "DRAG:AIM+WALK * TAP/CTR:FIRE", 0x000Fu, 2u);
+            ar_fb_text(fb, fx + 14, fy + 8,  "DRAG:AIM+WALK * TAP/CTR:FIRE", 0xFE6Fu, 2u);
+            ar_fb_text(fb, fx + 16, fy + 26, "WHEEL:TURN * DISP:MAP * MENU:EXIT", 0x000Fu, 2u);
+            ar_fb_text(fb, fx + 14, fy + 24, "WHEEL:TURN * DISP:MAP * MENU:EXIT", 0x9CDFu, 2u);
+        } else {
+            ar_fb_fill(fb, fx + 450, fy + 5, 176, 13, 0x112Fu);
+            ar_fb_text(fb, fx + 454, fy + 8, "DRAG+TAP * WHEEL * MENU:EXIT", 0x9CDFu, 1u);
+        }
     }
 
     ar_doom_draw_stbar(ds, fb, fx, vp_bot);
@@ -2878,30 +3220,36 @@ static void ar_rain_step(ar_rain_state_t *rs, const arcade_input_t *inp) {
     if (rs->surge_ticks > 0u) rs->surge_ticks--;
     if (rs->msg_ticks > 0u)   rs->msg_ticks--;
 
-    if ((inp->pressed & AR_BTN_MUTE) != 0u) {
+    ar_u32 tap_theme = (inp->touch_tap && inp->touch_x >= 510 && inp->touch_y >= 416 && inp->touch_y < 444) ? 1u : 0u;
+    ar_u32 tap_mute  = (inp->touch_tap && inp->touch_x >= 510 && inp->touch_y >= 444) ? 1u : 0u;
+    ar_u32 tap_surge = ((inp->touch_tap && !tap_theme && !tap_mute) || inp->touch2_tap) ? 1u : 0u;
+
+    if ((inp->pressed & AR_BTN_MUTE) != 0u || tap_mute) {
         rs->sfx_muted ^= 1u;
         rs->msg_code  = rs->sfx_muted ? AR_BANNER_SFX_MUTE : AR_BANNER_SFX_ON;
         rs->msg_ticks = 45u;
     }
-    if ((inp->pressed & AR_BTN_MAP) != 0u) {
+    if ((inp->pressed & AR_BTN_MAP) != 0u || tap_theme) {
         rs->palette   = (rs->palette + 1u) % 3u;
         rs->msg_code  = AR_BANNER_THEME;
         rs->msg_ticks = 38u;
         ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_DOOR);
     }
-    if ((inp->pressed & AR_BTN_UP) != 0u || inp->wheel_step > 0) {
+    if ((inp->pressed & AR_BTN_UP) != 0u || inp->wheel_step > 0 ||
+        (inp->touch_down && inp->touch_dy >= 14)) {
         if (rs->speed_mul < 4u) {
             rs->speed_mul++;
             ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_PICKUP);
         }
     }
-    if ((inp->pressed & AR_BTN_DOWN) != 0u || inp->wheel_step < 0) {
+    if ((inp->pressed & AR_BTN_DOWN) != 0u || inp->wheel_step < 0 ||
+        (inp->touch_down && inp->touch_dy <= -14)) {
         if (rs->speed_mul > 1u) {
             rs->speed_mul--;
             ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_PICKUP);
         }
     }
-    if ((inp->pressed & AR_BTN_ACTION) != 0u) {
+    if ((inp->pressed & AR_BTN_ACTION) != 0u || tap_surge) {
         rs->surge_ticks = 18u;
         rs->surge_count++;
         rs->wave_y      = 0;
@@ -2910,7 +3258,9 @@ static void ar_rain_step(ar_rain_state_t *rs, const arcade_input_t *inp) {
         ar_queue_sfx_u32(&rs->sfx_pending, AR_SFX_SHOT);
         ar_u32 scols = (rs->palette == 1u) ? AR_PAIR16(0xFF8Fu, 0xFA2Fu)
                      : ((rs->palette == 2u) ? AR_PAIR16(0x9FFFu, 0x3CEFu) : AR_PAIR16(0xBFFFu, 0x3E5Fu));
-        ar_sparks_spawn(rs->sparks, &rs->rng, 320, 190, 12u, scols);
+        ar_i32 spx = (tap_surge && inp->touch_x > 16 && inp->touch_x < 624) ? (ar_i32)inp->touch_x : 320;
+        ar_i32 spy = (tap_surge && inp->touch_y > 16 && inp->touch_y < 400) ? (ar_i32)inp->touch_y : 190;
+        ar_sparks_spawn(rs->sparks, &rs->rng, spx, spy, 12u, scols);
     }
 
     if (rs->wave_y >= 0) {
@@ -3163,7 +3513,10 @@ static void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp) {
     }
     ar_sparks_step(sk->sparks, 0);
 
-    if ((inp->pressed & AR_BTN_MUTE) != 0u) {
+    ar_u32 tap_mute = (inp->touch_tap && inp->touch_x >= 510 && inp->touch_y >= 416) ? 1u : 0u;
+    ar_u32 tap_play = ((inp->touch_tap && !tap_mute) || inp->touch2_tap) ? 1u : 0u;
+
+    if ((inp->pressed & AR_BTN_MUTE) != 0u || tap_mute) {
         sk->sfx_muted ^= 1u;
         sk->msg_code  = (ar_u8)(sk->sfx_muted ? AR_BANNER_SFX_MUTE : AR_BANNER_SFX_ON);
         sk->msg_ticks = 45u;
@@ -3175,7 +3528,7 @@ static void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp) {
 
     if (sk->game_over) {
         if (sk->over_lock > 0u) { sk->over_lock--; return; }
-        if ((inp->pressed & (AR_BTN_ACTION | AR_BTN_UP | AR_BTN_DOWN | AR_BTN_LEFT | AR_BTN_RIGHT)) != 0u) {
+        if ((inp->pressed & (AR_BTN_ACTION | AR_BTN_UP | AR_BTN_DOWN | AR_BTN_LEFT | AR_BTN_RIGHT)) != 0u || tap_play) {
             ar_snake_reset_round(sk);
             ar_queue_sfx_u32(&sk->sfx_pending, AR_SFX_DOOR);
         }
@@ -3189,6 +3542,31 @@ static void ar_snake_step(ar_snake_state_t *sk, const arcade_input_t *inp) {
     else if ((inp->pressed | inp->held) & AR_BTN_RIGHT) { if (sk->dir != AR_SNAKE_DIR_LEFT)  want = AR_SNAKE_DIR_RIGHT; }
     else if (inp->wheel_step > 0) { want = (ar_u8)((sk->dir + 1u) & 3u); }
     else if (inp->wheel_step < 0) { want = (ar_u8)((sk->dir + 3u) & 3u); }
+    else if (inp->touch_down && (ar_abs_i32(inp->touch_dx) >= 8 || ar_abs_i32(inp->touch_dy) >= 8)) {
+        if (ar_abs_i32(inp->touch_dx) >= ar_abs_i32(inp->touch_dy)) {
+            if (inp->touch_dx > 0 && sk->dir != AR_SNAKE_DIR_LEFT)       want = AR_SNAKE_DIR_RIGHT;
+            else if (inp->touch_dx < 0 && sk->dir != AR_SNAKE_DIR_RIGHT) want = AR_SNAKE_DIR_LEFT;
+        } else {
+            if (inp->touch_dy > 0 && sk->dir != AR_SNAKE_DIR_UP)         want = AR_SNAKE_DIR_DOWN;
+            else if (inp->touch_dy < 0 && sk->dir != AR_SNAKE_DIR_DOWN)  want = AR_SNAKE_DIR_UP;
+        }
+    } else if (inp->touch_down && (ar_abs_i32(inp->touch_drag_x) >= 18 || ar_abs_i32(inp->touch_drag_y) >= 18)) {
+        if (ar_abs_i32(inp->touch_drag_x) >= ar_abs_i32(inp->touch_drag_y)) {
+            if (inp->touch_drag_x > 0 && sk->dir != AR_SNAKE_DIR_LEFT)       want = AR_SNAKE_DIR_RIGHT;
+            else if (inp->touch_drag_x < 0 && sk->dir != AR_SNAKE_DIR_RIGHT) want = AR_SNAKE_DIR_LEFT;
+        } else {
+            if (inp->touch_drag_y > 0 && sk->dir != AR_SNAKE_DIR_UP)         want = AR_SNAKE_DIR_DOWN;
+            else if (inp->touch_drag_y < 0 && sk->dir != AR_SNAKE_DIR_DOWN)  want = AR_SNAKE_DIR_UP;
+        }
+    } else if (inp->touch_tap && !tap_mute && inp->touch_y < 416) {
+        ar_i32 hx = 32 + (ar_i32)(sk->body_x[0] * 18u) + 9;
+        ar_i32 hy = 32 + (ar_i32)(sk->body_y[0] * 18u) + 9;
+        if (sk->dir == AR_SNAKE_DIR_LEFT || sk->dir == AR_SNAKE_DIR_RIGHT) {
+            want = ((ar_i32)inp->touch_y < hy) ? AR_SNAKE_DIR_UP : AR_SNAKE_DIR_DOWN;
+        } else {
+            want = ((ar_i32)inp->touch_x < hx) ? AR_SNAKE_DIR_LEFT : AR_SNAKE_DIR_RIGHT;
+        }
+    }
     sk->next_dir = want;
 
     sk->step_cnt++;
@@ -3474,7 +3852,7 @@ static void ar_snake_render(const ar_snake_state_t *sk, const ar_fb_t *fb) {
         ar_fb_bevel(fb, fx + 444, fy + 9, 164, 12, 0x111Fu, AR_PAIR16(0x778Fu, 0x222Fu), 1);
         if (bw_fill > 0) ar_fb_fill(fb, fx + 446, fy + 11, bw_fill, 8, 0xFE4Fu);
     } else {
-        ar_fb_text(fb, fx + 272, fy + 8, "DPAD/WHEEL * DISP:CRT * FN:SFX", 0x7A9Fu, 2u);
+        ar_fb_text(fb, fx + 236, fy + 8, "SWIPE/DPAD * DISP:CRT * MENU:EXIT", 0x7A9Fu, 2u);
     }
 
     ar_fb_banner(fb, fx + 320, gy + 8, sk->msg_code, sk->msg_ticks);
@@ -3575,7 +3953,10 @@ static void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *inp) {
     if (bk->msg_ticks > 0u)        bk->msg_ticks--;
     ar_sparks_step(bk->sparks, 2);
 
-    if ((inp->pressed & AR_BTN_MUTE) != 0u) {
+    ar_u32 tap_mute  = (inp->touch_tap && inp->touch_x >= 510 && inp->touch_y >= 416) ? 1u : 0u;
+    ar_u32 tap_serve = ((inp->touch_tap && !tap_mute) || inp->touch2_tap) ? 1u : 0u;
+
+    if ((inp->pressed & AR_BTN_MUTE) != 0u || tap_mute) {
         bk->sfx_muted ^= 1u;
         bk->msg_code  = (ar_u8)(bk->sfx_muted ? AR_BANNER_SFX_MUTE : AR_BANNER_SFX_ON);
         bk->msg_ticks = 45u;
@@ -3587,7 +3968,7 @@ static void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *inp) {
 
     if (bk->game_over) {
         if (bk->over_lock > 0u) { bk->over_lock--; return; }
-        if ((inp->pressed & (AR_BTN_ACTION | AR_BTN_LEFT | AR_BTN_RIGHT)) != 0u) {
+        if ((inp->pressed & (AR_BTN_ACTION | AR_BTN_LEFT | AR_BTN_RIGHT)) != 0u || tap_serve) {
             ar_brk_reset_game(bk);
             ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_DOOR);
         }
@@ -3595,11 +3976,15 @@ static void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *inp) {
     }
 
     ar_i32 cur_w = ar_brk_cur_pad_w(bk);
-    ar_i32 move = 0;
-    if (inp->held & AR_BTN_LEFT)  move -= 10;
-    if (inp->held & AR_BTN_RIGHT) move += 10;
-    if (inp->wheel_step != 0)     move += inp->wheel_step * 22;
-    bk->pad_x += move;
+    if (inp->touch_down && inp->touch_y < 416) {
+        bk->pad_x = ((ar_i32)inp->touch_x - 20) - (cur_w / 2);
+    } else {
+        ar_i32 move = 0;
+        if (inp->held & AR_BTN_LEFT)  move -= 10;
+        if (inp->held & AR_BTN_RIGHT) move += 10;
+        if (inp->wheel_step != 0)     move += inp->wheel_step * 22;
+        bk->pad_x += move;
+    }
     if (bk->pad_x < 4) bk->pad_x = 4;
     if (bk->pad_x > AR_BRK_FIELD_W - cur_w - 4) bk->pad_x = AR_BRK_FIELD_W - cur_w - 4;
 
@@ -3638,7 +4023,7 @@ static void ar_brk_step(ar_breakout_state_t *bk, const arcade_input_t *inp) {
     if (bk->serve_wait > 0u) {
         bk->ball_x_q8 = (bk->pad_x + (cur_w / 2)) << 8;
         bk->ball_y_q8 = (AR_BRK_PAD_Y - AR_BRK_BALL_R - 2) << 8;
-        if (inp->pressed & AR_BTN_ACTION) {
+        if ((inp->pressed & AR_BTN_ACTION) != 0u || tap_serve) {
             bk->serve_wait = 0u;
             ar_queue_sfx_u32(&bk->sfx_pending, AR_SFX_SHOT);
         } else {
@@ -3995,7 +4380,7 @@ static void ar_brk_render(const ar_breakout_state_t *bk, const ar_fb_t *fb) {
 
     ar_fb_sparks(fb, bk->sparks, ax, ay, AR_BRK_FIELD_W, AR_BRK_FIELD_H, 0u);
     ar_fb_text(fb, fx + 20,  fy + 6, "LENS BREAKOUT", 0x4FFFu, 2u);
-    ar_fb_text(fb, fx + 250, fy + 6, "WHEEL/L-R * CTR:SERVE * FN:SFX", 0x7A9Fu, 2u);
+    ar_fb_text(fb, fx + 212, fy + 6, "DRAG/WHEEL * TAP:SERVE * MENU:EXIT", 0x7A9Fu, 2u);
     ar_fb_banner(fb, fx + 320, ay + 4, bk->msg_code, bk->msg_ticks);
     ar_fb_edge_flash(fb, fx, fy, 416, bk->pain_ticks, bk->bonus_ticks);
     if (bk->game_over) ar_fb_gameover(fb, fx, fy, bk->score, bk->high_score);

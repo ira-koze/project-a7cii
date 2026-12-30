@@ -275,9 +275,9 @@ static u32 precap_is_eshutter_active(u32 silent_prm, u32 sh_type_prm) {
     return (silent_prm == 2u || sh_type_prm == 3u) ? 1u : 0u;
 }
 
-/* Ver. 2.01 PRM_setting_menu_drive_mode (1..4 = Continuous Shooting) */
+/* Ver. 2.01 PRM_setting_menu_drive_mode (0x07E6ECE8: 1=CONT_SHOOTING, 2=SPD_PRIORITY_CONT; excludes Self-Timer 3..5) */
 static u32 precap_is_cont_drive(u32 drive_mode_prm) {
-    return (drive_mode_prm >= 1u && drive_mode_prm <= 4u) ? 1u : 0u;
+    return (drive_mode_prm == 1u || drive_mode_prm == 2u) ? 1u : 0u;
 }
 
 /* Lock-free Ver. 2.01 LiveView screen classifier & ScreenManager z-order resolver */

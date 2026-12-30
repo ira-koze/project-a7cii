@@ -248,8 +248,8 @@ int main(void) {
     CHK(precap_is_eshutter_active(1u, 3u) == 1u, "Shutter=ELEC(3) -> e-shutter active");
 
     CHK(precap_is_cont_drive(0u) == 0u, "DriveMode=0 Single -> not cont");
-    CHK(precap_is_cont_drive(1u) == 1u, "DriveMode=1 Continuous -> cont");
-    CHK(precap_is_cont_drive(5u) == 0u && precap_is_cont_drive(7u) == 0u && precap_is_cont_drive(12u) == 0u, "Timer/Bracket -> not cont");
+    CHK(precap_is_cont_drive(1u) == 1u && precap_is_cont_drive(2u) == 1u, "DriveMode=1/2 Continuous -> cont");
+    CHK(precap_is_cont_drive(3u) == 0u && precap_is_cont_drive(4u) == 0u && precap_is_cont_drive(5u) == 0u && precap_is_cont_drive(7u) == 0u && precap_is_cont_drive(12u) == 0u, "Self-Timer/Bracket -> not cont");
 
     u32 acc = 0u, dur = 0u;
     const char *m_esh = precap_commit_toast(2u, 2u, 0u, 1u, &acc, &dur);

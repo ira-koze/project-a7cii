@@ -592,6 +592,10 @@ static void fr_hyp_ctrl_init(struct fr_hyp_ctrl *c, u32 h_mm, u32 start_pos,
     if (hi  >= (u64)FR_HYP_DIST_INF_MM - 1ULL) hi  = (u64)FR_HYP_DIST_INF_MM - 1ULL;
     if (hi < aim) hi = aim;
 
+    if (start_dist_mm != FR_HYP_DIST_INF_MM && (i32)start_dist_mm <= 0) {
+        start_dist_mm = 0u;
+    }
+
     c->target_h_mm      = h_mm;
     c->aim_mm           = (u32)aim;
     c->hi_band_mm       = (u32)hi;
@@ -608,6 +612,18 @@ static void fr_hyp_ctrl_init(struct fr_hyp_ctrl *c, u32 h_mm, u32 start_pos,
     c->stall_ticks      = 0u;
     c->opp_ticks        = 0u;
     c->settle_ticks     = 0u;
+    c->dist_wait_ticks  = 0u;
+    c->wake_nudges      = 0u;
+    c->cooldown_ticks   = 0u;
+    c->cmd_age_ticks    = 0u;
+    c->lagged_pipeline  = 0u;
+    c->cmd_origin_dist  = start_dist_mm;
+    c->drive_origin_pos = start_pos;
+    c->zero_move_drives = 0u;
+    c->prev_ud          = fr_dist_to_udiopter(start_dist_mm);
+    c->ud_per_step      = 0u;
+    c->last_travel_dir  = 0;
+    c->crossings        = 0u;
     c->status           = FR_STEP_RUNNING;
     c->abort_reason     = FR_ERR_OK;
 }
@@ -639,19 +655,47 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
         c->abort_reason = FR_ERR_LENS_SWAP;
         return FR_STEP_ABORT;
     }
-    if (meas_dist_mm == 0u) {
-        out_cmd->kind = FR_CMD_STOP;
-        c->status = FR_STEP_ABORT;
-        c->abort_reason = FR_ERR_UNENCODED_LENS;
-        return FR_STEP_ABORT;
-    }
 
     if (dt_ms == 0u) dt_ms = FR_TICK_MS;
     if (dt_ms > 250u) dt_ms = 250u;
     c->elapsed_ms += dt_ms;
+
+    /* Sanitize raw 0xFFFFFFFF (-1 in AF-C before Event 0x1D5 arrives) -> 0u and wake gently */
+    if (meas_dist_mm != FR_HYP_DIST_INF_MM && (i32)meas_dist_mm <= 0) {
+        meas_dist_mm = 0u;
+    }
+    if (meas_dist_mm == 0u) {
+        c->dist_wait_ticks++;
+        c->prev_pos = meas_pos;
+        c->has_prev = 1u;
+        c->last_cmd_dir  = 0;
+        c->last_cmd_step = 0u;
+        if (c->dist_wait_ticks > FR_HYP_DIST_WAIT_LIM || c->elapsed_ms >= FR_HYP_MAX_TIMEOUT_MS) {
+            out_cmd->kind = FR_CMD_STOP;
+            c->status = FR_STEP_ABORT;
+            c->abort_reason = FR_ERR_UNENCODED_LENS;
+            return FR_STEP_ABORT;
+        }
+        if (c->dist_wait_ticks >= FR_HYP_WAKE_START &&
+            (c->dist_wait_ticks & 1u) == 0u &&
+            c->wake_nudges < 4u) {
+            out_cmd->kind = FR_CMD_MF_STEP;
+            out_cmd->dir  = (c->wake_nudges & 1u) ? -1 : 1;
+            out_cmd->step = 2u;
+            c->wake_nudges++;
+        }
+        return FR_STEP_RUNNING;
+    }
+    if (c->dist_wait_ticks > 0u && c->wake_nudges > 0u) {
+        /* Drain any in-flight wake nudges through CP's Event 0x1D5 pipeline before seeking */
+        c->cooldown_ticks  = 3u;
+        c->lagged_pipeline = 1u;
+        c->cmd_origin_dist = meas_dist_mm;
+    }
+    c->dist_wait_ticks = 0u;
     c->tick_count++;
 
-    /* Ring touch guard via encoder position vs commanded direction */
+    /* Ring touch guard via encoder position vs commanded direction (active during coast too!) */
     if (c->tick_count > 1u && c->has_prev && c->last_cmd_dir != 0) {
         i64 dpos = (i64)meas_pos - (i64)c->prev_pos;
         i64 along = dpos * (i64)c->last_cmd_dir;
@@ -674,12 +718,13 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
         }
     }
 
-    /* Check acceptance band: [H .. 1.125 * H] -> strictly sharp to INF while maximizing near DoF! */
+    /* Check primary acceptance band: [H .. 1.125 * H] -> strictly sharp to INF while maximizing near DoF! */
     if (meas_dist_mm >= c->target_h_mm && meas_dist_mm <= c->hi_band_mm &&
         meas_dist_mm < FR_HYP_DIST_INF_MM) {
         c->settle_ticks++;
         c->prev_pos     = meas_pos;
         c->prev_dist_mm = meas_dist_mm;
+        c->prev_ud      = fr_dist_to_udiopter(meas_dist_mm);
         if (c->settle_ticks >= 2u || c->tick_count == 1u) {
             out_cmd->kind = FR_CMD_STOP;
             c->status = FR_STEP_DONE;
@@ -690,11 +735,63 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
         c->last_cmd_step = 0u;
         return FR_STEP_RUNNING;
     }
+
+    /* Event 0x1D5 latency coast guard:
+     *   - On tick 1 after a drive, if meas_pos already moved while meas_dist_mm has NOT yet
+     *     changed, CP's Event 0x1D5 pipeline is asynchronous/lagged -> latch lagged_pipeline=1
+     *     and wait the full settle window so in-flight steps never corrupt ud_per_step!
+     *   - If synchronous (meas_dist_mm updated on tick 1 and !lagged_pipeline), clear cooldown! */
+    if (c->cooldown_ticks > 0u) {
+        c->cmd_age_ticks++;
+        if (c->cmd_age_ticks == 1u &&
+            fr_abs_u32_diff(meas_pos, c->drive_origin_pos) >= 1u &&
+            meas_dist_mm == c->cmd_origin_dist) {
+            c->lagged_pipeline = 1u;
+        }
+        if (!c->lagged_pipeline && meas_dist_mm != c->cmd_origin_dist) {
+            c->cooldown_ticks = 0u;
+        } else {
+            c->cooldown_ticks--;
+            c->prev_pos = meas_pos;
+            return FR_STEP_RUNNING;
+        }
+    }
     c->settle_ticks = 0u;
+
+    u32 cur_ud = fr_dist_to_udiopter(meas_dist_mm);
+
+    /* Calibrate live lens diopter-per-step gain & detect physical end-stop rail contact */
+    if (c->last_cmd_step > 0u) {
+        if (fr_abs_u32_diff(meas_pos, c->drive_origin_pos) == 0u) {
+            c->zero_move_drives++;
+            /* Optical infinity soft-stop brake: if driving Far (+1) near H hits the lens's
+             * infinity stop (0 encoder delta across 2 settled drives), lock immediately! */
+            if (c->zero_move_drives >= 2u && c->last_cmd_dir > 0 &&
+                (meas_dist_mm == FR_HYP_DIST_INF_MM ||
+                 meas_dist_mm >= (u32)(((u64)c->target_h_mm * 3ULL) / 4ULL))) {
+                out_cmd->kind = FR_CMD_STOP;
+                c->status = FR_STEP_DONE;
+                c->abort_reason = FR_ERR_OK;
+                return FR_STEP_DONE;
+            }
+        } else {
+            c->zero_move_drives = 0u;
+        }
+
+        if (c->prev_dist_mm != 0u && meas_dist_mm != c->prev_dist_mm) {
+            u32 dud = fr_abs_u32_diff(cur_ud, c->prev_ud);
+            if (dud > 0u) {
+                u32 obs = dud / c->last_cmd_step;
+                if (obs < 50u) obs = 50u;
+                c->ud_per_step = (c->ud_per_step == 0u)
+                    ? obs
+                    : ((c->ud_per_step * 3u + obs) >> 2u);
+            }
+        }
+    }
 
     /* Compute diopter error: cur_ud > aim_ud => focused too close => drive Far (+1);
      * cur_ud < aim_ud (e.g. at INF where cur_ud==0) => focused too far => drive Near (-1)! */
-    u32 cur_ud = fr_dist_to_udiopter(meas_dist_mm);
     i64 err_ud = (i64)cur_ud - (i64)c->aim_ud;
     u32 abs_ud = (u32)fr_abs_i64(err_ud);
     i32 dir    = (err_ud > 0) ? 1 : ((err_ud < 0) ? -1 : 0);
@@ -702,7 +799,24 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
         dir = (meas_dist_mm < c->target_h_mm) ? 1 : -1;
     }
 
-    int moved_pos = (c->has_prev && fr_abs_u32_diff(meas_pos, c->prev_pos) >= 1u);
+    if (c->last_travel_dir != 0 && dir != c->last_travel_dir) {
+        c->crossings++;
+    }
+    c->last_travel_dir = dir;
+
+    /* Coarse E-mount LUT quantization bracket lock (e.g. 24mm f/1.4 jumping 10m -> INF or 12m -> 18m
+     * with no bucket inside [14.2m .. 16.0m]): once bracketed across H (crossings >= 2), lock on >= H! */
+    if (c->crossings >= 2u && meas_dist_mm >= c->target_h_mm) {
+        if ((meas_dist_mm < FR_HYP_DIST_INF_MM && meas_dist_mm <= (c->target_h_mm * 2u)) ||
+            (meas_dist_mm == FR_HYP_DIST_INF_MM)) {
+            out_cmd->kind = FR_CMD_STOP;
+            c->status = FR_STEP_DONE;
+            c->abort_reason = FR_ERR_OK;
+            return FR_STEP_DONE;
+        }
+    }
+
+    int moved_pos = (c->has_prev && fr_abs_u32_diff(meas_pos, c->drive_origin_pos) >= 1u);
     if (abs_ud + 500u < c->best_err_ud || moved_pos) {
         if (abs_ud < c->best_err_ud) c->best_err_ud = abs_ud;
         c->stall_ticks = 0u;
@@ -712,11 +826,12 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
 
     c->prev_pos     = meas_pos;
     c->prev_dist_mm = meas_dist_mm;
+    c->prev_ud      = cur_ud;
     c->has_prev     = 1u;
 
     if (c->elapsed_ms >= FR_HYP_MAX_TIMEOUT_MS) {
-        /* If close enough to >= H and < INF, still accept cleanly */
-        if (meas_dist_mm >= c->target_h_mm && meas_dist_mm < FR_HYP_DIST_INF_MM) {
+        if (meas_dist_mm >= c->target_h_mm &&
+            (meas_dist_mm < FR_HYP_DIST_INF_MM || c->crossings >= 1u)) {
             out_cmd->kind = FR_CMD_STOP;
             c->status = FR_STEP_DONE;
             c->abort_reason = FR_ERR_OK;
@@ -734,31 +849,63 @@ static u32 fr_hyp_ctrl_step(struct fr_hyp_ctrl *c, u32 meas_pos, u32 meas_dist_m
         return FR_STEP_ABORT;
     }
 
-    /* Proportional diopter-space step sizing (bounded 1..48 via PID 0x4020, micro-step near band!) */
-    u32 fine_ud = c->aim_ud / 16u;
-    if (fine_ud < 4000u) fine_ud = 4000u;
-    if (abs_ud <= fine_ud) {
-        out_cmd->kind = FR_CMD_MICRO_STEP;
-        out_cmd->dir  = dir;
-        out_cmd->step = 1u;
-        c->last_cmd_dir  = dir;
-        c->last_cmd_step = 1u;
+    /* Fine zone & post-crossing micro-stepping (with automatic 1-step deadband escape if micro stalls) */
+    u32 fine_ud = c->aim_ud / 12u;
+    if (fine_ud < 6000u) fine_ud = 6000u;
+    if (abs_ud <= fine_ud || (c->crossings >= 1u && abs_ud <= (c->aim_ud / 3u + 12000u))) {
+        if (c->zero_move_drives >= 2u) {
+            out_cmd->kind = FR_CMD_MF_STEP;
+            out_cmd->dir  = dir;
+            out_cmd->step = 1u;
+        } else {
+            out_cmd->kind = FR_CMD_MICRO_STEP;
+            out_cmd->dir  = dir;
+            out_cmd->step = 1u;
+        }
+        c->last_cmd_dir     = dir;
+        c->last_cmd_step    = 1u;
+        c->cmd_origin_dist  = meas_dist_mm;
+        c->drive_origin_pos = meas_pos;
+        c->cmd_age_ticks    = 0u;
+        c->cooldown_ticks   = c->lagged_pipeline ? 3u : 1u;
         return FR_STEP_RUNNING;
     }
 
-    u32 step = abs_ud / 18000u;
-    if (step < 1u)  step = 1u;
-    if (step > 48u) step = 48u;
-    /* Reduce step if we just crossed over the target band (oscillation damping!) */
-    if (c->last_cmd_dir != 0 && c->last_cmd_dir != dir && c->last_cmd_step > 1u) {
-        step = c->last_cmd_step >> 1u;
+    /* Adaptive closed-loop step sizing:
+     *   - Before ud_per_step is calibrated on the current lens: probe gently (1..6 steps max!)
+     *     so high-gain XD Linear Motor primes (FE 24mm F1.4 GM) NEVER slam into infinity!
+     *   - Once calibrated: step <= 1/3 of remaining error, bounded to 1..24 (<= 2 after crossing). */
+    u32 max_cap = c->lagged_pipeline ? ((c->ud_per_step > 0u && c->ud_per_step < 10000u) ? 14u : 8u) : 18u;
+    u32 step;
+    if (c->ud_per_step > 0u) {
+        u64 denom = (u64)c->ud_per_step * (c->lagged_pipeline ? 4ULL : 3ULL);
+        if (denom == 0ULL) denom = 1ULL;
+        step = (u32)((u64)abs_ud / denom);
+        if (step < 1u)      step = 1u;
+        if (step > max_cap) step = max_cap;
+    } else {
+        step = abs_ud / 120000u;
         if (step < 1u) step = 1u;
+        if (step > 4u) step = 4u;
     }
-    out_cmd->kind    = FR_CMD_MF_STEP;
-    out_cmd->dir     = dir;
-    out_cmd->step    = step;
-    c->last_cmd_dir  = dir;
-    c->last_cmd_step = step;
+    if (c->crossings >= 1u && step > 2u) {
+        step = 2u;
+    }
+    if (c->last_cmd_dir != 0 && c->last_cmd_dir != dir && step > 1u) {
+        step = (c->last_cmd_step > 1u) ? (c->last_cmd_step >> 1u) : 1u;
+        if (step < 1u) step = 1u;
+        if (step > 2u) step = 2u;
+    }
+
+    out_cmd->kind       = FR_CMD_MF_STEP;
+    out_cmd->dir        = dir;
+    out_cmd->step       = step;
+    c->last_cmd_dir     = dir;
+    c->last_cmd_step    = step;
+    c->cmd_origin_dist  = meas_dist_mm;
+    c->drive_origin_pos = meas_pos;
+    c->cmd_age_ticks    = 0u;
+    c->cooldown_ticks   = c->lagged_pipeline ? 3u : 2u;
     return FR_STEP_RUNNING;
 }
 

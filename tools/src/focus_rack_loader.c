@@ -744,6 +744,26 @@ static void pb_run(void) {
             puts_(" lid="); pb_x(dw[14]);
             puts_(" spd="); putnum(dw[15]); puts_(" punch="); putnum(dw[17]);
             puts_(" ok="); putnum(dw[18]); puts_(" abort="); putnum(dw[19]);
+            {
+                u32 hw[16];
+                u32 ew[12];
+                for (u32 i = 0; i < 16u; i++) hw[i] = 0u;
+                for (u32 i = 0; i < 12u; i++) ew[i] = 0u;
+                if (pb_rd(data_at + 0x0300ULL, hw, sizeof(hw)) &&
+                    pb_rd(data_at + 0x00b4ULL, ew, sizeof(ew))) {
+                    puts_("\n  hyp: lk="); putnum(hw[3]);
+                    puts_(" h="); putnum(hw[4]);
+                    puts_(" d="); putnum(hw[7]);
+                    puts_(" f="); putnum(hw[8]);
+                    puts_(" a="); putnum(hw[9] & 0xFFFFu);
+                    puts_(" herr="); putnum(hw[13]);
+                    puts_(" hok="); putnum(hw[11]);
+                    puts_(" hab="); putnum(hw[12]);
+                    puts_(" rg="); putnum(ew[0]);
+                    puts_(" st="); putnum(ew[2]);
+                    puts_(" c4020="); putnum(ew[8]);
+                }
+            }
         }
         puts_("\n");
     } else {

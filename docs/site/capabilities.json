@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v45.0",
+  "generated_for_release": "v45.1",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -1215,7 +1215,7 @@
       "id": "rec-focus-magnifier",
       "name": "Recording focus magnifier",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 43",
@@ -1225,7 +1225,7 @@
         "tools/src/rec_mag_cave.S"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE43_REC_FOCUS_MAGNIFIER.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Recording focus magnifier",
       "summary": "Enlarge the viewfinder image to check focus while recording in Movie mode."
     },
@@ -1318,6 +1318,6 @@
       "shipped_in": "v35.0"
     }
   ],
-  "release": "v45.0",
+  "release": "v45.1",
   "updated": "2026-12-29"
 }

@@ -459,7 +459,7 @@ static void ml_natv_pill_clear(void) {
 #define ML_CP_RAM_LO        0x00108000u
 #define ML_CP_RAM_HI        0x04000000u
 #define ML_AP_RAM_LO        0x80000000ULL
-#define ML_AP_RAM_HI        0x200000000ULL
+#define ML_AP_RAM_HI        0x500000000ULL /* Ver. 2.01 CXD90057/58 dmm_alloc phys range 0x400000000..0x500000000 */
 #define ML_DSB_SY()         __asm__ volatile("dsb sy" ::: "memory")
 
 struct ml_cp_io {

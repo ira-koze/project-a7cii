@@ -1,4 +1,4 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 45.0 (`v45.0`) "ZERO-BKID STABILITY + RAM SUPER-LOADER + CANONICAL SD + 3:2 OPEN-GATE COMPOSITOR + PILOT-AP ZERO-BRICK + 393-PIN SUITE" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 45.1 (`v45.1`) "ZERO-BKID STABILITY + RAM SUPER-LOADER + CANONICAL SD + 3:2 OPEN-GATE COMPOSITOR + PILOT-AP ZERO-BRICK + 393-PIN SUITE" Flagship Suite.
 
 Applies in ONE single USB session (no unplugging between steps; default --mode multi, 68 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 69 steps; Full Flagship + --imola-master --bt-mic, 72 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 63 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 64 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 62 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
@@ -277,9 +277,9 @@ CUSTOM_PINS = {
     (37, "mlut_ram_c2_v1"):              "73d5757e469068e6155e170d5da1686af171af265ffb61859eda88217f8699d0",
     (38, "mlut_ram_c2_v1"):              "91c62ada38d4a6a73414c092b0e34ef4892dc5fb5498e85280598bbbdb8259c8",
     # Wave 32.2 Focus Rack: Row 0 Off (Standby) + 1:1 Standby Punch-In ("1:1 ON · HALF-SHUTTER EXIT", 1-tap C-key exit) + Focus Rack + Hyperfocal Servo Lock + Universal AF Focus Range Limiter A-B (15 native rows 2509..2523)
-    (36, "focus_rack_c2_v1"):            "0de93e18e84f7a3f36e7b5377241101408d7883a112a090e7910a98c024afe39",
-    (37, "focus_rack_c2_v1"):            "323a2a70a8b3c097f5c7c7d44e64ddea1b0cd9e2c73c86026e2c75c7f7d79ea8",
-    (38, "focus_rack_c2_v1"):            "429a75c4a6c697957189704e20a93b0b5743ef188b3239baaaef0b7f80eef39d",
+    (36, "focus_rack_c2_v1"):            "b3d05620fcdcf63f84d3d2da3675247274baaadf582244130b77d84f99d071fd",
+    (37, "focus_rack_c2_v1"):            "440b372d1e0a9a38a2b8c913c992ec3d6f874c34e06ed38bd6d29f565afa5b5c",
+    (38, "focus_rack_c2_v1"):            "4ffb4fd265815f19ac3b077d3e68cf93d35a4ec3ddf840514e4268736bc2fef6",
     # Wave 15.1 Track D (#317): Strongly-Ordered RAM alignment fixed (-mno-unaligned-access) + DfeCoreCtrl (0x00873fb0/0x00874094) + 1080p HD 0x004c0e1a fix + stock 50p/60p 2160 parity + unified ff60p_og32_file
     (16, "og_multi_cp_w15_c2_v1"):       "608c897af717bed6983bcdb0e95e0902532daf923b8b6918058bcad584ff9970",
     (17, "og_multi_cp_w15_c2_v1"):       "1c4fe22aad43a9c6bbe294cb40a26c2296366b1bd78914c24a06ec4ce948fe69",
@@ -344,9 +344,9 @@ CUSTOM_PINS = {
     (19, "sd_speed_unlock_c2_v1"):       "404105c9776d334b4f7f929f9ff72a19b4ee9175155631cdd016b73f3e105ad6",
     (20, "sd_speed_unlock_c2_v1"):       "52e48f4e713174953ceafd1788547675a6881e0ad2bc7f9d3c89d0bcd4a73e09",
     # Wave 34.0 Reclaim: Pre-Capture Timeshift (Slot #18, 0x29A — Drive Mode check + lazy S1/AF-ON live buffering cue), EVF Auto:1/Auto:2 + 500ms Debounce (Slot #19, 0x02B), & Opt-In Custom Spot AF Size (Slot #20, 0x43F)
-    (36, "precap_timeshift_c2_v1"):      "482443a3baeae601d9c8f5255f9bd219d418cc92fc31f892b9d1001f3c15f380",
-    (37, "precap_timeshift_c2_v1"):      "3a1e0dca7a372608cf71ecec259953283beba2ef714c3f9971c1a8d3fd4bc36b",
-    (38, "precap_timeshift_c2_v1"):      "3147cb64c1bb7e3a8a4a7219e7fba764a41d506ba30f2d7ab2874eb0b47ea354",
+    (36, "precap_timeshift_c2_v1"):      "bddb294f056d1fce1ce2eec3e59249941d30c4b8084ededd98136c83e5bb0be5",
+    (37, "precap_timeshift_c2_v1"):      "38a06d275853d4f15d61a6dcec62d377a4fcf0e9b0eaf9cfe11f8a26d555503e",
+    (38, "precap_timeshift_c2_v1"):      "de1ea6bc1f2d7e16dd64ce0501d196723fae7930b7292a08a80edc1a38ae3a30",
     (18, "evf_auto_debounce_cave_c2_v1"): "0df14e07bfcf65f34bfd9dc1803fc4a988e93f17c360837372e02d5329edd0a1",
     (19, "evf_auto_debounce_cave_c2_v1"): "ca77323144ac080779c9a64673cc7871d8e7f8c403e453f32a119b86bb81c25f",
     (20, "evf_auto_debounce_cave_c2_v1"): "75d10441c107c5481429b3ec066a04a1a09070a2ea30ab8a30de8d7fa0fdbc55",
@@ -401,9 +401,9 @@ CUSTOM_PINS = {
     (19, "scope30p_12b_file_c2_v1"):     "df9f3680a6d216eebea17efa954ca377cba1288b753fd7ed62bf230b3e8bec65",
     (20, "scope30p_12b_file_c2_v1"):     "0a54f67835a5087adf47594b90029e9d3c4d163251b8634271e3b106af661729",
     # Wave 42.0 (#394/#403): Motion Lab + Row 3 Ultra-Fast 1/12800 s Universal 14-bit & 12-bit IMX710 Silicon-Safe E-Shutter (fail-closed REC guard, 4-slot fenced CP RAM DMA + NATV pill + L38 rollback, 0 B CP cave, 0 NVRAM)
-    (36, "motion_lab_c2_v1"):            "33aea6d79362d4ba5bb6299150b06fa190c954457a3a3f4a2b767640f65c19a3",
-    (37, "motion_lab_c2_v1"):            "eb02c3b1b72adf202d036ac303f432e82cfeeb4d7ca5d65fea08c733aa5c0083",
-    (38, "motion_lab_c2_v1"):            "e1adba6702008eef093c5d162cd6a10932baebd287bd9242051695eb2f1ac825",
+    (36, "motion_lab_c2_v1"):            "e7ba93d46d24906609a9ae5840d7513820f8bc1097d2b529f196c3c8ed04a1e3",
+    (37, "motion_lab_c2_v1"):            "4e4cb4bca4bc1c3df2a168d4f3c45efc64aa8edf2e5143b3f49305a2af8dd800",
+    (38, "motion_lab_c2_v1"):            "8f1f99c5352611d3762dde1c5251da10eaf97beb33ea8c66f2034afb880bac19",
     # Wave 28 Relocated Camera-Side BT Wireless Mic (G02 Tools, 0x0011/0x05AF5978 + av-cam.bin cave 0x089020..0x0895F0 / BTAB 0x46BF00 phys 0x40146BF00, 0 Page-0 touches, 0 B CP, Wake-Heal safe)
     (19, "avcam_bt_audio_c2_v1"):        "1aff9b71bb1fd4c69a09f09b160f58c4cf5e5bf288591d446cacf7519047e9ef",
     (20, "avcam_bt_audio_c2_v1"):        "405e19bec6eebae4361d55793b985db815729a712d9a86dcce947d9632a51344",
@@ -477,9 +477,9 @@ CUSTOM_PINS = {
     (36, "ddx_badpixel_c2_v1"):             "e9b8f0e3b9c4e81bfe483e30eda91394cd75566a36d6847df91d2c91ed245aa2",
     (37, "ddx_badpixel_c2_v1"):             "a0ef8a29dc0520d6384955e26001111ffa455edbea8bb5f3cde7d615650f86f6",
     (38, "ddx_badpixel_c2_v1"):             "19c837c6f5b49f19f54d276f799eb2367afb48744dbbc6d252232246c9daac1f",
-    (36, "auto_recog_c2_v1"):               "497d8fb60330c9041a2db73006975bdc024dc9c711772009fab9238fc5573515",
-    (37, "auto_recog_c2_v1"):               "0dcaf08d2e8f117b17ab49290ebcb93ad004fd63fadc64707287a9ce1c3cacd0",
-    (38, "auto_recog_c2_v1"):               "08a4f4b53b170db4dcd507572edd2c9b93ed7defc4edc71b32f89ac344cd4338",
+    (36, "auto_recog_c2_v1"):               "d6ab07715f1a7ff3f20f1d921c50c8230f28ec9268f21e7b21e516379098338b",
+    (37, "auto_recog_c2_v1"):               "6955d7f133f63409c8121d63e14c93c9eae386706b05adbfe22e757f57f226c6",
+    (38, "auto_recog_c2_v1"):               "d7fc6c77d72a4fcada1cc1fb14d389043cb032bf61357a6be1869117f6d8ad3b",
     # Wave 39 Cinema Craft (#315/#319): Focus-Hold Pro + Ricoh GR Instant Snap Focus (1.5m/2.5m/5.0m/Hyperfocal, Lens-FH 0x70F4)
     (36, "focus_hold_c2_v1"):               "2de602d412ad6ad862223f2dabc4a2d7f8d527a1028f6973d7029c292f8b9f29",
     (37, "focus_hold_c2_v1"):               "536791966367245f214df33ea682b097b757d0a3069bbf8787f575e5ab2578e3",
@@ -498,9 +498,9 @@ CUSTOM_PINS = {
     (37, "lens_burst_unfilter_c2_v1"):      "077831bf0479aff9b9512dff54766a6416478798d711626e0ed337c38bafccdb",
     (38, "lens_burst_unfilter_c2_v1"):      "d52de480d9553c4d7cf020cad38c20d4ed84dcdf6604a656a78877efb733e727",
     # Wave 38 Track 4 (#294): Authentic 1993 DOOM E1M1 Engine (5 procedural textures, fog, animated z-buffered Imps/Zombiemen + fireballs, metallic STBAR + Doomguy face, Shotgun muzzle flash, sliding hazard blast doors, automap, gated SFX)
-    (36, "arcade_optin_c2_v1"):             "11b01fb97352aa6b6d1f7ad62071429988134f6b93a2837c45fefdc1fbd5cbda",
-    (37, "arcade_optin_c2_v1"):             "12bb67c229610771d4447a1363bc890e1aec1a2d9ee02d927e3756969c6b65b2",
-    (38, "arcade_optin_c2_v1"):             "8a5d8c21c2de4cafaecd71399ea3d0393620815655e30fc87ef02f1e109a0e01",
+    (36, "arcade_optin_c2_v1"):             "b315898127396e53352b022de56913ffaefdb25e31ea21afa3818ef92b6b87f2",
+    (37, "arcade_optin_c2_v1"):             "8f8c9af983c828f8ea00eab8527381424c0f06cac3f76e70fb1ef9b3a7aa04cc",
+    (38, "arcade_optin_c2_v1"):             "9a44986f209fa1a6245710b859f942ac672cf86b29ceb11a64e16bfd119cbfb3",
     # Wave 40.0 Path A (Opt-In --lab-raw-video): Continuous 24p Internal Bayer RAW Video (CP 0x00C2F5C0..0x00C2F798 + mbox 0x00116900 + relocated Gold Radio-List donor 0x0296/0x05A9E208 + /dev/mmcaa Fsys .MLV v2.0)
     (16, "raw_video_cp_c2_v1"):             "e891684669fdc08266e8110122f832fe4e353acd0ac3d3c024b7f555ae1ec579",
     (17, "raw_video_cp_c2_v1"):             "1e6560e83c0aa1c5c74e1f7f81499227dd2160b2f36b399ac62c80a7737b2885",
@@ -574,9 +574,9 @@ CUSTOM_PINS = {
 
     # Wave 45.0: Zero-BKID Pre-Capture CP Hook (precap_ts_cp_c2_v1), Standalone --heal-bkid Sanitizer (heal_bkid_c2_v1), & /tmp_wbshd RAM Super-Loader (super_loader_c2_v1)
     (16, "heal_bkid_c2_v1"): "fe76183271e3d4f4f3ebd6093d3c9057f469cc9c069fc9b3c4366f6a3c73b50d",
-    (16, "precap_ts_cp_c2_v1"):              "c4a4b138d073ee8cfc84efbe3166bc73bf8d5147b55b796778a822584c8410df",
+    (16, "precap_ts_cp_c2_v1"):              "c18d2ff2b92ca6e0001a60eeda0230f3051d3b40c94185f519790dc853635f27",
     (17, "heal_bkid_c2_v1"): "632212e25dbe4a12d972d2e7da2288cbb0114a6d448ef3b46d88ac4b00543ade",
-    (17, "precap_ts_cp_c2_v1"):              "83689150f9ff65a4dc3b6d4ac7b28f7e162b518b9ec3644dba56fb6e25d73074",
+    (17, "precap_ts_cp_c2_v1"):              "89c20dcaa2070b002619c7bc1aa0d3a466faa41d8eb91e2dbafa196440195a43",
     (37, "super_loader_c2_v1"): "cafbfa2480196e3853e6325f3d09a50ccca69d81fa278f37484336f6026322af",
 }
 

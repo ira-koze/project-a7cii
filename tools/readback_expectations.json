@@ -2762,6 +2762,24 @@
       ],
       [
         "seg0",
+        "0x179a0b8",
+        16,
+        "53e2b43744814cddb8a7d1a4c45dd01ae80f8cfdc461a81465c655ba30a79cab"
+      ],
+      [
+        "seg0",
+        "0x179a0cc",
+        16,
+        "15edf75e6eb8d33b94cc406cbc4e5c4ee0994ac84ca27a81a50fe77fdf2956eb"
+      ],
+      [
+        "seg0",
+        "0x1794f30",
+        16,
+        "c4fc1564240d91ac5fd06afa8a9c835a9c91af0417acfe5346359921331dbdb0"
+      ],
+      [
+        "seg0",
         "0x179a1fc",
         16,
         "1a91aa94bc9848590728132f5268955873e7c75ac5a0bce338a60b1fa54cfcf9"
@@ -2969,8 +2987,20 @@
       [
         "seg0",
         "0x16554e0",
-        8,
-        "0d05e32da2d07aacee6fe98be79a1cd9ccc080d16f33cc0f27bc16e6f94302b5"
+        16,
+        "81028cc8f37e963f088ad8a25ed592f46dfbe308e5ab4482cfebebeb81b1ab3a"
+      ],
+      [
+        "seg0",
+        "0x16554f0",
+        16,
+        "a283c2e8a2ba09549bab4f2bf78c5c9a64c6d29af0b3a6d370c952f47e5de2b3"
+      ],
+      [
+        "seg0",
+        "0x179a0c8",
+        4,
+        "c10e09b2a3830fdbc6091a30bcea956f36c825abdcea16892b462f4818d902c1"
       ],
       [
         "seg0",

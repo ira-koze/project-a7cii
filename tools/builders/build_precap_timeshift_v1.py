@@ -39,8 +39,8 @@ LIBOBJ_P   = DEV / "nflasha15_unpacked" / "lib" / "libObj.so"
 LIBSC_P    = DEV / "nflasha15_unpacked" / "lib" / "libsencore.so"
 CPAPP_P    = DEV / "nflasha8_unpacked" / "cpapp-b.bin"
 
-TEST_TOOLS   = _paths.UPSTREAM_DIR / "windows" / "tools"
-KIT_UPSTREAM = MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools"
+TEST_TOOLS   = (MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools") if (MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools").is_dir() else (_paths.UPSTREAM_DIR / "windows" / "tools")
+KIT_UPSTREAM = (MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools") if (MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools").is_dir() else (_paths.UPSTREAM_DIR / "windows" / "tools")
 HELPER       = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper"
 HELPER_C2    = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_c2"
 HELPER_PP    = TEST_TOOLS / "camera_tests" / "CT6_memory_read_check" / "helper_pp"
@@ -53,11 +53,23 @@ KIT_DESIGNS  = KIT_UPSTREAM / "modding" / "designs"
 
 CP_BASE         = 0x00108000
 CP_DESIGN       = "precap_ts_cp_c2_v1"
-TSFT_CAVE_VA    = 0x00522370  # 40 B pure-zero RX .text linker veneer alignment cave
+TSFT_CAVE_VA    = 0x00522370  # 40 B pure-zero RX .text linker veneer alignment cave (XN=0)
 TSFT_CAVE_LEN   = 0x28
-TSFT_ISCAP_VA   = 0x00B370FA  # 48 B in-place is_timeshift_capture
+TSFT_BB4_VA     = 0x00485FE8  # 24 B vacated logger in 0x00485f00: Stage 5 [r5+0xbb4] gate (XN=0)
+TSFT_BB4_LEN    = 0x18
+TSFT_S6_VA      = 0x0048602C  # 22 B vacated logger in 0x00485f00: Stage 6..17 cap_mode 0x1a router (XN=0)
+TSFT_S6_LEN     = 0x16
+TSFT_S4PRED_VA  = 0x00B1DB40  # 28 B vacated logger in 0x00b1db2a: Stage 4 TSFT defer predicate (XN=0)
+TSFT_S4PRED_LEN = 0x1C
+TSFT_DB15_VA    = 0x00B11D38  # 20 B vacated logger in 0x00b11d32: 0x00b15ea0 Stage 4->6 defer (XN=0)
+TSFT_DB15_LEN   = 0x14
+TSFT_DB17_VA    = 0x00B11DF8  # 24 B vacated logger in 0x00b11dd6: 0x00b17422 Stage 4->6 defer (XN=0)
+TSFT_DB17_LEN   = 0x18
+TSFT_S5S0_VA    = 0x00B164BC  # 28 B vacated logger in 0x00b164b0: S5[9] Step 0 non-stacked PreReview (XN=0)
+TSFT_S5S0_LEN   = 0x1C
+TSFT_ISCAP_VA   = 0x00B370FA  # 48 B in-place is_timeshift_capture (XN=0)
 TSFT_ISCAP_LEN  = 0x30
-TSFT_QCFG_VA    = 0x00B11D4C  # 44 B in-place TimeshiftQueueCfg tail
+TSFT_QCFG_VA    = 0x00B11D4C  # 44 B in-place TimeshiftQueueCfg tail (XN=0)
 TSFT_QCFG_LEN   = 0x2C
 TSFT_MAILBOX_VA = 0x00115880
 
@@ -228,6 +240,21 @@ def enc_bl_t1(pc: int, target: int) -> bytes:
     return struct.pack("<HH", hw1, hw2)
 
 
+def enc_bw_t4(pc: int, target: int) -> bytes:
+    diff = target - (pc + 4)
+    assert -(1 << 24) <= diff < (1 << 24) and (diff & 1) == 0
+    s     = (diff >> 24) & 1
+    i1    = (diff >> 23) & 1
+    i2    = (diff >> 22) & 1
+    imm10 = (diff >> 12) & 0x3FF
+    imm11 = (diff >> 1)  & 0x7FF
+    j1    = (~i1 ^ s) & 1
+    j2    = (~i2 ^ s) & 1
+    hw1   = 0xF000 | (s << 10) | imm10
+    hw2   = 0x9000 | (j1 << 13) | (j2 << 11) | imm11
+    return struct.pack("<HH", hw1, hw2)
+
+
 def compile_thumb_cp_section(asm_src: Path, define_flag: str, sec_name: str, entry_sym: str,
                              base_va: int, exact_len: int, extra_lds: str = ""):
     with tempfile.TemporaryDirectory() as td_s:
@@ -277,16 +304,17 @@ SECTIONS {{
 
 
 def build_and_verify_precap_cp():
-    """Assemble `precap_timeshift_cp.S`, prove 100% cold-boot stock-0 & 'TSFT' mailbox behavior in
-    ARMv7-R CP Oracle (with 0x01a53494..97 untouched/ignored!), and build L16/L17 `precap_ts_cp_c2_v1`."""
+    """Assemble `precap_timeshift_cp.S`, prove 100% cold-boot stock-0 & non-stacked IMX410 'TSFT'
+    Stage 4->5->Queue->6 lifecycle in ARMv7-R CP Oracle (with 0x01a53494..97 untouched/ignored!),
+    and build L16/L17 `precap_ts_cp_c2_v1`."""
     print(f"=== Building Companion Level 16/17 CP Hook: {CP_DESIGN} ===")
-    from cp_oracle import ARMv7ROracleSim, RAM_END
+    from cp_oracle import ARMv7ROracleSim, ExecuteNeverFault, RAM_END, RX_HI, RX_LO
 
     cp_bytes = CPAPP_P.read_bytes()
     asm_src  = _paths.find_file("precap_timeshift_cp.S")
     mdt      = C.Cs(C.CS_ARCH_ARM, C.CS_MODE_THUMB)
 
-    # Verify cave is 100% zero in stock cpapp-b.bin
+    # Verify RX .text linker veneer cave is 100% zero in stock cpapp-b.bin
     assert cp_bytes[TSFT_CAVE_VA - CP_BASE : TSFT_CAVE_VA - CP_BASE + TSFT_CAVE_LEN] == b"\x00" * TSFT_CAVE_LEN
 
     cave_blob, cave_syms = compile_thumb_cp_section(
@@ -296,9 +324,71 @@ def build_and_verify_precap_cp():
     fn_f1_r0 = cave_syms["tsft_get_f1_r0"]
     assert fn_f1_r2 == 0x00522370 and fn_f1_r0 == 0x0052237A
 
+    f1_lds = "\n".join([
+        f"tsft_get_f1_r0 = 0x{fn_f1_r0 | 1:08x};",
+        f"tsft_get_f1_r2 = 0x{fn_f1_r2 | 1:08x};",
+    ])
+
+    bb4_blob, bb4_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_BB4", ".text.tsft_bb4", "tsft_bb4_r5",
+        TSFT_BB4_VA, TSFT_BB4_LEN, extra_lds=f1_lds
+    )
+    fn_bb4_r5 = bb4_syms["tsft_bb4_r5"]
+    assert fn_bb4_r5 == TSFT_BB4_VA
+
+    s6_lds = "\n".join([
+        f1_lds,
+        f"tsft_s6_ts_resume   = 0x{0x00485F9E | 1:08x};",
+        f"tsft_s6_stock_entry = 0x{0x00485FD8 | 1:08x};",
+    ])
+    s6_blob, s6_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_S6", ".text.tsft_s6", "tsft_s6_mode1a",
+        TSFT_S6_VA, TSFT_S6_LEN, extra_lds=s6_lds
+    )
+    fn_s6_mode1a = s6_syms["tsft_s6_mode1a"]
+    assert fn_s6_mode1a == TSFT_S6_VA
+    s6_dis = [f"{i.mnemonic} {i.op_str}" for i in mdt.disasm(s6_blob, TSFT_S6_VA)]
+    assert "beq #0x485f9e" in s6_dis and "b #0x485fd8" in s6_dis, f"Bad s6 branches: {s6_dis}"
+
+    s4pred_blob, s4pred_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_S4PRED", ".text.tsft_s4pred", "tsft_is_s4_defer",
+        TSFT_S4PRED_VA, TSFT_S4PRED_LEN, extra_lds=f1_lds
+    )
+    fn_s4_defer = s4pred_syms["tsft_is_s4_defer"]
+    assert fn_s4_defer == TSFT_S4PRED_VA
+
+    s4pred_lds = f"{f1_lds}\ntsft_is_s4_defer = 0x{fn_s4_defer | 1:08x};"
+
+    db15_blob, db15_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_DB15", ".text.tsft_db15", "tsft_defer_b15ea0",
+        TSFT_DB15_VA, TSFT_DB15_LEN, extra_lds=s4pred_lds
+    )
+    fn_db15 = db15_syms["tsft_defer_b15ea0"]
+    assert fn_db15 == TSFT_DB15_VA
+
+    db17_blob, db17_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_DB17", ".text.tsft_db17", "tsft_defer_b17422",
+        TSFT_DB17_VA, TSFT_DB17_LEN, extra_lds=s4pred_lds
+    )
+    fn_db17 = db17_syms["tsft_defer_b17422"]
+    assert fn_db17 == TSFT_DB17_VA
+
+    s5s0_lds = "\n".join([
+        f"stock_s5_49b67c = 0x{0x0049B67C | 1:08x};",
+        f"stock_s5_496d48 = 0x{0x00496D48 | 1:08x};",
+    ])
+    s5s0_blob, s5s0_syms = compile_thumb_cp_section(
+        asm_src, "BUILD_TSFT_S5S0", ".text.tsft_s5s0", "tsft_s5_step0",
+        TSFT_S5S0_VA, TSFT_S5S0_LEN, extra_lds=s5s0_lds
+    )
+    fn_s5_step0 = s5s0_syms["tsft_s5_step0"]
+    assert fn_s5_step0 == TSFT_S5S0_VA
+    s5s0_dis = [f"{i.mnemonic} {i.op_str}" for i in mdt.disasm(s5s0_blob, TSFT_S5S0_VA)]
+    assert "bl #0x49b67c" in s5s0_dis and "bl #0x496d48" in s5s0_dis, f"Bad s5s0 calls: {s5s0_dis}"
+
     iscap_blob, _ = compile_thumb_cp_section(
         asm_src, "BUILD_TSFT_IS_CAP", ".text.tsft_is_cap", "tsft_is_timeshift_capture",
-        TSFT_ISCAP_VA, TSFT_ISCAP_LEN, extra_lds=f"tsft_get_f1_r0 = 0x{fn_f1_r0 | 1:08x};"
+        TSFT_ISCAP_VA, TSFT_ISCAP_LEN, extra_lds=f1_lds
     )
     assert iscap_blob[-2:] == bytes.fromhex("7047"), "tsft_is_timeshift_capture must end at stock 0x00b37128: bx lr"
 
@@ -306,33 +396,105 @@ def build_and_verify_precap_cp():
         asm_src, "BUILD_TSFT_QCFG", ".text.tsft_qcfg", "tsft_queue_cfg",
         TSFT_QCFG_VA, TSFT_QCFG_LEN
     )
+    assert qcfg_blob[0x22:0x24] == bytes.fromhex("7047"), "tsft_queue_cfg +0x22 (0x00b11d6e) must be bx lr for 0x00b11d34 cbnz!"
 
-    # Verify stock instructions at the 3 TIMESHIFT_SETTING / TIMESHIFT_S1INFO call sites
-    bl_sites = [
-        (0x004B51D8, bytes.fromhex("96f8f100"), enc_bl_t1(0x004B51D8, fn_f1_r0), f"bl #0x{fn_f1_r0:x}"),
-        (0x004B5304, bytes.fromhex("9af8f120"), enc_bl_t1(0x004B5304, fn_f1_r2), f"bl #0x{fn_f1_r2:x}"),
-        (0x004B555A, bytes.fromhex("90f8f100"), enc_bl_t1(0x004B555A, fn_f1_r0), f"bl #0x{fn_f1_r0:x}"),
+    # Verify stock instructions at all 7 redirected 4-byte `bl`/`b.w` sites:
+    #   - 3 S1/AF-ON trigger config readers (0x004b51d8, 0x004b5304, 0x004b555a)
+    #   - Stage 5 selector ONLY (0x00481972; Stage 4 0x0048461c stays 100% stock non-stacked!)
+    #   - S5[9] Step 0 non-stacked PreReview LiveView handoff (0x00481c2c)
+    #   - Stage 4->6 deferral hooks in 0x00b15ea0 (0x00b15ea4) & 0x00b17422 (0x00b1742a)
+    call_sites = [
+        (0x004B51D8, bytes.fromhex("96f8f100"), enc_bl_t1(0x004B51D8, fn_f1_r0),    f"bl #0x{fn_f1_r0:x}"),
+        (0x004B5304, bytes.fromhex("9af8f120"), enc_bl_t1(0x004B5304, fn_f1_r2),    f"bl #0x{fn_f1_r2:x}"),
+        (0x004B555A, bytes.fromhex("90f8f100"), enc_bl_t1(0x004B555A, fn_f1_r0),    f"bl #0x{fn_f1_r0:x}"),
+        (0x00481972, bytes.fromhex("d5f8b40b"), enc_bl_t1(0x00481972, fn_bb4_r5),   f"bl #0x{fn_bb4_r5:x}"),
+        (0x00481C2C, bytes.fromhex("19f026bd"), enc_bw_t4(0x00481C2C, fn_s5_step0), f"b.w #0x{fn_s5_step0:x}"),
+        (0x00B15EA4, bytes.fromhex("86b00446"), enc_bl_t1(0x00B15EA4, fn_db15),     f"bl #0x{fn_db15:x}"),
+        (0x00B1742A, bytes.fromhex("81b00468"), enc_bl_t1(0x00B1742A, fn_db17),     f"bl #0x{fn_db17:x}"),
     ]
-    for sva, old4, new4, want_dis in bl_sites:
+    for sva, old4, new4, want_dis in call_sites:
         assert cp_bytes[sva - CP_BASE : sva - CP_BASE + 4] == old4, f"Stock mismatch @ 0x{sva:x}"
         ins = list(mdt.disasm(new4, sva))
-        assert len(ins) == 1 and f"{ins[0].mnemonic} {ins[0].op_str}" == want_dis
+        assert len(ins) == 1 and f"{ins[0].mnemonic} {ins[0].op_str}" == want_dis, (
+            f"Bad encoding @ 0x{sva:x}: got {[f'{i.mnemonic} {i.op_str}' for i in ins]}, want {want_dis}"
+        )
 
-    # Build aligned 4-byte ram_words (CAVE FIRST, then code patches LAST for atomic L16 apply / L17 putback!)
+    # Verify stock bytes at all vacating short branches & TBB1/TBB2 tables:
+    assert cp_bytes[0x00485F80 - CP_BASE : 0x00485F82 - CP_BASE] == bytes.fromhex("32d8")
+    assert cp_bytes[0x00485FDE - CP_BASE : 0x00485FE0 - CP_BASE] == bytes.fromhex("25d2")
+    assert cp_bytes[0x00B1DB30 - CP_BASE : 0x00B1DB32 - CP_BASE] == bytes.fromhex("06d1")
+    assert cp_bytes[0x00B1DB5C - CP_BASE : 0x00B1DB60 - CP_BASE] == bytes.fromhex("012080bd")
+    assert cp_bytes[0x00B11D34 - CP_BASE : 0x00B11D38 - CP_BASE] == bytes.fromhex("51b14cf6")
+    assert cp_bytes[0x00B11DD6 - CP_BASE : 0x00B11DD8 - CP_BASE] == bytes.fromhex("79b1")
+    assert cp_bytes[0x00B164B8 - CP_BASE : 0x00B164BA - CP_BASE] == bytes.fromhex("0fd1")
+
+    tbb1_old = cp_bytes[0x00485F62 - CP_BASE : 0x00485F62 - CP_BASE + 15]
+    tbb2_old = cp_bytes[0x00485F86 - CP_BASE : 0x00485F86 - CP_BASE + 9]
+    assert tbb1_old == bytes.fromhex("082d43435043393b43434343080817")
+    assert tbb2_old == bytes.fromhex("3e053e47313131311b")
+    tbb1_new = bytearray(tbb1_old)
+    for idx in (2, 3, 5, 8, 9, 10, 11):
+        assert 0x00485F62 + 2 * tbb1_new[idx] == 0x00485FE8
+        tbb1_new[idx] = (0x00486000 - 0x00485F62) // 2  # 0x4f
+    assert 0x00485F62 + 2 * tbb1_new[7] == 0x00485FD8
+    tbb1_new[7] = (TSFT_S6_VA - 0x00485F62) // 2        # 0x65
+    tbb2_new = bytearray(tbb2_old)
+    for idx in (4, 5, 6, 7):
+        assert 0x00485F86 + 2 * tbb2_new[idx] == 0x00485FE8
+        tbb2_new[idx] = (0x00486000 - 0x00485F86) // 2  # 0x3d
+
+    # Build aligned 4-byte ram_words (VACATING BRANCHES & HELPERS FIRST, TBB/CALLSITE REDIRECTS LAST!)
     mod_cp = bytearray(cp_bytes)
-    mod_cp[TSFT_CAVE_VA  - CP_BASE : TSFT_CAVE_VA  - CP_BASE + TSFT_CAVE_LEN]  = cave_blob
-    mod_cp[TSFT_ISCAP_VA - CP_BASE : TSFT_ISCAP_VA - CP_BASE + TSFT_ISCAP_LEN] = iscap_blob
-    mod_cp[TSFT_QCFG_VA  - CP_BASE : TSFT_QCFG_VA  - CP_BASE + TSFT_QCFG_LEN]  = qcfg_blob
-    for sva, _, new4, _ in bl_sites:
+    mod_cp[TSFT_CAVE_VA   - CP_BASE : TSFT_CAVE_VA   - CP_BASE + TSFT_CAVE_LEN]   = cave_blob
+    mod_cp[0x00485F80     - CP_BASE : 0x00485F82     - CP_BASE]                   = bytes.fromhex("3ed8")
+    mod_cp[0x00485FDE     - CP_BASE : 0x00485FE0     - CP_BASE]                   = bytes.fromhex("30d2")
+    mod_cp[0x00B1DB5C     - CP_BASE : 0x00B1DB60     - CP_BASE]                   = bytes.fromhex("01207047")
+    mod_cp[0x00B1DB30     - CP_BASE : 0x00B1DB32     - CP_BASE]                   = bytes.fromhex("14d1")
+    mod_cp[0x00B11DD6     - CP_BASE : 0x00B11DD8     - CP_BASE]                   = bytes.fromhex("19b3")
+    mod_cp[0x00B164B8     - CP_BASE : 0x00B164BA     - CP_BASE]                   = bytes.fromhex("0fe0")
+    mod_cp[TSFT_QCFG_VA   - CP_BASE : TSFT_QCFG_VA   - CP_BASE + TSFT_QCFG_LEN]   = qcfg_blob
+    mod_cp[0x00B11D34     - CP_BASE : 0x00B11D38     - CP_BASE]                   = bytes.fromhex("d9b909e0")
+    mod_cp[TSFT_BB4_VA    - CP_BASE : TSFT_BB4_VA    - CP_BASE + TSFT_BB4_LEN]    = bb4_blob
+    mod_cp[TSFT_S6_VA     - CP_BASE : TSFT_S6_VA     - CP_BASE + TSFT_S6_LEN]     = s6_blob
+    mod_cp[TSFT_S4PRED_VA - CP_BASE : TSFT_S4PRED_VA - CP_BASE + TSFT_S4PRED_LEN] = s4pred_blob
+    mod_cp[TSFT_DB15_VA   - CP_BASE : TSFT_DB15_VA   - CP_BASE + TSFT_DB15_LEN]   = db15_blob
+    mod_cp[TSFT_DB17_VA   - CP_BASE : TSFT_DB17_VA   - CP_BASE + TSFT_DB17_LEN]   = db17_blob
+    mod_cp[TSFT_S5S0_VA   - CP_BASE : TSFT_S5S0_VA   - CP_BASE + TSFT_S5S0_LEN]   = s5s0_blob
+    mod_cp[0x00485F62     - CP_BASE : 0x00485F62     - CP_BASE + 15]              = bytes(tbb1_new)
+    mod_cp[0x00485F86     - CP_BASE : 0x00485F86     - CP_BASE + 9]               = bytes(tbb2_new)
+    mod_cp[TSFT_ISCAP_VA  - CP_BASE : TSFT_ISCAP_VA  - CP_BASE + TSFT_ISCAP_LEN]  = iscap_blob
+    for sva, _, new4, _ in call_sites:
         mod_cp[sva - CP_BASE : sva - CP_BASE + 4] = new4
 
+    # Double-check Stage 4 selector 0x0048461c is 100% untouched stock!
+    assert mod_cp[0x0048461C - CP_BASE : 0x00484620 - CP_BASE] == cp_bytes[0x0048461C - CP_BASE : 0x00484620 - CP_BASE]
+
     patch_windows = [
-        (TSFT_CAVE_VA,  TSFT_CAVE_VA  + TSFT_CAVE_LEN),   # Cave FIRST!
+        (TSFT_CAVE_VA,   TSFT_CAVE_VA   + TSFT_CAVE_LEN),        # 1. Veneer cave @ 0x00522370 FIRST
+        (0x00485F80,     0x00485F84),                            # 2. Vacate 0x00485fe8 (`bhi #0x486000`)
+        (0x00485FDC,     0x00485FE0),                            # 3. Vacate 0x0048602c (`bhs #0x486042`)
+        (0x00B1DB5C,     0x00B1DB60),                            # 4. Prepare 0x00b1db5c (`movs r0,#1; bx lr`)
+        (0x00B1DB30,     0x00B1DB34),                            # 5. Vacate 0x00b1db40..5c (`bne #0xb1db5c`)
+        (0x00B11DD4,     0x00B11DD8),                            # 6. Vacate 0x00b11df8..10 (`cbz r1,#0xb11e20`)
+        (0x00B164B8,     0x00B164BC),                            # 7. Vacate 0x00b164bc..d8 (`b #0xb164da`)
+        (TSFT_QCFG_VA,   TSFT_QCFG_VA   + TSFT_QCFG_LEN),        # 8. Write tsft_queue_cfg @ 0x00b11d4c (places `bx lr` @ 0xb11d6e)
+        (0x00B11D34,     0x00B11D38),                            # 9. Vacate 0x00b11d38..4c (`cbnz r1,#0xb11d6e; b #0xb11d4c`)
+        (TSFT_BB4_VA,    TSFT_BB4_VA    + TSFT_BB4_LEN),         # 10. Write tsft_bb4_r5 @ 0x00485fe8
+        (TSFT_S6_VA & ~3, (TSFT_S6_VA + TSFT_S6_LEN + 3) & ~3),  # 11. Write tsft_s6_mode1a @ 0x0048602c
+        (TSFT_S4PRED_VA, TSFT_S4PRED_VA + TSFT_S4PRED_LEN),      # 12. Write tsft_is_s4_defer @ 0x00b1db40
+        (TSFT_DB15_VA,   TSFT_DB15_VA   + TSFT_DB15_LEN),        # 13. Write tsft_defer_b15ea0 @ 0x00b11d38
+        (TSFT_DB17_VA,   TSFT_DB17_VA   + TSFT_DB17_LEN),        # 14. Write tsft_defer_b17422 @ 0x00b11df8
+        (TSFT_S5S0_VA,   TSFT_S5S0_VA   + TSFT_S5S0_LEN),        # 15. Write tsft_s5_step0 @ 0x00b164bc
+        (0x00485F64,     0x00485F70),                            # 16. Redirect TBB1 -> 0x486000 & 0x48602c
+        (0x00485F88,     0x00485F90),                            # 17. Redirect TBB2 -> 0x486000
         (TSFT_ISCAP_VA & ~3, (TSFT_ISCAP_VA + TSFT_ISCAP_LEN + 3) & ~3),
-        (TSFT_QCFG_VA  & ~3, (TSFT_QCFG_VA  + TSFT_QCFG_LEN  + 3) & ~3),
-        (0x004B51D8, 0x004B51DC),
-        (0x004B5304, 0x004B5308),
-        (0x004B5558, 0x004B5560),
+        (0x004B51D8,     0x004B51DC),
+        (0x004B5304,     0x004B5308),
+        (0x004B5558,     0x004B5560),
+        (0x00481970,     0x00481978),
+        (0x00481C2C,     0x00481C30),
+        (0x00B15EA4,     0x00B15EA8),
+        (0x00B17428,     0x00B17430),
     ]
     cp_words = []
     seen_vas = set()
@@ -341,23 +503,46 @@ def build_and_verify_precap_cp():
             ow = cp_bytes[wva - CP_BASE : wva - CP_BASE + 4]
             nw = bytes(mod_cp[wva - CP_BASE : wva - CP_BASE + 4])
             if ow != nw:
-                assert wva not in seen_vas
+                assert wva not in seen_vas, f"Duplicate CP patch word @ 0x{wva:08x}"
+                assert RX_LO <= wva < RX_HI, f"CP .text patch 0x{wva:08x} outside MMU RX .text [0x{RX_LO:08x}..0x{RX_HI:08x})!"
                 seen_vas.add(wva)
                 cp_words.append((wva, ow, nw))
+
+    # Ensure every single diff between mod_cp and cp_bytes is covered by cp_words!
+    for off in range(0, len(cp_bytes), 4):
+        if mod_cp[off : off + 4] != cp_bytes[off : off + 4]:
+            assert (CP_BASE + off) in seen_vas, f"Uncovered diff @ 0x{CP_BASE + off:08x}!"
 
     cp_guards = [
         (0x00522360, cp_bytes[0x00522360 - CP_BASE : 0x00522370 - CP_BASE]),
         (0x00522398, cp_bytes[0x00522398 - CP_BASE : 0x005223A8 - CP_BASE]),
         (0x00B370E8, cp_bytes[0x00B370E8 - CP_BASE : 0x00B370F8 - CP_BASE]),
         (0x00B37128, cp_bytes[0x00B37128 - CP_BASE : 0x00B37138 - CP_BASE]),
-        (0x00B11D3C, cp_bytes[0x00B11D3C - CP_BASE : 0x00B11D4C - CP_BASE]),
+        (0x00B11D24, cp_bytes[0x00B11D24 - CP_BASE : 0x00B11D34 - CP_BASE]),
         (0x00B11D78, cp_bytes[0x00B11D78 - CP_BASE : 0x00B11D88 - CP_BASE]),
+        (0x00B11DC4, cp_bytes[0x00B11DC4 - CP_BASE : 0x00B11DD4 - CP_BASE]),
+        (0x00B11E10, cp_bytes[0x00B11E10 - CP_BASE : 0x00B11E20 - CP_BASE]),
         (0x004B51C8, cp_bytes[0x004B51C8 - CP_BASE : 0x004B51D8 - CP_BASE]),
-        (0x004B51DC, cp_bytes[0x004B51DC - CP_BASE : 0x004B51EC - CP_BASE]),
         (0x004B52F4, cp_bytes[0x004B52F4 - CP_BASE : 0x004B5304 - CP_BASE]),
-        (0x004B5308, cp_bytes[0x004B5308 - CP_BASE : 0x004B5318 - CP_BASE]),
         (0x004B5548, cp_bytes[0x004B5548 - CP_BASE : 0x004B5558 - CP_BASE]),
         (0x004B5560, cp_bytes[0x004B5560 - CP_BASE : 0x004B5570 - CP_BASE]),
+        (0x00484610, cp_bytes[0x00484610 - CP_BASE : 0x00484620 - CP_BASE]),  # Proves Stage 4 0x0048461c is stock!
+        (0x00481960, cp_bytes[0x00481960 - CP_BASE : 0x00481970 - CP_BASE]),
+        (0x00481978, cp_bytes[0x00481978 - CP_BASE : 0x00481988 - CP_BASE]),
+        (0x00481C1C, cp_bytes[0x00481C1C - CP_BASE : 0x00481C2C - CP_BASE]),
+        (0x00481C30, cp_bytes[0x00481C30 - CP_BASE : 0x00481C40 - CP_BASE]),
+        (0x00485F50, cp_bytes[0x00485F50 - CP_BASE : 0x00485F60 - CP_BASE]),
+        (0x00485FC8, cp_bytes[0x00485FC8 - CP_BASE : 0x00485FD8 - CP_BASE]),
+        (0x00486004, cp_bytes[0x00486004 - CP_BASE : 0x00486014 - CP_BASE]),
+        (0x00486044, cp_bytes[0x00486044 - CP_BASE : 0x00486054 - CP_BASE]),
+        (0x00B1DB20, cp_bytes[0x00B1DB20 - CP_BASE : 0x00B1DB30 - CP_BASE]),
+        (0x00B1DB60, cp_bytes[0x00B1DB60 - CP_BASE : 0x00B1DB70 - CP_BASE]),
+        (0x00B164A8, cp_bytes[0x00B164A8 - CP_BASE : 0x00B164B8 - CP_BASE]),
+        (0x00B164D8, cp_bytes[0x00B164D8 - CP_BASE : 0x00B164E8 - CP_BASE]),
+        (0x00B15E94, cp_bytes[0x00B15E94 - CP_BASE : 0x00B15EA4 - CP_BASE]),
+        (0x00B15EA8, cp_bytes[0x00B15EA8 - CP_BASE : 0x00B15EB8 - CP_BASE]),
+        (0x00B17418, cp_bytes[0x00B17418 - CP_BASE : 0x00B17428 - CP_BASE]),
+        (0x00B17430, cp_bytes[0x00B17430 - CP_BASE : 0x00B17440 - CP_BASE]),
     ]
     for gva, gb in cp_guards:
         assert (gva & 3) == 0 and len(gb) == 16
@@ -400,10 +585,27 @@ def build_and_verify_precap_cp():
     sim_cold.call(0x00B11D32 | 1, r0=obj_va, max_steps=500)
     assert sim_cold.read_u32(obj_va + 0x14) == 1 and sim_cold.read_u32(obj_va + 0x18) == 0, \
         "Cold-boot TimeshiftQueueCfg must return 100% stock (cnt=1, ms=0) even if BKID 0x01a53494..97 is poisoned!"
+    # Verify vacating branches in 0x00B11D32 ([r0+0x1c]!=0), 0x00B11DD6 (r1==0), 0x00B164B0 ([ctx+0x9cc] in {0,3}), 0x00B1DB2A:
+    sim_cold.write_u32(obj_va + 0x14, 0xCAFEBABE)
+    sim_cold.write_u32(obj_va + 0x1C, 2)  # busy state -> cbnz r1, #0xb11d6e -> immediate bx lr!
+    sim_cold.call(0x00B11D32 | 1, r0=obj_va, max_steps=100)
+    assert sim_cold.read_u32(obj_va + 0x14) == 0xCAFEBABE, "0x00B11D32 busy guard must return without overwriting!"
+    sim_cold.call(0x00B11DD6 | 1, r0=obj_va, r1=0, max_steps=100)  # null guard -> cbz r1, #0xb11e20 -> bx lr!
+    t_ctx, t_job = 0x01A60000, 0x01A68000
+    sim_cold.write_bytes_raw(t_ctx, b"\x00" * 0x6800)
+    sim_cold.write_u32(t_job, t_ctx)
+    for c9cc in (0, 3):
+        sim_cold.write_u32(t_ctx + 0x9CC, c9cc)
+        assert sim_cold.call(0x00B164B0 | 1, r0=t_job, max_steps=100) == 0
+    for bb4_v in (0, 3):
+        sim_cold.write_u32(t_ctx + 0xBB4, bb4_v)
+        assert sim_cold.call(0x00B1DB2A | 1, r0=t_ctx, max_steps=100) == 1
+
     for cm in (0, 1, 0x1A, 0x21):
         assert sim_cold.call(0x00B370FA | 1, r0=cm, max_steps=200) == 0, \
             f"Cold-boot is_timeshift_capture(mode={cm}) must return 0!"
     assert sim_cold.call(fn_f1_r0 | 1, r0=0xDEADBEEF) == 0
+    assert sim_cold.call(fn_f1_r2 | 1, r0=0x12345678, r2=0xAA) == 0x12345678 and sim_cold.regs[2] == 0
 
     # Oracle Proof B: Armed 'TSFT' mailbox @ 0x00115880 while 0x01a53494..97 == 0x00000000 untouched stock!
     for dur_cs, exp_ms in [(30, 300), (50, 500), (100, 1000)]:
@@ -435,15 +637,185 @@ def build_and_verify_precap_cp():
         assert got == exp_ret, f"Armed is_timeshift_capture({gate_b:#x},{trig_b:#x},{cap_mode:#x})={got} != {exp_ret}"
         if trig_b in (0x11, 0x21):
             assert sim2.call(fn_f1_r0 | 1, r0=0) == trig_b
-            # Verify tsft_get_f1_r2 preserves r0!
-            assert sim2.call(fn_f1_r2 | 1, r0=0x12345678) == 0x12345678
+            assert sim2.call(fn_f1_r2 | 1, r0=0x12345678) == 0x12345678 and sim2.regs[2] == trig_b
         assert sim2.read_u32(0x01A53494) == 0
 
-    print(f"  ARMv7-R CP Oracle PASSED ({len(cp_words)} words, {len(cp_guards)} guards, cold-boot 0 + 'TSFT' mailbox + 0 BKID reads/writes verified!)")
+    # Oracle Proof C: End-to-End Non-Stacked IMX410 Pipeline (Stage 4 -> Stage 5 S5[9] + PreReview -> Stage 6..17)!
+    stock_full_ram = bytearray(RAM_END - CP_BASE)
+    stock_full_ram[:len(cp_bytes)] = cp_bytes
 
-    # Emit expected_words_precap_cp_c2_v1.h + precap_cp_c2_v1.json + L16/L17 .so
+    def _prep_pipe_sim(armed: bool, fmt_code: int = 2, use_stock: bool = False):
+        s = ARMv7ROracleSim(bytearray(stock_full_ram if use_stock else patched_ram))
+        for stub_va in (0x00B1A5CA, 0x004A6B50, 0x00B4457A):
+            s.write_bytes_raw(stub_va, bytes.fromhex("7047"))
+        s.write_bytes_raw(0x00B19B90, bytes.fromhex("00207047"))  # movs r0, #0; bx lr
+        s.write_bytes_raw(0x00B198E0, bytes([fmt_code, 0x20, 0x70, 0x47]))  # movs r0, #fmt; bx lr
+        for idx in range(60):
+            s.write_u32(0x01A4F94C + idx * 0x14 + 8, 0x5400 + idx)
+        for idx in range(12):
+            s.write_u32(0x01A4FE38 + idx * 0x14 + 8, 0x5500 + idx)
+        if armed:
+            mb_arm = struct.pack("<5I", MAGIC, 2, 1 | (0x11 << 8) | (1 << 16) | (50 << 24), 1,
+                                 0x10 | (0x11 << 8) | (1 << 16) | (50 << 24))
+            s.write_bytes_raw(TSFT_MAILBOX_VA, mb_arm.ljust(64, b"\x00"))
+        return s
+
+    ctx_va = 0x01A60000
+    job_va = 0x01A68000
+    out_va = 0x01A68100
+
+    # C1. Disarmed / cold-boot ('TSFT' == 0): Stage 4 matches 100% unpatched stock non-stacked S4, Stage 5 keeps S5[4]!
+    stock_s4_by_fmt = {}
+    for fmt_c in (1, 2, 3):
+        sstk = _prep_pipe_sim(armed=False, fmt_code=fmt_c, use_stock=True)
+        sstk.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+        sstk.write_u32(ctx_va + 0xBB4, 0)
+        sstk.write_u32(ctx_va + 0x66E8, 2)
+        sstk.write_u32(job_va, ctx_va)
+        sstk.call(0x004845AC | 1, r0=out_va, r1=job_va, max_steps=600)
+        stk_tag = sstk.read_u32(out_va + 8)
+        assert stk_tag not in (0x5400 + 21, 0x5400 + 35, 0x5400 + 51)
+        stock_s4_by_fmt[fmt_c] = stk_tag
+
+        sd = _prep_pipe_sim(armed=False, fmt_code=fmt_c)
+        sd.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+        sd.write_u32(ctx_va + 0xBB4, 0)
+        sd.write_u32(ctx_va + 0x66E8, 2)
+        sd.write_u32(job_va, ctx_va)
+        sd.call(0x004845AC | 1, r0=out_va, r1=job_va, max_steps=600)
+        assert sd.read_u32(out_va + 8) == stk_tag, f"Disarmed Stage 4 fmt={fmt_c} != stock {stk_tag:#x}!"
+        sd.call(0x004818D4 | 1, r0=out_va, r1=job_va, max_steps=600)
+        assert sd.read_u32(out_va + 8) == (0x5500 + 4), "Disarmed Stage 5 must take stock S5[4]!"
+    sd1a = _prep_pipe_sim(armed=False)
+    sd1a.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+    sd1a.write_u32(ctx_va + 0x210, 0x1A)
+    sd1a.write_u32(ctx_va + 0x66E8, 2)
+    assert sd1a.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 2, "Disarmed 0x1a must return stock Profile[2]!"
+
+    # C2. Armed ('TSFT' == 0x54465354) + non-Timeshift shot ([ctx+0x66e8] == 1): 100% stock non-TSFT paths!
+    sn = _prep_pipe_sim(armed=True, fmt_code=2)
+    sn.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+    sn.write_u32(ctx_va + 0xBB4, 0)
+    sn.write_u32(ctx_va + 0x210, 0x1A)
+    sn.write_u32(ctx_va + 0x66E8, 1)
+    sn.write_u32(job_va, ctx_va)
+    sn.call(0x004845AC | 1, r0=out_va, r1=job_va, max_steps=600)
+    assert sn.read_u32(out_va + 8) == (0x5400 + 30), "Armed non-TSFT JPEG must keep stock S4[30]!"
+    sn.call(0x004818D4 | 1, r0=out_va, r1=job_va, max_steps=600)
+    assert sn.read_u32(out_va + 8) == (0x5500 + 4), "Armed non-TSFT must keep stock S5[4]!"
+    assert sn.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 2, "Armed non-TSFT 0x1a must keep stock Profile[2]!"
+
+    # C3. Armed ('TSFT' == 0x54465354) + Timeshift pre-capture frame ([ctx+0x66e8] == 2, non-stacked [ctx+0xbb4] == 0):
+    #     1. Stage 4 MUST keep non-stacked S4[16] (RAW), S4[30] (JPEG/HEIF), S4[45] (RAW+JPEG) — NEVER S4[21,35,51]!
+    #     2. Stage 5 MUST select S5[9] (TimeshiftQueue Push) without mutating [ctx+0xbb4]!
+    for fmt_c in (1, 2, 3):
+        sa = _prep_pipe_sim(armed=True, fmt_code=fmt_c)
+        sa.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+        sa.write_u32(ctx_va + 0xBB4, 0)
+        sa.write_u32(ctx_va + 0x66E8, 2)
+        sa.write_u32(job_va, ctx_va)
+        sa.call(0x004845AC | 1, r0=out_va, r1=job_va, max_steps=600)
+        assert sa.read_u32(out_va + 8) == stock_s4_by_fmt[fmt_c], f"Stage 4 fmt={fmt_c} must match 100% stock non-stacked S4!"
+        assert sa.read_u32(ctx_va + 0xBB4) == 0, "[ctx+0xbb4] must NEVER be mutated in RAM!"
+        sa.call(0x004818D4 | 1, r0=out_va, r1=job_va, max_steps=600)
+        assert sa.read_u32(out_va + 8) == (0x5500 + 9), "Stage 5 must select S5[9] TimeshiftPush!"
+        assert sa.read_u32(ctx_va + 0xBB4) == 0
+
+    # C4. Stage 4 -> Stage 6 Deferral Proof on 0x00B15EA0 & 0x00B17422:
+    for armed_f, stage_id, s66e8, want_defer in [
+        (True,  4, 2, True),   # Armed TSFT in Stage 4 -> DEFERRED (returns 0 immediately, body NOT entered!)
+        (True,  6, 2, False),  # Armed TSFT in Stage 6 -> RUNS ONCE!
+        (True,  4, 1, False),  # Armed non-TSFT in Stage 4 -> RUNS NORMALLY!
+        (False, 4, 2, False),  # Disarmed in Stage 4 -> RUNS NORMALLY!
+    ]:
+        sdef = _prep_pipe_sim(armed=armed_f)
+        # Sentinel body @ 0x00B15EA8: Return r4 (must equal job_va!), balance sp (+0x18 + pop {r4,r6,r7,pc})
+        sdef.write_bytes_raw(0x00B15EA8, bytes.fromhex("204606b0d0bd"))
+        # Sentinel body @ 0x00B1742E: Return r4 (must equal ctx_va!), balance sp (+4 + pop.w {r8..fp} + pop {r4..r7,pc})
+        sdef.write_bytes_raw(0x00B1742E, bytes.fromhex("204601b0bde8000ff0bd"))
+        sdef.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+        sdef.write_u32(ctx_va + 0x66E8, s66e8)
+        sdef.write_u32(job_va, ctx_va)
+        sdef.write_u32(job_va + 0x20, stage_id)
+
+        init_sp = 0x01B7E000
+        r_b15 = sdef.call(0x00B15EA0 | 1, r0=job_va, max_steps=200)
+        assert sdef.regs[13] == init_sp, f"0x00B15EA0 SP leak: {sdef.regs[13]:#x} != {init_sp:#x}"
+        assert r_b15 == (0 if want_defer else job_va), f"0x00B15EA0({armed_f},{stage_id},{s66e8})={r_b15:#x}"
+
+        r_b17 = sdef.call(0x00B17422 | 1, r0=job_va, max_steps=200)
+        assert sdef.regs[13] == init_sp, f"0x00B17422 SP leak: {sdef.regs[13]:#x} != {init_sp:#x}"
+        assert r_b17 == (0 if want_defer else ctx_va), f"0x00B17422({armed_f},{stage_id},{s66e8})={r_b17:#x}"
+
+    # C5. S5[9] (0x00481C18) Step 0 Non-Stacked PreReview Handoff Proof:
+    for bb4_v, b67c_ret, exp_6d48_calls, exp_ret in [
+        (0, 0, 1, 0),  # Non-stacked IMX410 (bb4=0), 49b67c ok -> MUST chain 0x00496d48 LiveView PreReview!
+        (0, 3, 0, 3),  # Non-stacked IMX410, 49b67c retry=3 -> propagates 3 without calling 0x00496d48!
+        (4, 0, 0, 0),  # Stacked sensor (bb4=4) -> skips 0x00496d48!
+    ]:
+        ss5 = _prep_pipe_sim(armed=True)
+        # Stub 0x0049B67C: increment [0x01a70000], return b67c_ret
+        ss5.write_bytes_raw(0x0049B67C, bytes([0x02, 0x49, 0x0A, 0x68, 0x01, 0x32, 0x0A, 0x60, b67c_ret, 0x20, 0x70, 0x47]) + struct.pack("<I", 0x01A70000))
+        # Stub 0x00496D48: assert (sp & 7) == 0, increment [0x01a70004], return 0
+        ss5.write_bytes_raw(0x00496D48, bytes.fromhex("6a46520705d103490a6801320a600020704700de0400a701"))
+        ss5.write_u32(0x01A70000, 0)
+        ss5.write_u32(0x01A70004, 0)
+        ss5.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+        ss5.write_u32(ctx_va + 0xBB4, bb4_v)
+        ss5.write_u32(job_va, ctx_va)
+        ss5.write_bytes_raw(job_va + 0x27, b"\x00")  # Step 0 of S5[9]
+        init_sp5 = 0x01B7E000
+        got_s5 = ss5.call(0x00481C18 | 1, r0=job_va, max_steps=200)
+        assert ss5.regs[13] == init_sp5, f"S5[9] Step 0 SP leak: {ss5.regs[13]:#x} != {init_sp5:#x}"
+        assert got_s5 == exp_ret
+        assert ss5.read_u32(0x01A70000) == 1
+        assert ss5.read_u32(0x01A70004) == exp_6d48_calls, f"0x496d48 calls={ss5.read_u32(0x01A70004)} != {exp_6d48_calls}"
+
+    # C6. Stage 6..17 Selector (0x00485F00) across ALL 3 Cont E-Shutter modes {1, 0x1A, 0x21}:
+    for cm in (1, 0x1A, 0x21):
+        sp6 = _prep_pipe_sim(armed=True)
+        sp6.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+        sp6.write_u32(ctx_va + 0xBB4, 0)
+        sp6.write_u32(ctx_va + 0x210, cm)
+        # 1) PopOne(delete=1) ring-trim / S1-release without S2 ([66e8]=2, [6710]=0) -> Profile[6] (Stage6[8] discard, 0 SD writes!)
+        sp6.write_u32(ctx_va + 0x66E8, 2)
+        sp6.write_bytes_raw(ctx_va + 0x6710, b"\x00")
+        assert sp6.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 6, f"cm={cm:#x} PopOne discard must return Profile[6]"
+        # 2) Pre-queue abort ([66e8]=3) -> Profile[0]
+        sp6.write_u32(ctx_va + 0x66E8, 3)
+        assert sp6.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 0, f"cm={cm:#x} abort=3 must return Profile[0]"
+        # 3) S2 commit 1st frame ([66e8]=2, [6710]=1, [6718]==[208]==7) -> Profile[4] (Stage6[4], sends NID 0x1000 FIRST!)
+        sp6.write_u32(ctx_va + 0x66E8, 2)
+        sp6.write_bytes_raw(ctx_va + 0x6710, b"\x01")
+        sp6.write_u32(ctx_va + 0x208, 7)
+        sp6.write_u32(ctx_va + 0x6718, 7)
+        assert sp6.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 4, f"cm={cm:#x} 1st commit must return Profile[4]"
+        # 4) S2 commit 2nd+ frame ([66e8]=2, [6710]=1, [208]=8 != [6718]=7) -> Profile[5] (Stage6[6])
+        sp6.write_u32(ctx_va + 0x208, 8)
+        assert sp6.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 5, f"cm={cm:#x} Nth commit must return Profile[5]"
+
+    spr_dis = _prep_pipe_sim(armed=False)
+    spr_dis.write_bytes_raw(ctx_va, b"\x00" * 0x6800)
+    for bad_cm in (4, 5, 6, 7, 9, 0x15, 0x16, 0x18, 0x1B, 0x1E, 99):
+        spr_dis.write_u32(ctx_va + 0x210, bad_cm)
+        assert spr_dis.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 0x15, f"bad_cm={bad_cm:#x} != 0x15"
+    spr_dis.write_u32(ctx_va + 0x210, 0x1A)
+    spr_dis.write_u32(ctx_va + 0xBB4, 3)
+    assert spr_dis.call(0x00485F00 | 1, r0=ctx_va, max_steps=400) == 2
+
+    # Regression proof: CP MMU XN=1 boundary MUST raise ExecuteNeverFault if PC ever enters 0x00109000..0x00127fff!
+    sxn = ARMv7ROracleSim(bytearray(patched_ram))
+    try:
+        sxn.call(0x00116A00 | 1, max_steps=4)
+        raise AssertionError("Expected ExecuteNeverFault on XN address 0x00116a00!")
+    except ExecuteNeverFault:
+        pass
+
+    print(f"  ARMv7-R CP Oracle PASSED ({len(cp_words)} words, {len(cp_guards)} guards, Non-Stacked S4 + S4->S6 Defer + S5[9] PreReview + S6[4/6/8] + 0 BKID verified!)")
+
+    # Emit expected_words_precap_ts_cp_c2_v1.h + precap_ts_cp_c2_v1.json + L16/L17 .so
     cp_lines = [
-        f"/* Generated by build_precap_timeshift_v1.py: {CP_DESIGN} (Wave 45 'TSFT'-gated volatile mailbox redirect; 0 BKID touches). */",
+        f"/* Generated by build_precap_timeshift_v1.py: {CP_DESIGN} (Wave 45.1 'TSFT'-gated non-stacked IMX410 pipeline; 0 BKID touches). */",
         f'#define WORDS_DESIGN "{CP_DESIGN}"',
         "struct ram_word { u32 address; u8 stock[4]; u8 changed[4]; };",
         "static const struct ram_word ram_words[] = {",
@@ -458,24 +830,24 @@ def build_and_verify_precap_cp():
     cp_lines.append("};")
     cp_h_txt = "\n".join(cp_lines) + "\n"
 
-    for hdir in (STAGE_DIR, HELPER, KIT_HELPER):
+    for hdir in {STAGE_DIR, HELPER, KIT_HELPER, _paths.HELPER_DIR}:
         if hdir.is_dir():
             (hdir / f"expected_words_{CP_DESIGN}.h").write_text(cp_h_txt, encoding="utf-8", newline="\n")
 
     cp_doc = {
         "design": CP_DESIGN,
         "build": "a7c2_201",
-        "title": "Wave 45 Zero-BKID Pre-Capture Timeshift CP .text Redirect ('TSFT'-gated 0x00115880 mailbox, 0x01a53494..97 untouched)",
+        "title": "Wave 45.1 Non-Stacked IMX410 Zero-BKID Pre-Capture Timeshift CP .text Redirect ('TSFT'-gated 0x00115880 mailbox, 0x01a53494..97 untouched)",
         "kind": "ram_words",
         "artifact": "cpapp-b.bin, RAM only",
         "generated_by": "build_precap_timeshift_v1.py",
         "mailbox": f"0x{TSFT_MAILBOX_VA:08x} (64 B W23_TIMESHIFT_REG, magic 0x54465354)",
-        "cave": f"0x{TSFT_CAVE_VA:08x}..0x{TSFT_CAVE_VA + TSFT_CAVE_LEN:08x} ({TSFT_CAVE_LEN} B)",
+        "cave": f"0x{TSFT_CAVE_VA:08x}..0x{TSFT_CAVE_VA + TSFT_CAVE_LEN:08x} ({TSFT_CAVE_LEN} B RX .text; Stage4-defer/Stage5/Stage6 100% in-place RX .text)",
         "sites": [{"ram_address": f"0x{wva:x}", "old": ow.hex(), "new": nw.hex()} for wva, ow, nw in cp_words],
         "guards": [{"ram_address": f"0x{gva:x}", "bytes": gb.hex()} for gva, gb in cp_guards],
     }
     cp_json_txt = json.dumps(cp_doc, indent=1) + "\n"
-    for ddir in (STAGE_DIR, TEST_DESIGNS, KIT_DESIGNS):
+    for ddir in {STAGE_DIR, TEST_DESIGNS, KIT_DESIGNS, _paths.DESIGNS_DIR}:
         if ddir.is_dir():
             (ddir / f"{CP_DESIGN}.json").write_text(cp_json_txt, encoding="utf-8", newline="\n")
 
@@ -496,13 +868,12 @@ def build_and_verify_precap_cp():
         raw = out_so.read_bytes()
         assert len(raw) <= 65520, f"{so_name} too large: {len(raw)} B"
         sha = hashlib.sha256(raw).hexdigest()
-        for c2d in (HELPER_C2, KIT_C2):
+        for c2d in {HELPER_C2, KIT_C2, _paths.HELPER_C2_DIR}:
             if c2d.is_dir():
                 (c2d / so_name).write_bytes(raw)
         print(f"BUILT & DEPLOYED {so_name}: {len(raw)} B, SHA256={sha}")
         cp_pins[lv] = (sha, len(raw))
     return cp_pins
-
 
 def build_label_slots():
     """Return exact (va_a, va_b, exp_a, exp_b, text) label slots on leaf 0x05ab8a90 & rows 2726..2730."""
@@ -1011,7 +1382,7 @@ def main():
         "block": {"magic": hex(MAGIC), "bytes": len(block), "code_bytes": code_bytes, "sha256": blk_sha},
     }
     des_txt = json.dumps(des_doc, indent=2) + "\n"
-    for ddir in (STAGE_DIR, TEST_DESIGNS, KIT_DESIGNS):
+    for ddir in {STAGE_DIR, TEST_DESIGNS, KIT_DESIGNS, _paths.DESIGNS_DIR}:
         if ddir.is_dir():
             (ddir / f"{DESIGN}.json").write_text(des_txt, encoding="utf-8", newline="\n")
 
@@ -1035,7 +1406,7 @@ def main():
         audit_built_so(out_so, lv, block)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
-        for c2d in (HELPER_C2, KIT_C2):
+        for c2d in {HELPER_C2, KIT_C2, _paths.HELPER_C2_DIR}:
             if c2d.is_dir():
                 (c2d / so_name).write_bytes(raw)
         print(f"BUILT & DEPLOYED {so_name}: {len(raw)} B (<= 65520 B), SHA256={sha}")

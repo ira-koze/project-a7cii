@@ -35,6 +35,10 @@ static ar_u32 g_mock_silent        = AR_SILENT_OFF;
 static ar_u32 g_mock_asig          = AR_ASIG_ON;
 static ar_u32 g_mock_sfx_calls     = 0u;
 static ar_u32 g_mock_last_sfx_kind = 0u;
+static ar_u32 g_mock_touch_orient  = 0u;
+static ar_u32 g_mock_mon_flip      = 0u;
+static ar_u32 g_mock_touch_sup     = 0u;
+static ar_u32 g_mock_touch_prep_calls = 0u;
 
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
@@ -91,6 +95,13 @@ int arcade_host_play_sfx(u32 kind_id) {
     g_mock_sfx_calls++;
     g_mock_last_sfx_kind = kind_id;
     return 1;
+}
+u32 arcade_host_touch_orient(void) { return g_mock_touch_orient; }
+u32 arcade_host_mon_flip(void)     { return g_mock_mon_flip; }
+u32 arcade_host_touch_prep(void *mgr, u32 key_id, const void *raw_pkt) {
+    (void)mgr; (void)key_id; (void)raw_pkt;
+    g_mock_touch_prep_calls++;
+    return g_mock_touch_sup;
 }
 
 static int g_asserts = 0;
@@ -163,6 +174,10 @@ static void reset_host_env(void) {
     g_mock_asig          = AR_ASIG_ON;
     g_mock_sfx_calls     = 0u;
     g_mock_last_sfx_kind = 0u;
+    g_mock_touch_orient  = 0u;
+    g_mock_mon_flip      = 0u;
+    g_mock_touch_sup     = 0u;
+    g_mock_touch_prep_calls = 0u;
 }
 
 /* =========================================================================
@@ -1194,11 +1209,13 @@ static int test_cp_widget_hide_and_restore(void) {
 }
 
 #if defined(__aarch64__) && defined(__linux__) && defined(ARCD_HAS_CAVE_BYTES)
-static u32 g_a64_cave_key_calls = 0u;
+static u32 g_a64_cave_key_calls   = 0u;
+static u32 g_a64_cave_touch_calls = 0u;
 
-static u32 a64_fake_key_hook(const void *key_ev) {
-    g_a64_cave_key_calls++;
-    return arcade_hook_key_event(key_ev);
+static u32 a64_fake_key_hook(void *a0, u64 a1, const void *a2, u32 kind) {
+    if (kind == 1u) g_a64_cave_touch_calls++;
+    else            g_a64_cave_key_calls++;
+    return arcade_hook_event(a0, a1, a2, kind);
 }
 
 static int run_real_aarch64_cave_exec_test(void) {
@@ -1232,8 +1249,38 @@ static int run_real_aarch64_cave_exec_test(void) {
         0xD65F03C0u, /* [10] ret */
     };
 
+    /* Synthetic 0x01794F30 touch_prep stub: returns 0 iff x0 == 0x9ABC && w1 == 0x270 && x2 != 0 */
+    uint32_t stub_touch_prep[9] = {
+        0xD2935789u, /* [0] movz x9, #0x9ABC */
+        0xEB09001Fu, /* [1] cmp  x0, x9 */
+        0x540000A1u, /* [2] b.ne .tbad (+20 -> [7]) */
+        0x7109C03Fu, /* [3] cmp  w1, #0x270 */
+        0x54000061u, /* [4] b.ne .tbad (+12 -> [7]) */
+        0xB4000042u, /* [5] cbz  x2, .tbad (+8 -> [7]) */
+        0x52800000u, /* [6] movz w0, #0 */
+        0xD65F03C0u, /* [7] ret (NOTE: moved .tbad below) */
+        0xD65F03C0u,
+    };
+    stub_touch_prep[2] = 0x540000A1u; /* -> [7] */
+    stub_touch_prep[4] = 0x54000061u; /* -> [7] */
+    stub_touch_prep[5] = 0xB4000042u; /* -> [7] */
+    stub_touch_prep[7] = 0xD65F03C0u;
+    uint32_t stub_touch_ok[9] = {
+        0xD2935789u, /* [0] movz x9, #0x9ABC */
+        0xEB09001Fu, /* [1] cmp  x0, x9 */
+        0x540000A1u, /* [2] b.ne +20 -> [7] */
+        0x7109C03Fu, /* [3] cmp  w1, #0x270 */
+        0x54000061u, /* [4] b.ne +12 -> [7] */
+        0x52800000u, /* [5] movz w0, #0 */
+        0xD65F03C0u, /* [6] ret */
+        0x528000E0u, /* [7] movz w0, #7 (bad args sentinel) */
+        0xD65F03C0u, /* [8] ret */
+    };
+    (void)stub_touch_prep;
+
     memcpy(arena + ARCD_CAVE_VA, ARCD_CAVE_BYTES, sizeof(ARCD_CAVE_BYTES));
     memcpy(arena + ARCD_TARGET_KEY_VA, stub_dispatch_full, sizeof(stub_dispatch_full));
+    memcpy(arena + ARCD_TARGET_TOUCH_VA, stub_touch_ok, sizeof(stub_touch_ok));
 
     struct arcade_hdr *hdr = (struct arcade_hdr *)blk;
     hdr->magic      = ARCADE_MAGIC;
@@ -1255,6 +1302,7 @@ static int run_real_aarch64_cave_exec_test(void) {
 
     if (mprotect(arena + (ARCD_CAVE_VA & ~0xFFFUL), 0x1000UL, PROT_READ | PROT_EXEC) != 0 ||
         mprotect(arena + (ARCD_TARGET_KEY_VA & ~0xFFFUL), 0x1000UL, PROT_READ | PROT_EXEC) != 0 ||
+        mprotect(arena + (ARCD_TARGET_TOUCH_VA & ~0xFFFUL), 0x1000UL, PROT_READ | PROT_EXEC) != 0 ||
         mprotect(blk, 4096UL, PROT_READ | PROT_EXEC) != 0) {
         munmap(blk, 4096UL);
         munmap(arena, arena_sz);
@@ -1262,6 +1310,7 @@ static int run_real_aarch64_cave_exec_test(void) {
     }
     __builtin___clear_cache((char *)(arena + ARCD_CAVE_VA), (char *)(arena + ARCD_CAVE_VA + sizeof(ARCD_CAVE_BYTES)));
     __builtin___clear_cache((char *)(arena + ARCD_TARGET_KEY_VA), (char *)(arena + ARCD_TARGET_KEY_VA + sizeof(stub_dispatch_full)));
+    __builtin___clear_cache((char *)(arena + ARCD_TARGET_TOUCH_VA), (char *)(arena + ARCD_TARGET_TOUCH_VA + sizeof(stub_touch_ok)));
     __builtin___clear_cache((char *)blk, (char *)(blk + 4096UL));
 
     typedef u32 (*key_guard_fn)(void *, void *, u32, u32);
@@ -1355,6 +1404,38 @@ static int run_real_aarch64_cave_exec_test(void) {
     memcpy(arena + 0x05A98180UL, &zero_ptr, 8u);
     CHECK(fn_key((void *)0x5678, ev, 0u, 0x2Au) == 0xE7A05401u);
     CHECK(g_a64_cave_key_calls == calls_before_l38);
+
+    /* 7. Real AArch64 tramp_arcade_touch_guard (0x270 raw touch swallow vs Off fast-path) */
+    {
+        typedef u32 (*touch_guard_fn)(void *, u32, const void *);
+        touch_guard_fn fn_touch = (touch_guard_fn)(uintptr_t)(arena + ARCD_TRAMP_TOUCH_VA);
+        u8 pkt[32];
+        memset(pkt, 0, sizeof(pkt));
+        *(u32 *)(pkt + 0x00u) = 0x270u;
+        *(ar_i16 *)(pkt + 0x04u) = 220; /* raw_y */
+        *(ar_i16 *)(pkt + 0x06u) = 310; /* raw_x */
+        *(u32 *)(pkt + 0x08u) = 1u;     /* PRESS */
+        *(u32 *)(pkt + 0x10u) = 0u;     /* slot 0 */
+
+        /* Restore LEAF_VA+0xA8 and check Off fast-path (0 C calls, stock stub returns 0) */
+        memcpy(arena + 0x05A98180UL, &avail_ptr, 8u);
+        reset_host_env();
+        g_a64_cave_touch_calls = 0u;
+        CHECK(fn_touch((void *)0x9ABC, 0x270u, pkt) == 0u);
+        CHECK(g_a64_cave_touch_calls == 0u);
+
+        /* Active gameplay: 0x270 touch is captured & returns 1 (suppresses LiveView Touch Shutter/AF!) */
+        g_arcade_host_data.mode  = ARCADE_MODE_DOOM3D;
+        g_arcade_host_data.phase = ARCADE_PHASE_ACTIVE;
+        CHECK(fn_touch((void *)0x9ABC, 0x270u, pkt) == 1u);
+        CHECK(g_a64_cave_touch_calls == 1u);
+        CHECK(g_arcade_host_data.touch_tr.pri_down == 1u);
+        CHECK(g_arcade_host_data.touch_tr.pri_x == 310 && g_arcade_host_data.touch_tr.pri_y == 220);
+
+        /* Non-0x270 key_id at touch_prep fast-paths straight to stock stub without calling C! */
+        CHECK(fn_touch((void *)0x9ABC, 0x0002u, pkt) == 7u);
+        CHECK(g_a64_cave_touch_calls == 1u);
+    }
 
     munmap(blk, 4096UL);
     munmap(arena, arena_sz);
@@ -1663,6 +1744,201 @@ static int test_all_games_polish_and_sfx(void) {
     return 0;
 }
 
+
+/* =========================================================================
+ * Test 10: Wave 45.1 2-Finger Capacitive Touchscreen + Vari-Angle Rotation
+ * ========================================================================= */
+static void make_raw_touch_pkt(u8 pkt[32], u32 slot, u32 state, ar_i16 x_w2, ar_i16 y_w3) {
+    memset(pkt, 0, 32u);
+    *(u32 *)(pkt + 0x00u)    = LOG_KEY_TOUCH_PANEL;
+    *(ar_i16 *)(pkt + 0x04u) = y_w3;
+    *(ar_i16 *)(pkt + 0x06u) = x_w2;
+    *(u32 *)(pkt + 0x08u)    = state;
+    *(u32 *)(pkt + 0x10u)    = slot;
+}
+
+static int test_touchscreen_2finger_and_all_games(void) {
+    /* 10a. Exact Ver. 2.01 appFw 0x01797438 vari-angle LCD rotation across all 4 states */
+    {
+        i32 ox = 0, oy = 0;
+        ar_transform_panel_xy(120, 340, 0u, 0u, &ox, &oy);
+        CHECK(ox == 120 && oy == 340);
+        ar_transform_panel_xy(200, 100, 1u, 0u, &ox, &oy);
+        CHECK(ox == 379 && oy == 200);
+        ar_transform_panel_xy(200, 100, 1u, 1u, &ox, &oy);
+        CHECK(ox == 100 && oy == 439);
+        ar_transform_panel_xy(200, 100, 2u, 0u, &ox, &oy);
+        CHECK(ox == 100 && oy == 439);
+        ar_transform_panel_xy(200, 100, 2u, 1u, &ox, &oy);
+        CHECK(ox == 379 && oy == 200);
+    }
+
+    /* 10b. Pre-entry uncaptured release passthrough + sub-frame <33ms tap latch + 2-finger drag+tap! */
+    {
+        reset_host_env();
+        arcade_scratch_t sc;
+        memset(&sc, 0, sizeof(sc));
+        arcade_scratch_init_mode(&sc, ARCADE_MODE_DOOM3D);
+        g_arcade_host_data.mode        = ARCADE_MODE_DOOM3D;
+        g_arcade_host_data.phase       = ARCADE_PHASE_ACTIVE;
+        g_arcade_host_data.ready_seq   = 1u;
+        g_arcade_host_data.scratch_ptr = (u64)(uintptr_t)&sc;
+        g_mock_touch_sup = 0u;
+
+        u8 pkt[32];
+        /* Pre-entry uncaptured release on slot 3 MUST pass through (return stock_sup == 0)! */
+        make_raw_touch_pkt(pkt, 3u, 0u, 200, 200);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 0u);
+        CHECK(g_arcade_host_data.touch_events == 0u);
+
+        /* Sub-frame (<33ms) quick tap+release BEFORE worker steps: MUST NOT be missed! */
+        make_raw_touch_pkt(pkt, 0u, 1u, 320, 210);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        make_raw_touch_pkt(pkt, 0u, 0u, 322, 211);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        CHECK(arcade_worker_step(&sc) == 1);
+        CHECK(sc.doom.ammo == 15u && sc.doom.fire_ticks == 14u); /* Fired shotgun on sub-frame tap! */
+
+        /* Wait out fire cooldown, then test Two-Handed DOOM:
+         * Finger 0 drags right (+24 px) & up (-12 px) while Finger 1 taps to fire! */
+        for (u32 t = 0u; t < 15u; t++) CHECK(arcade_worker_step(&sc) == 1);
+        u32 ang_before = sc.doom.ang10;
+        i32 px_before  = sc.doom.px_q12;
+
+        make_raw_touch_pkt(pkt, 0u, 1u, 140, 260);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        make_raw_touch_pkt(pkt, 0u, 2u, 164, 248); /* dx=+24, dy=-12 */
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        make_raw_touch_pkt(pkt, 1u, 1u, 520, 240); /* 2nd thumb tap to fire! */
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+
+        CHECK(arcade_worker_step(&sc) == 1);
+        CHECK(sc.doom.ang10 != ang_before);
+        CHECK(sc.doom.px_q12 > px_before);
+        CHECK(sc.doom.ammo == 14u && sc.doom.fire_ticks == 14u); /* Turned + Walked + Fired simultaneously! */
+
+        make_raw_touch_pkt(pkt, 1u, 0u, 520, 240);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        make_raw_touch_pkt(pkt, 0u, 0u, 164, 248);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        /* Because Finger 0 dragged 24 px (> 20 px), releasing Finger 0 MUST NOT emit a spurious tap! */
+        arcade_input_t drained;
+        memset(&drained, 0, sizeof(drained));
+        ar_touch_drain_tick(&g_arcade_host_data.touch_tr, &drained);
+        CHECK(drained.touch_tap == 0u);
+
+        /* Top-left corner tap [0..155, 0..47] toggles DOOM Automap; STBAR right well toggles Mute! */
+        make_raw_touch_pkt(pkt, 0u, 1u, 40, 20);
+        (void)arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u);
+        make_raw_touch_pkt(pkt, 0u, 0u, 40, 20);
+        (void)arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u);
+        CHECK(arcade_worker_step(&sc) == 1);
+        CHECK(sc.doom.automap_on == 1u);
+
+        make_raw_touch_pkt(pkt, 0u, 1u, 560, 448);
+        (void)arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u);
+        make_raw_touch_pkt(pkt, 0u, 0u, 560, 448);
+        (void)arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u);
+        CHECK(arcade_worker_step(&sc) == 1);
+        CHECK(sc.doom.sfx_muted == 1u);
+
+        /* 10b-2 (Wave 45.1 live silicon regression): Sony MOVE state != 2 (e.g. state==3) AND
+         * repeated state==1 while finger held MUST drive drag/walk (NEVER release & misfire shot!),
+         * and holding a dragged finger up MUST walk continuously via Virtual Analog Thumbstick! */
+        sc.doom.automap_on = 0u;
+        sc.doom.ang10      = 0u; /* Facing pure +X */
+        sc.doom.px_q12     = (2 * AR_Q12) + 1200;
+        sc.doom.py_q12     = (7 * AR_Q12) + 2048;
+        u32 ammo_before    = sc.doom.ammo;
+        i32 walk_x0        = sc.doom.px_q12;
+        make_raw_touch_pkt(pkt, 0u, 1u, 220, 300); /* Press */
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        make_raw_touch_pkt(pkt, 0u, 3u, 220, 260); /* Sony MOVE with state=3 (dy=-40!) */
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        make_raw_touch_pkt(pkt, 0u, 1u, 220, 240); /* Repeated state=1 while down (dy=-20 more!) */
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        CHECK(g_arcade_host_data.touch_move_events >= 2u);
+        CHECK(g_arcade_host_data.touch_tr.pri_down == 1u);
+        CHECK(g_arcade_host_data.touch_tr.tap_latch == 0u); /* NEVER spurious tap! */
+
+        /* Tick 1 consumes swipe + drag; Ticks 2..5 have touch_dy==0 while finger stays held up
+         * -> Doomguy MUST keep walking forward smoothly on EVERY held tick! */
+        CHECK(arcade_worker_step(&sc) == 1);
+        CHECK(sc.doom.ammo == ammo_before);
+        CHECK(sc.doom.stick_active == 1u);
+        i32 walk_x1 = sc.doom.px_q12;
+        CHECK(walk_x1 > walk_x0);
+        for (u32 t = 0u; t < 4u; t++) {
+            i32 prev_x = sc.doom.px_q12;
+            CHECK(arcade_worker_step(&sc) == 1);
+            CHECK(sc.doom.px_q12 > prev_x); /* Sustained virtual-stick walk while held! */
+            CHECK(sc.doom.stick_active == 1u);
+        }
+        /* Render with active virtual thumbstick on 640x480 -> 0 canary corruption */
+        {
+            u16 *fb16 = alloc_fb16(640u, 480u, 0x0000u);
+            CHECK(fb16 != NULL);
+            CHECK(arcade_scratch_render(&sc, ARCADE_MODE_DOOM3D, fb16, 640u, 480u, 640u, 1u) == 1u);
+            CHECK(check_fb16_canary(fb16, 640u, 480u) == 1);
+            free_fb16(fb16);
+        }
+        /* Release after 60px drag -> clears stick_active & emits ZERO spurious shot! */
+        make_raw_touch_pkt(pkt, 0u, 0u, 220, 240);
+        CHECK(arcade_hook_event((void *)0x1, LOG_KEY_TOUCH_PANEL, pkt, 1u) == 1u);
+        CHECK(arcade_worker_step(&sc) == 1);
+        CHECK(sc.doom.stick_active == 0u);
+        CHECK(sc.doom.ammo == ammo_before);
+    }
+
+    /* 10c. Lens Breakout 1:1 touch paddle tracking & tap serve + Cinema Snake swipe/tap + Rain surge */
+    {
+        arcade_scratch_t sc;
+        arcade_input_t inp;
+        memset(&sc, 0, sizeof(sc));
+        arcade_scratch_init_mode(&sc, ARCADE_MODE_BREAKOUT);
+        memset(&inp, 0, sizeof(inp));
+        inp.touch_down = 1u;
+        inp.touch_x    = 460;
+        inp.touch_y    = 320;
+        inp.touch_tap  = 1u;
+        arcade_scratch_step(&sc, ARCADE_MODE_BREAKOUT, &inp);
+        CHECK(sc.brk.pad_x == (460 - 20) - (AR_BRK_PAD_W / 2));
+        CHECK(sc.brk.serve_wait == 0u && sc.brk.sfx_pending == AR_SFX_SHOT);
+
+        /* Cinema Snake: moving RIGHT at y=10 (py = 32 + 10*18 + 9 = 221), tap at y=80 turns UP! */
+        arcade_scratch_init_mode(&sc, ARCADE_MODE_SNAKE);
+        memset(&inp, 0, sizeof(inp));
+        inp.touch_tap = 1u;
+        inp.touch_x   = 300;
+        inp.touch_y   = 80;
+        for (u32 t = 0u; t < 5u; t++) {
+            arcade_scratch_step(&sc, ARCADE_MODE_SNAKE, &inp);
+            inp.touch_tap = 0u;
+        }
+        CHECK(sc.snake.dir == AR_SNAKE_DIR_UP);
+
+        /* Now swipe LEFT (dx = -18) turns Snake LEFT! */
+        inp.touch_down = 1u;
+        inp.touch_dx   = -18;
+        for (u32 t = 0u; t < 5u; t++) {
+            arcade_scratch_step(&sc, ARCADE_MODE_SNAKE, &inp);
+            inp.touch_dx = 0;
+        }
+        CHECK(sc.snake.dir == AR_SNAKE_DIR_LEFT);
+
+        /* Digital Rain: tap spawns localized sparks + DATA SURGE! */
+        arcade_scratch_init_mode(&sc, ARCADE_MODE_RAIN_BLACK);
+        memset(&inp, 0, sizeof(inp));
+        inp.touch_tap = 1u;
+        inp.touch_x   = 200;
+        inp.touch_y   = 150;
+        arcade_scratch_step(&sc, ARCADE_MODE_RAIN_BLACK, &inp);
+        CHECK(sc.rain.surge_ticks == 18u && sc.rain.surge_count == 1u);
+        CHECK(count_active_sparks(sc.rain.sparks, AR_MAX_SPARKS) >= 8u);
+    }
+    return 0;
+}
+
 static int save_fb16_as_ppm(const u16 *fb, u32 w, u32 h, const char *path) {
     FILE *fp = fopen(path, "wb");
     if (!fp) return 1;
@@ -1875,6 +2151,7 @@ int main(int argc, char **argv) {
     if (test_cp_widget_hide_and_restore() != 0) return 1;
     if (test_sfx_hardware_gate_and_mute() != 0) return 1;
     if (test_all_games_polish_and_sfx() != 0) return 1;
+    if (test_touchscreen_2finger_and_all_games() != 0) return 1;
 #if defined(__aarch64__) && defined(__linux__) && defined(ARCD_HAS_CAVE_BYTES)
     if (run_real_aarch64_cave_exec_test() != 0) return 1;
 #endif
