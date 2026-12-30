@@ -30,8 +30,8 @@
   },
   "verification_counts": {
     "total": 69,
-    "camera_tested": 28,
-    "emulator_verified": 31,
+    "camera_tested": 32,
+    "emulator_verified": 27,
     "lab_rd": 10
   },
   "capabilities": [

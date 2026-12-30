@@ -44,7 +44,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 
 | Feature | Testing |
 | --- | --- |
-| [Recording focus magnifier](https://ira-koze.github.io/project-a7cii/#feature-rec-focus-magnifier) | Software tested |
+| [Recording focus magnifier](https://ira-koze.github.io/project-a7cii/#feature-rec-focus-magnifier) | Camera tested |
 | [Focus pulls and limits](https://ira-koze.github.io/project-a7cii/#feature-focus-rack-hyperfocal-af-limiter-focusmap) | Camera tested |
 | [Four-point focus pulls](https://ira-koze.github.io/project-a7cii/#feature-cine-fiz-4-point-focus-sequencer) | Software tested |
 | [Extra autofocus spots](https://ira-koze.github.io/project-a7cii/#feature-real-spot-xs-xl-custom-af) | Software tested |
@@ -65,9 +65,9 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Waveforms and false color](https://ira-koze.github.io/project-a7cii/#feature-zero-lag-60fps-scopes-auto-ettr) | Camera tested |
 | [Frame matching and spot meter](https://ira-koze.github.io/project-a7cii/#feature-continuity-ghost-spot-ire) | Camera tested |
 | [Frame guides and de-squeeze](https://ira-koze.github.io/project-a7cii/#feature-frame-guides-mattes-grids-desqueeze) | Camera tested |
-| [Skin tone monitoring](https://ira-koze.github.io/project-a7cii/#feature-real-tone-melanin-cinema-lab) | Software tested |
+| [Skin tone monitoring](https://ira-koze.github.io/project-a7cii/#feature-real-tone-melanin-cinema-lab) | Camera tested |
 | [Camera status and level](https://ira-koze.github.io/project-a7cii/#feature-cinema-vitals-thermal-shield-look-forge-fcpxml) | Camera tested |
-| [LCD color calibration](https://ira-koze.github.io/project-a7cii/#feature-rear-lcd-d65-calibration) | Software tested |
+| [LCD color calibration](https://ira-koze.github.io/project-a7cii/#feature-rear-lcd-d65-calibration) | Camera tested |
 | [Viewfinder switching](https://ira-koze.github.io/project-a7cii/#feature-evf-auto-debounce) | Camera tested |
 | [Recording lights and display](https://ira-koze.github.io/project-a7cii/#feature-hardware-cinema-control) | Camera tested |
 | [Vertical display](https://ira-koze.github.io/project-a7cii/#feature-vertical-display-and-ntsc-skip) | Camera tested |
@@ -137,7 +137,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) | Software tested |
 | [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) | Software tested |
 | [Remote control and snapshots](https://ira-koze.github.io/project-a7cii/#feature-sd-session-snapshot-2s-slate-mobile-remote) | Software tested |
-| [Wi-Fi gallery](https://ira-koze.github.io/project-a7cii/#feature-wifi-browser-gallery-lut-uploader) | Software tested |
+| [Wi-Fi gallery](https://ira-koze.github.io/project-a7cii/#feature-wifi-browser-gallery-lut-uploader) | Camera tested |
 | [WebUSB loader](https://ira-koze.github.io/project-a7cii/#feature-webusb-browser-ram-loader) | Software tested |
 | [Camera Arcade](https://ira-koze.github.io/project-a7cii/#feature-camera-arcade-suite) | Camera tested |
 
