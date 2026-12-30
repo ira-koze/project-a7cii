@@ -6,13 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-29T16:15:00Z</updated>
+  <updated>2026-12-30T08:55:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
 
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v45.2</id>
+    <title>Project a7C II v45.2 — Silicon-Proven Rear LCD D65 Calibration, Melanin &amp; Skin Lab, Wi-Fi Gallery &amp; Zig 0.17.1 Freestanding Build Fix</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v45.2" rel="alternate" type="text/html"/>
+    <updated>2026-12-30T08:55:00Z</updated>
+    <published>2026-12-30T08:55:00Z</published>
+    <category term="release"/>
+    <category term="wave-45"/>
+    <summary type="text">Wave 45.2 silicon-proof and build-hardening release (v45.2, 393/393 bit-exact cross-OS SHA-256 pins, 32/69 Camera-tested capabilities, 0 NAND writes in default volatile RAM tier): fixes GitHub Issue #19 on macOS Apple Silicon / ziglang 0.17.1 by enforcing -ffreestanding -fno-builtin across all freestanding loader builders (preventing LLVM strlen/memcpy builtin lowering, guarded permanently by test_freestanding_builder_flags.py); proves Rear LCD D65 Calibration (lcd_d65_cal_c2_v1) on live silicon via CP VOP ch=1 VSync dirty flag 0x0229BD10=1 + ACK polling (EVF fenced out); proves Melanin &amp; Skin Lab (melanin_tone_c2_v1) on live silicon via ABI-preserving mlut_ram_c2_v1 MLTX external peer hook (@ +0x0680) + volatile is_bin_tbl[14] + honest persistent MST * TURN ON LOG / MOVIE+LOG pills; proves PIN-Gated 5 GHz Wi-Fi Gallery (wifi_gallery_c2_v1) on live silicon via SIOCGIFCONF + wpa_supplicant live SSID + fixed embedded JS IIFE with automated node --check build gate; and adds ergonomic CLI aliases (--live-photo, --auto-triggers, --melanin-tone, --bt-a2dp-mon, --usb-audio-mic, --srt-stream, --af-pro-tune, --raw-video-lab).</summary>
+  </entry>
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v45.1</id>
     <title>Project a7C II v45.1 — Zero-BKID CP Stability, /tmp_wbshd RAM Super-Loader, 17/17 Canonical SD Resolver, 3:2 Open-Gate Compositor &amp; Pilot-AP --rehearse-ram</title>

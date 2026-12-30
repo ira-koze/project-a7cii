@@ -1980,6 +1980,19 @@ __attribute__((noinline)) static u32 import_sd_cubes_to_ram(volatile struct mlut
 
 u32 mlut_hook_load(u32 user_idx, struct appfw_lut_buf *out) {
     volatile struct mlut_data *d = DATA();
+    if (out &&
+        __atomic_load_n(&d->ext_peer.magic, __ATOMIC_ACQUIRE) == MLUT_EXT_PEER_MAGIC &&
+        __atomic_load_n(&d->ext_peer.active, __ATOMIC_ACQUIRE) != 0u &&
+        user_idx == d->ext_peer.hw_idx) {
+        u64 ep_ptr = __atomic_load_n(&d->ext_peer.ipsx_ptr, __ATOMIC_ACQUIRE);
+        if (ep_ptr >= 0x10000ULL) {
+            out->size = MLUT_IPSX_BIN_SIZE;
+            out->pad  = 0u;
+            out->ptr  = (u8 *)ep_ptr;
+            __atomic_fetch_add(&d->hook_load_hits, 1u, __ATOMIC_RELAXED);
+            return 1u;
+        }
+    }
     u32 bi_act = __atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE);
     u64 bi_ptr = __atomic_load_n(&d->builtin_ptr, __ATOMIC_ACQUIRE);
     if (out && bi_act != 0u && bi_ptr >= 0x10000ULL && user_idx == d->builtin_hw_idx) {
@@ -2007,6 +2020,11 @@ u32 mlut_hook_load(u32 user_idx, struct appfw_lut_buf *out) {
 
 u32 mlut_hook_exist(u32 user_idx) {
     volatile struct mlut_data *d = DATA();
+    if (__atomic_load_n(&d->ext_peer.magic, __ATOMIC_ACQUIRE) == MLUT_EXT_PEER_MAGIC &&
+        __atomic_load_n(&d->ext_peer.active, __ATOMIC_ACQUIRE) != 0u &&
+        user_idx == d->ext_peer.hw_idx) {
+        return 0u;
+    }
     if (__atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE) != 0u && user_idx == d->builtin_hw_idx) {
         return 0u;
     }
@@ -2026,7 +2044,13 @@ u8 *mlut_hook_isbin(u8 *stock_tbl) {
     struct mlut_ram_pool *pool = get_pool_existing(d);
     u32 bi_act = __atomic_load_n(&d->builtin_active_id, __ATOMIC_ACQUIRE);
     u32 bi_mask = (bi_act != 0u && d->builtin_hw_idx < MLUT_MAX_SLOTS) ? (1u << d->builtin_hw_idx) : 0u;
-    u32 mask = (pool ? pool->valid_mask : 0u) | bi_mask;
+    u32 ep_mask = 0u;
+    if (__atomic_load_n(&d->ext_peer.magic, __ATOMIC_ACQUIRE) == MLUT_EXT_PEER_MAGIC &&
+        __atomic_load_n(&d->ext_peer.active, __ATOMIC_ACQUIRE) != 0u &&
+        d->ext_peer.hw_idx < MLUT_MAX_SLOTS) {
+        ep_mask = (1u << d->ext_peer.hw_idx);
+    }
+    u32 mask = (pool ? pool->valid_mask : 0u) | bi_mask | ep_mask;
     if (!stock_tbl || mask == 0u) {
         return stock_tbl;
     }
@@ -2099,8 +2123,9 @@ u32 mlut_commit(u32 alias) {
 
     u32 sm = read_sysmode();
     __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
-    /* Explicit user MLUT selection supersedes any active Tier A scope override snapshot */
+    /* Explicit user MLUT selection supersedes any active Tier A scope override or external peer LUT */
     __atomic_store_n(&d->scope_peer.override_active, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->ext_peer.active, 0u, __ATOMIC_RELEASE);
     d->scope_peer.override_builtin_id = 0xFFFFFFFFu;
     d->scope_peer.saved_valid = 0u;
     d->commits++;

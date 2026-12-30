@@ -119,6 +119,15 @@ _Static_assert(sizeof(struct hdr) == 0x40u, "hdr must be 64 bytes");
 #define LCD_LUT_STD_ADDR      (LCD_PANEL0_BASE + 0x552AUL) /* 0x0226f94a (352 B) */
 #define LCD_LUT_MODE0_ADDR    (LCD_PANEL0_BASE + 0x61B6UL) /* 0x022705d6 (21 x 352 B) */
 
+/* Verified Ver. 2.01 cpapp-b.bin (BASE 0x00108000) Rear LCD panel_idx=0 VOP hardware reload dirty flag:
+ *   0x0055ba40 (VSync task) -> 0x00be8946 -> 0x00bc3c46 (vop_flush_dirty_all) -> 0x00be2866(panel_idx)
+ *   checks *(u32 *)(0x0229BC50 + panel_idx * 0xE8 + 0xC0) == 1:
+ *     - panel_idx=0 (Rear LCD): 0x0229BD10 (ONLY address touched here!)
+ *     - panel_idx=2 (OLED EVF): 0x0229BEE0 (+464 B away, physically fenced out!)
+ *   When set to 1, CP reloads VOP ch=1 1D RGB LUTs (0x00558b1c -> 0x00be770a), 3x3 matrix, CABC,
+ *   VPH-P1/DCL3 chroma+luma (0x0055885c), latches hardware on VSync (0x00be2ed0), and clears 1 -> 0! */
+#define LCD_VOP_DIRTY_ADDR    0x0229BD10UL
+
 /* Telemetry & Error Codes */
 #define LCD_ERR_OK            0u
 #define LCD_ERR_BADMODE       1u
@@ -173,6 +182,8 @@ struct data {
     volatile u32 vph_slots_written;  /* count of VPH-P1 130B records written on last commit */
     volatile u32 cabc_hdr_valid;     /* 1 if 0x0226a496..98 CABC header was captured & toggled */
     volatile u32 dmyl_yields;        /* count of cooperative scope_dmm_yield handshakes */
+    volatile u32 vop_reload_acked;   /* dw[34]: 1 if CP VSync cleared 0x0229BD10 (1 -> 0) after last commit */
+    volatile u32 vop_reload_cnt;     /* dw[35]: total Rear LCD panel_idx=0 VOP hardware reload triggers */
     u64          rec[2u * LCD_NLABELS];
 };
 
@@ -186,6 +197,8 @@ _Static_assert(__builtin_offsetof(struct data, snap_valid)       == 0x34u, "dw[1
 _Static_assert(__builtin_offsetof(struct data, slot_mask)        == 0x38u, "dw[14]");
 _Static_assert(__builtin_offsetof(struct data, putback_restored) == 0x44u, "dw[17]");
 _Static_assert(__builtin_offsetof(struct data, valid_flag_seen)  == 0x5cu, "dw[23]");
+_Static_assert(__builtin_offsetof(struct data, vop_reload_acked) == 0x88u, "dw[34]");
+_Static_assert(__builtin_offsetof(struct data, vop_reload_cnt)   == 0x8cu, "dw[35]");
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB RW page");
 
 #ifndef HOST_TEST
@@ -238,6 +251,7 @@ extern void host_dmm_free(void);
 extern void host_sleep_retry(void);
 extern int  host_cp_read(u64 addr, u8 *dst, u32 len);
 extern int  host_cp_write(u64 addr, const u8 *src, u32 len);
+extern u32  host_cp_trigger_vop_reload(u64 addr);
 extern void host_request_redraw(void);
 extern u8   g_host_snap_buf[LCD_SNAP_BYTES];
 #endif
@@ -315,6 +329,17 @@ static inline u16 rd_u16_le(const u8 *p) {
 static inline void wr_u16_le(u8 *p, u16 v) {
     p[0] = (u8)(v & 0xffu);
     p[1] = (u8)(v >> 8);
+}
+
+static inline u32 rd_u32_le(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+static inline void wr_u32_le(u8 *p, u32 v) {
+    p[0] = (u8)(v & 0xffu);
+    p[1] = (u8)((v >> 8) & 0xffu);
+    p[2] = (u8)((v >> 16) & 0xffu);
+    p[3] = (u8)((v >> 24) & 0xffu);
 }
 
 /* Validate a 352-byte 49-knot 11-bit RGB LUT record (R@+0x00, G@+0x70, B@+0xe0). */
@@ -543,6 +568,39 @@ __attribute__((noinline)) static int cp_write_exact(struct lcd_io *io, u64 addr,
     return 1;
 }
 
+/*
+ * Strictly-fenced Rear LCD (panel_idx=0) VOP hardware reload trigger via CP dirty flag 0x0229BD10:
+ *   - Returns 0 if preflight fails (cur > 1) or DMA fails (0 writes performed!).
+ *   - Returns 1 if 0x0229BD10 was set to 1 (will flush on Rear LCD wake if EVF currently active).
+ *   - Returns 2 if CP VSync task (0x00be2866(0)) reloaded VOP ch=1 MMIO and cleared 0x0229BD10 back to 0!
+ */
+__attribute__((noinline)) static u32 cp_trigger_panel0_vop_reload(struct lcd_io *io) {
+    const u64 line = LCD_VOP_DIRTY_ADDR & ~63UL; /* 0x0229BD00 */
+    const u32 off  = (u32)(LCD_VOP_DIRTY_ADDR - line); /* 0x10 */
+    if (!io || !io->xfer || !io->ccache || !io->buf) return 0u;
+    if (io->ccache(0, line, 64u) != 0) return 0u;
+    DSB_SY();
+    if (io->xfer(0u, line, io->phys, 64u) != 0u) return 0u;
+    DSB_SY();
+    u32 cur = rd_u32_le(io->buf + off);
+    if (cur > 1u) return 0u; /* Fail-closed preflight: flag MUST be 0 or 1! */
+    wr_u32_le(io->buf + off, 1u);
+    DSB_SY();
+    if (io->xfer(1u, io->phys, line, 64u) != 0u) return 0u;
+    if (io->ccache(1, line, 64u) != 0) return 0u;
+    DSB_SY();
+    /* Poll up to 3 x 20 ms (60 ms = 3..4 VSync frames) for CP 0x00be2866(0) hardware ACK (1 -> 0) */
+    for (u32 w = 0u; w < 3u; w++) {
+        sleep_20ms();
+        if (io->ccache(0, line, 64u) != 0) break;
+        DSB_SY();
+        if (io->xfer(0u, line, io->phys, 64u) != 0u) break;
+        DSB_SY();
+        if (rd_u32_le(io->buf + off) == 0u) return 2u;
+    }
+    return 1u;
+}
+
 static void request_appfw_redraw(void) {
     if (H.base < 0x10000UL) return;
     if (!prologue_ok_n(H.base, APPFW_DRAW_STATE_B_FN, G_DRAW_STATE_B, 7u)) return;
@@ -614,6 +672,10 @@ static int cp_write_exact(struct lcd_io *io, u64 addr, const u8 *src, u32 len) {
     (void)io;
     if (addr < LCD_CP_LO || addr + len > LCD_CP_HI) return 0;
     return host_cp_write(addr, src, len);
+}
+static u32 cp_trigger_panel0_vop_reload(struct lcd_io *io) {
+    (void)io;
+    return host_cp_trigger_vop_reload(LCD_VOP_DIRTY_ADDR);
 }
 #endif
 
@@ -819,6 +881,13 @@ __attribute__((noinline)) static u32 do_lcd_apply_inner(struct lcd_io *io, u32 t
         v_written++;
     }
 
+    /* 4D. Trigger CP Rear LCD (panel_idx=0) hardware VOP ch=1 reload (0x0229BD10 = 1 -> VSync flush -> 0)! */
+    {
+        u32 trig = cp_trigger_panel0_vop_reload(io);
+        if (trig != 0u) d->vop_reload_cnt++;
+        d->vop_reload_acked = (trig == 2u) ? 1u : 0u;
+    }
+
     d->active_mode        = target;
     d->slots_written      = n_written;
     d->vph_slots_written  = v_written;
@@ -842,6 +911,7 @@ rollback:
             (void)cp_write_exact(io, lcd_slot_addr(s), snap + s * LCD_LUT_BYTES, LCD_LUT_BYTES);
         }
     }
+    (void)cp_trigger_panel0_vop_reload(io);
     d->active_mode        = 0u;
     d->cabc_bypass_active = 0u;
     return 0u;

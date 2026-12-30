@@ -260,6 +260,59 @@ def verify_source_invariants():
     assert "HttpOnly; SameSite=Strict" in blk, "Missing HttpOnly; SameSite=Strict cookie flags!"
     assert "X-Gallery-Pin" in blk, "Missing X-Gallery-Pin auth header!"
     assert "WGAL_MAX_SD_FDS" in blk, "Missing <= 3 SD FD cap!"
+    # Extract WGAL_INDEX_HTML C string literal and verify embedded <script> JS syntax!
+    m_html = re.search(r"static const char WGAL_INDEX_HTML\[\]\s*=\s*((?:\s*\"(?:\\.|[^\"\\])*\")+)\s*;", blk, re.S)
+    assert m_html, "Could not locate WGAL_INDEX_HTML in wifi_gallery_block.c!"
+    parts = re.findall(r'"((?:\\.|[^"\\])*)"', m_html.group(1))
+    assert parts, "Empty WGAL_INDEX_HTML string literal!"
+    html_text = "".join(
+        re.sub(r"\\(.)", lambda m: {"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}.get(m.group(1), "\\" + m.group(1)), s)
+        for s in parts
+    )
+    m_js = re.search(r"<script>(.*?)</script>", html_text, re.S)
+    assert m_js, "Missing <script>...</script> in WGAL_INDEX_HTML!"
+    js_src = m_js.group(1)
+    assert "doAuth(" in js_src and "})();" in js_src, "Malformed WGAL_INDEX_HTML script!"
+    # Pure-Python balanced delimiter check (strings/regexes skipped)
+    stk = []
+    pairs = {")": "(", "}": "{", "]": "["}
+    i, n = 0, len(js_src)
+    while i < n:
+        ch = js_src[i]
+        if ch in ("'", '"'):
+            q = ch; i += 1
+            while i < n and js_src[i] != q:
+                if js_src[i] == "\\": i += 1
+                i += 1
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and js_src[i + 1] not in ("/", "*"):
+            # Skip simple regex literal if preceded by operator/delim
+            prev = js_src[:i].rstrip()[-1:] if js_src[:i].rstrip() else ""
+            if prev in ("(", ",", "=", "!", "&", "|", "?", ":", ";", "{"):
+                i += 1
+                while i < n and js_src[i] != "/":
+                    if js_src[i] == "\\": i += 1
+                    i += 1
+                i += 1
+                continue
+        if ch in "({[":
+            stk.append(ch)
+        elif ch in ")}]":
+            assert stk and stk[-1] == pairs[ch], f"Unbalanced JS delimiter {ch!r} at pos {i} in WGAL_INDEX_HTML!"
+            stk.pop()
+        i += 1
+    assert not stk, f"Unclosed JS delimiters {stk!r} in WGAL_INDEX_HTML!"
+    import shutil
+    node_exe = shutil.which("node")
+    if node_exe:
+        with tempfile.TemporaryDirectory(prefix="_wgal_js_") as td:
+            jsp = Path(td) / "gallery.js"
+            jsp.write_text(js_src, encoding="utf-8", newline="\n")
+            run([node_exe, "--check", str(jsp)])
+        print(f"  [JS SYNTAX AUDIT] node --check PASS ({len(js_src)} B embedded script, 0 syntax errors)!")
+    else:
+        print(f"  [JS SYNTAX AUDIT] balanced-delimiter PASS ({len(js_src)} B embedded script)!")
     print("  [SOURCE AUDIT] 0 NAND /tmp/ paths, 0 CDNs, 0 leaks, strict Fsys/PIN/cookie/FD guards verified!")
 
 

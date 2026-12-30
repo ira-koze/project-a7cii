@@ -63,6 +63,8 @@ static u32 g_ipc_base_cnt = 0u;
 static u32 g_ipc_apply_cnt= 0u;
 static u32 g_mpr_vfx_cnt  = 0u;
 static u32 g_mpr_disp_cnt = 0u;
+static u32 g_peer_bound = 0u, g_peer_slot = 0u, g_peer_bind_cnt = 0u, g_peer_unbind_cnt = 0u;
+static u8 *g_peer_buf = NULL;
 static struct mltn_appfw_set_user_lut_in g_last_user_in;
 static struct mltn_appfw_set_vfx_mlut_in g_last_vfx_in;
 static u8  g_last_dmm_bin[MLTN_IPSX_BIN_SIZE];
@@ -193,6 +195,8 @@ int  host_sample_spot(mltn_spot_reading_t *out) {
     return 1;
 }
 int  host_spawn_worker(void) { g_worker_spawns++; return 1; }
+void host_bind_mlut_peer(u32 slot, u8 *buf) { g_peer_bound = 1u; g_peer_slot = slot; g_peer_buf = buf; g_peer_bind_cnt++; }
+void host_unbind_mlut_peer(u32 slot) { (void)slot; g_peer_bound = 0u; g_peer_buf = NULL; g_peer_unbind_cnt++; }
 
 static i64 q28_from_milli(i32 m) {
     return ((i64)m * MLTN_Q28_ONE + 500LL) / 1000LL;
@@ -220,6 +224,7 @@ static void reset_mocks(void) {
     g_gamut = 0u; g_disp_lut_val = MLTN_DISP_LUT_OFF; g_sel_lut_val = 2u;
     g_dmm_linked = 1u; g_dmm_copies = 0u; g_ipc_user_cnt = 0u; g_ipc_base_cnt = 0u;
     g_ipc_apply_cnt = 0u; g_mpr_vfx_cnt = 0u; g_mpr_disp_cnt = 0u;
+    g_peer_bound = 0u; g_peer_slot = 0u; g_peer_buf = NULL; g_peer_bind_cnt = 0u; g_peer_unbind_cnt = 0u;
     g_toast_cnt = 0u; g_last_toast[0] = '\0'; g_worker_spawns = 0u; g_mock_spot_calls = 0u;
 }
 
@@ -479,6 +484,48 @@ static void test_hw_mlut_lifecycle_and_safety(void) {
           "rapid Spot -> Off -> Spot re-arm succeeds cleanly even while old worker is tearing down");
     g_host_data.worker_state = MLTN_WORKER_STOPPED;
     CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_OFF]) == 1u, "clean return to Off");
+
+    /* Regression: Log Shooting Off (embed_lut == 2 INVALID) MUST NOT falsely block False Color Rows 1 & 2,
+     * and MUST guide the user to enable Log Shooting (Flexible ISO) via toast! */
+    g_sysmode = 3u;
+    g_log_shoot = 0u;
+    g_pp = 0u;
+    g_embed_lut = MLTN_EMBED_LUT_INVALID;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_FC_709]) == 1u &&
+          g_host_data.mode == MLTN_ROW_FC_709 && g_host_data.err == MLTN_ERR_OK &&
+          strstr(g_last_toast, "LOG SHOOTING") != NULL,
+          "embed_lut==2 (INVALID/Log Off) allows Rec.709 FC commit + guides user to enable Log Shooting");
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_FC_SLOG3]) == 1u &&
+          g_host_data.mode == MLTN_ROW_FC_SLOG3 && g_host_data.err == MLTN_ERR_OK,
+          "embed_lut==2 (INVALID/Log Off) allows S-Log3 FC commit");
+
+    /* Regression: Stills mode (sm == 2) skips movie-only mpr_set_disp, commits cleanly, and guides user! */
+    u32 prev_disp_cnt = g_mpr_disp_cnt;
+    g_sysmode = 2u;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_LUT_500T]) == 1u &&
+          g_host_data.mode == MLTN_ROW_LUT_500T && g_mpr_disp_cnt == prev_disp_cnt &&
+          g_peer_bound == 1u && g_peer_slot == MLTN_HW_USER_SLOT && g_peer_buf != NULL &&
+          strstr(g_last_toast, "MOVIE+LOG") != NULL,
+          "Stills mode skips movie-only mpr_set_disp, binds MLTX peer, and posts MOVIE+LOG guidance");
+    {
+        int sl_s = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+        CHECK(sl_s >= 0 && strcmp(g_mock_natv.pills[sl_s].text, "MST * MOVIE+LOG") == 0 &&
+              g_mock_natv.pills[sl_s].accent == NATV_ACCENT_WARN,
+              "Stills mode shows persistent honest 'MST * MOVIE+LOG' warn pill");
+    }
+    /* Movie mode with Log Shooting == Off shows persistent honest 'MST * TURN ON LOG' warn pill */
+    g_sysmode = 3u; g_log_shoot = 0u; g_embed_lut = MLTN_EMBED_LUT_INVALID;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_FC_709]) == 1u && g_peer_bound == 1u,
+          "Movie + Log Off commits cleanly and binds MLTX peer");
+    {
+        int sl_l = find_pill_slot(&g_mock_natv, NATV_SRC_MELANIN);
+        CHECK(sl_l >= 0 && strcmp(g_mock_natv.pills[sl_l].text, "MST * TURN ON LOG") == 0 &&
+              g_mock_natv.pills[sl_l].accent == NATV_ACCENT_WARN,
+              "Movie + Log Off shows persistent honest 'MST * TURN ON LOG' warn pill");
+    }
+    g_log_shoot = 1u; g_embed_lut = MLTN_EMBED_LUT_OFF;
+    CHECK(mltn_commit(MLTN_ALIASES[MLTN_ROW_OFF]) == 1u && g_peer_bound == 0u && g_peer_buf == NULL,
+          "clean return to Off unbinds MLTX peer before munmap");
 
     /* Playback mode guard */
     g_sysmode = 4u;

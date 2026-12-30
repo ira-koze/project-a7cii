@@ -128,7 +128,7 @@ typedef void  (*mpr_set_vfx_t)(const struct mltn_appfw_set_vfx_mlut_in *in, u32 
 typedef void  (*mpr_set_disp_t)(const struct mltn_appfw_video_set_disp_lut_in *in, u32 *out_err);
 typedef u32   (*seq_next_id_t)(void);
 
-struct mltn_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[32]; };
+struct __attribute__((aligned(8))) mltn_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[32]; };
 
 #ifndef HOST_TEST
 #include "melanin_tone_pool.h"
@@ -148,8 +148,9 @@ static const u32 MLTN_ALIASES[MLTN_NROWS] = { 1488u, 1489u, 1490u, 1491u, 1492u,
 #define MLTN_PROP_SEL_LUT_ID    0x066Eu
 #define MLTN_DISP_LUT_ON        0u /* VAL_setting_apply_lut_APPLY_LUT_ON */
 #define MLTN_DISP_LUT_OFF       1u /* VAL_setting_apply_lut_APPLY_LUT_OFF */
-#define MLTN_EMBED_LUT_ON       0u
-#define MLTN_EMBED_LUT_OFF      1u /* ONLY safe state for False Color HW MLUT! */
+#define MLTN_EMBED_LUT_ON       0u /* VAL_setting_embed_lut_file_EMBED_LUT_FILE_ON (MUST block FC!) */
+#define MLTN_EMBED_LUT_OFF      1u /* VAL_setting_embed_lut_file_EMBED_LUT_FILE_OFF */
+#define MLTN_EMBED_LUT_INVALID  2u /* VAL_setting_embed_lut_file_EMBED_LUT_FILE_INVALID (Log Shooting Off) */
 #define MLTN_PLT0_UNLINKED      0x0165CFD0UL
 
 /* Verified Ver. 2.01 cpapp-b.bin Read-Only PRC L1 descriptors (100% dir == 0!) */
@@ -241,6 +242,8 @@ struct mltn_data {
     u32 saved_sel_lut;
     u32 saved_slot_exist;
     u32 saved_slot_insig;
+    u32 saved_slot_isbin;
+    u32 ext_peer_pad;
     u32 cached_mode;
     u32 last_sm;
     u32 last_band_toasted;
@@ -251,7 +254,7 @@ struct mltn_data {
     u64 libobj_base;
     u64 libsencore_base;
     u64 rec[2u * MLTN_NLABELS]; /* 9 * 16 = 144 B */
-    u8  pad_to_peer[MLTN_PEER_TELEM_OFF - (0x50u + 12u * 4u + 3u * 8u + 18u * 8u)];
+    u8  pad_to_peer[MLTN_PEER_TELEM_OFF - (0x50u + 14u * 4u + 3u * 8u + 18u * 8u)];
     mltn_peer_telem_t peer; /* +0x0200 exact! */
 };
 _Static_assert(__builtin_offsetof(struct mltn_data, peer) == MLTN_PEER_TELEM_OFF, "mltn_data.peer @ +0x0200");
@@ -852,6 +855,63 @@ static int mltn_spawn_worker(void) {
     return (rc == 0) ? 1 : 0;
 }
 
+/* Lock-free discovery of mlut_ram_c2_v1 ext_peer ('MLTX' @ mlut_data + 0x0680) + volatile is_bin_tbl[14] */
+struct mltn_mlut_ext_peer {
+    u32 magic;
+    u32 active;
+    u32 hw_idx;
+    u32 pad;
+    u64 ipsx_ptr;
+};
+
+static volatile struct mltn_mlut_ext_peer *mltn_find_mlut_ext_peer(void) {
+    if (H.base < 0x10000ULL) return (volatile struct mltn_mlut_ext_peer *)0;
+    u64 av = *(const volatile u64 *)(H.base + MLUT_PEER_LEAF_VA + 0xA8ULL);
+    if (av < 0x10040ULL || av >= 0xFFFFFFFFFFFF0000ULL || (av & 3ULL) != 0ULL) {
+        return (volatile struct mltn_mlut_ext_peer *)0;
+    }
+    const volatile u32 *hdr = (const volatile u32 *)(av - 0x40ULL);
+    if (hdr[0] != 0x52544C4Du /* 'MLTR' */ || hdr[1] != 1u) {
+        return (volatile struct mltn_mlut_ext_peer *)0;
+    }
+    u64 md_va = *(const volatile u64 *)(av - 0x30ULL);
+    if (md_va < 0x10000ULL || md_va >= 0xFFFFFFFFFFFF0000ULL || (md_va & 7ULL) != 0ULL) {
+        return (volatile struct mltn_mlut_ext_peer *)0;
+    }
+    return (volatile struct mltn_mlut_ext_peer *)(md_va + 0x0680ULL);
+}
+
+static void mltn_bind_mlut_peer(volatile struct mltn_data *d, u8 *buf) {
+    if (H.base >= 0x10000ULL && mltn_prologue_ok(H.base, APPFW_FN_IS_BIN_TBL, G_IS_BIN_TBL, 4u)) {
+        volatile u8 *isb = (volatile u8 *)(H.base + APPFW_IS_BIN_TBL_OFF);
+        if (!d->saved_valid) d->saved_slot_isbin = (u32)isb[MLTN_HW_USER_SLOT];
+        __atomic_store_n(&isb[MLTN_HW_USER_SLOT], 1u, __ATOMIC_RELEASE);
+    }
+    volatile struct mltn_mlut_ext_peer *ep = mltn_find_mlut_ext_peer();
+    if (ep && buf) {
+        ep->hw_idx = MLTN_HW_USER_SLOT;
+        __atomic_store_n(&ep->ipsx_ptr, (u64)buf, __ATOMIC_RELEASE);
+        __atomic_store_n(&ep->magic, 0x58544C4Du /* 'MLTX' */, __ATOMIC_RELEASE);
+        DMB_ISH();
+        __atomic_store_n(&ep->active, 1u, __ATOMIC_RELEASE);
+    }
+}
+
+static void mltn_unbind_mlut_peer(volatile struct mltn_data *d) {
+    volatile struct mltn_mlut_ext_peer *ep = mltn_find_mlut_ext_peer();
+    if (ep && __atomic_load_n(&ep->magic, __ATOMIC_ACQUIRE) == 0x58544C4Du &&
+        ep->hw_idx == MLTN_HW_USER_SLOT) {
+        __atomic_store_n(&ep->active, 0u, __ATOMIC_RELEASE);
+        DMB_ISH();
+        __atomic_store_n(&ep->ipsx_ptr, 0ULL, __ATOMIC_RELEASE);
+    }
+    if (d->saved_valid && H.base >= 0x10000ULL &&
+        mltn_prologue_ok(H.base, APPFW_FN_IS_BIN_TBL, G_IS_BIN_TBL, 4u)) {
+        volatile u8 *isb = (volatile u8 *)(H.base + APPFW_IS_BIN_TBL_OFF);
+        __atomic_store_n(&isb[MLTN_HW_USER_SLOT], (u8)(d->saved_slot_isbin ? 1u : 0u), __ATOMIC_RELEASE);
+    }
+}
+
 static u64  mltn_appfw_base(void) { return H.base; }
 static void mltn_redraw_safe(volatile struct mltn_data *d) { mltn_request_redraw(d); }
 #else
@@ -935,6 +995,10 @@ static void mltn_emit_toast(volatile struct mltn_data *d, const char *m, u32 p, 
 static int  mltn_sample_spot_hw(volatile struct mltn_data *d, mltn_spot_reading_t *out) { (void)d; return host_sample_spot(out); }
 static u32  mltn_label_make(volatile struct mltn_data *d) { (void)d; return host_label_make(); }
 static int  mltn_spawn_worker(void) { return host_spawn_worker(); }
+extern void host_bind_mlut_peer(u32 slot, u8 *buf);
+extern void host_unbind_mlut_peer(u32 slot);
+static void mltn_bind_mlut_peer(volatile struct mltn_data *d, u8 *buf) { (void)d; host_bind_mlut_peer(MLTN_HW_USER_SLOT, buf); }
+static void mltn_unbind_mlut_peer(volatile struct mltn_data *d) { (void)d; host_unbind_mlut_peer(MLTN_HW_USER_SLOT); }
 static u64  mltn_appfw_base(void) { return 0ULL; }
 static void mltn_redraw_safe(volatile struct mltn_data *d) { (void)d; }
 #endif
@@ -942,6 +1006,12 @@ static void mltn_redraw_safe(volatile struct mltn_data *d) { (void)d; }
 static void mltn_update_natv_pill(volatile struct mltn_data *d, u32 mode,
                                   u32 has_spot, u32 band, u32 ire) {
     if (mltn_natv_publish_pill(mltn_appfw_base(), mode, has_spot, band, ire) != 0u) {
+        mltn_redraw_safe(d);
+    }
+}
+
+static void mltn_update_natv_status_pill(volatile struct mltn_data *d, u32 status_flag) {
+    if (mltn_natv_publish_status_pill(mltn_appfw_base(), status_flag) != 0u) {
         mltn_redraw_safe(d);
     }
 }
@@ -996,12 +1066,16 @@ static u32 mltn_sync_hw_disp_and_base(volatile struct mltn_data *d, u32 select_l
     bp.cine_look         = cine_look;
     u32 err_bp = mltn_call_ipc_set_base(&bp);
 
-    struct mltn_appfw_video_set_disp_lut_in vd;
-    vd.apply_lut      = apply_n;
-    vd.gen_shoot_mode = gen_mode;
-    vd.sysmode        = sm;
-    vd.sub_mode       = sub_mode;
-    u32 err_vd = mltn_call_mpr_set_disp(&vd);
+    /* video_set_disp_lut (MPR 0x200d/0x0163) is Movie/Video-PB only; skip in Stills (sm == 2)! */
+    u32 err_vd = 0u;
+    if (sm == 3u) {
+        struct mltn_appfw_video_set_disp_lut_in vd;
+        vd.apply_lut      = apply_n;
+        vd.gen_shoot_mode = gen_mode;
+        vd.sysmode        = sm;
+        vd.sub_mode       = sub_mode;
+        err_vd = mltn_call_mpr_set_disp(&vd);
+    }
 
     struct mltn_appfw_set_apply_lut_in al;
     al.seq_id          = mltn_call_seq_next_id();
@@ -1016,7 +1090,7 @@ static u32 mltn_sync_hw_disp_and_base(volatile struct mltn_data *d, u32 select_l
     if (err_bp != 0u) d->ipc_err = err_bp;
     else if (err_al != 0u) d->ipc_err = err_al;
     else if (err_vd != 0u) d->ipc_err = err_vd;
-    return (err_bp == 0u && err_al == 0u && err_vd == 0u) ? 1u : 0u;
+    return (err_bp == 0u && err_al == 0u && (sm != 3u || err_vd == 0u)) ? 1u : 0u;
 }
 
 static void mltn_snapshot_stock_once(volatile struct mltn_data *d) {
@@ -1032,6 +1106,7 @@ static void mltn_snapshot_stock_once(volatile struct mltn_data *d) {
 
 __attribute__((noinline))
 static void mltn_restore_stock_mlut(volatile struct mltn_data *d) {
+    mltn_unbind_mlut_peer(d);
     if (!d->saved_valid) return;
     u32 s_sel  = d->saved_sel_lut;
     u32 s_disp = d->saved_disp_lut;
@@ -1071,8 +1146,10 @@ static u32 mltn_upload_lut_mode(volatile struct mltn_data *d, u32 mode) {
         return 1u;
     }
 
+    /* Ver. 2.01 embed_lut: 0=ON (burn-in risk -> MUST block FC!), 1=OFF (safe), 2=INVALID (Log Shooting Off -> safe).
+     * Note: mltn_read_embed_lut_val() returns MLTN_EMBED_LUT_ON (0) as fail-closed fallback on prologue mismatch. */
     if ((mode == MLTN_ROW_FC_709 || mode == MLTN_ROW_FC_SLOG3) &&
-        mltn_read_embed_lut_val() != MLTN_EMBED_LUT_OFF) {
+        mltn_read_embed_lut_val() == MLTN_EMBED_LUT_ON) {
         d->err = MLTN_ERR_EMBED_GUARD;
         d->embed_blocks++;
         d->fail_cnt++;
@@ -1117,6 +1194,9 @@ static u32 mltn_upload_lut_mode(volatile struct mltn_data *d, u32 mode) {
         return 0u;
     }
 
+    /* Register IPSX buffer with mlut_ram_c2_v1 RX-cave hooks ('MLTX') & is_bin_tbl BEFORE PROP_NOTIFY/IPC! */
+    mltn_bind_mlut_peer(d, buf);
+
     u32 sel_val = 3u + MLTN_HW_USER_SLOT;
     u32 gamut   = mltn_read_gamut_val();
     mltn_set_user_lut_exist_volatile(MLTN_HW_USER_SLOT, 1u, (gamut == 0u) ? 1u : 0u);
@@ -1149,9 +1229,18 @@ static u32 mltn_upload_lut_mode(volatile struct mltn_data *d, u32 mode) {
     (void)mltn_call_mpr_set_vfx(&vfx_in);
 
     if (ipc_err != 0u || !mltn_sync_hw_disp_and_base(d, sel_val, 1u, MLTN_DISP_LUT_ON)) {
+        u32 cur_sm = mltn_read_sysmode();
+        u32 cur_ls = mltn_read_log_shoot_val();
+        u32 cur_pp = mltn_read_pp_val();
         d->err = MLTN_ERR_IPC;
         d->fail_cnt++;
-        mltn_emit_toast(d, "MELANIN \xc2\xb7 MLUT IPC ERR", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+        if (cur_sm != 3u) {
+            mltn_emit_toast(d, "MELANIN \xc2\xb7 MOVIE MODE FOR HW LUT", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+        } else if ((cur_ls == 0u || cur_ls > 3u) && cur_pp < 12u) {
+            mltn_emit_toast(d, "MELANIN \xc2\xb7 ENABLE LOG SHOOTING (FLEX ISO)", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+        } else {
+            mltn_emit_toast(d, "MELANIN \xc2\xb7 MLUT IPC ERR", UX_PRIO_WARN, UX_ACCENT_WARN, 2500u);
+        }
         return 0u;
     }
 
@@ -1316,7 +1405,6 @@ u32 mltn_commit(u32 alias) {
             __atomic_add_fetch(&d->mode_seq, 1u, __ATOMIC_RELEASE);
             d->last = MLTN_ALIASES[idx];
             mltn_sync_peer(d);
-            mltn_update_natv_pill(d, idx, 0u, 0u, 0u);
             static const char toasts_z[] =
                 "MELANIN \xc2\xb7 MST 1-10 FC (REC.709)\0"
                 "MELANIN \xc2\xb7 MST 1-10 FC (S-LOG3)\0"
@@ -1324,8 +1412,19 @@ u32 mltn_commit(u32 alias) {
                 "MELANIN \xc2\xb7 DEEP UMBER PORTRA\0"
                 "MELANIN \xc2\xb7 MIXED-TONE BALANCED\0"
                 "MELANIN \xc2\xb7 STUDIO VELVET NO-ASH\0";
-            u32 acc = (idx <= MLTN_ROW_FC_SLOG3) ? UX_ACCENT_TEAL : UX_ACCENT_GOLD;
-            mltn_emit_toast(d, mltn_zstr_nth(toasts_z, idx - 1u), UX_PRIO_ACTION, acc, 1500u);
+            u32 cur_ls = mltn_read_log_shoot_val();
+            u32 cur_pp = mltn_read_pp_val();
+            if (sm != 3u) {
+                mltn_update_natv_status_pill(d, MLTN_PILL_NEED_MOVIE);
+                mltn_emit_toast(d, "MELANIN \xc2\xb7 MOVIE+LOG FOR LUT (SPOT WORKS)", UX_PRIO_WARN, UX_ACCENT_GOLD, 3200u);
+            } else if ((cur_ls == 0u || cur_ls > 3u) && cur_pp < 12u) {
+                mltn_update_natv_status_pill(d, MLTN_PILL_NEED_LOG);
+                mltn_emit_toast(d, "MELANIN \xc2\xb7 ENABLE LOG SHOOTING (FLEX ISO)", UX_PRIO_WARN, UX_ACCENT_GOLD, 3200u);
+            } else {
+                mltn_update_natv_pill(d, idx, 0u, 0u, 0u);
+                u32 acc = (idx <= MLTN_ROW_FC_SLOG3) ? UX_ACCENT_TEAL : UX_ACCENT_GOLD;
+                mltn_emit_toast(d, mltn_zstr_nth(toasts_z, idx - 1u), UX_PRIO_ACTION, acc, 1500u);
+            }
         } else {
             mltn_clear_natv(d);
         }

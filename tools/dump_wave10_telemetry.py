@@ -698,6 +698,8 @@ def decode_telemetry_text(design: str, text: str) -> list[str]:
             f"decoded lcd_d65_cal: active_mode={lm} ({LCD_MODE_NAMES.get(lm, '?')}), "
             f"snap_valid={dw.get(13, 0)}, slot_mask=0x{dw.get(14, 0):06x}, slots_written={dw.get(15, 0)}, "
             f"ok={dw.get(10, 0)}, fail={dw.get(11, 0)}, valid_flag={dw.get(23, 0)}"
+            + (f", cabc_bypass={dw.get(30, 0)}, vph_written={dw.get(31, 0)}, "
+               f"vop_reload_acked={dw.get(34, 0)}, vop_reloads={dw.get(35, 0)}" if 34 in dw else "")
         )
     if design == "precap_timeshift_c2_v1" and 7 in dw:
         pm = dw.get(7, 0)

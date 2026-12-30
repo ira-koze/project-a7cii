@@ -232,7 +232,7 @@ def gate4_bridge_and_safemode(py: str, qemu_wsl: str | None) -> None:
             run([
                 py, "-B", "-m", "ziglang", "cc",
                 "-target", "aarch64-linux-musl", "-mcpu=cortex_a53",
-                "-std=c11", "-Os", "-fPIC", "-shared", "-nostdlib",
+                "-std=c11", "-Os", "-fPIC", "-shared", "-nostdlib", "-ffreestanding", "-fno-builtin",
                 "-Wl,-z,max-page-size=4096",
                 "-Wl,--allow-shlib-undefined",
                 str(src), "-o", str(dst),

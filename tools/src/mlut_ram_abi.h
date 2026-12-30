@@ -89,6 +89,10 @@ typedef unsigned char      u8;
 #define MLUT_SCOPE_CMD_ENTER    1u
 #define MLUT_SCOPE_CMD_RESTORE  2u
 
+/* Wave 45.2 External Peer LUT Slot (e.g., melanin_tone_c2_v1 slot 14) @ +0x0680 (100% ABI-preserving!) */
+#define MLUT_EXT_PEER_MAGIC     0x58544C4Du  /* 'MLTX' */
+#define MLUT_EXT_PEER_OFF       0x0680u
+
 /* Verified Ver. 2.01 LogShooting & EmbedLUT volatile RAM getters (safety guards for Tier A!)
  * Binary-proven Ver. 2.01 VAL_setting_embed_lut_file_*:
  *   0 = EMBED_LUT_FILE_ON, 1 = EMBED_LUT_FILE_OFF, 2 = EMBED_LUT_FILE_INVALID! */
@@ -377,6 +381,15 @@ struct mlut_data {
         u32 embed_guard_blocks;
         u32 log_guard_blocks;
     } scope_peer;
+    /* Pad cleanly to +0x0680 for external peer LUT registration (melanin_tone_c2_v1) */
+    u8  _ext_peer_pad[MLUT_EXT_PEER_OFF - (MLUT_SCOPE_PEER_OFF + 0x48u)];
+    struct {
+        u32 magic;                  /* MLUT_EXT_PEER_MAGIC ('MLTX') */
+        u32 active;                 /* 1 while external peer owns hw_idx */
+        u32 hw_idx;                 /* 0..15 (14 for melanin_tone_c2_v1) */
+        u32 pad;
+        u64 ipsx_ptr;               /* peer's 48,128 B IPSX buffer VA */
+    } ext_peer;
 };
 
 /* Patchable payload embedded in libJit_mlut_usb_template.so (.rodata, 48,256 B) */
@@ -419,6 +432,7 @@ _Static_assert(__builtin_offsetof(struct mlut_data, toast_dur_ms) == 0x58u, "toa
 _Static_assert(__builtin_offsetof(struct mlut_data, toast_text) == 0x5cu, "toast_text at +0x5c");
 _Static_assert(__builtin_offsetof(struct mlut_data, label_dirty_mask) == 0x90u, "label_dirty_mask at +0x90 (Wave 15 USB ABI)");
 _Static_assert(__builtin_offsetof(struct mlut_data, scope_peer) == MLUT_SCOPE_PEER_OFF, "scope_peer pinned at +0x0600");
+_Static_assert(__builtin_offsetof(struct mlut_data, ext_peer) == MLUT_EXT_PEER_OFF, "ext_peer pinned at +0x0680");
 _Static_assert(sizeof(struct mlut_data) <= 4096u, "mlut_data must fit in 4KB anonymous RW page");
 _Static_assert(sizeof(struct mlut_usb_payload) == 48256u, "mlut_usb_payload exact size");
 

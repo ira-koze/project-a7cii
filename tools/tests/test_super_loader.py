@@ -445,7 +445,7 @@ static void step_ctor(void) {
                     str(_paths.PY), "-B", "-m", "ziglang", "cc",
                     "-target", "aarch64-linux-gnu", "-mcpu=baseline-fp_armv8-neon",
                     "-mno-outline-atomics", "-mgeneral-regs-only", "-std=gnu11", "-Oz",
-                    "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
+                    "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding", "-fno-builtin",
                     "-Wl,-soname,libJit.so", "-Wl,--no-undefined",
                     str(sc_path), "-o", str(so_path),
                 ])

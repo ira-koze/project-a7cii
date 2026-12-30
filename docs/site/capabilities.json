@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v45.1",
+  "generated_for_release": "v45.2",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -323,7 +323,7 @@
       "id": "rear-lcd-d65-calibration",
       "name": "LCD color calibration",
       "category": "monitoring",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 24",
@@ -332,7 +332,7 @@
         "tools/src/lcd_d65_cal_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "LCD color calibration",
       "summary": "Choose a neutral D65 or warm preview on the rear screen without changing the viewfinder."
     },
@@ -1026,7 +1026,7 @@
       "id": "wifi-browser-gallery-lut-uploader",
       "name": "Wi-Fi gallery",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1036,7 +1036,7 @@
         "tools/builders/build_wifi_gallery_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Wi-Fi gallery",
       "summary": "Browse and download media or upload a LUT from a browser using the camera’s PIN-protected gallery."
     },
@@ -1098,7 +1098,7 @@
       "id": "real-tone-melanin-cinema-lab",
       "name": "Skin tone monitoring",
       "category": "monitoring",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1110,7 +1110,7 @@
         "tools/sooc_recipe_studio.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Skin tone monitoring",
       "summary": "Check skin exposure against the Monk Skin Tone scale with false color, a spot meter and four LUTs."
     },
@@ -1318,6 +1318,6 @@
       "shipped_in": "v35.0"
     }
   ],
-  "release": "v45.1",
+  "release": "v45.2",
   "updated": "2026-12-29"
 }

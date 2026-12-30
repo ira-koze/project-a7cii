@@ -685,7 +685,7 @@ Card: SanDisk Extreme PRO SDXC UHS-I 140 MB/s (V30) | Region: [NTSC / PAL]
 [ ] 1.1  sd-v60-v90-speed-unlock                     | Result: ________ | Notes (XAVC S-I V30 burst sec):
 [ ] 1.2  imola2-cinema-mastering                     | Result: ________ | Notes:
 [ ] 1.3  real-spot-xs-xl-custom-af                   | Result: ________ | Notes:
-[ ] 1.4  rear-lcd-d65-calibration                    | Result: ________ | Notes:
+[x] 1.4  rear-lcd-d65-calibration                    | Result: PROVEN   | Notes: v45.2 VOP ch=1 dirty-flag 0x0229BD10=1 reload visually confirmed on live a7C II Rear LCD
 [ ] 1.5  raw-nr-stack-and-cinemadng-14b              | Result: ________ | Notes:
 [ ] 1.6  astro-and-macro-lab                         | Result: ________ | Notes:
 [ ] 1.7  motion-and-time-lab                         | Result: ________ | Notes:
@@ -697,10 +697,10 @@ Card: SanDisk Extreme PRO SDXC UHS-I 140 MB/s (V30) | Region: [NTSC / PAL]
 --- SESSION 2: Opt-In Frontier Suite + Wave 44 Instax Print (14 emulator_verified + 1 NEW) ---
 [ ] 2.1  field-auto-triggers                         | Result: ________ | Notes:
 [ ] 2.2  vintage-manual-lens-bank                    | Result: ________ | Notes:
-[ ] 2.3  wifi-browser-gallery-lut-uploader           | Result: ________ | Notes:
+[x] 2.3  wifi-browser-gallery-lut-uploader           | Result: PROVEN   | Notes: v45.2 live Wi-Fi IP + QR + PIN unlock verified on real a7C II + phone browser
 [ ] 2.4  full-frame-apple-live-photo                 | Result: ________ | Notes:
 [ ] 2.5  face-only-video-af-and-burst-throttle       | Result: ________ | Notes:
-[ ] 2.6  real-tone-melanin-cinema-lab                | Result: ________ | Notes:
+[x] 2.6  real-tone-melanin-cinema-lab                | Result: PROVEN   | Notes: v45.2 MLTX ext_peer hook + Movie Flexible ISO HW IPSX LUT/False Color verified on live a7C II
 [ ] 2.7  af-pro-melanin-safe-ae                      | Result: ________ | Notes:
 [ ] 2.8  usb-c-uac2-digital-mic                      | Result: ________ | Notes (USB-C mic model?):
 [ ] 2.9  optical-qr-sync-and-crew-qr                 | Result: ________ | Notes:

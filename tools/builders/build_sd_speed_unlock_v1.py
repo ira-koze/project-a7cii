@@ -304,7 +304,8 @@ def main():
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
             "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-shared", "-nostdlib", "-Oz", "-fno-plt", "-fno-stack-protector",
+            "-shared", "-nostdlib", "-ffreestanding", "-fno-builtin",
+            "-Oz", "-fno-plt", "-fno-stack-protector",
             "-fno-asynchronous-unwind-tables", "-fvisibility=hidden",
             "-Wall", "-Wextra", "-Werror",
             f"-DLEVEL={lv}",

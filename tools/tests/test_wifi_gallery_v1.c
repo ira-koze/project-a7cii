@@ -167,6 +167,10 @@ static int wg_sys_listen(int fd, int backlog) {
     int r = listen(fd, backlog);
     return (r < 0) ? -errno : 0;
 }
+static int wg_sys_connect(int fd, const void *addr, u32 len) {
+    int r = connect(fd, (const struct sockaddr *)addr, (socklen_t)len);
+    return (r < 0) ? -errno : 0;
+}
 static int wg_sys_getsockname(int fd, void *addr, u32 *len) {
     socklen_t sl = (socklen_t)*len;
     int r = getsockname(fd, (struct sockaddr *)addr, &sl);
@@ -230,6 +234,7 @@ static int wg_sys_socket(int dom, int typ, int proto) { (void)dom; (void)typ; (v
 static int wg_sys_setsockopt(int fd, int lvl, int opt, const void *val, u32 len) { (void)fd; (void)lvl; (void)opt; (void)val; (void)len; return -1; }
 static int wg_sys_bind(int fd, const void *addr, u32 len) { (void)fd; (void)addr; (void)len; return -1; }
 static int wg_sys_listen(int fd, int backlog) { (void)fd; (void)backlog; return -1; }
+static int wg_sys_connect(int fd, const void *addr, u32 len) { (void)fd; (void)addr; (void)len; return -1; }
 static int wg_sys_getsockname(int fd, void *addr, u32 *len) { (void)fd; (void)addr; (void)len; return -1; }
 static int wg_sys_accept4(int fd, void *addr, u32 *len, int flags) { (void)fd; (void)addr; (void)len; (void)flags; return -1; }
 static int wg_sys_poll1(int fd, i32 events, u32 timeout_ms, i32 *out_revents) { (void)fd; (void)events; (void)timeout_ms; (void)out_revents; return 0; }
@@ -463,6 +468,11 @@ static void test_pure_core_security(void) {
     u32 l2 = wgal_format_pin_toast("192.168.122.1", 8088u, "482913", 1, t2);
     CHK(l1 < 48u && strcmp(t1, "WIFI GALLERY :8088 \xc2\xb7 PIN 482913") == 0, "start toast format exact");
     CHK(l2 < 48u && strcmp(t2, "192.168.122.1:8088 \xc2\xb7 PIN 482913") == 0, "Row 4 Show PIN/IP toast exact");
+
+    /* 8. Embedded HTML/JS login & ?pin= auto-unlock integrity (both inner & outer IIFEs closed!) */
+    CHK(strstr(WGAL_INDEX_HTML, "id=\"btnGo\" type=\"button\"") != NULL, "Unlock button has type=button");
+    CHK(strstr(WGAL_INDEX_HTML, "onkeydown=e=>{if(e.key==='Enter')") != NULL, "PIN input supports Enter submit");
+    CHK(strstr(WGAL_INDEX_HTML, "})();})();</script></body></html>") != NULL, "both inner async & outer IIFE closed cleanly");
 }
 
 static void test_mock_fsys_zero_nand_and_menu(void) {
@@ -702,6 +712,7 @@ static void test_live_loopback_http(void) {
     CHK(strstr(resp, "X-Frame-Options: DENY") != NULL, "GET / has X-Frame-Options DENY");
     CHK(strstr(resp, "Content-Security-Policy:") != NULL, "GET / has CSP");
     CHK(strstr(resp, "http://") == NULL && strstr(resp, "https://") == NULL, "GET / has 0 external CDN URLs");
+    CHK(strstr(resp, "URLSearchParams") != NULL && strstr(resp, "replaceState") != NULL, "GET / supports 1-tap ?pin= auto-unlock + URL scrub");
     CHK(strstr(resp, d.auth.pin) == NULL, "GET / does NOT leak PIN");
 
     /* L2: Unauthenticated protected routes ALL return 401 */
@@ -1000,7 +1011,32 @@ int main(void) {
         CHK(qrlb_decode_matrix(&qm, &qdec) == 1 &&
             strcmp(qdec.payload, "http://192.168.122.1:8088/?pin=482910") == 0,
             "portable NATV QR decodes cleanly via ISO/IEC 18004 RS decoder");
+        /* Verify SSID displays on line2 when populated */
+        memcpy(nd.ssid_str, "Studio5G", 9u);
+        nd.wifi_up = 1u;
+        wg_natv_publish_qr_card(&nd);
+        CHK(strstr(g_test_natv_bus.card.line2, "Studio5G") != NULL, "NATV QR card shows live SSID when available");
+
+        /* Verify Wi-Fi OFF publishes honest guided CARD_INFO (NO bogus 192.168.122.1 QR!) */
+        nd.ip_str[0] = '\0';
+        nd.iface_str[0] = '\0';
+        nd.ssid_str[0] = '\0';
+        nd.wifi_up = 0u;
+        wg_natv_publish_qr_card(&nd);
+        CHK(g_test_natv_bus.card.kind == NATV_KIND_CARD_CENTER && g_test_natv_bus.card.qr_dim == 0u &&
+            strstr(g_test_natv_bus.card.title, "WI-FI OFF") != NULL &&
+            strstr(g_test_natv_bus.card.line1, "WI-FI") != NULL,
+            "Wi-Fi OFF shows honest guided CARD_INFO with qr_dim==0 (no fake IP)");
         wg_natv_publish_bg_pill(&nd);
+        {
+            int found_off_pill = 0;
+            for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {
+                if (g_test_natv_bus.pills[pi].seq != 0u &&
+                    g_test_natv_bus.pills[pi].src_id == NATV_SRC_WIFI_GALLERY &&
+                    strcmp(g_test_natv_bus.pills[pi].text, "WIFI OFF") == 0) found_off_pill = 1;
+            }
+            CHK(found_off_pill == 1, "Wi-Fi OFF background pill shows 'WIFI OFF'");
+        }
         CHK(wgal_commit(WGAL_ALIASES[WGAL_MODE_OFF]) == 1u, "Row 0 Off commits cleanly");
         int any_p = 0;
         for (u32 pi = 0u; pi < NATV_MAX_PILLS; ++pi) {

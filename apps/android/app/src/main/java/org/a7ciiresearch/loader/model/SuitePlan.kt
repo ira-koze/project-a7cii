@@ -3,7 +3,7 @@ package org.a7ciiresearch.loader.model
 import java.security.MessageDigest
 
 /**
- * Wave 44 (v45.1) domain model mirroring tools/apply_a7cii_suite.py modes, options,
+ * Wave 44 (v45.2) domain model mirroring tools/apply_a7cii_suite.py modes, options,
  * 45 default-ON modular toggles, conflict guards, and exact step ordering for
  * Sony ILCE-7CM2 (a7C II, Ver. 2.01).
  *
@@ -98,7 +98,7 @@ enum class SuiteMode(
         aspect = "16:9",
         palOnly = false,
         openGate = false,
-        summary = "Full Cinema Lab v45.1 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
+        summary = "Full Cinema Lab v45.2 UX (Live Focus Magnifier During Movie REC, 6-Tile Command Deck, 1/12800 s E-Shutter, 4K 3:2 OG Fix), Scopes v4.1, 11-Stock Spectral 3D-MLUT v4, Live Film FX, Motion Lab, 14-Bit RAW Stack NR + CinemaDNG 1.4, Continuity Ghost & Spot IRE, Fast Film Rolls, Cine EI, Shutter Angle, Pixel Shift, opt-in Timecode Jam-Sync / FreeD D1 VP / USB-C MIDI FIZ & optional Unified All-FPS / Silicon Lab modes with Universal Lab Wake-Heal (stock 16:9 base).",
         playbackNote = "100% stock video recording & playback (supports --pro-bitrate, --hevc25/--hevc30 & Silicon Lab modes).",
     ),
     SHUTTER_ONLY(
@@ -505,7 +505,7 @@ data class SuitePlan(
         return out
     }
 
-    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v45.1 parity). */
+    /** Exact apply_a7cii_suite.py CLI flags matching this SuitePlan (v45.2 parity). */
     fun toCliArgs(actionFlag: String = "--go"): List<String> {
         val argv = mutableListOf("--mode", mode.cliValue)
         if (family == TvFamily.PAL && !mode.palOnly) argv += "--pal"
@@ -573,7 +573,7 @@ data class SuitePlan(
     }
 
     /**
-     * Produces the ordered v45.1 one-session step plan matching tools/apply_a7cii_suite.py.
+     * Produces the ordered v45.2 one-session step plan matching tools/apply_a7cii_suite.py.
      */
     fun buildSteps(): List<StepDescriptor> {
         val eff = effectiveFamily()
@@ -1046,7 +1046,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "45.1"
+        const val APP_VERSION = "45.2"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

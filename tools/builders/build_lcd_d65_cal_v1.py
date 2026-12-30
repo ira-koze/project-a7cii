@@ -46,7 +46,7 @@ MAGIC      = 0x3644434C  # 'LCD6'
 RW_DELTA   = 0x10000
 LEAF_BYTES = 0xC0
 ROW_BYTES  = 0xB8
-DATA_WORDS = 24
+DATA_WORDS = 36
 
 # Exclusive unused dead (en9=0, in_tab=0) donor leaf verified 0-collision across all 122+ headers & Wave 24 peers
 LEAF_VA    = 0x05AADD50
@@ -214,9 +214,9 @@ def compute_lcd_luts():
     assert stock_ref[0][32] == 748 and stock_ref[1][32] == 736 and stock_ref[2][32] == 744  # -4.2% green 75% dip
     assert stock_ref[0][40] == 1024 and stock_ref[1][40] == 1024 and stock_ref[2][40] == 1024
 
-    # Mode 1: D65 Studio (Neutral 6500K reference ramp + Bradford D65 gains gR=1.000, gG=0.994, gB=0.942)
+    # Mode 1: D65 Studio (Neutral 6500K reference ramp + Bradford D65 gains gR=1.000, gG=0.992, gB=0.935)
     # Removes +43.8% shadow lift, fixes cool/magenta 50% gray, eliminates -4.2% green 75% dip.
-    studio_gains = (1.000, 0.994, 0.942)
+    studio_gains = (1.000, 0.992, 0.935)
     cal_studio = [[], [], []]
     for c in range(3):
         prev = 0
@@ -232,8 +232,8 @@ def compute_lcd_luts():
             cal_studio[c].append(v)
             prev = v
 
-    # Mode 2: D65 Warm Cinema (Filmic 2.4-style shadow anchor + warm D60/D65-P3 white point gR=1.000, gG=0.976, gB=0.895)
-    warm_gains = (1.000, 0.976, 0.895)
+    # Mode 2: D65 Warm Cinema (Filmic 2.4-style shadow anchor + warm D60/D65-P3 white point gR=1.000, gG=0.968, gB=0.870)
+    warm_gains = (1.000, 0.968, 0.870)
     cal_warm = [[], [], []]
     for c in range(3):
         prev = 0
@@ -242,8 +242,8 @@ def compute_lcd_luts():
                 v = 0
             elif x <= 1024:
                 u = x / 1024.0
-                # Gentle cinema 2.4-vs-2.2 shadow contrast curve: u^1.045 anchored at 0 and 1
-                tone = (u ** 1.045) * 1024.0
+                # Cinema 2.4-vs-2.2 shadow contrast curve: u^1.055 anchored at 0 and 1
+                tone = (u ** 1.055) * 1024.0
                 v = int(round(tone * warm_gains[c]))
             else:
                 # Linear superwhite shoulder preserving 100..125% headroom
@@ -772,6 +772,7 @@ def main():
         "rx_cave_bytes": 0,
         "nvram_writes": 0,
         "cp_panel0_range": ["0x0226a420", "0x022728da"],
+        "cp_vop_panel0_dirty_flag": "0x0229bd10",
         "cp_evf_panel2_untouched": ["0x0227ad94", "0x0228324e"],
         "cp_vph_p1_cabc_bypass": {
             "cabc_hdr_addr": "0x0226a496",

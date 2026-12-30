@@ -939,7 +939,7 @@ def build_loader_sos(hdr_p: Path):
         run([
             str(PY), "-B", "-m", "ziglang", "cc",
             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-mno-outline-atomics", "-mgeneral-regs-only",
-            "-Os", "-shared", "-fPIC", "-nostdlib", "-fno-builtin",
+            "-Os", "-shared", "-fPIC", "-nostdlib", "-ffreestanding", "-fno-builtin",
             "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
             "-fno-stack-protector", "-fno-asynchronous-unwind-tables",
             "-Wl,-soname,libJit.so", "-Wl,--build-id=none", "-Wl,--gc-sections",

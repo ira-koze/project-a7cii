@@ -62,7 +62,7 @@ except ImportError:  # pragma: no cover - optional fallback if tools/ unavailabl
     S = None  # type: ignore[assignment]
 
 BRIDGE_VERSION = "3.2.0"
-SUITE_VERSION = "45.1"
+SUITE_VERSION = "45.2"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 

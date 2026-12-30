@@ -33,6 +33,8 @@ static int      g_dma_writes = 0;
 static int      g_fail_write_at = -1;
 static int      g_corrupt_readback_at = -1;
 static int      g_redraws = 0;
+static int      g_vop_reloads = 0;
+static uint32_t g_vop_reload_mode = 2u; /* 2=CP VSync ACKed (1->0), 1=pending (EVF active), 0=preflight fail */
 static struct ux_toast_bus g_toast_bus;
 
 struct data;
@@ -79,6 +81,17 @@ int host_cp_write(uint64_t addr, const uint8_t *src, uint32_t len) {
     memcpy(g_cp_ram + (addr - SIM_CP_BASE), src, len);
     g_dma_writes++;
     return 1;
+}
+
+uint32_t host_cp_trigger_vop_reload(uint64_t addr) {
+    /* HARD ASSERTION: MUST target Rear LCD panel_idx=0 dirty flag 0x0229BD10 ONLY (NEVER EVF 0x0229BEE0!) */
+    if (addr != 0x0229BD10ULL) {
+        fprintf(stderr, "FATAL: VOP reload touched wrong CP address 0x%llx (expected 0x0229BD10)!\n",
+                (unsigned long long)addr);
+        exit(98);
+    }
+    if (g_vop_reload_mode != 0u) g_vop_reloads++;
+    return g_vop_reload_mode;
 }
 
 uint8_t g_host_snap_buf[16384];
@@ -174,6 +187,8 @@ static void reset_sim(void) {
     g_fail_write_at = -1;
     g_corrupt_readback_at = -1;
     g_redraws = 0;
+    g_vop_reloads = 0;
+    g_vop_reload_mode = 2u;
 
     /* Valid flag at 0x022726cd = 1 */
     g_cp_ram[LCD_VALID_FLAG_ADDR - SIM_CP_BASE] = 1u;
@@ -258,6 +273,8 @@ int main(void) {
     CHECK(g_host_data.cabc_bypass_active == 1u, "DCL3 VPH-P1 CABC bypass active");
     CHECK(g_host_data.cabc_hdr_valid == 1u, "CABC master header captured");
     CHECK(g_host_data.vph_slots_written == 50u, "50 active VPH-P1 records bypassed (4 zero slots skipped)");
+    CHECK(g_host_data.vop_reload_cnt == 1u && g_host_data.vop_reload_acked == 1u && g_vop_reloads == 1,
+          "D65 Studio triggered CP Rear LCD VOP ch=1 reload (0x0229BD10) and received VSync ACK");
     CHECK(g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 0] == 0u &&
           g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 1] == 0u &&
           g_cp_ram[(LCD_CABC_HDR_ADDR - SIM_CP_BASE) + 2] == 0u,
@@ -342,7 +359,9 @@ int main(void) {
     CHECK(lcd_commit(LCD_ALIASES[2]) == 1u, "commit D65 Warm Cinema in Movie mode");
     CHECK(g_host_data.active_mode == 2u, "active_mode == 2");
     CHECK(read_cp_knot(LCD_LUT_STD_ADDR, 2, 40) < read_cp_knot(LCD_LUT_STD_ADDR, 1, 40), "Warm Cinema B40 < G40");
-    CHECK(read_cp_knot(LCD_LUT_STD_ADDR, 2, 40) < 930u, "Warm Cinema warmer white point than D65 Studio");
+    CHECK(read_cp_knot(LCD_LUT_STD_ADDR, 2, 40) < 900u, "Warm Cinema warmer white point than D65 Studio");
+    CHECK(g_host_data.vop_reload_cnt == 2u && g_host_data.vop_reload_acked == 1u,
+          "Warm Cinema triggered CP Rear LCD VOP reload + ACK");
     CHECK(evf_untouched(), "EVF still untouched after Warm Cinema");
 
     /* 5. Mode 0: Off restores BIT-EXACT stock across all 23 LUTs + CABC header + all 54 VPH-P1 records */
@@ -407,6 +426,8 @@ int main(void) {
     CHECK(lcd_restore_stock() == 1u, "lcd_restore_stock() succeeds on Put-Back");
     CHECK(g_host_data.putback_restored == 1u, "putback_restored == 1");
     CHECK(g_host_data.active_mode == 0u && g_host_data.cabc_bypass_active == 0u, "active_mode & cabc_bypass == 0 after Put-Back");
+    CHECK(g_host_data.vop_reload_acked == 1u && g_vop_reloads >= 6,
+          "Off, rollbacks, and Put-Back all flushed CP Rear LCD VOP ch=1 reload");
     CHECK(memcmp(g_cp_ram + (LCD_CABC_HDR_ADDR - SIM_CP_BASE), orig_cabc, LCD_CABC_HDR_BYTES) == 0,
           "Put-Back restores bit-exact stock CABC header");
     for (uint32_t v = 0; v < LCD_NVPH_RECS; v++) {
@@ -419,6 +440,14 @@ int main(void) {
     }
     CHECK(evf_untouched(), "OLED EVF 100% untouched across all tests!");
     CHECK(g_dmm_allocs == g_dmm_frees && g_dmm_allocs > 0, "Zero DMM leaks (allocs == frees)");
+
+    /* 8b. Pending VOP reload (e.g. EVF active while committing) is non-fatal and records acked==0 */
+    g_vop_reload_mode = 1u;
+    CHECK(lcd_commit(LCD_ALIASES[1]) == 1u && g_host_data.vop_reload_acked == 0u,
+          "Pending VOP reload (EVF active) succeeds cleanly with acked==0");
+    g_vop_reload_mode = 2u;
+    CHECK(lcd_commit(LCD_ALIASES[0]) == 1u && g_host_data.vop_reload_acked == 1u,
+          "Subsequent Off commit flushes stock LUTs with VOP ACK");
 
     /* 9. Bad alias & USB mode rejected cleanly */
     CHECK(lcd_commit(9999u) == 0u && g_host_data.err == LCD_ERR_BADARG, "bad alias rejected");

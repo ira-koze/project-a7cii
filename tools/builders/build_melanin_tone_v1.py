@@ -137,6 +137,9 @@ APPFW_PROP_OBSMAP_OFF  = 0x05BA9ED0
 APPFW_PROP_READY1_OFF  = 0x07E4E608
 APPFW_PROP_READY2_OFF  = 0x07E4E5E8
 APPFW_PROP_BUCKETS_OFF = 0x07E4E688
+APPFW_FN_IS_BIN_TBL    = 0x02887B48
+APPFW_IS_BIN_TBL_OFF   = 0x07EDA3A8
+MLUT_PEER_LEAF_VA      = 0x059ECA18
 
 APPFW_GETTERS = (
     ("SYSMODE",    0x0285F040, 0x07E5D428),
@@ -364,6 +367,9 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"#define APPFW_PROP_READY1_OFF  0x{APPFW_PROP_READY1_OFF:x}UL",
         f"#define APPFW_PROP_READY2_OFF  0x{APPFW_PROP_READY2_OFF:x}UL",
         f"#define APPFW_PROP_BUCKETS_OFF 0x{APPFW_PROP_BUCKETS_OFF:x}UL",
+        f"#define APPFW_FN_IS_BIN_TBL    0x{APPFW_FN_IS_BIN_TBL:x}UL",
+        f"#define APPFW_IS_BIN_TBL_OFF   0x{APPFW_IS_BIN_TBL_OFF:x}UL",
+        f"#define MLUT_PEER_LEAF_VA      0x{MLUT_PEER_LEAF_VA:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -390,6 +396,7 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"static const u32 G_SEQ_NEXT_ID[6]  = {{ {fmt_u32(appfw.words(APPFW_FN_SEQ_NEXT_ID, 6))} }};",
         f"static const u32 G_PROP_NOTIFY1[6] = {{ {fmt_u32(appfw.words(APPFW_FN_PROP_NOTIFY1, 6))} }};",
         f"static const u32 G_PROP_NOTIFY2[2] = {{ {fmt_u32(appfw.words(APPFW_FN_PROP_NOTIFY2, 2))} }};",
+        f"static const u32 G_IS_BIN_TBL[4]   = {{ {fmt_u32(appfw.words(APPFW_FN_IS_BIN_TBL, 4))} }};",
         f"static const u32 G_OBJ_INST[7]     = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_OBJ_MKTEXT[8]   = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
         f"static const u32 G_SC_ALLOC[4]     = {{ {fmt_u32(libsc.words(LIBSC_ALLOC, 4))} }};",

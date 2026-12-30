@@ -601,6 +601,25 @@ int main(int argc, char **argv) {
     CHECK(mlut_scope_override(MLUT_SCOPE_CMD_RESTORE, 0u) == 1u);
     CHECK(g_disp_lut_val == MLUT_DISP_LUT_OFF && g_host_data.builtin_active_id == 0u);
 
+    /* Wave 45.2 External Peer Slot ('MLTX' @ +0x0680 for melanin_tone_c2_v1 slot 14) */
+    g_host_data.ext_peer.hw_idx   = 14u;
+    g_host_data.ext_peer.ipsx_ptr = (u64)(size_t)ofc;
+    g_host_data.ext_peer.magic    = MLUT_EXT_PEER_MAGIC;
+    g_host_data.ext_peer.active   = 1u;
+    {
+        u32 sl_before = g_stock_load_calls, sr_before = g_stock_remove_calls;
+        memset(&lout, 0, sizeof(lout));
+        CHECK(mlut_hook_load(14u, &lout) == 1u && lout.ptr == ofc && lout.size == MLUT_IPSX_BIN_SIZE);
+        CHECK(g_stock_load_calls == sl_before);
+        CHECK(mlut_hook_exist(14u) == 0u && g_stock_remove_calls == sr_before);
+        u8 st_zero[16] = {0};
+        u8 *ov_ep = mlut_hook_isbin(st_zero);
+        CHECK(ov_ep != NULL && ov_ep[14] == 1u && st_zero[14] == 0u);
+        /* Explicit mlut_commit clears ext_peer.active cleanly */
+        CHECK(mlut_commit(MLUT_ALIAS_BASE + MLUT_ROW_OFF) == 1u);
+        CHECK(g_host_data.ext_peer.active == 0u);
+    }
+
     free((void *)g_host_data.builtin_ptr);
     free(pool);
     free(c33); free(o33); free(c17); free(o17); free(cfc); free(ofc);

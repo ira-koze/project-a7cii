@@ -986,6 +986,19 @@ static inline void mltn_format_natv_pill(char out[NATV_PILL_TEXT_CAP],
     (void)mltn_append_str(out, 0u, NATV_PILL_TEXT_CAP, mltn_zstr_nth(mode_pills_z, mode - 1u));
 }
 
+#define MLTN_PILL_OK            0u
+#define MLTN_PILL_NEED_LOG      1u
+#define MLTN_PILL_NEED_MOVIE    2u
+
+static inline natv_u32 mltn_natv_publish_status_pill(mltn_u64 appfw_base,
+                                                     mltn_u32 status_flag) {
+    volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
+    if (!bus) return 0u;
+    const char *txt = (status_flag == MLTN_PILL_NEED_MOVIE) ? "MST * MOVIE+LOG" : "MST * TURN ON LOG";
+    return natv_publish_pill(bus, NATV_SRC_MELANIN, NATV_ACCENT_WARN,
+                             NATV_PF_SHOW_REC, 0u, 0u, txt);
+}
+
 static inline natv_u32 mltn_natv_publish_pill(mltn_u64 appfw_base,
                                               mltn_u32 mode,
                                               mltn_u32 has_spot,

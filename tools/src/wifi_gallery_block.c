@@ -96,6 +96,7 @@ static const u32 WGAL_ALIASES[WGAL_NROWS] = { 1496u, 1497u, 1498u, 1499u, 1500u,
 #define WG_NR_SOCKET          198L
 #define WG_NR_BIND            200L
 #define WG_NR_LISTEN          201L
+#define WG_NR_CONNECT         203L
 #define WG_NR_GETSOCKNAME     204L
 #define WG_NR_SETSOCKOPT      208L
 #define WG_NR_MUNMAP          215L
@@ -112,6 +113,7 @@ static const u32 WGAL_ALIASES[WGAL_NROWS] = { 1496u, 1497u, 1498u, 1499u, 1500u,
 #define WG_O_DIRECTORY        0x4000L
 #define WG_O_NOFOLLOW         0x8000L
 
+#define WG_AF_UNIX            1
 #define WG_AF_INET            2
 #define WG_SOCK_STREAM        1
 #define WG_SOCK_DGRAM         2
@@ -122,7 +124,12 @@ static const u32 WGAL_ALIASES[WGAL_NROWS] = { 1496u, 1497u, 1498u, 1499u, 1500u,
 #define WG_SO_SNDBUF          7
 #define WG_IPPROTO_TCP        6
 #define WG_TCP_NODELAY        1
+#define WG_SIOCGIFCONF        0x8912L
+#define WG_SIOCGIFFLAGS       0x8913L
 #define WG_SIOCGIFADDR        0x8915L
+#define WG_IFF_UP             0x0001u
+#define WG_IFF_LOOPBACK       0x0008u
+#define WG_IFF_RUNNING        0x0040u
 #define WG_CLOCK_MONOTONIC    1L
 
 #define WG_POLLIN             0x0001
@@ -220,6 +227,10 @@ struct wgal_data {
     u32   clients_active;
     u32   natv_publishes;
     char  iface_str[16];
+    /* Wave 45 live Wi-Fi link & SSID telemetry (strictly appended after all prior offsets!) */
+    u32   wifi_up;
+    u32   wifi_polls;
+    char  ssid_str[36];
 };
 
 _Static_assert(__builtin_offsetof(struct wgal_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -270,7 +281,7 @@ static const char WGAL_INDEX_HTML[] =
 "<h1>a7C II Wi-Fi Gallery</h1>"
 "<div id=\"login\" class=\"card\"><div class=\"bar\">"
 "<input id=\"pin\" inputmode=\"numeric\" maxlength=\"6\" placeholder=\"6-digit camera PIN\" autocomplete=\"one-time-code\">"
-"<button id=\"btnGo\" class=\"pri\">Unlock</button></div>"
+"<button id=\"btnGo\" type=\"button\" class=\"pri\">Unlock</button></div>"
 "<div id=\"lmsg\" class=\"meta\">Enter the 6-digit PIN shown on your camera screen.</div></div>"
 "<div id=\"app\" class=\"hid\">"
 "<div class=\"bar\"><button id=\"bDcim\" class=\"pri\">DCIM</button><button id=\"bClip\">M4ROOT Clips</button>"
@@ -302,16 +313,25 @@ static const char WGAL_INDEX_HTML[] =
 "const mt=document.createElement('div');mt.className='meta';mt.textContent=fmtSz(it.size||0);"
 "const a=document.createElement('a');a.href=url;a.download=it.name;const db=document.createElement('button');db.textContent='Download';a.appendChild(db);"
 "c.appendChild(nm);c.appendChild(mt);c.appendChild(a);}$('list').appendChild(c);});}"
-"$('btnGo').onclick=async()=>{const p=$('pin').value.trim();const r=await api('/api/auth',{method:'POST',headers:{'X-Gallery-Pin':p}});"
-"if(r.ok){$('pin').value='';check();}else if(r.status===429){showLogin('Locked after 5 failed attempts. Rotate PIN on camera.');}else{showLogin('Invalid PIN.');}};"
+"async function doAuth(p){const b=$('btnGo');if(!/^\\d{6}$/.test(p)){showLogin('Enter the 6-digit PIN shown on camera.');return;}"
+"b.disabled=true;$('lmsg').textContent='Unlocking...';$('lmsg').className='meta';"
+"try{const r=await api('/api/auth',{method:'POST',headers:{'X-Gallery-Pin':p}});"
+"if(r.ok){$('pin').value='';await check();}else if(r.status===429){showLogin('Locked after 5 failed attempts. Rotate PIN on camera.');}"
+"else if(r.status===403){showLogin('Blocked origin (403). Reload page.');}"
+"else{showLogin('Invalid PIN ('+r.status+').');}}catch(e){showLogin('Connection error: '+(e&&e.message?e.message:'offline'));}finally{b.disabled=false;}}"
+"$('btnGo').onclick=()=>doAuth($('pin').value.trim());"
+"$('pin').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();doAuth($('pin').value.trim());}};"
 "$('bDcim').onclick=()=>loadList('dcim','');$('bClip').onclick=()=>loadList('clip','');"
-"$('bOut').onclick=async()=>{await api('/api/logout',{method:'POST'});showLogin('Signed out.');};"
+"$('bOut').onclick=async()=>{try{await api('/api/logout',{method:'POST'});}catch(e){}showLogin('Signed out.');};"
 "$('bLut').onclick=async()=>{const f=$('lutFile').files&&$('lutFile').files[0];if(!f)return;"
 "if(f.size>262144){$('lutMsg').textContent='File exceeds 256 KB limit.';$('lutMsg').className='meta err';return;}"
-"const buf=await f.arrayBuffer();const r=await api('/api/lut?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});"
+"try{const buf=await f.arrayBuffer();const r=await api('/api/lut?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:buf});"
 "const j=await r.json().catch(()=>({}));$('lutMsg').textContent=r.ok?('Staged '+j.name+' ('+j.lut_3d_size+'^3) in RAM'):('Rejected: '+(j.error||r.status));"
-"$('lutMsg').className=r.ok?'meta ok':'meta err';};"
-"check();})();</script></body></html>";
+"$('lutMsg').className=r.ok?'meta ok':'meta err';}catch(e){$('lutMsg').textContent='Upload failed.';$('lutMsg').className='meta err';}};"
+"(async()=>{const q=new URLSearchParams(location.search).get('pin');"
+"if(q&&/^\\d{6}$/.test(q)){try{history.replaceState(null,'','/');}catch(e){}await doAuth(q);return;}"
+"try{await check();}catch(e){showLogin('Enter the 6-digit PIN shown on camera.');}})();"
+"})();</script></body></html>";
 
 /* =========================================================================
  * Platform Abstraction: Raw AArch64 Syscalls (Target) vs POSIX (Host/QEMU Test)
@@ -441,6 +461,9 @@ static inline int wg_sys_bind(int fd, const void *addr, u32 len) {
 static inline int wg_sys_listen(int fd, int backlog) {
     return (int)wg_sc6(WG_NR_LISTEN, fd, backlog, 0, 0, 0, 0);
 }
+static inline int wg_sys_connect(int fd, const void *addr, u32 len) {
+    return (int)wg_sc6(WG_NR_CONNECT, fd, (i64)(u64)addr, (i64)len, 0, 0, 0);
+}
 static inline int wg_sys_getsockname(int fd, void *addr, u32 *len) {
     return (int)wg_sc6(WG_NR_GETSOCKNAME, fd, (i64)(u64)addr, (i64)(u64)len, 0, 0, 0);
 }
@@ -527,6 +550,7 @@ static int   wg_sys_socket(int dom, int typ, int proto);
 static int   wg_sys_setsockopt(int fd, int lvl, int opt, const void *val, u32 len);
 static int   wg_sys_bind(int fd, const void *addr, u32 len);
 static int   wg_sys_listen(int fd, int backlog);
+static int   wg_sys_connect(int fd, const void *addr, u32 len);
 static int   wg_sys_getsockname(int fd, void *addr, u32 *len);
 static int   wg_sys_accept4(int fd, void *addr, u32 *len, int flags);
 static int   wg_sys_poll1(int fd, i32 events, u32 timeout_ms, i32 *out_revents);
@@ -985,41 +1009,158 @@ static int wg_sd_list_dir(volatile struct wgal_data *d, struct wgal_workspace *w
 }
 
 /* =========================================================================
- * Live Camera Wi-Fi IPv4 Detection via Linux SIOCGIFADDR (0x8915)
+ * Live Camera Wi-Fi IPv4 + SSID Detection (SIOCGIFCONF + wpa_supplicant)
+ * Never fakes an IP when Wi-Fi is OFF; uses abstract AF_UNIX bind (0 NAND!).
  * ========================================================================= */
+static int wg_is_wifi_ifname(const char *nm) {
+    if (!nm || !nm[0]) return 0;
+    if ((nm[0] == 'w' && nm[1] == 'l') || (nm[0] == 'p' && nm[1] == '2' && nm[2] == 'p') ||
+        (nm[0] == 'u' && nm[1] == 'a' && nm[2] == 'p') || (nm[0] == 'a' && nm[1] == 'p')) return 1;
+    return 0;
+}
+
+__attribute__((noinline))
+static void wg_query_wpa_ssid(volatile struct wgal_data *d, const char *iface) {
+    d->ssid_str[0] = '\0';
+    if (!iface || iface[0] == '\0' || !wg_is_wifi_ifname(iface)) return;
+    int s = wg_sys_socket(WG_AF_UNIX, WG_SOCK_DGRAM | WG_SOCK_NONBLOCK | WG_SOCK_CLOEXEC, 0);
+    if (s < 0) return;
+
+    /* Abstract Linux Unix socket (sun_path[0] == 0): zero filesystem paths, zero NAND! */
+    struct { u16 fam; char path[108]; } loc, rem;
+    wgal_zero(&loc, (u32)sizeof(loc));
+    loc.fam = (u16)WG_AF_UNIX;
+    loc.path[0] = '\0';
+    (void)wgal_app_str(loc.path + 1, 0u, 32u, "wgal_wpa_cli");
+    u32 loc_len = 2u + 1u + 12u;
+    if (wg_sys_bind(s, &loc, loc_len) == 0) {
+        wgal_zero(&rem, (u32)sizeof(rem));
+        rem.fam = (u16)WG_AF_UNIX;
+        u32 p = wgal_app_str(rem.path, 0u, sizeof(rem.path), "/tmp_network/run/wpa_supplicant/");
+        p = wgal_app_str(rem.path, p, sizeof(rem.path), iface);
+        if (wg_sys_connect(s, &rem, 2u + p + 1u) == 0) {
+            static const char cmd[] = "STATUS";
+            if (wg_sys_write(s, cmd, 6u) == 6) {
+                i32 rev = 0;
+                if (wg_sys_poll1(s, WG_POLLIN, 35u, &rev) > 0 && (rev & WG_POLLIN) != 0) {
+                    char rbuf[512];
+                    i64 n = wg_sys_read(s, rbuf, (u32)(sizeof(rbuf) - 1u));
+                    if (n > 0) {
+                        rbuf[n] = '\0';
+                        u32 i = 0u;
+                        while (i < (u32)n) {
+                            u32 ls = i;
+                            while (i < (u32)n && rbuf[i] != '\n' && rbuf[i] != '\r') i++;
+                            u32 ll = i - ls;
+                            if (ll > 5u && rbuf[ls] == 's' && rbuf[ls + 1u] == 's' &&
+                                rbuf[ls + 2u] == 'i' && rbuf[ls + 3u] == 'd' && rbuf[ls + 4u] == '=') {
+                                u32 k = 0u;
+                                for (u32 j = 5u; j < ll && k < 31u; ++j) {
+                                    char c = rbuf[ls + j];
+                                    if (c >= 0x20 && c <= 0x7E) d->ssid_str[k++] = c;
+                                }
+                                d->ssid_str[k] = '\0';
+                                break;
+                            }
+                            while (i < (u32)n && (rbuf[i] == '\n' || rbuf[i] == '\r')) i++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (void)wg_sys_close(s);
+}
+
 __attribute__((noinline))
 static void wg_detect_wifi_ip(volatile struct wgal_data *d) {
-    static const char ifaces[5][8] = { "wlan0", "p2p0", "uap0", "ap0", "eth0" };
+    d->wifi_polls++;
     if (d->bind_ipv4_be != 0u) {
         char tmp[16];
         wgal_format_ipv4(d->bind_ipv4_be, tmp);
         (void)wgal_app_str((char *)d->ip_str, 0u, 16u, tmp);
         (void)wgal_app_str((char *)d->iface_str, 0u, 16u, "lo");
+        d->ssid_str[0] = '\0';
+        d->wifi_up = 1u;
         return;
     }
+    u32 best_ip = 0u;
+    int best_pri = 0; /* 3=Wi-Fi non-169.254, 2=other non-169.254, 1=link-local fallback */
+    char best_if[16];
+    wgal_zero(best_if, sizeof(best_if));
+
     int s = wg_sys_socket(WG_AF_INET, WG_SOCK_DGRAM | WG_SOCK_CLOEXEC, 0);
     if (s >= 0) {
-        for (u32 i = 0u; i < 5u; ++i) {
-            u8 ifr[40];
-            wgal_zero(ifr, sizeof(ifr));
-            (void)wgal_app_str((char *)ifr, 0u, 16u, ifaces[i]);
-            if (wg_sys_ioctl(s, (u64)WG_SIOCGIFADDR, ifr) == 0) {
-                /* struct sockaddr_in starts at ifr+16: sin_family(2), sin_port(2), sin_addr(4 @ +20) */
-                u32 ip_be = *(const u32 *)(const void *)(ifr + 20u);
-                if (ip_be != 0u && (ip_be & 0xFFu) != 127u) {
-                    char tmp[16];
-                    wgal_format_ipv4(ip_be, tmp);
-                    (void)wgal_app_str((char *)d->ip_str, 0u, 16u, tmp);
-                    (void)wgal_app_str((char *)d->iface_str, 0u, 16u, ifaces[i]);
-                    (void)wg_sys_close(s);
-                    return;
+        u8 ifbuf[16u * 40u];
+        struct { i32 len; i32 pad; void *buf; } ifc;
+        ifc.len = (i32)sizeof(ifbuf);
+        ifc.pad = 0;
+        ifc.buf = ifbuf;
+        if (wg_sys_ioctl(s, (u64)WG_SIOCGIFCONF, &ifc) == 0 && ifc.len > 0) {
+            u32 cnt = (u32)ifc.len / 40u;
+            if (cnt > 16u) cnt = 16u;
+            for (u32 i = 0u; i < cnt; ++i) {
+                const u8 *ent = ifbuf + i * 40u;
+                u16 fam = *(const u16 *)(const void *)(ent + 16u);
+                u32 ip_be = *(const u32 *)(const void *)(ent + 20u);
+                if (fam != (u16)WG_AF_INET || ip_be == 0u || (ip_be & 0xFFu) == 127u) continue;
+                char nm[16];
+                wgal_zero(nm, sizeof(nm));
+                for (u32 k = 0u; k < 15u && ent[k] != 0u; ++k) nm[k] = (char)ent[k];
+                u8 flreq[40];
+                wgal_zero(flreq, sizeof(flreq));
+                (void)wgal_app_str((char *)flreq, 0u, 16u, nm);
+                if (wg_sys_ioctl(s, (u64)WG_SIOCGIFFLAGS, flreq) != 0) continue;
+                u16 fl = *(const u16 *)(const void *)(flreq + 16u);
+                if ((fl & WG_IFF_LOOPBACK) != 0u) continue;
+                if ((fl & (WG_IFF_UP | WG_IFF_RUNNING)) != (WG_IFF_UP | WG_IFF_RUNNING)) continue;
+                int is_ll = ((ip_be & 0xFFFFu) == 0xFEA9u) ? 1 : 0; /* 169.254.x.x */
+                int pri = is_ll ? 1 : (wg_is_wifi_ifname(nm) ? 3 : 2);
+                if (pri > best_pri) {
+                    best_pri = pri;
+                    best_ip  = ip_be;
+                    (void)wgal_app_str(best_if, 0u, sizeof(best_if), nm);
+                }
+            }
+        }
+        /* Fallback probe of standard Sony Wi-Fi names if SIOCGIFCONF returned 0 */
+        if (best_ip == 0u) {
+            static const char ifaces[5][8] = { "wlan0", "p2p0", "uap0", "ap0", "eth0" };
+            for (u32 i = 0u; i < 5u; ++i) {
+                u8 ifr[40];
+                wgal_zero(ifr, sizeof(ifr));
+                (void)wgal_app_str((char *)ifr, 0u, 16u, ifaces[i]);
+                if (wg_sys_ioctl(s, (u64)WG_SIOCGIFFLAGS, ifr) != 0) continue;
+                u16 fl = *(const u16 *)(const void *)(ifr + 16u);
+                if ((fl & (WG_IFF_UP | WG_IFF_RUNNING)) != (WG_IFF_UP | WG_IFF_RUNNING)) continue;
+                wgal_zero(ifr + 16u, 24u);
+                if (wg_sys_ioctl(s, (u64)WG_SIOCGIFADDR, ifr) == 0) {
+                    u32 ip_be = *(const u32 *)(const void *)(ifr + 20u);
+                    if (ip_be != 0u && (ip_be & 0xFFu) != 127u) {
+                        best_ip = ip_be;
+                        (void)wgal_app_str(best_if, 0u, sizeof(best_if), ifaces[i]);
+                        break;
+                    }
                 }
             }
         }
         (void)wg_sys_close(s);
     }
-    (void)wgal_app_str((char *)d->ip_str, 0u, 16u, "192.168.122.1");
-    (void)wgal_app_str((char *)d->iface_str, 0u, 16u, "wlan0");
+
+    if (best_ip != 0u) {
+        char tmp[16];
+        wgal_format_ipv4(best_ip, tmp);
+        (void)wgal_app_str((char *)d->ip_str, 0u, 16u, tmp);
+        (void)wgal_app_str((char *)d->iface_str, 0u, 16u, best_if);
+        d->wifi_up = 1u;
+        wg_query_wpa_ssid(d, best_if);
+    } else {
+        /* Wi-Fi is OFF / no active non-loopback IPv4: NEVER fabricate 192.168.122.1! */
+        d->ip_str[0]    = '\0';
+        d->iface_str[0] = '\0';
+        d->ssid_str[0]  = '\0';
+        d->wifi_up      = 0u;
+    }
 }
 
 /* =========================================================================
@@ -1041,10 +1182,16 @@ static void wg_natv_publish_bg_pill(volatile struct wgal_data *d) {
     volatile struct natv_bus *bus = wg_natv_bus();
     if (!bus || !d) return;
     u32 port = (d->actual_port != 0u) ? d->actual_port : WGAL_DEFAULT_PORT;
+    int link_up = (d->wifi_up != 0u || d->ip_str[0] != '\0') ? 1 : 0;
     char pill[NATV_PILL_TEXT_CAP];
-    u32 p = wgal_app_str(pill, 0u, sizeof(pill), "WIFI :");
-    (void)wgal_app_u32(pill, p, sizeof(pill), port);
-    (void)natv_publish_pill(bus, NATV_SRC_WIFI_GALLERY, NATV_ACCENT_TEAL,
+    if (link_up) {
+        u32 p = wgal_app_str(pill, 0u, sizeof(pill), "WIFI :");
+        (void)wgal_app_u32(pill, p, sizeof(pill), port);
+    } else {
+        (void)wgal_app_str(pill, 0u, sizeof(pill), "WIFI OFF");
+    }
+    (void)natv_publish_pill(bus, NATV_SRC_WIFI_GALLERY,
+                            link_up ? NATV_ACCENT_TEAL : NATV_ACCENT_GOLD,
                             NATV_PF_SHOW_REC, d->clients_active, 0u, pill);
     wg_request_redraw();
 }
@@ -1058,61 +1205,74 @@ static void wg_natv_publish_qr_card(volatile struct wgal_data *d) {
     natv_zero_card(&c);
     u32 port = (d->actual_port != 0u) ? d->actual_port : WGAL_DEFAULT_PORT;
 
-    char ip[16], pin[8], iface[16];
+    char ip[16], pin[8], iface[16], ssid[36];
     wgal_zero(ip, sizeof(ip));
     wgal_zero(pin, sizeof(pin));
     wgal_zero(iface, sizeof(iface));
+    wgal_zero(ssid, sizeof(ssid));
     for (u32 i = 0u; i < 15u && d->ip_str[i] != '\0'; ++i) ip[i] = d->ip_str[i];
-    if (ip[0] == '\0') (void)wgal_app_str(ip, 0u, sizeof(ip), "192.168.122.1");
     if (d->auth.pin_valid) {
         for (u32 i = 0u; i < 6u && d->auth.pin[i] != '\0'; ++i) pin[i] = d->auth.pin[i];
     }
     for (u32 i = 0u; i < 15u && d->iface_str[i] != '\0'; ++i) iface[i] = d->iface_str[i];
-    if (iface[0] == '\0') (void)wgal_app_str(iface, 0u, sizeof(iface), "wlan0");
+    for (u32 i = 0u; i < 31u && d->ssid_str[i] != '\0'; ++i) ssid[i] = d->ssid_str[i];
 
     c.src_id   = NATV_SRC_WIFI_GALLERY;
-    c.kind     = NATV_KIND_CARD_QR;
-    c.accent   = NATV_ACCENT_TEAL;
     c.flags    = NATV_F_DISMISS_MENU | NATV_F_CAPTURE_CENTER |
                  NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
     c.ttl_ms   = 0u;
     c.prog_cur = d->clients_active;
     c.prog_max = 0u;
 
-    natv_copy_str(c.title, NATV_TITLE_CAP, d->lut_enabled ? "WIFI GALLERY + LUT" : "WIFI GALLERY");
+    /* Honest Wi-Fi-OFF guided card (NO bogus 192.168.122.1 QR when radio is OFF!) */
+    if (ip[0] == '\0') {
+        c.kind   = NATV_KIND_CARD_CENTER;
+        c.accent = NATV_ACCENT_GOLD;
+        natv_copy_str(c.title, NATV_TITLE_CAP, "WIFI GALLERY * WI-FI OFF");
+        natv_copy_str(c.line1, NATV_LINE_CAP,  "1. NETWORK -> WI-FI CONNECT ON");
+        natv_copy_str(c.line2, NATV_LINE_CAP,  "2. JOIN SAME WI-FI ON PHONE");
+        natv_copy_str(c.line3, NATV_LINE_CAP,  "WAITING FOR IP... AUTO-QR");
+        natv_copy_str(c.hints, NATV_HINTS_CAP, "[CTR] RECHECK  [MENU] BG");
+        c.qr_dim = 0u;
+    } else {
+        if (iface[0] == '\0') (void)wgal_app_str(iface, 0u, sizeof(iface), "wlan0");
+        c.kind   = NATV_KIND_CARD_QR;
+        c.accent = NATV_ACCENT_TEAL;
+        natv_copy_str(c.title, NATV_TITLE_CAP, d->lut_enabled ? "WIFI GALLERY + LUT" : "WIFI GALLERY");
 
-    /* line1: exact URL http://<ip>:<port> */
-    u32 p1 = 0u;
-    p1 = wgal_app_str(c.line1, p1, NATV_LINE_CAP, "http://");
-    p1 = wgal_app_str(c.line1, p1, NATV_LINE_CAP, ip);
-    p1 = wgal_app_ch(c.line1, p1, NATV_LINE_CAP, ':');
-    (void)wgal_app_u32(c.line1, p1, NATV_LINE_CAP, port);
+        /* line1: exact URL http://<ip>:<port> */
+        u32 p1 = 0u;
+        p1 = wgal_app_str(c.line1, p1, NATV_LINE_CAP, "http://");
+        p1 = wgal_app_str(c.line1, p1, NATV_LINE_CAP, ip);
+        p1 = wgal_app_ch(c.line1, p1, NATV_LINE_CAP, ':');
+        (void)wgal_app_u32(c.line1, p1, NATV_LINE_CAP, port);
 
-    /* line2: 6-digit PIN + active iface */
-    u32 p2 = 0u;
-    p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, "PIN ");
-    p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, (pin[0] != '\0') ? pin : "------");
-    p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, " * ");
-    (void)wgal_app_str(c.line2, p2, NATV_LINE_CAP, iface);
+        /* line2: 6-digit PIN + live SSID (or iface if SSID unavailable) */
+        u32 p2 = 0u;
+        p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, "PIN ");
+        p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, (pin[0] != '\0') ? pin : "------");
+        p2 = wgal_app_str(c.line2, p2, NATV_LINE_CAP, " * ");
+        (void)wgal_app_str(c.line2, p2, NATV_LINE_CAP, (ssid[0] != '\0') ? ssid : iface);
 
-    /* line3: live client count + mode */
-    u32 p3 = 0u;
-    p3 = wgal_app_str(c.line3, p3, NATV_LINE_CAP, "CLIENTS ");
-    p3 = wgal_app_u32(c.line3, p3, NATV_LINE_CAP, d->clients_active);
-    (void)wgal_app_str(c.line3, p3, NATV_LINE_CAP, d->lut_enabled ? " * LUT RAM" : " * READY");
+        /* line3: live client count + mode */
+        u32 p3 = 0u;
+        p3 = wgal_app_str(c.line3, p3, NATV_LINE_CAP, "CLIENTS ");
+        p3 = wgal_app_u32(c.line3, p3, NATV_LINE_CAP, d->clients_active);
+        (void)wgal_app_str(c.line3, p3, NATV_LINE_CAP, d->lut_enabled ? " * LUT RAM" : " * SAME WIFI");
 
-    natv_copy_str(c.hints, NATV_HINTS_CAP, "[CTR] NEW PIN  [MENU] BG");
+        natv_copy_str(c.hints, NATV_HINTS_CAP, "[CTR] NEW PIN  [MENU] BG");
 
-    /* Encode scannable V1..V3 QR URL (includes ?pin= so PIN rotation updates QR matrix!) */
-    char qr_url[56];
-    u32 qp = 0u;
-    qp = wgal_app_str(qr_url, qp, sizeof(qr_url), c.line1);
-    qp = wgal_app_ch(qr_url, qp, sizeof(qr_url), '/');
-    if (pin[0] != '\0') {
-        qp = wgal_app_str(qr_url, qp, sizeof(qr_url), "?pin=");
-        qp = wgal_app_str(qr_url, qp, sizeof(qr_url), pin);
+        /* Encode scannable V1..V3 QR URL (includes ?pin= for 1-tap auto-unlock!) */
+        char qr_url[56];
+        u32 qp = 0u;
+        qp = wgal_app_str(qr_url, qp, sizeof(qr_url), c.line1);
+        qp = wgal_app_ch(qr_url, qp, sizeof(qr_url), '/');
+        if (pin[0] != '\0') {
+            qp = wgal_app_str(qr_url, qp, sizeof(qr_url), "?pin=");
+            qp = wgal_app_str(qr_url, qp, sizeof(qr_url), pin);
+        }
+        c.qr_dim = wgal_encode_natv_qr(qr_url, qp, c.qr_bits);
     }
-    c.qr_dim = wgal_encode_natv_qr(qr_url, qp, c.qr_bits);
 
     (void)natv_clear_pill(bus, NATV_SRC_WIFI_GALLERY);
     if (natv_publish_card(bus, &c) != 0u) {
@@ -1782,10 +1942,14 @@ void *wgal_worker_main(void *arg) {
         d->req_seen    = __atomic_load_n(&d->req_seq, __ATOMIC_ACQUIRE);
         __atomic_store_n(&d->server_ready, 1u, __ATOMIC_RELEASE);
 
-        char tmsg[48];
-        (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
-                                    (const char *)d->auth.pin, 0, tmsg);
-        wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, 4000u, tmsg);
+        if (d->wifi_up) {
+            char tmsg[48];
+            (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
+                                        (const char *)d->auth.pin, 0, tmsg);
+            wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, 4000u, tmsg);
+        } else {
+            wg_post_toast(d, UX_PRIO_WARN, UX_ACCENT_GOLD, 4000u, "WIFI OFF * ENABLE NETWORK -> WI-FI");
+        }
 
         volatile struct natv_bus *nb = wg_natv_bus();
         d->natv_action_seq = nb ? __atomic_load_n(&nb->action_seq, __ATOMIC_ACQUIRE) : 0u;
@@ -1793,10 +1957,33 @@ void *wgal_worker_main(void *arg) {
         wg_natv_publish_qr_card(d);
     }
 
+    u32 ip_poll_ticks = 0u;
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
 
-        /* Poll NATV hardware key mailbox: [CENTER] rotates PIN + QR, [MENU] minimizes to corner pill */
+        /* Live ~1 Hz Wi-Fi link & IP re-check so card auto-transitions WI-FI OFF -> live QR! */
+        if (d->bind_ipv4_be == 0u && ++ip_poll_ticks >= 20u) {
+            ip_poll_ticks = 0u;
+            u32 prev_up = d->wifi_up;
+            char prev_ip[16], prev_ssid[36];
+            (void)wgal_app_str(prev_ip,   0u, sizeof(prev_ip),   (const char *)d->ip_str);
+            (void)wgal_app_str(prev_ssid, 0u, sizeof(prev_ssid), (const char *)d->ssid_str);
+            wg_detect_wifi_ip(d);
+            if (d->wifi_up != prev_up ||
+                !wgal_str_eq(prev_ip, wgal_strlen(prev_ip), (const char *)d->ip_str) ||
+                !wgal_str_eq(prev_ssid, wgal_strlen(prev_ssid), (const char *)d->ssid_str)) {
+                if (d->wifi_up && !prev_up) {
+                    char tmsg[48];
+                    (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
+                                                (const char *)d->auth.pin, 1, tmsg);
+                    wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, 4000u, tmsg);
+                }
+                if (!d->natv_minimized) wg_natv_publish_qr_card(d);
+                else wg_natv_publish_bg_pill(d);
+            }
+        }
+
+        /* Poll NATV hardware key mailbox: [CENTER] rechecks IP (if Wi-Fi off) or rotates PIN + QR, [MENU] minimizes */
         {
             volatile struct natv_bus *nb = wg_natv_bus();
             if (nb) {
@@ -1804,17 +1991,30 @@ void *wgal_worker_main(void *arg) {
                 natv_u32 akey = natv_poll_action(nb, NATV_SRC_WIFI_GALLERY, &aseq);
                 d->natv_action_seq = aseq;
                 if (akey == NATV_KEY_CENTER) {
-                    u8 ent[24];
-                    if (wg_get_entropy(ent, (u32)sizeof(ent)) &&
-                        wgal_auth_rotate_pin((struct wgal_auth_state *)&d->auth, ent, (u32)sizeof(ent))) {
-                        d->clients_active = 0u;
-                        char tmsg[48];
-                        (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
-                                                    (const char *)d->auth.pin, 0, tmsg);
-                        wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_GOLD, 3500u, tmsg);
+                    if (!d->wifi_up && d->bind_ipv4_be == 0u) {
+                        wg_detect_wifi_ip(d);
+                        if (d->wifi_up) {
+                            char tmsg[48];
+                            (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
+                                                        (const char *)d->auth.pin, 1, tmsg);
+                            wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, 3500u, tmsg);
+                        } else {
+                            wg_post_toast(d, UX_PRIO_WARN, UX_ACCENT_GOLD, 3000u, "WIFI OFF * TURN ON NETWORK -> WI-FI");
+                        }
                         wg_natv_publish_qr_card(d);
+                    } else {
+                        u8 ent[24];
+                        if (wg_get_entropy(ent, (u32)sizeof(ent)) &&
+                            wgal_auth_rotate_pin((struct wgal_auth_state *)&d->auth, ent, (u32)sizeof(ent))) {
+                            d->clients_active = 0u;
+                            char tmsg[48];
+                            (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
+                                                        (const char *)d->auth.pin, 0, tmsg);
+                            wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_GOLD, 3500u, tmsg);
+                            wg_natv_publish_qr_card(d);
+                        }
+                        wgal_secure_zero(ent, sizeof(ent));
                     }
-                    wgal_secure_zero(ent, sizeof(ent));
                 } else if (akey == NATV_KEY_MENU) {
                     d->natv_minimized = 1u;
                     (void)natv_clear_card(nb, NATV_SRC_WIFI_GALLERY);
@@ -1859,10 +2059,14 @@ void *wgal_worker_main(void *arg) {
                 wgal_secure_zero(ent, sizeof(ent));
             } else if (rm == WGAL_MODE_SHOW_PIN_IP) {
                 wg_detect_wifi_ip(d);
-                char tmsg[48];
-                (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
-                                            (const char *)d->auth.pin, 1, tmsg);
-                wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_CYAN, 4000u, tmsg);
+                if (d->wifi_up) {
+                    char tmsg[48];
+                    (void)wgal_format_pin_toast((const char *)d->ip_str, (u16)d->actual_port,
+                                                (const char *)d->auth.pin, 1, tmsg);
+                    wg_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_CYAN, 4000u, tmsg);
+                } else {
+                    wg_post_toast(d, UX_PRIO_WARN, UX_ACCENT_GOLD, 4000u, "WIFI OFF * ENABLE NETWORK -> WI-FI");
+                }
                 wg_natv_publish_qr_card(d);
             }
         }
@@ -1895,6 +2099,8 @@ out_exit:
     d->lut_enabled    = 0u;
     d->actual_port    = 0u;
     d->clients_active = 0u;
+    d->wifi_up        = 0u;
+    d->ssid_str[0]    = '\0';
     wg_natv_clear_all(d);
     d->worker_exits++;
     __atomic_store_n(&d->worker_state, WG_WORKER_STOPPED, __ATOMIC_RELEASE);

@@ -512,7 +512,7 @@ def build_super_loader(*, sync_kits: bool = True) -> dict[str, object]:
             str(PY), "-B", "-m", "ziglang", "cc",
             "-target", "aarch64-linux-gnu",
             "-mcpu=baseline-fp_armv8-neon",
-            "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
+            "-fPIC", "-shared", "-nostdlib", "-ffreestanding", "-fno-builtin",
             "-Wl,-soname,libsencore.so",
             "-Wl,--build-id=none", "-g0", "-s",
             str(stub_c),
