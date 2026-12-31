@@ -45,6 +45,7 @@ static struct scope_dmm_yield_ctrl g_sdy_ctrl;
 
 static u32 g_sysmode      = 3u; /* Movie */
 static u32 g_rec_stat     = 0u;
+static u32 g_msteady      = RS_MSTEADY_ACTIVE;
 static u32 g_lrs_word     = 0u;
 static u32 g_rsg_word     = 0u;
 static u32 g_lrs_rd_cnt   = 0u;
@@ -98,6 +99,7 @@ static const struct natv_pill *find_rs_pill(void) {
 
 u32 host_read_sysmode(void)       { return g_sysmode; }
 u32 host_read_rec_status(void)    { return g_rec_stat; }
+u32 host_read_movie_steadyshot(void) { return g_msteady; }
 void host_notify_sid(void)        { g_notify_cnt++; }
 void host_ensure_labels(void)     { g_rs_host_data.label = 1u; }
 void host_kick_draw_state_b(void) { g_draw_kicks++; }
@@ -154,6 +156,7 @@ static void reset_env(u32 lrs_init, u32 rsg_init) {
     g_sdy_ctrl.dmm_held = 1u;
     g_sysmode      = 3u;
     g_rec_stat     = 0u;
+    g_msteady      = RS_MSTEADY_ACTIVE;
     g_lrs_word     = lrs_init;
     g_rsg_word     = rsg_init;
     g_lrs_rd_cnt   = 0u;
@@ -387,6 +390,60 @@ static void test_stage2_fault_rollback_and_putback(void) {
     g_tests_passed++;
 }
 
+static void test_steadyshot_and_prereq_toasts(void) {
+    /* Case A: Both loaded, SteadyShot = Standard (3) -> RS-Gyro & MAX warn SET STEADYSHOT: ACTIVE! */
+    reset_env(RS_LOW_RS_OFF, RS_GYRO_OFF);
+    g_msteady = RS_MSTEADY_STANDARD;
+
+    assert(rs_commit(RS_ALIASES[2]) == 1u); /* RS-Gyro 1.04x */
+    assert(latest_toast() && strstr(latest_toast()->text, "SET STEADYSHOT: ACTIVE") != NULL);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "SET SS: ACTIVE!") == 0);
+    assert(find_rs_pill()->accent == NATV_ACCENT_WARN);
+
+    /* User switches SteadyShot -> Active (2): rs_avail() auto-refreshes pill to RS-GYRO 1.04X! */
+    g_msteady = RS_MSTEADY_ACTIVE;
+    assert(rs_avail() == 0u);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "RS-GYRO 1.04X") == 0);
+    assert(find_rs_pill()->accent == NATV_ACCENT_TEAL);
+
+    /* Case B: MAX with SteadyShot = Off (4) -> warns SET STEADYSHOT: ACTIVE + gold pill */
+    g_msteady = RS_MSTEADY_OFF;
+    assert(rs_commit(RS_ALIASES[3]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "SET STEADYSHOT: ACTIVE") != NULL);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "9.75+SET SS ACT") == 0);
+
+    /* Case C: Dynamic Active (1) also satisfies Active SteadyShot prerequisite */
+    g_msteady = RS_MSTEADY_DYN_ACTIVE;
+    assert(rs_commit(RS_ALIASES[3]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "RS MAX ACTIVE") != NULL);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "RS MAX 9.75+1.04") == 0);
+
+    /* Case D: Stills mode (sm=2) -> Low-RS shows SWITCH TO MOVIE */
+    g_sysmode = 2u;
+    assert(rs_commit(RS_ALIASES[1]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "SWITCH TO MOVIE") != NULL);
+
+    /* Case E: Neither CP driver loaded -> exact CLI flag hints! */
+    reset_env(0x00000000u, 0x00000000u);
+    assert(rs_commit(RS_ALIASES[1]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --lab-lowrs") != NULL);
+    assert(rs_commit(RS_ALIASES[2]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --rs-gyro") != NULL);
+    assert(rs_commit(RS_ALIASES[3]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --lab-lowrs / --rs-gyro") != NULL);
+
+    /* Case F: Only RS-Gyro loaded, MAX clicked with SteadyShot=Off -> warns SET STEADYSHOT: ACTIVE */
+    reset_env(0x46460001u, RS_GYRO_OFF);
+    g_msteady = RS_MSTEADY_OFF;
+    assert(rs_commit(RS_ALIASES[3]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "SET STEADYSHOT: ACTIVE") != NULL);
+    g_msteady = RS_MSTEADY_ACTIVE;
+    assert(rs_commit(RS_ALIASES[3]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --lab-lowrs") != NULL);
+
+    g_tests_passed++;
+}
+
 int main(void) {
     test_playback_and_rec_guards();
     test_both_loaded_all_5_rows();
@@ -394,6 +451,7 @@ int main(void) {
     test_rsgyro_only_protects_flagship_ff60p();
     test_neither_loaded_safe_noop();
     test_stage2_fault_rollback_and_putback();
+    test_steadyshot_and_prereq_toasts();
 
 #if defined(__aarch64__)
     printf("TARGET=AArch64 rs_lab_menu_c2_v1 tests: %u passed, 0 failed!\n", g_tests_passed);

@@ -587,9 +587,9 @@ CUSTOM_PINS = {
     (17, "low_rs_cp_c2_v1"):                "e6d39cd7d6febbb800fd13618fab16916c5e2d640a963688b97995a623d0e09d",
     (16, "rs_gyro_rtmd_cp_c2_v1"):          "df9a89ee420d4e12f93f1984569f0c8a470a659fd593e1fef053e731b9cd35bc",
     (17, "rs_gyro_rtmd_cp_c2_v1"):          "00c9ef823bd7f3aafb259aa355147ac787efbe2185732cdc3abf64b949457537",
-    (36, "rs_lab_menu_c2_v1"):              "9316ae476364a8ba54e8c448188ef3e14ece31010bb559520afbd3c97b2c1491",
-    (37, "rs_lab_menu_c2_v1"):              "553280dc7ac6b56c0c4ab7bc6c356ae4024c187f1472e44b7dcc1b0e42472ccb",
-    (38, "rs_lab_menu_c2_v1"):              "fc0c80617be00e02d010cc853034cb0cc8df05ae8eecb742c5b7bd7dfad18258",
+    (36, "rs_lab_menu_c2_v1"):              "655a1fe7dbfa415f7edb862c1217051778eb0dd0de07ecf9c1ce83c3bc773bfd",
+    (37, "rs_lab_menu_c2_v1"):              "8007b780dec2ca8b6f15ae090db8919d95b1ace05f6c8c518dc0c3846354e0d6",
+    (38, "rs_lab_menu_c2_v1"):              "de571661dc3e0f870ee79eafb43ce44125402e3289a61b7dc9ef58f25acc0dcb",
     # Wave 47.0: Opt-In Direct External USB-C SSD Movie Recording + Live USB-C/PD Probe + exFAT Benchmark + Safe Eject (--usb-ssd, Tab 7 G13 didx=0x045E, 0 B RX cave, 0 NAND/NVRAM)
     (36, "usb_ssd_rec_c2_v1"):              "c9fa779992a93803171895fcc691edaa72cb3629564685e2c3f9c986b04c9acd",
     (37, "usb_ssd_rec_c2_v1"):              "12d44f367eb8d57ab3722ee08cab7adf214b01371e92d3122560997867a2677c",

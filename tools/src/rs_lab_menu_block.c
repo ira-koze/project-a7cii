@@ -83,6 +83,13 @@ struct rs_label_slot {
 #define RS_MODE_MAX_STACK     3u /* MAX: 9.75ms + 1.04x */
 #define RS_MODE_GYRO_106      4u /* RS-Gyro 1.06x (6%) */
 
+/* Ver. 2.01 PRM_setting_movie_steadyshot (0x0286860C -> 0x07E6F5C0) enum values */
+#define RS_MSTEADY_DYN_ACTIVE 1u /* Dynamic active */
+#define RS_MSTEADY_ACTIVE     2u /* Active (required for 8-strip RS-Gyro warper) */
+#define RS_MSTEADY_STANDARD   3u /* Standard (8-strip EIS off) */
+#define RS_MSTEADY_OFF        4u /* Off (8-strip EIS off) */
+#define RS_MSTEADY_UNKNOWN    0xFFu
+
 /* Telemetry error codes (dw[6]) */
 #define RS_ERR_OK             0u
 #define RS_ERR_BAD_ALIAS      1u
@@ -168,6 +175,7 @@ struct rs_data {
     u64          libobj_base;     /* +0x58 */
     u64          libsencore_base; /* +0x60 */
     u64          rec_labels[2u * RS_NLABELS]; /* +0x68..+0xc7: libObj makeText RecordPtrs */
+    volatile u32 last_msteady;    /* +0xc8: last read PRM_setting_movie_steadyshot */
 };
 _Static_assert(__builtin_offsetof(struct rs_data, cur_mode) == 0x24u, "cur_mode @ +0x24");
 _Static_assert(sizeof(struct rs_data) <= 4096u, "rs_data must fit in 4 KB page");
@@ -208,6 +216,10 @@ static u32 rs_mode_from_regs(u32 lrs_present, u32 lrs_val, u32 rsg_present, u32 
     if (rsg_104) return RS_MODE_GYRO_104;
     if (rsg_106) return RS_MODE_GYRO_106;
     return RS_MODE_OFF;
+}
+
+static u32 rs_steadyshot_active_ok(u32 msteady) {
+    return (msteady == RS_MSTEADY_ACTIVE || msteady == RS_MSTEADY_DYN_ACTIVE) ? 1u : 0u;
 }
 
 /* ------------------------------------------------------------------ Platform Layer (Target AArch64 vs HOST_TEST) */
@@ -415,6 +427,13 @@ static u32 read_rec_status(void) {
     if (!rs_prologue_ok(H.base, APPFW_REC_STAT_FN, G_RECSTAT, 2u)) return 1u;
     u32 *p = FN(mode_fn_t, APPFW_REC_STAT_FN)();
     return p ? *p : 1u;
+}
+
+static u32 read_movie_steadyshot(void) {
+    if (H.base < 0x10000UL) return RS_MSTEADY_UNKNOWN;
+    if (!rs_prologue_ok(H.base, APPFW_MOVIE_STEADYSHOT, G_MSTEADY, 4u)) return RS_MSTEADY_UNKNOWN;
+    u32 *p = FN(mode_fn_t, APPFW_MOVIE_STEADYSHOT)();
+    return p ? *p : RS_MSTEADY_UNKNOWN;
 }
 
 static void rs_sleep_retry(void) {
@@ -638,6 +657,7 @@ extern struct rs_data g_rs_host_data;
 #define DATA() (&g_rs_host_data)
 extern u32  host_read_sysmode(void);
 extern u32  host_read_rec_status(void);
+extern u32  host_read_movie_steadyshot(void);
 extern u32  host_cp_read_u32(u64 cp_addr, u32 *out_val);
 extern u32  host_cp_write_u32(u64 cp_addr, u32 new_val);
 extern void host_notify_sid(void);
@@ -646,6 +666,7 @@ extern void host_kick_draw_state_b(void);
 
 #define read_sysmode()         host_read_sysmode()
 #define read_rec_status()      host_read_rec_status()
+#define read_movie_steadyshot() host_read_movie_steadyshot()
 #define notify_leaf_sid()      host_notify_sid()
 #define ensure_labels()        host_ensure_labels()
 #define rs_kick_draw_state_b() host_kick_draw_state_b()
@@ -692,19 +713,32 @@ static void rs_post_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms) {
     }
 }
 
-static void rs_update_natv_pill(u32 active_mode) {
+static void rs_update_natv_pill(u32 active_mode, u32 msteady) {
     volatile struct natv_bus *nbus = natv_discover_bus((natv_u64)rs_appfw_base());
     if (!nbus) return;
+    u32 ss_need_active = (msteady != RS_MSTEADY_UNKNOWN && !rs_steadyshot_active_ok(msteady)) ? 1u : 0u;
     if (active_mode == RS_MODE_OFF) {
         (void)natv_clear_pill(nbus, RS_LAB_UX_SRC);
     } else if (active_mode == RS_MODE_LOWRS) {
         (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_CYAN, NATV_PF_SHOW_REC, 0u, 0u, "LOW-RS 9.75MS");
     } else if (active_mode == RS_MODE_GYRO_104) {
-        (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "RS-GYRO 1.04X");
+        if (ss_need_active) {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_WARN, NATV_PF_SHOW_REC, 0u, 0u, "SET SS: ACTIVE!");
+        } else {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "RS-GYRO 1.04X");
+        }
     } else if (active_mode == RS_MODE_MAX_STACK) {
-        (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC, 0u, 0u, "RS MAX 9.75+1.04");
+        if (ss_need_active) {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC, 0u, 0u, "9.75+SET SS ACT");
+        } else {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC, 0u, 0u, "RS MAX 9.75+1.04");
+        }
     } else if (active_mode == RS_MODE_GYRO_106) {
-        (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "RS-GYRO 1.06X");
+        if (ss_need_active) {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_WARN, NATV_PF_SHOW_REC, 0u, 0u, "SET SS: ACTIVE!");
+        } else {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "RS-GYRO 1.06X");
+        }
     }
 }
 
@@ -851,45 +885,80 @@ static u32 rs_do_commit_inner(u32 alias) {
 
     u32 err = rs_sync_mailboxes(1u, target);
     d->err = err;
-    u32 active = d->cur_mode;
+    u32 active  = d->cur_mode;
+    u32 msteady = read_movie_steadyshot();
+    d->last_msteady = msteady;
+    u32 ss_need_active = (msteady != RS_MSTEADY_UNKNOWN && !rs_steadyshot_active_ok(msteady)) ? 1u : 0u;
 
     if (err == RS_ERR_OK) {
         __atomic_store_n(&d->inited_mode, 1u, __ATOMIC_RELEASE);
         d->last = target;
         d->ok_cnt++;
         notify_leaf_sid();
-        rs_update_natv_pill(active);
+        rs_update_natv_pill(active, msteady);
         if (active == RS_MODE_OFF) {
             rs_post_toast("RS LAB * OFF (STOCK 27MS)", UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
         } else if (active == RS_MODE_LOWRS) {
-            rs_post_toast("RS LAB * LOW-RS 9.75MS (FF)", UX_PRIO_ACTION, UX_ACCENT_CYAN, 1800u);
+            if (sm == 2u) {
+                rs_post_toast("RS 9.75MS ARMED * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_CYAN, 2400u);
+            } else {
+                rs_post_toast("RS 9.75MS ON * 24-60P FF ZERO-CROP", UX_PRIO_ACTION, UX_ACCENT_CYAN, 2200u);
+            }
         } else if (active == RS_MODE_GYRO_104) {
-            rs_post_toast("RS LAB * RS-GYRO 1.04X (4%)", UX_PRIO_ACTION, UX_ACCENT_TEAL, 1800u);
+            if (ss_need_active) {
+                rs_post_toast("RS-GYRO ARMED * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            } else if (sm == 2u) {
+                rs_post_toast("RS-GYRO 1.04X ARMED * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2400u);
+            } else {
+                rs_post_toast("RS-GYRO 1.04X ACTIVE * 4% CROP", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+            }
         } else if (active == RS_MODE_MAX_STACK) {
-            rs_post_toast("RS LAB * MAX 9.75MS + 1.04X", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2000u);
+            if (ss_need_active) {
+                rs_post_toast("RS 9.75MS ON * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_GOLD, 3200u);
+            } else if (sm == 2u) {
+                rs_post_toast("RS MAX ARMED * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2400u);
+            } else {
+                rs_post_toast("RS MAX ACTIVE * 9.75MS + 1.04X", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2400u);
+            }
         } else {
-            rs_post_toast("RS LAB * RS-GYRO 1.06X (6%)", UX_PRIO_ACTION, UX_ACCENT_TEAL, 1800u);
+            if (ss_need_active) {
+                rs_post_toast("RS-GYRO ARMED * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            } else if (sm == 2u) {
+                rs_post_toast("RS-GYRO 1.06X ARMED * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2400u);
+            } else {
+                rs_post_toast("RS-GYRO 1.06X ACTIVE * 6% CROP", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+            }
         }
     } else {
         d->fail_cnt++;
         if (err == RS_ERR_NO_DRV || err == RS_ERR_NO_LRS || err == RS_ERR_NO_RSG) {
             __atomic_store_n(&d->inited_mode, 1u, __ATOMIC_RELEASE);
             notify_leaf_sid();
-            rs_update_natv_pill(active);
+            rs_update_natv_pill(active, msteady);
         }
         if (err == RS_ERR_NO_DRV) {
-            rs_post_toast("RS LAB * LOAD LOW-RS OR RS-GYRO", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+            if (target == RS_MODE_LOWRS) {
+                rs_post_toast("RS LAB * NEEDS --lab-lowrs", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            } else if (target == RS_MODE_GYRO_104 || target == RS_MODE_GYRO_106) {
+                rs_post_toast("RS LAB * NEEDS --rs-gyro", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            } else {
+                rs_post_toast("RS LAB * NEEDS --lab-lowrs / --rs-gyro", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            }
         } else if (err == RS_ERR_NO_LRS) {
             if (active == RS_MODE_GYRO_104) {
-                rs_post_toast("RS LAB * 1.04X ON (NO LOW-RS CP)", UX_PRIO_WARN, UX_ACCENT_GOLD, 3000u);
+                if (ss_need_active) {
+                    rs_post_toast("RS 1.04X * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+                } else {
+                    rs_post_toast("RS 1.04X ON * NEEDS --lab-lowrs", UX_PRIO_WARN, UX_ACCENT_GOLD, 3200u);
+                }
             } else {
-                rs_post_toast("RS LAB * LOW-RS CP NOT LOADED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+                rs_post_toast("RS LAB * NEEDS --lab-lowrs", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
             }
         } else if (err == RS_ERR_NO_RSG) {
             if (active == RS_MODE_LOWRS) {
-                rs_post_toast("RS LAB * 9.75MS ON (NO RS-GYRO)", UX_PRIO_WARN, UX_ACCENT_GOLD, 3000u);
+                rs_post_toast("RS 9.75MS ON * NEEDS --rs-gyro", UX_PRIO_WARN, UX_ACCENT_GOLD, 3200u);
             } else {
-                rs_post_toast("RS LAB * RS-GYRO CP NOT LOADED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+                rs_post_toast("RS LAB * NEEDS --rs-gyro", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
             }
         } else {
             rs_post_toast("RS LAB * CP SYNC FAILED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
@@ -913,6 +982,15 @@ u32 rs_avail(void) {
     u32 rec = read_rec_status();
     if ((sm == 2u || sm == 3u) && rec == 0u) {
         rs_sync_mode_once();
+        volatile struct rs_data *d = DATA();
+        if (d && __atomic_load_n(&d->inited_mode, __ATOMIC_ACQUIRE) != 0u) {
+            u32 active = d->cur_mode;
+            if (active == RS_MODE_GYRO_104 || active == RS_MODE_GYRO_106 || active == RS_MODE_MAX_STACK) {
+                u32 ms = read_movie_steadyshot();
+                d->last_msteady = ms;
+                rs_update_natv_pill(active, ms);
+            }
+        }
         return 0u; /* Sony Ver. 2.01 ABI: 0 = ENABLED */
     }
     return 1u; /* Greyed out during active REC or Playback */
@@ -979,7 +1057,7 @@ void rs_putback(void) {
     volatile struct rs_data *d = DATA();
     if (!d) return;
     d->putback_calls++;
-    rs_update_natv_pill(RS_MODE_OFF);
+    rs_update_natv_pill(RS_MODE_OFF, RS_MSTEADY_UNKNOWN);
     if (read_rec_status() != 0u) return;
     u32 zero = 0u;
     if (!__atomic_compare_exchange_n(&d->busy, &zero, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {

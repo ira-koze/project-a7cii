@@ -162,6 +162,7 @@ APPFW_DLSYM            = 0x0165E810
 APPFW_DLSYM_GOT        = 0x05BC1C10
 APPFW_SYSTEM_MODE      = 0x0285F040
 APPFW_REC_STAT_FN      = 0x0285C1E0
+APPFW_MOVIE_STEADYSHOT = 0x0286860C  # Ver. 2.01 PRM_setting_movie_steadyshot (1=DynActive, 2=Active, 3=Std, 4=Off)
 APPFW_PROP_NOTIFY1     = 0x02506FF0
 APPFW_PROP_OBSMAP      = 0x05BA9ED0
 APPFW_PROP_READY1      = 0x07E4E608
@@ -438,6 +439,7 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_SYSTEM_MODE       0x{APPFW_SYSTEM_MODE:x}UL",
         f"#define APPFW_REC_STAT_FN       0x{APPFW_REC_STAT_FN:x}UL",
+        f"#define APPFW_MOVIE_STEADYSHOT  0x{APPFW_MOVIE_STEADYSHOT:x}UL",
         f"#define APPFW_PROP_NOTIFY1      0x{APPFW_PROP_NOTIFY1:x}UL",
         f"#define APPFW_PROP_OBSMAP       0x{APPFW_PROP_OBSMAP:x}UL",
         f"#define APPFW_PROP_READY1       0x{APPFW_PROP_READY1:x}UL",
@@ -457,6 +459,7 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"static const u32 G_DLSYM[4]        = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
         f"static const u32 G_SYSMODE[2]      = {{ {fmt_u32(appfw.words(APPFW_SYSTEM_MODE, 2))} }};",
         f"static const u32 G_RECSTAT[2]      = {{ {fmt_u32(appfw.words(APPFW_REC_STAT_FN, 2))} }};",
+        f"static const u32 G_MSTEADY[4]      = {{ {fmt_u32(appfw.words(APPFW_MOVIE_STEADYSHOT, 4))} }};",
         f"static const u32 G_PROP1[4]        = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
         f"static const u32 G_DRAW_STATE_B[4] = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
