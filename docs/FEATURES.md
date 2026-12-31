@@ -2,7 +2,7 @@
 
 # Feature guide
 
-**[Search all 70 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
+**[Search all 72 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
 
 | Label | What the project checked |
 | --- | --- |
@@ -19,7 +19,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 ## Browse by task
 
 <details>
-<summary><strong>Recording and framing</strong> (13)</summary>
+<summary><strong>Recording and framing</strong> (15)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -36,6 +36,8 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Internal RAW video](https://ira-koze.github.io/project-a7cii/#feature-continuous-24p-internal-raw-video-lab) | Experimental |
 | [HEVC texture controls](https://ira-koze.github.io/project-a7cii/#feature-imola2-cinema-mastering) | Software tested |
 | [Anamorphic stabilization](https://ira-koze.github.io/project-a7cii/#feature-true-anamorphic-ibis-scaling) | Software tested |
+| [Low rolling shutter & gyro skew control](https://ira-koze.github.io/project-a7cii/#feature-rolling-shutter-lab-lowrs-gyro) | Software tested |
+| [Direct USB-C SSD recording](https://ira-koze.github.io/project-a7cii/#feature-direct-usb-c-ssd-recording) | Software tested |
 
 </details>
 
@@ -72,7 +74,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Recording lights and display](https://ira-koze.github.io/project-a7cii/#feature-hardware-cinema-control) | Camera tested |
 | [Vertical display](https://ira-koze.github.io/project-a7cii/#feature-vertical-display-and-ntsc-skip) | Camera tested |
 | [Director’s Monitor](https://ira-koze.github.io/project-a7cii/#feature-directors-monitor-visual-setup-auto-restore) | Software tested |
-| [Wireless video monitoring](https://ira-koze.github.io/project-a7cii/#feature-native-hw-srt-and-browser-monitor) | Software tested |
+| [Wireless video monitoring](https://ira-koze.github.io/project-a7cii/#feature-native-hw-srt-and-browser-monitor) | Camera tested |
 
 </details>
 
@@ -83,7 +85,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | --- | --- |
 | [Film looks for photos and video](https://ira-koze.github.io/project-a7cii/#feature-film-rolls-fl23-atomic-recipes) | Camera tested |
 | [Live grain and halation](https://ira-koze.github.io/project-a7cii/#feature-live-neon-film-fx) | Camera tested |
-| [Mist and color recipes](https://ira-koze.github.io/project-a7cii/#feature-beat-fuji-sooc-mist-chrome) | Software tested |
+| [Mist and color recipes](https://ira-koze.github.io/project-a7cii/#feature-beat-fuji-sooc-mist-chrome) | Camera tested |
 | [Image texture profiles](https://ira-koze.github.io/project-a7cii/#feature-optical-cinema-textures) | Camera tested |
 | [Monitor LUTs](https://ira-koze.github.io/project-a7cii/#feature-spectral-3d-mluts-16-slot-pool) | Camera tested |
 | [Reference looks and VFX exports](https://ira-koze.github.io/project-a7cii/#feature-still-to-lut-wratten-bw-vfx-bridge) | Software tested |
@@ -98,12 +100,12 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Pre-capture](https://ira-koze.github.io/project-a7cii/#feature-native-precapture-timeshift) | Camera tested |
 | [Custom crops and double exposure](https://ira-koze.github.io/project-a7cii/#feature-xpan-stills-double-exposure-dct-grain) | Camera tested |
 | [Pixel Shift](https://ira-koze.github.io/project-a7cii/#feature-zero-nvram-pixel-shift) | Camera tested |
-| [RAW stacking and CinemaDNG](https://ira-koze.github.io/project-a7cii/#feature-raw-nr-stack-and-cinemadng-14b) | Software tested |
+| [RAW stacking and CinemaDNG](https://ira-koze.github.io/project-a7cii/#feature-raw-nr-stack-and-cinemadng-14b) | Camera tested |
 | [Macro and night photography](https://ira-koze.github.io/project-a7cii/#feature-astro-and-macro-lab) | Software tested |
 | [Time-lapse and long exposures](https://ira-koze.github.io/project-a7cii/#feature-motion-and-time-lab) | Camera tested |
 | [Automatic photo triggers](https://ira-koze.github.io/project-a7cii/#feature-field-auto-triggers) | Software tested |
 | [Apple Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Camera tested |
-| [Electronic shutter in AUTO mode](https://ira-koze.github.io/project-a7cii/#feature-auto-mode-electronic-shutter) | Software tested |
+| [Electronic shutter in AUTO mode](https://ira-koze.github.io/project-a7cii/#feature-auto-mode-electronic-shutter) | Camera tested |
 
 </details>
 
@@ -118,7 +120,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Bluetooth headphone monitoring](https://ira-koze.github.io/project-a7cii/#feature-wireless-bt-a2dp-headphone-monitor) | Experimental |
 | [Bluetooth earbud microphones](https://ira-koze.github.io/project-a7cii/#feature-bt-earbud-mic-airpods-xm5) | Experimental |
 | [Timecode jam sync](https://ira-koze.github.io/project-a7cii/#feature-timecode-jam-sync) | Software tested |
-| [QR timecode and slate sync](https://ira-koze.github.io/project-a7cii/#feature-optical-qr-sync-and-crew-qr) | Software tested |
+| [QR timecode and slate sync](https://ira-koze.github.io/project-a7cii/#feature-optical-qr-sync-and-crew-qr) | Camera tested |
 | [Timecode slate and SD test](https://ira-koze.github.io/project-a7cii/#feature-digital-tc-slate-sd-bench-shutter-guard) | Camera tested |
 | [FreeD camera tracking](https://ira-koze.github.io/project-a7cii/#feature-freed-virtual-production) | Software tested |
 
@@ -137,7 +139,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [SD card speed checks](https://ira-koze.github.io/project-a7cii/#feature-sd-v60-v90-speed-unlock) | Software tested |
 | [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) | Software tested |
 | [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) | Software tested |
-| [Remote control and snapshots](https://ira-koze.github.io/project-a7cii/#feature-sd-session-snapshot-2s-slate-mobile-remote) | Software tested |
+| [Remote control and snapshots](https://ira-koze.github.io/project-a7cii/#feature-sd-session-snapshot-2s-slate-mobile-remote) | Camera tested |
 | [Wi-Fi gallery](https://ira-koze.github.io/project-a7cii/#feature-wifi-browser-gallery-lut-uploader) | Camera tested |
 | [WebUSB loader](https://ira-koze.github.io/project-a7cii/#feature-webusb-browser-ram-loader) | Software tested |
 | [Camera Arcade](https://ira-koze.github.io/project-a7cii/#feature-camera-arcade-suite) | Camera tested |

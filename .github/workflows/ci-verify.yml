@@ -777,6 +777,39 @@ jobs:
           compile_and_run test_heal_bkid_v1 \
             "${REPO_ROOT}/tools/tests/test_heal_bkid_v1.c"
 
+          # Wave 46 Native Clean-Room C Test Suite (+1 -> 67/67 total incl. 2 pilot-ap C suites)
+          cat > "${BUILD_DIR}/rs_lab_menu_pool.h" <<'EOF'
+          /* Clean-room HOST_TEST ABI stub for test_rs_lab_menu_v1.c (zero firmware bytes). */
+          #define RS_LEAF_SID             0x50cu
+          #define RS_NLABELS              6u
+          #define RS_LOW_RS_REG_ADDR      0x00117000ULL
+          #define RS_LOW_RS_SENTINEL_MASK 0xffffff00u
+          #define RS_LOW_RS_SENTINEL_VAL  0x4c525300u
+          #define RS_LOW_RS_OFF           0x4c525330u
+          #define RS_LOW_RS_ON            0x4c525331u
+          #define RS_GYRO_REG_ADDR        0x00115980ULL
+          #define RS_GYRO_SENTINEL_MASK   0xffffff00u
+          #define RS_GYRO_SENTINEL_VAL    0x52534700u
+          #define RS_GYRO_OFF             0x52534730u
+          #define RS_GYRO_104             0x52534731u
+          #define RS_GYRO_106             0x52534732u
+          static const u32 RS_ALIASES[5] = { 777u, 778u, 779u, 780u, 781u };
+          EOF
+          compile_and_run test_rs_lab_menu_v1 \
+            -I"${BUILD_DIR}" \
+            "${REPO_ROOT}/tools/tests/test_rs_lab_menu_v1.c"
+
+          # Wave 47 Native Clean-Room C Test Suite (+1 -> 68/68 total incl. 2 pilot-ap C suites)
+          cat > "${BUILD_DIR}/usb_ssd_rec_pool.h" <<'EOF'
+          /* Clean-room HOST_TEST ABI stub for test_usb_ssd_rec_v1.c (zero firmware bytes). */
+          #define USSD_LEAF_SID 0x50du
+          #define USSD_NLABELS  6u
+          static const u32 USSD_ALIASES[5] = { 2299u, 2300u, 2301u, 2302u, 2303u };
+          EOF
+          compile_and_run test_usb_ssd_rec_v1 \
+            -I"${BUILD_DIR}" \
+            "${REPO_ROOT}/tools/tests/test_usb_ssd_rec_v1.c"
+
           # Additional Verified Clean-Room Core, Resolver, Playback & Utility C Suites (+12 -> 64/64 total)
           compile_and_run test_cineei_stubs_v4 \
             "${REPO_ROOT}/tools/src/cineei_logic.c" \
@@ -855,7 +888,7 @@ jobs:
 
           python3 -B -c 'import json, pathlib, sys; c = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); assert "cp" not in c and c.get("cp_patching_allowed") is False; print("PASS: pilot-ap strict AP-only policy guard")' "${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json"
 
-          echo "ALL 66/66 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 68/68 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

@@ -1886,7 +1886,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertIn((lv, des), specs, f"missing readback expectation for L{lv}:{des}")
 
         # Validate every entry strictly for structural clean-room schema, uniqueness & 64-hex SHA-256 digests
-        self.assertEqual(len(specs), 70, f"expected 70 designs (65 L36 + 5 L18), got {len(specs)}")
+        self.assertEqual(len(specs), 72, f"expected 72 designs (67 L36 + 5 L18), got {len(specs)}")
         base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "relptrs", "trees", "pointer_count", "tree_count"}
         opt_36_keys = {"libobj_hooks", "libobj_guards"}
         allowed_18_keys = {"level", "design", "library", "guards", "sites", "section_counts"}
@@ -2181,10 +2181,10 @@ class TestCameraIdentityGate(unittest.TestCase):
                 ok_syn18, msg_syn18 = CIG.verify_raw_readback_guards_and_sites(
                     18, des, syn_raw18, self._parse_readcheck_like_ct6(18, syn_raw18), spec
                 )
-                self.assertTrue(ok_syn18, f"70-design L18 self-consistency failed for {des}: {msg_syn18}")
+                self.assertTrue(ok_syn18, f"72-design L18 self-consistency failed for {des}: {msg_syn18}")
                 verified_69 += 1
 
-        self.assertEqual(verified_69, 70)
+        self.assertEqual(verified_69, 72)
 
         # Real saved L36 midi_fiz_c2_v1 result cross-check (if present locally)
         real_midi = ct6_dir.parents[2] / "camera_private" / "CT6_20261226T182712Z_level36_run_midi_fiz_c2_v1" / "readcheck_result.txt"

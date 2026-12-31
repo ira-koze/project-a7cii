@@ -551,6 +551,43 @@ PROFILES = {
             "tc_jamsync_c2_v1", "freed_vp_c2_v1", "midi_fiz_c2_v1", "instax_print_c2_v1",
         ],
     ),
+    # Wave 46 Opt-In Rolling Shutter Suite Profiles (--lab-lowrs, --rs-gyro, stacked, & Flagship NTSC/PAL + --rs-gyro)
+    "menus-only-lab-lowrs": (
+        COMMON_UI,
+        ["low_rs_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "rs_lab_menu_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "menus-only-lab-lowrs-rs-gyro": (
+        COMMON_UI,
+        ["low_rs_cp_c2_v1", "rs_gyro_rtmd_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "rs_lab_menu_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "multi-lab-ff60p-2f-rs-gyro": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "rs_lab_menu_c2_v1"],
+    ),
+    "multi-pal-rs-gyro": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "rs_lab_menu_c2_v1"],
+    ),
+    # Wave 47 Opt-In Direct External USB-C SSD Movie Recording (--usb-ssd) stacked with Flagship NTSC, PAL, and Low-RS + RS-Gyro
+    "multi-lab-ff60p-2f-rs-gyro-usb-ssd": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1"],
+    ),
+    "multi-pal-usb-ssd": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"],
+        ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "usb_ssd_rec_c2_v1"],
+    ),
+    "menus-only-lab-lowrs-rs-gyro-usb-ssd": (
+        COMMON_UI,
+        ["low_rs_cp_c2_v1", "rs_gyro_rtmd_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
 }
 
 # Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).
@@ -592,6 +629,13 @@ RUNTIME_CP_DMA = {
     "anamorphic_ibis_c2_v1": [(0x001158C0, 64), (0x00C2FF40, 64), (0x00AB7AC0, 64)],
     # Wave 42.0 Target B: 1/12800 s IMX710 Silicon-Safe E-Shutter (4 strictly fenced volatile CP RAM u16 slots: 0x01AA4B4A, 0x01AA4BE2, 0x01AA4BEC, 0x01AA4E00 across 3 64 B lines; 0 B CP cave)
     "motion_lab_c2_v1": [(0x01AA4B40, 64), (0x01AA4BC0, 64), (0x01AA4E00, 64)],
+    # Wave 46.0: Rolling Shutter Lab Menu writes 0x00115980 ('RSG'-sentinel guarded) and 0x00117000 ('LRS'-sentinel guarded; strictly RO on Flagship 0x46460000)
+    "rs_lab_menu_c2_v1": [(0x00115980, 64), (0x00117000, 64)],
+}
+
+# Sentinel-guarded runtime DMA slots that are strictly read-only unless their paired CP engine is loaded in the profile.
+SENTINEL_GUARDED_CP_DMA = {
+    ("rs_lab_menu_c2_v1", 0x00117000): "low_rs_cp_c2_v1",
 }
 
 # Intentional L16 default-state initialization of an L37 menu's own shared CP control register.
@@ -603,6 +647,8 @@ SHARED_CP_CONTROL_INIT = {
     ("ff60p_menu_c2_v1", "ff60p_2e_0821_c2_v1", 0x00117000, 4),
     ("ff60p_menu_c2_v1", "ff60p_2e_v2_c2_v1", 0x00117000, 4),
     ("ff60p_menu_c2_v1", "ff60p_2f_8lane_c2_v1", 0x00117000, 4),
+    ("rs_lab_menu_c2_v1", "low_rs_cp_c2_v1", 0x00117000, 4),
+    ("rs_lab_menu_c2_v1", "rs_gyro_rtmd_cp_c2_v1", 0x00115980, 4),
 }
 
 # Runtime (post-apply) libmpr.so .bss tail state registers (must never overlap any static libmpr.so write/guard or .rela.dyn)
@@ -1348,7 +1394,13 @@ for pname, (mp_list, cp_list, pb_list) in PROFILES.items():
                 print(f"  [{bkey:20s}] .rela.dyn ASLR relocation check -> 0 overlaps")
 
     # Runtime Level 37 cpapp DMA regions vs Level 16 writes (errors) / guards (Put-Back prerequisites)
-    rt = [(d, o, l) for d in pb_list for o, l in RUNTIME_CP_DMA.get(d, [])]
+    cp_set = set(cp_list)
+    rt = [
+        (d, o, l)
+        for d in pb_list
+        for o, l in RUNTIME_CP_DMA.get(d, [])
+        if SENTINEL_GUARDED_CP_DMA.get((d, o)) in (None, *cp_set)
+    ]
     rt_errs, rt_pre = 0, 0
     for i in range(len(rt)):
         d1, o1, l1 = rt[i]

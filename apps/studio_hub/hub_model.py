@@ -36,7 +36,7 @@ TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 396  # Wave 45.3 unified pin set (396 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 406  # Wave 47.0 unified pin set (406 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 246
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -44,6 +44,7 @@ LAB_WAKE_HEAL_ENGINES = frozenset({
     "scope120p",
     "sq240p",
     "og58k_50p",
+    "lowrs",
     "og30p_4k",
     "scope30p_12b",
     "og1080_120p",
@@ -469,6 +470,22 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         requires_mode=("menus-only",),
         pal_only=True,
         ntsc_wake_heal_compatible=False,
+        pal_wake_heal_compatible=True,
+    ),
+    Ff60EngineSpec(
+        id="lowrs",
+        cli_flag="--lab-lowrs",
+        label="Low-Rolling-Shutter FF 4K (9.75 ms) & FF HD (6.50 ms)",
+        badge="Wave 46 · 9.75 ms 4K · 6.50 ms HD · Lab Wake-Heal",
+        target_cpu="CP",
+        summary=(
+            "Full-frame 4K 9.75 ms (23.98/25/29.97/50/59.94p) and full-frame HD 6.50 ms readout with zero "
+            "av-cam/libmpr/DMM patches, toggled live in Image Stabilization → Rolling Shutter Lab "
+            "(requires Menus-Only, works on NTSC & PAL, supports Lab Wake-Heal)."
+        ),
+        requires_mode=("menus-only",),
+        pal_only=False,
+        ntsc_wake_heal_compatible=True,
         pal_wake_heal_compatible=True,
     ),
 )
@@ -1209,6 +1226,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "freed_vp": False,
             "midi_fiz": False,
             "instax_print": False,
+            "rs_gyro": False,
+            "usb_ssd": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1253,6 +1272,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "freed_vp": False,
             "midi_fiz": False,
             "instax_print": False,
+            "rs_gyro": False,
+            "usb_ssd": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1297,6 +1318,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "freed_vp": False,
             "midi_fiz": False,
             "instax_print": False,
+            "rs_gyro": False,
+            "usb_ssd": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1421,6 +1444,8 @@ class SuiteConfig:
     freed_vp: bool = False
     midi_fiz: bool = False
     instax_print: bool = False
+    rs_gyro: bool = False
+    usb_ssd: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1640,6 +1665,10 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--midi-fiz is not valid with mode 'shutter-only'.")
     if cfg.instax_print and cfg.mode == "shutter-only":
         errors.append("--instax-print is not valid with mode 'shutter-only'.")
+    if cfg.rs_gyro and cfg.mode == "shutter-only":
+        errors.append("--rs-gyro is not valid with mode 'shutter-only'.")
+    if cfg.usb_ssd and cfg.mode == "shutter-only":
+        errors.append("--usb-ssd is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -1824,6 +1853,18 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
     if cfg.instax_print:
         warnings.append(
             "Opt-in Wave 44 --instax-print enables Direct Bluetooth Instax Link Instant Printing (Mini / Square / Wide) via native Ver. 2.01 libbsa.so BLE GATT Client + pure-integer .JPG/.ARW encoder + 0-film Dry-Run (G04 #18, 0 NAND / 0 NVRAM)."
+        )
+    if cfg.ff60_engine == "lowrs":
+        warnings.append(
+            "Opt-in Wave 46 --lab-lowrs enables Low-Rolling-Shutter FF 4K 9.75 ms (23.98/25/29.97/50/59.94p) + FF HD 6.50 ms with zero av-cam/libmpr/DMM patches (starts Default-OFF; toggle live in Image Stabilization -> Rolling Shutter Lab; 39/39 hooks covered by Lab Wake-Heal)."
+        )
+    if cfg.rs_gyro:
+        warnings.append(
+            "Opt-in Wave 46 --rs-gyro enables Always-ON Open Gate 3:2 RTMD Vertical Geometry Fix + Minimal-Crop 1.04x/1.06x In-Camera 8-Strip Gyro RS-Skew Warper via Image Stabilization -> Rolling Shutter Lab (0 NAND / 0 NVRAM)."
+        )
+    if cfg.usb_ssd:
+        warnings.append(
+            "Opt-in Wave 47 --usb-ssd enables Direct External USB-C SSD Movie Recording + Live USB-C/PD Probe + exFAT Benchmark + Safe Eject via Setup -> Setup Option -> USB-C SSD Rec (movie-only M4ROOT routing; stills/SD untouched; 0 B RX cave; 0 NAND / 0 NVRAM)."
         )
     if cfg.force_english:
         warnings.append(
@@ -2089,10 +2130,14 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
                     add(19, "play_cinema_compat_c2_v1", "DSP", "sensor_video", "libmpr 24.000p / 2.40:1 / Pro-BR Playback Compat")
             if "play57proxy" not in cfg.disabled_modules:
                 add(19, "play57proxy_c2_v2", "DSP", "sensor_video", "5.7K/6K/6.9K Proxy Redirect & Cross-Codec Reopen Engine")
+        elif cfg.ff60_engine == "lowrs":
+            add(16, "low_rs_cp_c2_v1", "CP", "sensor_video", "Wave 46 Lab Low-Rolling-Shutter FF 4K 9.75 ms & FF HD 6.50 ms cpapp (0 av-cam/libmpr/DMM)")
         elif cfg.ff60_engine == "gate2g":
             add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% FF 4K 50p/60p (8-Lane Native 0x0821)")
         elif cfg.ff60_engine == "gate1":
             add(16, "ff60p_base_c2_v1", "CP", "sensor_video", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
+        if cfg.rs_gyro:
+            add(16, "rs_gyro_rtmd_cp_c2_v1", "CP", "sensor_video", "Opt-In Wave 46 Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x 8-Strip Gyro RS-Skew Warper")
 
         if "markers_og" not in cfg.disabled_modules:
             add(19, "markers_og_c2_v1", "AP", "monitoring_optics", "Open Gate & CinemaScope Shooting Markers + Free Grids")
@@ -2158,6 +2203,8 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         add(16, "ff60p_2f_8lane_c2_v1", "CP", "sensor_video", "Gate 2G v2 100% Full-Frame 4K 50p/60p (8-Lane Native 0x0821)")
     elif cfg.ff60_engine == "gate1":
         add(16, "ff60p_base_c2_v1", "CP", "sensor_video", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
+    if cfg.rs_gyro:
+        add(16, "rs_gyro_rtmd_cp_c2_v1", "CP", "sensor_video", "Opt-In Wave 46 Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x 8-Strip Gyro RS-Skew Warper")
 
     if "markers_og" not in cfg.disabled_modules:
         add(19, "markers_og_c2_v1", "AP", "monitoring_optics", "Full Open Gate 3:2 & 2.40:1 Shooting Markers + Free Grids")
@@ -2383,6 +2430,10 @@ def _append_cinema_lab_tail(
         raw.append((37, "midi_fiz_c2_v1", "AP", "ergonomics", "Opt-In Wave 43 Zero-Motor USB-C MIDI / HID Cinema FIZ Deck (snd-usbmidi-lib + usbhid, G04 #17)"))
     if cfg.instax_print:
         raw.append((37, "instax_print_c2_v1", "AP", "color_stills", "Opt-In Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide, libbsa.so BLE GATT, G04 #18)"))
+    if cfg.ff60_engine == "lowrs" or cfg.rs_gyro:
+        raw.append((37, "rs_lab_menu_c2_v1", "AP", "sensor_video", "Opt-In Wave 46 Native Rolling Shutter Lab Menu (Tab 2 Image Stabilization G10, didx=0x0164)"))
+    if cfg.usb_ssd:
+        raw.append((37, "usb_ssd_rec_c2_v1", "AP", "sensor_video", "Opt-In Wave 47 Direct External USB-C SSD Movie Recording + Probe + exFAT Benchmark + Safe Eject (Tab 7 G13, didx=0x045E)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:
@@ -2481,6 +2532,10 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--midi-fiz")
         if cfg.instax_print:
             argv.append("--instax-print")
+        if cfg.rs_gyro:
+            argv.append("--rs-gyro")
+        if cfg.usb_ssd:
+            argv.append("--usb-ssd")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2594,6 +2649,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "freed_vp",
         "midi_fiz",
         "instax_print",
+        "rs_gyro",
+        "usb_ssd",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2650,6 +2707,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "freed_vp": False,
         "midi_fiz": False,
         "instax_print": False,
+        "rs_gyro": False,
+        "usb_ssd": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2711,6 +2770,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         freed_vp=bool_vals["freed_vp"],
         midi_fiz=bool_vals["midi_fiz"],
         instax_print=bool_vals["instax_print"],
+        rs_gyro=bool_vals["rs_gyro"],
+        usb_ssd=bool_vals["usb_ssd"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

@@ -67,7 +67,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 116-builder DAG covering all 164 unique CUSTOM_PINS designs (396/396 pins).
+# Authoritative 119-builder DAG covering all 168 unique CUSTOM_PINS designs (406/406 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -215,6 +215,12 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     # Wave 45 — /tmp_wbshd RAM Super-Loader & Standalone Opt-In BKID Sanitizer (--heal-bkid)
     (1, "build_super_loader_v1.py", ["super_loader_c2_v1"]),
     (1, "build_heal_bkid_v1.py", ["heal_bkid_c2_v1"]),
+    # Wave 46 — Opt-In Rolling Shutter Suite (Lab Low-RS 9.75 ms FF 4K / 6.50 ms FF HD, Open Gate RTMD + 8-Strip Gyro RS-Skew Warper, & Rolling Shutter Lab Menu)
+    (1, "build_low_rs_cp_v1.py", ["low_rs_cp_c2_v1"]),
+    (1, "build_rs_gyro_rtmd_v1.py", ["rs_gyro_rtmd_cp_c2_v1"]),
+    (1, "build_rs_lab_menu_v1.py", ["rs_lab_menu_c2_v1"]),
+    # Wave 47 — Opt-In Direct External USB-C SSD Movie Recording + Live Probe + exFAT Benchmark + Safe Eject (--usb-ssd)
+    (1, "build_usb_ssd_rec_v1.py", ["usb_ssd_rec_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [

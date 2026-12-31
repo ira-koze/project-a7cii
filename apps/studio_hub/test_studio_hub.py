@@ -1182,7 +1182,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
             ):
                 self.assertIn(k, ws)
-            self.assertEqual(ws["helpers_expected"], 396)
+            self.assertEqual(ws["helpers_expected"], 406)
             self.assertEqual(
                 ws["expected_bodydata_sha256"],
                 "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
@@ -2274,6 +2274,157 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for _key, flag, design in frontier_flags:
             self.assertIn(design, max_designs)
             self.assertIn(flag, plan_max["command"]["argv"])
+
+        # Wave 46 Rolling Shutter Suite: --lab-lowrs, --rs-gyro, and stacked --lab-lowrs --rs-gyro
+        # 1. --lab-lowrs on menus-only (NTSC & PAL) with Lab Wake-Heal (60 steps) and without (59 steps); refused on multi
+        for is_pal in (False, True):
+            st_lrs, plan_lrs = self._json(
+                "POST",
+                "/api/plan",
+                {"mode": "menus-only", "pal": is_pal, "ff60_engine": "lowrs", "wake_heal": True},
+                headers=auth,
+            )
+            self.assertEqual(st_lrs, 200, msg=plan_lrs)
+            self.assertTrue(plan_lrs["wake_heal"]["active"])
+            self.assertTrue(plan_lrs["wake_heal"]["is_lab_wake_heal"])
+            self.assertEqual(plan_lrs["total_steps"], 60)
+            lrs_designs = [s["design"] for s in plan_lrs["steps"]]
+            self.assertIn("low_rs_cp_c2_v1", lrs_designs)
+            self.assertEqual(lrs_designs.count("rs_lab_menu_c2_v1"), 1)
+            self.assertIn("cp_wake_heal_lab_c2_v1", lrs_designs)
+            self.assertNotIn("dmmwb4688_c2_v1", lrs_designs)
+            self.assertNotIn("ff60p_menu_c2_v1", lrs_designs)
+            self.assertNotIn("ff60p_base_c2_v1", lrs_designs)
+            self.assertIn("--lab-lowrs", plan_lrs["command"]["argv"])
+
+        st_lrs_nowh, plan_lrs_nowh = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "lowrs", "wake_heal": False},
+            headers=auth,
+        )
+        self.assertEqual(st_lrs_nowh, 200, msg=plan_lrs_nowh)
+        self.assertEqual(plan_lrs_nowh["total_steps"], 59)
+        self.assertIn("--no-wake-heal", plan_lrs_nowh["command"]["argv"])
+
+        st_lrs_bad, _ = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": False, "ff60_engine": "lowrs", "wake_heal": False},
+            headers=auth,
+        )
+        self.assertEqual(st_lrs_bad, 400)
+
+        # 2. --rs-gyro on Flagship NTSC (71 -> 73 steps) and PAL, and refused on shutter-only
+        st_rsg, plan_rsg = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": True, "rs_gyro": True},
+            headers=auth,
+        )
+        self.assertEqual(st_rsg, 200, msg=plan_rsg)
+        self.assertEqual(plan_rsg["total_steps"], 73)
+        rsg_designs = [s["design"] for s in plan_rsg["steps"]]
+        self.assertIn("rs_gyro_rtmd_cp_c2_v1", rsg_designs)
+        self.assertEqual(rsg_designs.count("rs_lab_menu_c2_v1"), 1)
+        self.assertIn("cp_wake_heal_c2_v1", rsg_designs)
+        self.assertIn("--rs-gyro", plan_rsg["command"]["argv"])
+
+        st_rsg_pal, plan_rsg_pal = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": True, "ff60_engine": "gate1", "wake_heal": True, "rs_gyro": True},
+            headers=auth,
+        )
+        self.assertEqual(st_rsg_pal, 200, msg=plan_rsg_pal)
+        rsg_pal_designs = [s["design"] for s in plan_rsg_pal["steps"]]
+        self.assertIn("rs_gyro_rtmd_cp_c2_v1", rsg_pal_designs)
+        self.assertEqual(rsg_pal_designs.count("rs_lab_menu_c2_v1"), 1)
+        self.assertIn("cp_wake_heal_pal_c2_v1", rsg_pal_designs)
+
+        st_rsg_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "rs_gyro": True}, headers=auth)
+        self.assertEqual(st_rsg_sh, 400)
+
+        # 3. Stacked --lab-lowrs + --rs-gyro on menus-only (61 steps; rs_lab_menu_c2_v1 deduplicated ONCE)
+        st_stack, plan_stack = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "lowrs", "wake_heal": True, "rs_gyro": True},
+            headers=auth,
+        )
+        self.assertEqual(st_stack, 200, msg=plan_stack)
+        self.assertEqual(plan_stack["total_steps"], 61)
+        stack_designs = [s["design"] for s in plan_stack["steps"]]
+        self.assertIn("low_rs_cp_c2_v1", stack_designs)
+        self.assertIn("rs_gyro_rtmd_cp_c2_v1", stack_designs)
+        self.assertEqual(stack_designs.count("rs_lab_menu_c2_v1"), 1)
+        self.assertIn("cp_wake_heal_lab_c2_v1", stack_designs)
+        self.assertNotIn("ff60p_menu_c2_v1", stack_designs)
+        self.assertIn("--lab-lowrs", plan_stack["command"]["argv"])
+        self.assertIn("--rs-gyro", plan_stack["command"]["argv"])
+
+        # Wave 47 Direct External USB-C SSD Movie Recording (--usb-ssd): standalone, Flagship NTSC/PAL, stacked w/ Low-RS + RS-Gyro, refused on shutter-only
+        st_ssd_ntsc, plan_ssd_ntsc = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": True, "usb_ssd": True},
+            headers=auth,
+        )
+        self.assertEqual(st_ssd_ntsc, 200, msg=plan_ssd_ntsc)
+        self.assertEqual(plan_ssd_ntsc["total_steps"], 72)
+        ssd_ntsc_designs = [s["design"] for s in plan_ssd_ntsc["steps"]]
+        self.assertEqual(ssd_ntsc_designs.count("usb_ssd_rec_c2_v1"), 1)
+        self.assertIn("cp_wake_heal_c2_v1", ssd_ntsc_designs)
+        self.assertIn("--usb-ssd", plan_ssd_ntsc["command"]["argv"])
+
+        st_ssd_pal, plan_ssd_pal = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": True, "ff60_engine": "gate1", "wake_heal": True, "usb_ssd": True},
+            headers=auth,
+        )
+        self.assertEqual(st_ssd_pal, 200, msg=plan_ssd_pal)
+        self.assertEqual(plan_ssd_pal["total_steps"], 72)
+        ssd_pal_designs = [s["design"] for s in plan_ssd_pal["steps"]]
+        self.assertEqual(ssd_pal_designs.count("usb_ssd_rec_c2_v1"), 1)
+        self.assertIn("cp_wake_heal_pal_c2_v1", ssd_pal_designs)
+        self.assertIn("--usb-ssd", plan_ssd_pal["command"]["argv"])
+
+        st_ssd_fg_stack, plan_ssd_fg_stack = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "multi", "pal": False, "ff60_engine": "gate2g", "wake_heal": True, "rs_gyro": True, "usb_ssd": True},
+            headers=auth,
+        )
+        self.assertEqual(st_ssd_fg_stack, 200, msg=plan_ssd_fg_stack)
+        self.assertEqual(plan_ssd_fg_stack["total_steps"], 74)
+        ssd_fg_designs = [s["design"] for s in plan_ssd_fg_stack["steps"]]
+        self.assertIn("rs_gyro_rtmd_cp_c2_v1", ssd_fg_designs)
+        self.assertEqual(ssd_fg_designs.count("rs_lab_menu_c2_v1"), 1)
+        self.assertEqual(ssd_fg_designs.count("usb_ssd_rec_c2_v1"), 1)
+        self.assertIn("--rs-gyro", plan_ssd_fg_stack["command"]["argv"])
+        self.assertIn("--usb-ssd", plan_ssd_fg_stack["command"]["argv"])
+
+        st_ssd_lrs_stack, plan_ssd_lrs_stack = self._json(
+            "POST",
+            "/api/plan",
+            {"mode": "menus-only", "pal": False, "ff60_engine": "lowrs", "wake_heal": True, "rs_gyro": True, "usb_ssd": True},
+            headers=auth,
+        )
+        self.assertEqual(st_ssd_lrs_stack, 200, msg=plan_ssd_lrs_stack)
+        self.assertEqual(plan_ssd_lrs_stack["total_steps"], 62)
+        ssd_lrs_designs = [s["design"] for s in plan_ssd_lrs_stack["steps"]]
+        self.assertIn("low_rs_cp_c2_v1", ssd_lrs_designs)
+        self.assertIn("rs_gyro_rtmd_cp_c2_v1", ssd_lrs_designs)
+        self.assertEqual(ssd_lrs_designs.count("rs_lab_menu_c2_v1"), 1)
+        self.assertEqual(ssd_lrs_designs.count("usb_ssd_rec_c2_v1"), 1)
+        self.assertIn("cp_wake_heal_lab_c2_v1", ssd_lrs_designs)
+        self.assertIn("--lab-lowrs", plan_ssd_lrs_stack["command"]["argv"])
+        self.assertIn("--rs-gyro", plan_ssd_lrs_stack["command"]["argv"])
+        self.assertIn("--usb-ssd", plan_ssd_lrs_stack["command"]["argv"])
+
+        st_ssd_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "usb_ssd": True}, headers=auth)
+        self.assertEqual(st_ssd_sh, 400)
 
         # Ver. 2.01 5760x2400 12-bit PAL 50p silicon truth (zero pre-research 5760x3240 claims)
         for p in (HERE / "hub_model.py", HERE / "README.md", HERE / "static" / "index.html", HERE / "static" / "app.js"):
@@ -3759,7 +3910,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         # 5. Dynamic setup_workspace PROFILES total_steps denominators (not hardcoded 101/62)
         dummy_bd = Path(self._tmpdir.name) / "BODYDATA_DYN.DAT"
         dummy_bd.write_bytes(b"TEST")
-        expected_setup = {'all': 115, 'flagship': 72, 'menus-only': 62, 'shutter-only': 1}
+        expected_setup = {'all': 119, 'flagship': 72, 'menus-only': 62, 'shutter-only': 1}
         for prof, exp_n in expected_setup.items():
             self.assertEqual(S._dynamic_setup_total_steps(prof), exp_n, msg=prof)
         self.assertEqual(S._dynamic_telemetry_total_steps("NTSC"), 58)

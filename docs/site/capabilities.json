@@ -29,9 +29,9 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 70,
-    "camera_tested": 34,
-    "emulator_verified": 26,
+    "total": 72,
+    "camera_tested": 40,
+    "emulator_verified": 22,
     "lab_rd": 10
   },
   "capabilities": [
@@ -497,7 +497,7 @@
       "id": "raw-nr-stack-and-cinemadng-14b",
       "name": "RAW stacking and CinemaDNG",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -508,7 +508,7 @@
         "tools/cinema_dng_packager.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "RAW stacking and CinemaDNG",
       "summary": "Stack RAW bursts in camera into one .DNG for low-light and astro noise reduction, exposure-bracket HDR, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging."
     },
@@ -728,7 +728,7 @@
       "id": "sd-session-snapshot-2s-slate-mobile-remote",
       "name": "Remote control and snapshots",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 31",
@@ -738,7 +738,7 @@
         "apps/bridge/static/remote.html"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_SESSION_SNAPSHOT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Remote control and snapshots",
       "summary": "Control the camera over Wi-Fi and store two session profiles on an SD card."
     },
@@ -838,7 +838,7 @@
       "id": "beat-fuji-sooc-mist-chrome",
       "name": "Mist and color recipes",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -848,7 +848,7 @@
         "tools/sooc_recipe_studio.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE38_MELANIN_CINEMA_AND_UPRIGHT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Mist and color recipes",
       "summary": "Add soft highlights or richer colors to JPEGs while saving a clean copy. Build recipes in Studio Hub."
     },
@@ -1157,7 +1157,7 @@
       "id": "optical-qr-sync-and-crew-qr",
       "name": "QR timecode and slate sync",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1169,7 +1169,7 @@
         "tools/qr_labs_gen.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE39_USB_MIC_AND_QR_LABS.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "QR timecode and slate sync",
       "summary": "Scan a QR code to sync timecode and slate details, or display a code for the crew."
     },
@@ -1177,7 +1177,7 @@
       "id": "native-hw-srt-and-browser-monitor",
       "name": "Wireless video monitoring",
       "category": "monitoring",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1188,7 +1188,7 @@
         "tools/tests/test_srt_stream_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE39_SRT_AND_ANAMORPHIC_IBIS.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Wireless video monitoring",
       "summary": "Send video to OBS or VLC over SRT, or watch a PIN-protected live view in a browser."
     },
@@ -1284,7 +1284,7 @@
       "id": "auto-mode-electronic-shutter",
       "name": "Electronic shutter in AUTO mode",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 45.3",
@@ -1292,9 +1292,44 @@
         "tools/builders/build_auto_eshutter_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Electronic shutter in AUTO mode",
       "summary": "Use Electronic Shutter and Silent Mode in AUTO mode while keeping Flash and Long Exposure NR safeguards intact."
+    },
+    {
+      "id": "rolling-shutter-lab-lowrs-gyro",
+      "name": "Low rolling shutter & gyro skew control",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 46",
+      "source_files": [
+        "tools/src/low_rs_cp_drv.c",
+        "tools/src/rs_gyro_rtmd_drv.c",
+        "tools/src/rs_lab_menu_block.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Low rolling shutter & gyro skew control",
+      "summary": "Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and apply subtle in-camera gyro skew correction."
+    },
+    {
+      "id": "direct-usb-c-ssd-recording",
+      "name": "Direct USB-C SSD recording",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 47",
+      "source_files": [
+        "tools/src/usb_ssd_rec_core.h",
+        "tools/src/usb_ssd_rec_block.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Direct USB-C SSD recording",
+      "summary": "Record movie clips straight to an external USB-C solid-state drive with built-in drive probing, write-speed benchmarking, automatic clip flushing, and safe eject while keeping stills on internal SD."
     }
   ],
   "wave32_parity_blueprints": [
@@ -1335,5 +1370,5 @@
     }
   ],
   "release": "v45.2",
-  "updated": "2026-12-30"
+  "updated": "2026-12-31"
 }

@@ -582,6 +582,18 @@ CUSTOM_PINS = {
     (17, "heal_bkid_c2_v1"): "632212e25dbe4a12d972d2e7da2288cbb0114a6d448ef3b46d88ac4b00543ade",
     (17, "precap_ts_cp_c2_v1"):              "89c20dcaa2070b002619c7bc1aa0d3a466faa41d8eb91e2dbafa196440195a43",
     (37, "super_loader_c2_v1"): "cafbfa2480196e3853e6325f3d09a50ccca69d81fa278f37484336f6026322af",
+    # Wave 46.0: Opt-In Rolling Shutter Suite — Lab Low-RS 9.75 ms FF 4K / 6.50 ms FF HD (--lab-lowrs), Open Gate RTMD Vertical Fix & 1.04x/1.06x 8-Strip Gyro RS-Skew Warper (--rs-gyro), & Native Rolling Shutter Lab Menu (Tab 2 G10 didx=0x0164)
+    (16, "low_rs_cp_c2_v1"):                "d6b3e7c77104801df3c17cf9f1b16e4fd9c47f0079815bbb8303ef2991b81ad7",
+    (17, "low_rs_cp_c2_v1"):                "e6d39cd7d6febbb800fd13618fab16916c5e2d640a963688b97995a623d0e09d",
+    (16, "rs_gyro_rtmd_cp_c2_v1"):          "df9a89ee420d4e12f93f1984569f0c8a470a659fd593e1fef053e731b9cd35bc",
+    (17, "rs_gyro_rtmd_cp_c2_v1"):          "00c9ef823bd7f3aafb259aa355147ac787efbe2185732cdc3abf64b949457537",
+    (36, "rs_lab_menu_c2_v1"):              "9316ae476364a8ba54e8c448188ef3e14ece31010bb559520afbd3c97b2c1491",
+    (37, "rs_lab_menu_c2_v1"):              "553280dc7ac6b56c0c4ab7bc6c356ae4024c187f1472e44b7dcc1b0e42472ccb",
+    (38, "rs_lab_menu_c2_v1"):              "fc0c80617be00e02d010cc853034cb0cc8df05ae8eecb742c5b7bd7dfad18258",
+    # Wave 47.0: Opt-In Direct External USB-C SSD Movie Recording + Live USB-C/PD Probe + exFAT Benchmark + Safe Eject (--usb-ssd, Tab 7 G13 didx=0x045E, 0 B RX cave, 0 NAND/NVRAM)
+    (36, "usb_ssd_rec_c2_v1"):              "c9fa779992a93803171895fcc691edaa72cb3629564685e2c3f9c986b04c9acd",
+    (37, "usb_ssd_rec_c2_v1"):              "12d44f367eb8d57ab3722ee08cab7adf214b01371e92d3122560997867a2677c",
+    (38, "usb_ssd_rec_c2_v1"):              "84c21b814275c411c8159fcb6c5bd5a87c15c07d1b16bf03766fdd58d899a184",
 }
 
 
@@ -769,6 +781,7 @@ LAB_WAKE_HEAL_FLAGS = (
     "lab_scope120p",
     "lab_sq240p",
     "lab_58k_50p",
+    "lab_lowrs",
     "lab_og30p_4k",
     "lab_scope30p_12b",
     "lab_og1080_120p",
@@ -807,7 +820,7 @@ def _wake_heal_family(args) -> str | None:
         for k in (
             "lab_ff60p", "lab_ff60p_og32", "lab_pal50_ff", "lab_ff60p_2a", "lab_ff60p_dual",
             "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_baseline",
-            "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_58k_50p", "lab_og1080_hfr", "lab_og1080_120p",
+            "highfps_scope", "lab_scope120p", "lab_allfps", "lab_6k30p_scope", "lab_sq240p", "lab_58k_50p", "lab_lowrs", "lab_og1080_hfr", "lab_og1080_120p",
             "lab_gate3_pal50", "lab_og30p_4k", "lab_scope30p_12b", "lab_raw_video",
         )
     )
@@ -848,10 +861,10 @@ def validate_cli_args(args) -> None:
             "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo",
             "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs",
             "srt_monitor", "anamorphic_ibis", "tc_jamsync", "freed_vp", "midi_fiz",
-            "instax_print", "unfilter_lens", "arcade", "af_spot",
+            "instax_print", "rs_gyro", "usb_ssd", "unfilter_lens", "arcade", "af_spot",
             "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
             "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f",
-            "lab_ff60p_og32", "lab_ff60p_baseline", "lab_wake_heal",
+            "lab_ff60p_og32", "lab_ff60p_baseline", "lab_lowrs", "lab_wake_heal",
         ):
             if getattr(args, bad_flag, False):
                 raise SystemExit(
@@ -902,6 +915,8 @@ def validate_cli_args(args) -> None:
     lab_scope30p_12b = bool(getattr(args, "lab_scope30p_12b", False))
     lab_58k_50p = bool(getattr(args, "lab_58k_50p", False))
     lab_raw_video = bool(getattr(args, "lab_raw_video", False))
+    lab_lowrs = bool(getattr(args, "lab_lowrs", False))
+    rs_gyro = bool(getattr(args, "rs_gyro", False))
     if highfps_scope and args.mode != "menus-only":
         raise SystemExit(
             "--highfps-scope (Mode A S35 4K 2.4:1 @ 50p/60p) requires --mode menus-only "
@@ -979,9 +994,15 @@ def validate_cli_args(args) -> None:
             "requires --mode menus-only (recommended) or --mode multi "
             "(raw_video_cp_c2_v1 uses opt-in Lab CP tail 0x00C2F5C0..0x00C2F798; legacy 4k/5.7k/6.9k CP caves occupy 0x00c2f5c0). Nothing was sent."
         )
-    if int(highfps_scope) + int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_sq240p) + int(lab_58k_50p) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b) + int(lab_raw_video) > 1:
+    if lab_lowrs and args.mode != "menus-only":
         raise SystemExit(
-            "--highfps-scope, --lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, and --lab-raw-video share "
+            "--lab-lowrs (Wave 46 Lab Low-Rolling-Shutter FF 4K 9.75 ms + FF HD 6.50 ms: low_rs_cp_c2_v1 + rs_lab_menu_c2_v1) "
+            "requires --mode menus-only "
+            "(low_rs_cp_c2_v1 uses cpapp RX cave 0x00C2F400..0x00C2FD04 and mailbox 0x00117000; ZERO av-cam/libmpr/DMM patches needed). Nothing was sent."
+        )
+    if int(highfps_scope) + int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_sq240p) + int(lab_58k_50p) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b) + int(lab_raw_video) + int(lab_lowrs) > 1:
+        raise SystemExit(
+            "--highfps-scope, --lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, --lab-raw-video, and --lab-lowrs share "
             "cpapp RX cave 0x00c2f400..0x00c2fd64 and are mutually exclusive. Nothing was sent."
         )
     lab_pal50   = bool(getattr(args, "lab_pal50_ff", False))
@@ -997,13 +1018,13 @@ def validate_cli_args(args) -> None:
     use_ff60p = lab_ff60p or lab_og32
     active_labs = (
         int(highfps_scope) + int(lab_scope120p) + int(lab_allfps) + int(lab_6k30p_scope) + int(lab_sq240p) + int(lab_58k_50p) + int(lab_og1080_hfr) + int(lab_og1080_120p) + int(lab_gate3_pal50) + int(lab_og30p_4k) + int(lab_scope30p_12b)
-        + int(lab_raw_video)
+        + int(lab_raw_video) + int(lab_lowrs)
         + int(lab_pal50) + int(use_ff60p) + int(lab_2a) + int(lab_dual)
         + int(lab_2d) + int(lab_2d_4336) + int(lab_2e) + int(lab_2f) + int(lab_base)
     )
     if active_labs > 1:
         raise SystemExit(
-            "Opt-in Lab R&D flags --highfps-scope, --lab-raw-video, --lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, "
+            "Opt-in Lab R&D flags --highfps-scope, --lab-raw-video, --lab-lowrs, --lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-og1080-hfr, --lab-og1080-120p, --lab-gate3-pal50, --lab-og30p-4k, --lab-scope30p-12b, "
             "--lab-pal50-ff, --lab-ff60p/--lab-ff60p-og32, --lab-ff60p-2f, --lab-ff60p-2e, --lab-ff60p-2d, --lab-ff60p-2d-4336, "
             "--lab-ff60p-2a, --lab-ff60p-dual, and --lab-ff60p-baseline share cpapp RX cave 0x00c2f400..0x00c2fd64 "
             "and are mutually exclusive. Nothing was sent."
@@ -1022,7 +1043,7 @@ def validate_cli_args(args) -> None:
         if not _is_lab_wake_heal_eligible(args):
             raise SystemExit(
                 "--lab-wake-heal (cp_wake_heal_lab_c2_v1) is strictly valid with --mode menus-only and one of "
-                "--lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-og30p-4k, --lab-scope30p-12b, --lab-og1080-120p, --lab-og1080-hfr, or --pal --lab-gate3-pal50 "
+                "--lab-scope120p, --lab-allfps, --lab-6k30p-scope, --lab-sq240p, --lab-58k-50p, --lab-lowrs, --lab-og30p-4k, --lab-scope30p-12b, --lab-og1080-120p, --lab-og1080-hfr, or --pal --lab-gate3-pal50 "
                 "(Flagship --mode multi uses proven cp_wake_heal[_pal]_c2_v1 automatically). Nothing was sent."
             )
         if args.no_xpan:
@@ -1083,6 +1104,10 @@ def validate_cli_args(args) -> None:
         raise SystemExit("--midi-fiz is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "instax_print", False) and args.mode == "shutter-only":
         raise SystemExit("--instax-print is not valid with --mode shutter-only. Nothing was sent.")
+    if rs_gyro and args.mode == "shutter-only":
+        raise SystemExit("--rs-gyro is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "usb_ssd", False) and args.mode == "shutter-only":
+        raise SystemExit("--usb-ssd is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "unfilter_lens", False) and args.mode == "shutter-only":
         raise SystemExit("--unfilter-lens is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "arcade", False) and args.mode == "shutter-only":
@@ -1165,6 +1190,13 @@ def validate_cli_args(args) -> None:
 
 def lab_rd_banner(args) -> str | None:
     """Return a concise Lab R&D warning banner if any --lab-* opt-in flag is active."""
+    if getattr(args, "lab_lowrs", False):
+        return (
+            "[OPT-IN LAB R&D — WAVE 46 LOW-ROLLING-SHUTTER FF 4K 9.75 ms & FF HD 6.50 ms (0E/0W ORACLE, 0 AV-CAM/LIBMPR/DMM)] "
+            "low_rs_cp_c2_v1 (RX 0x00C2F400..0x00C2FD04, mbox 0x00117000 'LRS0'/'LRS1') + rs_lab_menu_c2_v1 (Tab 2 Image Stabilization -> Rolling Shutter Lab) active: "
+            "Default-OFF (100% stock passthrough until enabled in Rolling Shutter Lab); 9.75 ms FF 4K (23.98/25/29.97/50/59.94p) + 6.50 ms FF HD. "
+            "39/39 hooks covered by Universal Lab Wake-Heal (NTSC & PAL); FF60p menu excluded cleanly. 100% volatile RAM; battery pull restores 100% stock."
+        )
     if getattr(args, "lab_58k_50p", False):
         return (
             "[OPT-IN LAB R&D — WAVE 35 5.8K (5760x2400) 12-BIT UNBINNED PAL 50p + FF 3.5K OVERSAMPLED 1080p 50/59.94p (0E/0W ORACLE)] "
@@ -1310,6 +1342,17 @@ def lab_preflight_checklist(args, family: str = "NTSC") -> str | None:
     """Return a high-visibility pre-flight safety checklist for opt-in Lab R&D runs."""
     proxy_auto = not getattr(args, "no_proxy_autogate", False)
     border = "=" if proxy_auto else "!"
+    if getattr(args, "lab_lowrs", False):
+        return "\n".join([
+            border * 78,
+            f"  PRE-FLIGHT CHECKLIST -- --lab-lowrs (Wave 46 FF 4K 9.75 ms / FF HD 6.50 ms Low-RS, {family})",
+            "-" * 78,
+            "  1. Starts Default-OFF ('LRS0' stock passthrough). Enable live in MENU -> Shooting -> Image Stabilization -> Rolling Shutter Lab.",
+            "  2. Uses ZERO av-cam.bin, libmpr.so, or DMM patches; standard Sony 4K (23.98/25/29.97/50/59.94p) & HD playback stay 100% native.",
+            "  3. Universal Lab Wake-Heal keeps all 39/39 CP hooks alive across sleep/power-off in NTSC & PAL",
+            "     (pass --no-wake-heal to disable); battery pull (10 s) always restores 100% stock.",
+            border * 78,
+        ])
     if getattr(args, "lab_58k_50p", False):
         p_lines = (
             [
@@ -1471,6 +1514,8 @@ def _recommended_setup_profile(args) -> str:
         or getattr(args, "freed_vp", False)
         or getattr(args, "midi_fiz", False)
         or getattr(args, "instax_print", False)
+        or getattr(args, "rs_gyro", False)
+        or getattr(args, "usb_ssd", False)
         or getattr(args, "af_spot", False)
         or getattr(args, "pro_bitrate", False)
         or getattr(args, "precap", False)
@@ -1480,6 +1525,7 @@ def _recommended_setup_profile(args) -> str:
         or getattr(args, "lab_6k30p_scope", False)
         or getattr(args, "lab_sq240p", False)
         or getattr(args, "lab_58k_50p", False)
+        or getattr(args, "lab_lowrs", False)
         or getattr(args, "unlock_lang", False)
         or getattr(args, "force_english", False)
         or getattr(args, "unfilter_lens", False)
@@ -1754,6 +1800,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--freed-vp", action="store_true", help="Opt-in Wave 43 Native FreeD D1 60Hz Virtual Production Camera Tracker (LAN UDP :40000) + SMPTE RIS camdkit Lens Sidecar Logger (freed_vp_c2_v1 L37 0x026D, G04 #16, 0 NAND, 0 NVRAM)")
     ap.add_argument("--midi-fiz", action="store_true", help="Opt-in Wave 43 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck: velocity-damped Focus/Iris/ISO/Shutter/WB/REC + A-B Hard Stops via Ver. 2.01 USB-MIDI kmods (midi_fiz_c2_v1 L37 0x0319, G04 #17, 0 NAND, 0 NVRAM)")
     ap.add_argument("--instax-print", action="store_true", help="Opt-in Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide): native Ver. 2.01 libbsa.so BLE GATT Client + pure-integer .JPG/.ARW JPEG encoder + 0-film Dry-Run (instax_print_c2_v1 L37 0x02A8, G04 #18, 0 NAND, 0 NVRAM)")
+    ap.add_argument("--rs-gyro", action="store_true", help="Opt-in Wave 46 Always-ON Open Gate 3:2 RTMD Vertical Geometry Fix + Minimal-Crop 1.04x/1.06x In-Camera 8-Strip Gyro RS-Skew Warper (rs_gyro_rtmd_cp_c2_v1 L16 + rs_lab_menu_c2_v1 L37; valid on --mode multi & --mode menus-only incl. stacked with --lab-lowrs, 0 NAND, 0 NVRAM)")
+    ap.add_argument("--usb-ssd", action="store_true", help="Opt-in Wave 47 Direct External USB-C SSD Movie Recording + Live USB-C/PD Probe + exFAT Benchmark + Safe Eject (usb_ssd_rec_c2_v1 L37, Tab 7 Setup Option G13 Item [8] 0x045E; movie-only M4ROOT RW .got.plt routing, stills/SD isolated, stackable with Flagship/PAL/--lab-lowrs/--rs-gyro/Wake-Heal, 0 B RX cave, 0 NAND, 0 NVRAM)")
     ap.add_argument("--no-wake-heal", action="store_true", help="Skip RAM-only CP Wake-Heal (Flagship cp_wake_heal[_pal]_c2_v1 OR Wave 30 Universal Lab cp_wake_heal_lab_c2_v1; required when combining --af-spot)")
     ap.add_argument("--lab-wake-heal", action="store_true", help="Explicit alias enabling Wave 30 Universal Lab Wake-Heal (cp_wake_heal_lab_c2_v1; default-ON on compatible --mode menus-only Lab modes unless --no-wake-heal is passed)")
     ap.add_argument("--af-spot", action="store_true", help="Opt-in Wave 24 Custom Spot AF Box XS/XL & Cinema Bars (af_spot_custom_{cp,reticle,menu}_c2_v1, Slot #20; pass --no-wake-heal on Flagship 2F/PAL or Lab modes)")
@@ -1765,6 +1813,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--lab-6k30p-scope", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC): Wave 31 12-Bit Unbinned 6K (5760x2400) 2.40:1 CinemaScope @ 29.97p (+12.234 ms, dmmwb4688 + play57proxy_c2_v2 + Lab Wake-Heal; PRE-FLIGHT: Proxy Recording = OFF)")
     ap.add_argument("--lab-sq240p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 32 True 239.76p 10x NTSC (1280x544) & 200p 8x PAL (1280x720) V-ROI S&Q + Normal Slow-Mo at 0 overclock + S&Q 10-bit 4:2:2 (sq240p_cp + sq240p_file + Lab Wake-Heal; PRE-FLIGHT: Proxy Recording = OFF)")
     ap.add_argument("--lab-58k-50p", action="store_true", help="Opt-in Lab R&D (--mode menus-only --pal): Wave 35 5.8K (5760x2400) 12-Bit Unbinned PAL 50p (T_ro=18.942 ms <= 19.2 ms, 0E/0W Oracle) + FF 3.5K Oversampled 1080p 50/59.94p (og58k_50p_cp + og58k_50p_file + dmmwb4688 + play57proxy + Lab Wake-Heal)")
+    ap.add_argument("--lab-lowrs", action="store_true", help="Opt-in Lab R&D (--mode menus-only, NTSC & PAL): Wave 46 Low-Rolling-Shutter FF 4K 9.75 ms (23.98/25/29.97/50/59.94p) + FF HD 6.50 ms engine (low_rs_cp_c2_v1 + rs_lab_menu_c2_v1 + Lab Wake-Heal; ZERO av-cam/libmpr/DMM patches)")
     ap.add_argument("--lab-og1080-hfr", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 24 1080p 3:2 Open Gate (1920x1280) @ 50p / 59.94p / 100p PAL (og1080_hfr_cp + og1080_hfr_file)")
     ap.add_argument("--lab-og1080-120p", action="store_true", help="Opt-in Lab R&D (--mode menus-only): Wave 32 Dual-Geometry 1080p 3:2 Open Gate (1920x1280) @ 119.88p NTSC (95.54%%-FF 0-overclock) & 100p PAL (100.00%%-FF, 0E/0W Oracle, strictly FREE HD 120p/100p)")
     ap.add_argument("--lab-gate3-pal50", action="store_true", help="Opt-in Lab R&D (--mode menus-only --pal): Wave 24 Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1 CinemaScope (gate3_pal50_12b_cp + gate3_pal50_12b_file)")
@@ -2121,6 +2170,14 @@ def build_plan(args, OG) -> list:
                      "Opt-In Wave 43.0 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck + A-B Hard Stops (G04 #17, 0x0319/0x05A3C4B8, NATV_SRC=59, 0 B cave, 0 NAND/NVRAM)")
     INSTAX_PRINT_STEP = (37, "instax_print_c2_v1", CUSTOM_PINS[(37, "instax_print_c2_v1")], "level3638",
                          "Opt-In Wave 44.0 Direct Bluetooth Instax Link Instant Printer: Mini/Square/Wide via Ver. 2.01 libbsa.so BLE GATT Client + pure-integer JPEG (G04 #18, 0x02A8/0x05AD0970, NATV_SRC=60, 0 B cave, 0 NAND/NVRAM)")
+    LOW_RS_CP_STEP = (16, "low_rs_cp_c2_v1", CUSTOM_PINS[(16, "low_rs_cp_c2_v1")], "level1617",
+                      "Opt-In Lab R&D Wave 46.0 Low-Rolling-Shutter FF 4K 9.75 ms (23.98/25/29.97/50/59.94p) + FF HD 6.50 ms cpapp (RX 0x00C2F400..0x00C2FD04, mbox 0x00117000 'LRS0'/'LRS1', 0 av-cam/libmpr/DMM, 39/39 Lab Wake-Heal)")
+    RS_GYRO_CP_STEP = (16, "rs_gyro_rtmd_cp_c2_v1", CUSTOM_PINS[(16, "rs_gyro_rtmd_cp_c2_v1")], "level1617",
+                       "Opt-In Wave 46.0 Always-ON Open Gate 3:2 RTMD Vertical Geometry Fix + Minimal-Crop 1.04x/1.06x 8-Strip Gyro RS-Skew Warper cpapp (ssdbg 0x00606F00, mbox 0x00115980 'RSG0'..'RSG2', 0 collisions)")
+    RS_LAB_MENU_STEP = (37, "rs_lab_menu_c2_v1", CUSTOM_PINS[(37, "rs_lab_menu_c2_v1")], "level3638",
+                        "Opt-In Wave 46.0 Native Rolling Shutter Lab Menu (Tab 2 Shooting -> Image Stabilization G10, didx=0x0164, PATCHED_SID=0x050C, sentinel-guarded 0x00117000 'LRS' + 0x00115980 'RSG', 0 NVRAM)")
+    USB_SSD_REC_STEP = (37, "usb_ssd_rec_c2_v1", CUSTOM_PINS[(37, "usb_ssd_rec_c2_v1")], "level3638",
+                        "Opt-In Wave 47.0 Direct External USB-C SSD Movie Recording + Probe + exFAT Benchmark + Safe Eject (Tab 7 Setup Option G13 Item [8], didx=0x045E, PATCHED_SID=0x050D, 19 RW .got.plt movie-only M4ROOT slots, 0 B RX cave, 0 NAND/NVRAM)")
 
     def wave15_cinema_lab_tail():
         """Exact Wave 27 safe apply order (exact reverse on Put-Back):
@@ -2157,7 +2214,7 @@ def build_plan(args, OG) -> list:
         if not getattr(args, "no_pixel_shift", False):
             out.append(PIXEL_SHIFT_STEP)
         if not getattr(args, "no_ff60p", False) and (args.mode in ("multi", "menus-only") or use_ff60p or lab_2a or lab_dual or lab_2d or lab_2d_4336 or lab_2e or lab_2f or lab_base or lab_pal50):
-            if not highfps_scope and not lab_scope120p and not lab_allfps and not lab_6k30p_scope and not lab_sq240p and not lab_58k_50p and not lab_og1080_hfr and not lab_og1080_120p and not lab_gate3_pal50 and not lab_og30p_4k and not lab_scope30p_12b and not lab_raw_video:
+            if not highfps_scope and not lab_scope120p and not lab_allfps and not lab_6k30p_scope and not lab_sq240p and not lab_58k_50p and not lab_og1080_hfr and not lab_og1080_120p and not lab_gate3_pal50 and not lab_og30p_4k and not lab_scope30p_12b and not lab_raw_video and not lab_lowrs:
                 out.append(FF60P_MENU_STEP)
         if not getattr(args, "no_sd_unlock", False):
             out.append(SD_SPEED_UNLOCK_STEP)
@@ -2282,6 +2339,10 @@ def build_plan(args, OG) -> list:
             out.append(MIDI_FIZ_STEP)
         if getattr(args, "instax_print", False):
             out.append(INSTAX_PRINT_STEP)
+        if lab_lowrs or rs_gyro:
+            out.append(RS_LAB_MENU_STEP)
+        if getattr(args, "usb_ssd", False):
+            out.append(USB_SSD_REC_STEP)
         if not getattr(args, "no_cinema_lab", False):
             out.append(CINEMA_LAB_LABEL_STEP)
         if not getattr(args, "no_film_recipes", False):
@@ -2305,6 +2366,8 @@ def build_plan(args, OG) -> list:
     lab_scope30p_12b = bool(getattr(args, "lab_scope30p_12b", False))
     lab_58k_50p = bool(getattr(args, "lab_58k_50p", False))
     lab_raw_video = bool(getattr(args, "lab_raw_video", False))
+    lab_lowrs   = bool(getattr(args, "lab_lowrs", False))
+    rs_gyro     = bool(getattr(args, "rs_gyro", False))
     lab_pal50   = bool(getattr(args, "lab_pal50_ff", False))
     lab_ff60p   = bool(getattr(args, "lab_ff60p", False))
     lab_2a      = bool(getattr(args, "lab_ff60p_2a", False))
@@ -2362,6 +2425,8 @@ def build_plan(args, OG) -> list:
             steps.append(SCOPE30P_12B_CP_STEP)
         elif lab_raw_video:
             steps.append(RAW_VIDEO_CP_STEP)
+        elif lab_lowrs:
+            steps.append(LOW_RS_CP_STEP)
         elif use_ff60p:
             steps.append(LAB_FF60P_STEP)
         elif lab_2f:
@@ -2378,6 +2443,8 @@ def build_plan(args, OG) -> list:
             steps.append(LAB_FF60P_2A_STEP)
         elif lab_base or not no_ff60p:
             steps.append(LAB_FF60P_BASE_STEP)
+        if rs_gyro:
+            steps.append(RS_GYRO_CP_STEP)
         if highfps_scope or lab_scope120p or lab_allfps or lab_6k30p_scope or lab_sq240p or lab_58k_50p or lab_og1080_hfr or lab_og1080_120p or lab_gate3_pal50 or lab_og30p_4k or lab_scope30p_12b:
             if highfps_scope:
                 steps.append(HIGHFPS_SCOPE_FILE_STEP)
@@ -2564,6 +2631,9 @@ def build_plan(args, OG) -> list:
             pos += 1
         elif lab_base or (args.mode == "multi" and not no_ff60p):
             steps.insert(pos, LAB_FF60P_BASE_STEP)
+            pos += 1
+        if rs_gyro:
+            steps.insert(pos, RS_GYRO_CP_STEP)
             pos += 1
         if not getattr(args, "no_markers_og", False):
             # markers_og_c2_v1 (L19) right alongside focusmap_og_c2_v1 (100% stock pass-through in Mode 0 Off 16:9, live DSQ)
