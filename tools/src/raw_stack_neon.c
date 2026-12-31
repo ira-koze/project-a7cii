@@ -10,7 +10,7 @@
  *   - 0 floating-point types or instructions (100% pure integer + ARM64 NEON integer SIMD)
  *   - 0 libc calls / 0 malloc / 0 heap / 0 memcpy / 0 memset
  *   - Bit-exact parity between ARM64 NEON and RS_FORCE_SCALAR reference across ALL kernels
- *   - Zero overflow: 16 frames * 16,383 = 262,128 << 2^32; ghost wacc_q2 max = 64 << 255 (u8!)
+ *   - Zero overflow: 64 frames * 16,383 = 1,048,512 << 2^32; ghost wacc_q2 max = 64 << 255 (u8!)
  *   - Exact RGGB CFA phase preservation on static stacks, handheld 3x3 stacks, and CinemaDNG!
  */
 #include "raw_stack_core.h"
@@ -179,6 +179,22 @@ void rs_neon_finalize_pow2_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 shift
             uint16x8_t r  = vrshrn_high_n_u32(lo, a1, 4);
             vst1q_u16(dst + i, vminq_u16(r, vmax14));
         }
+    } else if (shift == 5u) {
+        for (; i + 8u <= n; i += 8u) {
+            uint32x4_t a0 = vld1q_u32(acc + i);
+            uint32x4_t a1 = vld1q_u32(acc + i + 4u);
+            uint16x4_t lo = vrshrn_n_u32(a0, 5);
+            uint16x8_t r  = vrshrn_high_n_u32(lo, a1, 5);
+            vst1q_u16(dst + i, vminq_u16(r, vmax14));
+        }
+    } else if (shift == 6u) {
+        for (; i + 8u <= n; i += 8u) {
+            uint32x4_t a0 = vld1q_u32(acc + i);
+            uint32x4_t a1 = vld1q_u32(acc + i + 4u);
+            uint16x4_t lo = vrshrn_n_u32(a0, 6);
+            uint16x8_t r  = vrshrn_high_n_u32(lo, a1, 6);
+            vst1q_u16(dst + i, vminq_u16(r, vmax14));
+        }
     }
 #endif
     for (; i < n; i++) {
@@ -187,29 +203,22 @@ void rs_neon_finalize_pow2_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 shift
     }
 }
 
-/* Exact Q32 NEON Reciprocal Divide for ALL N in 1..16 (bit-exact across 0..16*16383, 9.39x speedup!) */
-static const u32 RS_RECIP_MAGIC[17] = {
-    0u,
-    0u,          /* N=1  */
-    0x80000000u, /* N=2  */
-    0x55555556u, /* N=3  */
-    0x40000000u, /* N=4  */
-    0x33333334u, /* N=5  */
-    0x2AAAAAABu, /* N=6  */
-    0x24924925u, /* N=7  */
-    0x20000000u, /* N=8  */
-    0x1C71C71Du, /* N=9  */
-    0x1999999Au, /* N=10 */
-    0x1745D175u, /* N=11 */
-    0x15555556u, /* N=12 */
-    0x13B13B14u, /* N=13 */
-    0x12492493u, /* N=14 */
-    0x11111112u, /* N=15 */
-    0x10000000u  /* N=16 */
+/* Unified Exact Q32 NEON Reciprocal Table for ALL N in 1..64 (Live ND4..ND64 + Ghost Finalize!)
+ * Bit-exact across 0..N*16383 (max 64*16383 = 1,048,512; error margin 65x below 2^32!). */
+static const u32 RS_RECIP_MAGIC[65] = {
+    0u,          0u,          0x80000000u, 0x55555556u, 0x40000000u, 0x33333334u, 0x2AAAAAABu, 0x24924925u,
+    0x20000000u, 0x1C71C71Du, 0x1999999Au, 0x1745D175u, 0x15555556u, 0x13B13B14u, 0x12492493u, 0x11111112u,
+    0x10000000u, 0x0F0F0F10u, 0x0E38E38Fu, 0x0D79435Fu, 0x0CCCCCCDu, 0x0C30C30Du, 0x0BA2E8BBu, 0x0B21642Du,
+    0x0AAAAAABu, 0x0A3D70A4u, 0x09D89D8Au, 0x097B425Fu, 0x0924924Au, 0x08D3DCB1u, 0x08888889u, 0x08421085u,
+    0x08000000u, 0x07C1F07Du, 0x07878788u, 0x07507508u, 0x071C71C8u, 0x06EB3E46u, 0x06BCA1B0u, 0x06906907u,
+    0x06666667u, 0x063E7064u, 0x06186187u, 0x05F417D1u, 0x05D1745Eu, 0x05B05B06u, 0x0590B217u, 0x0572620Bu,
+    0x05555556u, 0x0539782Au, 0x051EB852u, 0x05050506u, 0x04EC4EC5u, 0x04D4873Fu, 0x04BDA130u, 0x04A7904Bu,
+    0x04924925u, 0x047DC120u, 0x0469EE59u, 0x0456C798u, 0x04444445u, 0x04325C54u, 0x04210843u, 0x04104105u,
+    0x04000000u
 };
 
 void rs_neon_finalize_recip_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 divisor) {
-    if (divisor == 0u || divisor > 16u) return;
+    if (divisor == 0u || divisor > RS_MAX_FRAMES) return;
     if (divisor == 1u) {
         for (u32 i = 0u; i < n; i++) {
             dst[i] = (acc[i] > RS_RAW14_MAX) ? (u16)RS_RAW14_MAX : (u16)acc[i];
@@ -244,13 +253,15 @@ void rs_neon_finalize_recip_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 divi
     }
 }
 
-/* Arbitrary N-frame rounded integer average (pow2 fast-path + Q32 NEON reciprocal for N=2..16!) */
+/* Arbitrary N-frame rounded integer average (pow2 fast-path + Q32 NEON reciprocal for N=2..64!) */
 void rs_neon_finalize_div_u32_to_u16(u16 *dst, const u32 *acc, u32 n, u32 divisor) {
     if (divisor == 0u) return;
     if (divisor == 4u)  { rs_neon_finalize_pow2_u32_to_u16(dst, acc, n, 2u); return; }
     if (divisor == 8u)  { rs_neon_finalize_pow2_u32_to_u16(dst, acc, n, 3u); return; }
     if (divisor == 16u) { rs_neon_finalize_pow2_u32_to_u16(dst, acc, n, 4u); return; }
-    if (divisor <= 16u) { rs_neon_finalize_recip_u32_to_u16(dst, acc, n, divisor); return; }
+    if (divisor == 32u) { rs_neon_finalize_pow2_u32_to_u16(dst, acc, n, 5u); return; }
+    if (divisor == 64u) { rs_neon_finalize_pow2_u32_to_u16(dst, acc, n, 6u); return; }
+    if (divisor <= RS_MAX_FRAMES) { rs_neon_finalize_recip_u32_to_u16(dst, acc, n, divisor); return; }
     u32 half = divisor >> 1;
     for (u32 i = 0u; i < n; i++) {
         u32 v = (acc[i] + half) / divisor;
@@ -438,25 +449,13 @@ void rs_neon_ghost_accum_row_shifted(u32 *wsum, u8 *wacc, const u16 *ref_row, co
     }
 }
 
-static const u32 RS_GHOST_INV64[65] = {
-    0u, 0u, 0x80000000u, 0x55555556u, 0x40000000u, 0x33333334u, 0x2AAAAAABu, 0x24924925u,
-    0x20000000u, 0x1C71C71Du, 0x1999999Au, 0x1745D175u, 0x15555556u, 0x13B13B14u, 0x12492493u, 0x11111112u,
-    0x10000000u, 0x0F0F0F10u, 0x0E38E38Fu, 0x0D79435Fu, 0x0CCCCCCDu, 0x0C30C30Du, 0x0BA2E8BBu, 0x0B21642Du,
-    0x0AAAAAABu, 0x0A3D70A4u, 0x09D89D8Au, 0x097B425Fu, 0x0924924Au, 0x08D3DCB1u, 0x08888889u, 0x08421085u,
-    0x08000000u, 0x07C1F07Du, 0x07878788u, 0x07507508u, 0x071C71C8u, 0x06EB3E46u, 0x06BCA1B0u, 0x06906907u,
-    0x06666667u, 0x063E7064u, 0x06186187u, 0x05F417D1u, 0x05D1745Eu, 0x05B05B06u, 0x0590B217u, 0x0572620Bu,
-    0x05555556u, 0x0539782Au, 0x051EB852u, 0x05050506u, 0x04EC4EC5u, 0x04D4873Fu, 0x04BDA130u, 0x04A7904Bu,
-    0x04924925u, 0x047DC120u, 0x0469EE59u, 0x0456C798u, 0x04444445u, 0x04325C54u, 0x04210843u, 0x04104105u,
-    0x04000000u
-};
-
 void rs_neon_ghost_finalize_u16(u16 *dst, const u32 *wsum, const u8 *wacc, u32 n) {
     for (u32 i = 0u; i < n; i++) {
         u32 d = (u32)wacc[i];
         u32 s = wsum[i];
         u32 v;
         if (d <= 1u) v = s;
-        else if (d <= 64u) v = (u32)(((u64)(s + (d >> 1)) * (u64)RS_GHOST_INV64[d]) >> 32);
+        else if (d <= 64u) v = (u32)(((u64)(s + (d >> 1)) * (u64)RS_RECIP_MAGIC[d]) >> 32);
         else v = (s + (d >> 1)) / d;
         dst[i] = (v > RS_RAW14_MAX) ? (u16)RS_RAW14_MAX : (u16)v;
     }
@@ -1558,6 +1557,7 @@ u32 rs_cdng_build_header(const struct rs_dng_params *p, u8 *out_buf, u32 out_cap
     return rs_dng_build_header_impl(p, 1u, out_buf, out_cap, hdr_len_out, pixel_off_out);
 }
 
+__attribute__((noinline))
 static void rs_j_app(char *dst, u32 cap, u32 *pos, const char *s) {
     while (*s && (*pos + 1u) < cap) {
         dst[(*pos)++] = *s++;
@@ -1565,6 +1565,7 @@ static void rs_j_app(char *dst, u32 cap, u32 *pos, const char *s) {
     if (*pos < cap) dst[*pos] = '\0';
 }
 
+__attribute__((noinline))
 static void rs_j_u32(char *dst, u32 cap, u32 *pos, u32 v) {
     char tmp[16];
     u32 n = 0u;
@@ -1663,6 +1664,7 @@ u32 rs_stack_memory_burst_to_dng_ex(const u8 *const *arw_bufs, const u32 *arw_le
                                     struct rs_shift *shifts_out) {
     if (!arw_bufs || !arw_lens || !scratch || !dng_out || !dng_len_out) return RS_ERR_BAD_ARG;
     if (n_frames == 0u || n_frames > RS_MAX_FRAMES) return RS_ERR_BAD_ARG;
+    if ((flags & RS_STACK_FLAG_GHOST) != 0u && n_frames > RS_ALIGN_MAX_FRAMES) return RS_ERR_BAD_ARG;
 
     struct rs_arw_info infos[RS_MAX_FRAMES];
     u32 rc = rs_arw_parse_header(arw_bufs[0], arw_lens[0], (u64)arw_lens[0], &infos[0]);
@@ -2236,6 +2238,7 @@ static inline void rs_hud_put_px(void *dst, u32 bw, u32 bh, u32 rowpx, u32 fmt,
     }
 }
 
+__attribute__((noinline))
 static void rs_hud_app_str(char *dst, u32 cap, u32 *pos, const char *s) {
     while (*s && (*pos + 1u) < cap) dst[(*pos)++] = *s++;
     dst[*pos] = '\0';
@@ -2258,17 +2261,22 @@ u32 rs_render_hud_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32
     if ((fmt != 1u && fmt != 2u) || bmp_w < 260u || bmp_h < 120u || rowpx < bmp_w) return 0u;
 
     /* Select crisp RGBA4444 accent color (R[15:12] G[11:8] B[7:4] A[3:0]) by worker phase */
+    static const char k_nd_hud_z[] = "ND4\0ND8\0ND16\0ND32\0ND64\0";
+    u32 nd_idx = rs_live_nd_level_idx(hud->mode);
     u16 accent16 = 0x3CEFu; /* Cinema Cyan (#38BDF8) */
     const char *tag = "RAW NR";
+    const char *nd_pfx = (const char *)0;
     if (hud->phase == RS_PHASE_WAIT_MENU) {
         accent16 = 0xFA2Fu; /* Leica Amber-Gold */
-        if (hud->mode == RS_MODE_CINEMADNG_SEQ) tag = "CDNG WAIT";
+        if (nd_idx < RS_LIVE_ND_LEVELS)         { nd_pfx = rs_zstr_nth_core(k_nd_hud_z, nd_idx); tag = " WAIT"; }
+        else if (hud->mode == RS_MODE_CINEMADNG_SEQ) tag = "CDNG WAIT";
         else if (hud->mode == RS_MODE_HDR_3F)   tag = "HDR WAIT";
         else if (hud->mode == RS_MODE_PS4_RGB)  tag = "PS4 WAIT";
         else                                    tag = "RAW WAIT";
     } else if (hud->phase == RS_PHASE_CAPTURING) {
         accent16 = (hud->mode == RS_MODE_CINEMADNG_SEQ) ? 0xF44Fu : 0x3CEFu;
-        if (hud->mode == RS_MODE_CINEMADNG_SEQ) tag = "CDNG CAP";
+        if (nd_idx < RS_LIVE_ND_LEVELS)         { nd_pfx = rs_zstr_nth_core(k_nd_hud_z, nd_idx); tag = " CAP"; }
+        else if (hud->mode == RS_MODE_CINEMADNG_SEQ) tag = "CDNG CAP";
         else if (hud->mode == RS_MODE_HDR_3F)   tag = "HDR CAP";
         else if (hud->mode == RS_MODE_PS4_RGB)  tag = "PS4 CAP";
         else                                    tag = "RAW CAP";
@@ -2280,7 +2288,8 @@ u32 rs_render_hud_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32
         tag = "ALIGN 3X3";
     } else if (hud->phase == RS_PHASE_STACKING_DNG) {
         accent16 = 0x1ECFu; /* Emerald Teal NEON Stack */
-        tag = "STACK DNG";
+        if (nd_idx < RS_LIVE_ND_LEVELS)         { nd_pfx = rs_zstr_nth_core(k_nd_hud_z, nd_idx); tag = " DNG"; }
+        else                                    tag = "STACK DNG";
     } else if (hud->phase == RS_PHASE_CINEMADNG) {
         accent16 = 0xF45Fu; /* Cinema Crimson-Coral 14b Packed */
         tag = "CDNG 14B";
@@ -2295,6 +2304,7 @@ u32 rs_render_hud_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32
     char label[28];
     u32 lp = 0u;
     label[0] = '\0';
+    if (nd_pfx) rs_hud_app_str(label, sizeof(label), &lp, nd_pfx);
     rs_hud_app_str(label, sizeof(label), &lp, tag);
     if (hud->phase != RS_PHASE_WAIT_MENU && hud->total_frames > 0u) {
         rs_hud_app_str(label, sizeof(label), &lp, " ");

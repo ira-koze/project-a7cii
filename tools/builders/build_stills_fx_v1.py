@@ -1178,13 +1178,63 @@ def main():
         "-fno-jump-tables", "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
+    # Internal compact site-table header for Level 37 only (keeps expected_pb_*.h 100% standard
+    # and pb_block 100% uncompressed verbatim inside libJit_c2_level37_stills_fx_c2_v1.so!)
+    assert all(fo == va - RW_DELTA for va, _, _, _, fo in pb_ds), "pb_ds foff != va - RW_DELTA"
+    def pack_sites(items):
+        buf = bytearray()
+        for va, k, ob, nb in items:
+            assert 1 <= len(ob) <= 16
+            buf += struct.pack("<IBB", va, len(ob), k) + ob
+            if k == 1:
+                assert len(nb) == len(ob)
+                buf += nb
+        return bytes(buf)
+    s0_pk = pack_sites(pb_s0)
+    ds_pk = pack_sites([(va, k, ob, nb) for va, k, ob, nb, _ in pb_ds])
+    pk_lines = [
+        f"/* Internal packed-site L37 header for {DESIGN} (pb_block stays 100% uncompressed!). */",
+        f'#define PB_DESIGN "{DESIGN}"',
+        '#define PB_LIB "appFw.so"',
+        f"#define PB_RW_DELTA 0x{RW_DELTA:x}ULL",
+        f"#define PB_N_S0 {len(pb_s0)}",
+        f"#define PB_N_DS {len(pb_ds)}",
+        f"#define PB_N_PTR {len(pb_ptr)}",
+        f"#define PB_N_TREE {len(pb_trees)}",
+        "#define PB_MAX 80",
+        f"static const u8 pb_s0_pk[{len(s0_pk)}] = {{",
+    ]
+    for i in range(0, len(s0_pk), 16):
+        pk_lines.append("    " + hx(s0_pk[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_lines.append(f"static const u8 pb_ds_pk[{len(ds_pk)}] = {{")
+    for i in range(0, len(ds_pk), 16):
+        pk_lines.append("    " + hx(ds_pk[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_lines.append(f"static const struct pb_ptr pb_ptr[{len(pb_ptr)}] = {{")
+    for va, foff, old_t, bo in pb_ptr:
+        pk_lines.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{old_t:x}, 0x{bo:x} }},")
+    pk_lines.append("};")
+    pk_lines.append(f"static const volatile struct pb_treev pb_trees[{len(pb_trees)}] = {{")
+    for c, key, ov, nv in pb_trees:
+        pk_lines.append(f"    {{ 0x{c:x}, {key}, {ov}, {nv} }},")
+    pk_lines.append("};")
+    pk_lines.append(f"#define PB_BLOCK_BYTES {len(block)}UL")
+    pk_lines.append(f"static const u8 pb_block[{len(block)}] = {{ /* sha256 {blk_sha[:16]} */")
+    for i in range(0, len(block), 16):
+        pk_lines.append("    " + hx(block[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_h = BUILD_ROOT / f"expected_pb_{DESIGN}_pk.h"
+    pk_h.write_text("\n".join(pk_lines) + "\n", encoding="ascii", newline="\n")
+
     loader_c = _paths.find_file("stills_fx_loader.c")
     pb_h_arg = f'-DPB_H="{(OUT_PP / f"expected_pb_{DESIGN}.h").resolve().as_posix()}"'
+    pb_pk_arg = f'-DPB_PK_H="{pk_h.resolve().as_posix()}"'
 
     pins = {}
     for lv in (36, 37, 38):
         out_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
+        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else ([pb_pk_arg] if lv == 37 else [])
         run(cc_so + [f"-DLEVEL={lv}", pb_h_arg] + extra + [str(loader_c), "-o", str(out_so)])
         audit_built_so(out_so, lv)
         data = out_so.read_bytes()

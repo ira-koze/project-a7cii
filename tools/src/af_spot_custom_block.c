@@ -428,10 +428,11 @@ static void trigger_osd_redraw(void) {
 
 static void notify_leaf_sid(void) {
     if (H.base < 0x10000UL) return;
-    if (*(const volatile u64 *)(H.base + APPFW_PROP_OBSMAP) < 0x10000UL) return;
-    if (!*(const volatile u64 *)(H.base + APPFW_PROP_READY1) ||
-        !*(const volatile u64 *)(H.base + APPFW_PROP_READY2) ||
-        !*(const volatile u64 *)(H.base + APPFW_PROP_BUCKETS)) return;
+    u64 obs_map = *(const volatile u64 *)(H.base + APPFW_PROP_OBSMAP);
+    if (obs_map < 0x10000UL || *(const volatile u64 *)(obs_map + 8UL) == 0UL) return;
+    if (*(const volatile u8 *)(H.base + APPFW_PROP_READY1) == 0u ||
+        *(const volatile u8 *)(H.base + APPFW_PROP_READY2) == 0u ||
+        *(const volatile u64 *)(H.base + APPFW_PROP_BUCKETS) == 0UL) return;
     if (prologue_ok(H.base, APPFW_PROP_NOTIFY1, G_PROP1, 4u)) {
         FN(prop_notify_t, APPFW_PROP_NOTIFY1)(AFSPOT_LEAF_SID);
     }

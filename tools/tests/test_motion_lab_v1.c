@@ -607,6 +607,101 @@ static void test_eshut_12800_silicon_fence_and_natv(void) {
     CHECK(clr == 1 && bus.pills[0].seq == 0u, "NATV pill cleared cleanly on Off/L38");
 }
 
+/* =========================================================================
+ * Suite 7: Wave 49 Track 49E — Strict 0-NAND libInfraFsys.so 3-Tier SD Resolver,
+ *          Basename-Only Fsys_Rename, Reboot-Safe MOTN Sequence & <= 3 FD Cap
+ * ========================================================================= */
+static u32 g_mock_mnt_mask = 0u;
+static int g_mock_has_rm2 = 0;
+static int g_mock_has_mmca = 0;
+static int g_mock_dcim_drv = 0;
+
+static int mock_get_drv(const char *dev) {
+    if (!dev) return 0;
+    if (strcmp(dev, "/dev/nflasha15") == 0) return 'A';
+    if (strcmp(dev, "/dev/nflasha23") == 0) return 'B';
+    if (strcmp(dev, "/dev/nflasha24") == 0) return 'E';
+    if (strcmp(dev, "/dev/nflasha25") == 0) return 'F';
+    if (strcmp(dev, "/dev/nflasha27") == 0) return 'G';
+    if (strcmp(dev, "/dev/nflasha28") == 0) return 'H';
+    if (strcmp(dev, "/dev/nflasha29") == 0) return 'I';
+    if (g_mock_has_rm2  && strcmp(dev, "/nondev/rm2") == 0) return 'C';
+    if (g_mock_has_mmca && strcmp(dev, "/dev/mmca")   == 0) return 'D';
+    return 0;
+}
+
+static fsys_u32 mock_get_mnt(void) { return g_mock_mnt_mask; }
+
+static int mock_probe_dcim(char drv, void *ctx) {
+    (void)ctx;
+    return (drv == (char)g_mock_dcim_drv) ? 1 : 0;
+}
+
+static void test_fsys_sd_zero_nand_resolver(void) {
+    /* 7a. ABI & safety constants */
+    CHECK(ML_AARCH64_O_DIRECTORY == 0x4000u, "exact AArch64 O_DIRECTORY = 0x4000 (NEVER 0x10000 O_DIRECT)");
+    CHECK(ML_MAX_OPEN_FDS == 3u, "hard <= 3 concurrent FD cap");
+    CHECK(ML_FSYS_FIND_CTX_BYTES >= 0xC28u, "Fsys_FindFirst ctx >= 0xC28 B Ver. 2.01 memset size");
+
+    /* 7b. Tier 1 media_slots: reject /dev/nflash*, accept /nondev/rm2 ('C', mtype=3) */
+    u8 slots[3 * 0x70];
+    memset(slots, 0, sizeof(slots));
+    memcpy(slots + 0x04, "/dev/nflasha15", 15);
+    slots[0x19] = (u8)'A';
+    slots[0x1C] = 3u; /* even if mtype==3, /dev/nflash MUST be rejected! */
+    memcpy(slots + 0x70 + 0x04, "/nondev/rm2", 12);
+    slots[0x70 + 0x19] = (u8)'C';
+    slots[0x70 + 0x1C] = 3u;
+
+    g_mock_mnt_mask = (1u << ('A' - 'A')) | (1u << ('C' - 'A'));
+    g_mock_has_rm2 = 0; g_mock_has_mmca = 0; g_mock_dcim_drv = 0;
+    CHECK(ml_resolve_sd_drive_3tier(mock_get_drv, mock_get_mnt, slots, mock_probe_dcim, NULL) == 'C',
+          "Tier 1 rejects NAND A: and resolves SD C:");
+
+    /* 7c. Tier 2 /nondev/rm2 -> 'C', and /dev/mmca -> 'D' even when transient mask==0 */
+    g_mock_mnt_mask = 0u;
+    g_mock_has_rm2 = 1; g_mock_has_mmca = 0;
+    CHECK(ml_resolve_sd_drive_3tier(mock_get_drv, mock_get_mnt, NULL, mock_probe_dcim, NULL) == 'C',
+          "Tier 2 resolves /nondev/rm2 -> C: with transient mask==0");
+    g_mock_has_rm2 = 0; g_mock_has_mmca = 1;
+    CHECK(ml_resolve_sd_drive_3tier(mock_get_drv, mock_get_mnt, NULL, mock_probe_dcim, NULL) == 'D',
+          "Tier 2 resolves /dev/mmca -> D:");
+
+    /* 7d. Tier 3 strictly masks out ALL 7 NAND drives (A,B,E,F,G,H,I) and requires X:/DCIM */
+    g_mock_has_rm2 = 0; g_mock_has_mmca = 0;
+    g_mock_mnt_mask = (1u << 0) | (1u << 1) | (1u << 4) | (1u << 5) | (1u << 6) | (1u << 7) | (1u << 8);
+    g_mock_dcim_drv = 'A'; /* even if probe returned 1 on NAND A:, NAND mask MUST exclude it! */
+    CHECK(ml_resolve_sd_drive_3tier(mock_get_drv, mock_get_mnt, NULL, mock_probe_dcim, NULL) == '\0',
+          "Tier 3 fails closed when only NAND drives are mounted (0 NAND!)");
+
+    g_mock_mnt_mask |= (1u << ('J' - 'A'));
+    g_mock_dcim_drv = 'J';
+    CHECK(ml_resolve_sd_drive_3tier(mock_get_drv, mock_get_mnt, NULL, mock_probe_dcim, NULL) == 'J',
+          "Tier 3 resolves non-NAND mounted drive J: with verified J:/DCIM");
+
+    /* 7e. Path builder, basename-only Fsys_Rename contract, DCIM exclusions, MOTN sequence parser */
+    char pbuf[64];
+    CHECK(fsys_cmn_build_path(pbuf, sizeof(pbuf), 'C', "DCIM", "102MOTN") > 0u &&
+          strcmp(pbuf, "C:/DCIM/102MOTN") == 0, "fsys_cmn_build_path C:/DCIM/102MOTN");
+    const char *bn = ml_fsys_basename_only("C:/DCIM/102MOTN/MOTN0042.JPG");
+    CHECK(bn != NULL && strcmp(bn, "MOTN0042.JPG") == 0, "Fsys_Rename basename-only extractor");
+    CHECK(ml_fsys_basename_only("C:/DCIM/102MOTN/") == NULL, "reject trailing slash basename");
+    CHECK(ml_fsys_basename_only("..") == NULL, "reject .. basename");
+
+    CHECK(ml_is_excluded_dcim_dir("102MOTN") == 1, "exclude 102MOTN");
+    CHECK(ml_is_excluded_dcim_dir("103RAWN") == 1, "exclude 103RAWN");
+    CHECK(ml_is_excluded_dcim_dir("104CDNG") == 1, "exclude 104CDNG");
+    CHECK(ml_is_excluded_dcim_dir("109PXSH") == 1, "exclude 109PXSH");
+    CHECK(ml_is_excluded_dcim_dir(".hidden") == 1, "exclude dot dirs");
+    CHECK(ml_is_excluded_dcim_dir("100MSDCF") == 0, "allow 100MSDCF");
+
+    u32 seq = 0u;
+    CHECK(ml_parse_motn_seq("MOTN0042.JPG", &seq) == 1 && seq == 42u, "parse MOTN0042.JPG");
+    CHECK(ml_parse_motn_seq("motn9999.jpg", &seq) == 1 && seq == 9999u, "parse lowercase motn9999.jpg");
+    CHECK(ml_parse_motn_seq("MOTN0042.TMP", &seq) == 0, "reject .TMP temp file");
+    CHECK(ml_parse_motn_seq("DSC00001.JPG", &seq) == 0, "reject non-MOTN JPEG");
+}
+
 int main(void) {
     test_neon_vs_scalar_parity();
     test_smooth_reflection_pipeline();
@@ -614,6 +709,7 @@ int main(void) {
     test_focus_hypertl_and_restore();
     test_screen_id_menu_guard();
     test_eshut_12800_silicon_fence_and_natv();
+    test_fsys_sd_zero_nand_resolver();
     CHECK(g_live_scratch == 0, "global zero scratch leak invariant");
 #if defined(__aarch64__) && !defined(ML_FORCE_SCALAR)
     printf("TARGET=AArch64-NEON-SIMD ");

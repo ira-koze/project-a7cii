@@ -2,13 +2,19 @@
 
 # Feature guide
 
-**[Search all 72 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
+**[Search all 75 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
 
 | Label | What the project checked |
 | --- | --- |
 | **Camera tested** | A physical a7C II running 2.01, in the documented configuration. |
 | **Software tested** | Code, firmware analysis or emulation. Camera performance still needs confirmation. |
 | **Experimental** | A research mode. Do not depend on it for a shoot. |
+
+## New in v48–v49
+
+[Anamorphic video auto-desqueeze](https://ira-koze.github.io/project-a7cii/#feature-tkhd-dsq-video-auto-desqueeze) · [Flagship Sleepers (PP7-PP9, SFTP & release lag)](https://ira-koze.github.io/project-a7cii/#feature-flagship-sleepers-pp789-sftp) · [Live 50/50 split-screen LUT compare](https://ira-koze.github.io/project-a7cii/#feature-live-split-screen-lut-compare) · Live Digital ND4–ND64 · USB-C 5V host power · Anamorphic stills export · FX5 Amber Big 6 · -12 dB safety audio & peak limiter · Hardware gyro horizon lock (±10°/±15°)
+
+All v48–v49 additions are **Software tested** pending physical camera verification. [Studio Hub diagnostics](https://ira-koze.github.io/project-a7cii/#feature-forensics-doctor-fresh-setup-ci) is promoted to **Camera tested** (41 total).
 
 ## New in v43
 
@@ -19,7 +25,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 ## Browse by task
 
 <details>
-<summary><strong>Recording and framing</strong> (15)</summary>
+<summary><strong>Recording and framing</strong> (16)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -38,6 +44,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Anamorphic stabilization](https://ira-koze.github.io/project-a7cii/#feature-true-anamorphic-ibis-scaling) | Software tested |
 | [Low rolling shutter & gyro skew control](https://ira-koze.github.io/project-a7cii/#feature-rolling-shutter-lab-lowrs-gyro) | Software tested |
 | [Direct USB-C SSD recording](https://ira-koze.github.io/project-a7cii/#feature-direct-usb-c-ssd-recording) | Software tested |
+| [Anamorphic video auto-desqueeze](https://ira-koze.github.io/project-a7cii/#feature-tkhd-dsq-video-auto-desqueeze) | Software tested |
 
 </details>
 
@@ -59,7 +66,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 </details>
 
 <details>
-<summary><strong>Exposure, displays and monitoring</strong> (12)</summary>
+<summary><strong>Exposure, displays and monitoring</strong> (13)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -75,6 +82,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Vertical display](https://ira-koze.github.io/project-a7cii/#feature-vertical-display-and-ntsc-skip) | Camera tested |
 | [Director’s Monitor](https://ira-koze.github.io/project-a7cii/#feature-directors-monitor-visual-setup-auto-restore) | Software tested |
 | [Wireless video monitoring](https://ira-koze.github.io/project-a7cii/#feature-native-hw-srt-and-browser-monitor) | Camera tested |
+| [Live 50/50 split-screen LUT compare](https://ira-koze.github.io/project-a7cii/#feature-live-split-screen-lut-compare) | Software tested |
 
 </details>
 
@@ -127,7 +135,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 </details>
 
 <details>
-<summary><strong>Setup, storage and remote control</strong> (12)</summary>
+<summary><strong>Setup, storage and remote control</strong> (13)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -135,13 +143,14 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Studio Hub and remote control](https://ira-koze.github.io/project-a7cii/#feature-studio-hub-6-app-ecosystem) | Camera tested |
 | [Menu languages](https://ira-koze.github.io/project-a7cii/#feature-all-34-language-unlock-force-english) | Camera tested |
 | [Session recovery](https://ira-koze.github.io/project-a7cii/#feature-suspend-to-ram-wake-heal-auto-restore) | Camera tested |
-| [Studio Hub diagnostics](https://ira-koze.github.io/project-a7cii/#feature-forensics-doctor-fresh-setup-ci) | Software tested |
+| [Studio Hub diagnostics](https://ira-koze.github.io/project-a7cii/#feature-forensics-doctor-fresh-setup-ci) | Camera tested |
 | [SD card speed checks](https://ira-koze.github.io/project-a7cii/#feature-sd-v60-v90-speed-unlock) | Software tested |
 | [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) | Software tested |
 | [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) | Software tested |
 | [Remote control and snapshots](https://ira-koze.github.io/project-a7cii/#feature-sd-session-snapshot-2s-slate-mobile-remote) | Camera tested |
 | [Wi-Fi gallery](https://ira-koze.github.io/project-a7cii/#feature-wifi-browser-gallery-lut-uploader) | Camera tested |
 | [WebUSB loader](https://ira-koze.github.io/project-a7cii/#feature-webusb-browser-ram-loader) | Software tested |
+| [Flagship Sleepers (PP7-PP9, SFTP & release lag)](https://ira-koze.github.io/project-a7cii/#feature-flagship-sleepers-pp789-sftp) | Software tested |
 | [Camera Arcade](https://ira-koze.github.io/project-a7cii/#feature-camera-arcade-suite) | Camera tested |
 
 </details>
@@ -150,5 +159,6 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 
 - **Full-frame 4K 50p/60p** · The on-camera result covers 16:9. Test a different crop independently before a shoot.
 - **Pixel Shift** · 4-shot native `.ARW` capture with visible IBIS sensor stepping is confirmed on camera for PC merging. Test 16-shot sequences independently before a shoot.
+- **Confirmed Ver. 2.01 hardware no-gos** · External 16-bit HDMI RAW ([silicon audit](HDMI_RAW_SILICON_AUDIT.md)) and FX6-style rolling video pre-record / Cache Rec ([silicon audit](CACHE_REC_SILICON_AUDIT.md)) are blocked in firmware/silicon on Ver. 2.01, so no fake stubs are shipped.
 
 [Camera controls](FIELD_GUIDE.md) · [Technical reports](RESEARCH.md) · [Hardware limits](https://ira-koze.github.io/project-a7cii/#limits) · [Catalog data](site/capabilities.json)

@@ -332,7 +332,8 @@ def main():
         dump_d = td / "dumps"
         dump_d.mkdir()
         for fn in ("pro_audio_lab_core.h", "pro_audio_dsp.c", "pro_audio_lab_block.c",
-                   "fsys_sd_common.h", "ux_toast_bus.h", "natv_card_bus.h", "test_pro_audio_lab_v1.c"):
+                   "bt_audio_bridge_abi.h", "fsys_sd_common.h", "ux_toast_bus.h",
+                   "natv_card_bus.h", "test_pro_audio_lab_v1.c"):
             (td / fn).write_text(B._find_src(fn).read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
 
         a64_bin = td / "judge_pro_audio_a64"

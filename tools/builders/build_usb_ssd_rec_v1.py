@@ -62,8 +62,9 @@ KIT_TOOLS  = _paths.UPSTREAM_DIR / "windows" / "tools"
 UNPACK_N15 = _paths.UNPACKED_DIR / "firmware.tar_unpacked" / "0700_part_image" / "dev" / "nflasha15_unpacked"
 APPFW_P    = _paths.APPFW
 LIBOBJ_P   = _paths.LIBOBJ
-LIBMPR_P   = UNPACK_N15 / "lib" / "libmpr.so"
-LIBFSYS_P  = UNPACK_N15 / "lib" / "libInfraFsys.so"
+LIBMPR_P     = UNPACK_N15 / "lib" / "libmpr.so"
+LIBFSYS_P    = UNPACK_N15 / "lib" / "libInfraFsys.so"
+LIBUSBCTRL_P = UNPACK_N15 / "lib" / "libUsbControl.so"
 
 STAGE_ROOT = _paths.work_dir("build_usb_ssd_rec_v1")
 STAGE_PP   = STAGE_ROOT / "helper_pp"
@@ -104,8 +105,9 @@ MAGIC  = 0x55535344  # 'USSD'
 
 EXP_SHA_APPFW   = "2ea02f7ecbc5bb917316fe8ef4ce5ffd87eb66efaae78ba2ce11420552df539b"
 EXP_SHA_LIBOBJ  = "c0897d72a40bf0a161fa7f89e9a34eef4d19e0506c7817a5c11a6f53897cdbbc"
-EXP_SHA_LIBMPR  = "4fb6d886c1ac620399d09c9c2ffc074315968cf0ada764062913c4e0783fc7f9"
-EXP_SHA_LIBFSYS = "33451a884b65f946ac8aca44b620cd3cec677d05752c52f2ff0e212a01824bfa"
+EXP_SHA_LIBMPR     = "4fb6d886c1ac620399d09c9c2ffc074315968cf0ada764062913c4e0783fc7f9"
+EXP_SHA_LIBFSYS    = "33451a884b65f946ac8aca44b620cd3cec677d05752c52f2ff0e212a01824bfa"
+EXP_SHA_LIBUSBCTRL = "2baa5ad90a468751e5a7c8e7db3221ac39b53427ed4360c35dce80ec3520c39c"
 
 # Exclusive Ver. 2.01 Donor Leaf 0x045E (Tab 7 G13 Setup Option [8], ni=17 <= 18)
 # + 5 sole-owned dead rows from 0x0221 r[0..4] (aliases 2299..2303, RB 536 -> 1105)
@@ -158,6 +160,21 @@ LIBOBJ_IMPL            = 0x002EC9B8
 # Untouched libmpr.so anchor (0 collision with sd_speed_unlock_c2_v1 @ 0x1056b0!)
 LIBMPR_ANCHOR_SYM      = "_ZN3mpr19MakeM4RootSubFolderEj"
 LIBMPR_ANCHOR_VA       = 0x000B92A4
+
+# Verified Ver. 2.01 libUsbControl.so UsbIfWrapper + CUsbSvc struct offsets (0 B RX cave!)
+LIBUSBCTRL_GETINST_SYM   = "_ZN12UsbIfWrapper11GetInstanceEv"
+LIBUSBCTRL_STARTHOST_SYM = "_ZN12UsbIfWrapper9StartHostEi"
+LIBUSBCTRL_STOPHOST_SYM  = "_ZN12UsbIfWrapper8StopHostEv"
+LIBUSBCTRL_DOSTART_SYM   = "_ZN12UsbIfWrapper7doStartEiii"
+LIBUSBCTRL_GETINST_VA    = 0x000180C8
+LIBUSBCTRL_STARTHOST_VA  = 0x00018124
+LIBUSBCTRL_STOPHOST_VA   = 0x0001813C
+LIBUSBCTRL_INST_PTR_VA   = 0x00030A50  # UsbIfWrapper* g_instance (verified via GetInstance ADRP+LDR)
+LIBUSBCTRL_USBIF_PTR_VA  = 0x00030A70  # usbif_handle* g_usbif    (verified via doStart ADRP+LDR)
+LIBUSBIF_SVC_OFF         = 0x78        # CUsbSvc* inside usbif_handle (libInfraUsbCmn usbif_initialize 0x17df0)
+LIBUSBSVC_STATE_OFF      = 0xE4        # CUsbSvc::state (5=IDLE, 3=RUNNING)
+LIBUSBSVC_HOST_DID_OFF   = 0xEC        # CUsbSvc::active_host_did (0x64=HOST)
+LIBUSBSVC_HOST_LIST_OFF  = 0x130       # CUsbSvc::host_list (must be non-NULL so StopHost callback fires!)
 
 # Exact 1:1 order with enum in usb_ssd_rec_block.c (0..16 hooked in libmpr.so, 17..23 direct helpers)
 # Note: Fsys_SetFileTime takes an open handle (void *), NOT a path — intentionally NOT hooked!
@@ -356,6 +373,36 @@ def verify_fsys_and_mpr_abis(appfw: Elf64Img, libmpr: Elf64Img, libfsys: Elf64Im
     return fsys_offs, fsys_prologs, mpr_gots, app_gots
 
 
+def verify_usbctrl_abi(libusbctrl: Elf64Img):
+    assert libusbctrl.dynsyms.get(LIBUSBCTRL_GETINST_SYM)   == LIBUSBCTRL_GETINST_VA
+    assert libusbctrl.dynsyms.get(LIBUSBCTRL_STARTHOST_SYM) == LIBUSBCTRL_STARTHOST_VA
+    assert libusbctrl.dynsyms.get(LIBUSBCTRL_STOPHOST_SYM)  == LIBUSBCTRL_STOPHOST_VA
+    dostart_va = libusbctrl.dynsyms.get(LIBUSBCTRL_DOSTART_SYM)
+    assert dostart_va and dostart_va == 0x018A64, f"Unexpected doStart VA: {dostart_va}"
+
+    # Programmatically confirm g_instance (0x30a50) in GetInstance and g_usbif (0x30a70) in doStart!
+    md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
+    gi_insns = list(md.disasm(libusbctrl.at(LIBUSBCTRL_GETINST_VA, 0x30), LIBUSBCTRL_GETINST_VA))
+    found_inst = any(
+        gi_insns[i].mnemonic == "adrp" and "#0x30000" in gi_insns[i].op_str and
+        gi_insns[i + 1].mnemonic == "ldr" and "#0xa50]" in gi_insns[i + 1].op_str
+        for i in range(len(gi_insns) - 1)
+    )
+    assert found_inst, "Failed to verify libUsbControl g_instance @ 0x30a50 in GetInstance!"
+
+    ds_insns = list(md.disasm(libusbctrl.at(dostart_va, 0x40), dostart_va))
+    found_usbif = any(
+        ins.mnemonic == "ldr" and "#0xa70]" in ins.op_str for ins in ds_insns
+    )
+    assert found_usbif, "Failed to verify libUsbControl g_usbif @ 0x30a70 in doStart!"
+
+    print(
+        f"  [USBCTRL ABI] Verified libUsbControl.so GetInstance=0x{LIBUSBCTRL_GETINST_VA:06x}, "
+        f"StartHost=0x{LIBUSBCTRL_STARTHOST_VA:06x}, StopHost=0x{LIBUSBCTRL_STOPHOST_VA:06x}, "
+        f"g_inst=0x{LIBUSBCTRL_INST_PTR_VA:06x}, g_usbif=0x{LIBUSBCTRL_USBIF_PTR_VA:06x}!"
+    )
+
+
 def audit_dead_donor_leaf(appfw: Elf64Img):
     assert appfw.in_relro(LEAF_VA, 0xC0)
     assert appfw.u16(LEAF_VA + 0x3E) == 0, f"Donor leaf 0x{LEAF_MID:04x} is LIVE!"
@@ -464,7 +511,7 @@ def build_label_slots(appfw: Elf64Img):
     return slots
 
 
-def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libmpr: Elf64Img,
+def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libmpr: Elf64Img, libusbctrl: Elf64Img,
                       label_slots, fsys_offs, fsys_prologs, mpr_gots, app_gots):
     lines = [
         "/* Auto-generated by build_usb_ssd_rec_v1.py - Ver. 2.01 verified addresses, GOTs & prologues. */",
@@ -486,6 +533,15 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libmpr: Elf
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
         f"#define LIBMPR_ANCHOR_VA        0x{LIBMPR_ANCHOR_VA:x}UL",
+        f"#define LIBUSBCTRL_GETINST      0x{LIBUSBCTRL_GETINST_VA:x}UL",
+        f"#define LIBUSBCTRL_STARTHOST    0x{LIBUSBCTRL_STARTHOST_VA:x}UL",
+        f"#define LIBUSBCTRL_STOPHOST     0x{LIBUSBCTRL_STOPHOST_VA:x}UL",
+        f"#define LIBUSBCTRL_INST_PTR     0x{LIBUSBCTRL_INST_PTR_VA:x}UL",
+        f"#define LIBUSBCTRL_USBIF_PTR    0x{LIBUSBCTRL_USBIF_PTR_VA:x}UL",
+        f"#define LIBUSBIF_SVC_OFF        0x{LIBUSBIF_SVC_OFF:x}UL",
+        f"#define LIBUSBSVC_STATE_OFF     0x{LIBUSBSVC_STATE_OFF:x}UL",
+        f"#define LIBUSBSVC_HOST_DID_OFF  0x{LIBUSBSVC_HOST_DID_OFF:x}UL",
+        f"#define LIBUSBSVC_HOST_LIST_OFF 0x{LIBUSBSVC_HOST_LIST_OFF:x}UL",
         f"static const u32 USSD_ALIASES[{len(ALIASES)}] = {{ " + ", ".join(f"{a}u" for a in ALIASES) + " };",
         f"static const u32 G_DLSYM[4]        = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
         f"static const u32 G_SYSMODE[2]      = {{ {fmt_u32(appfw.words(APPFW_SYSTEM_MODE, 2))} }};",
@@ -494,7 +550,10 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libmpr: Elf
         f"static const u32 G_DRAW_STATE_B[4] = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_MKTEXT[8]       = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
-        f"static const u32 G_MPR_ANCHOR[4]   = {{ {fmt_u32(libmpr.words(LIBMPR_ANCHOR_VA, 4))} }};",
+        f"static const u32 G_MPR_ANCHOR[4]         = {{ {fmt_u32(libmpr.words(LIBMPR_ANCHOR_VA, 4))} }};",
+        f"static const u32 G_USBCTRL_GETINST[4]    = {{ {fmt_u32(libusbctrl.words(LIBUSBCTRL_GETINST_VA, 4))} }};",
+        f"static const u32 G_USBCTRL_STARTHOST[4]  = {{ {fmt_u32(libusbctrl.words(LIBUSBCTRL_STARTHOST_VA, 4))} }};",
+        f"static const u32 G_USBCTRL_STOPHOST[4]   = {{ {fmt_u32(libusbctrl.words(LIBUSBCTRL_STOPHOST_VA, 4))} }};",
         f"static const u32 LIBFSYS_OFFS[{len(fsys_offs)}] = {{ " + ", ".join(f"0x{x:x}u" for x in fsys_offs) + " };",
         f"static const u32 LIBFSYS_PROLOGS[{len(fsys_prologs)}][2] = {{",
     ]
@@ -652,6 +711,7 @@ def audit_isa(code: bytes, base_va: int, label: str, forbid_adrp: bool):
                 assert (val & 0xFFFF0000) != 0x02CF0000 and val not in NVRAM_BLACKLIST, (
                     f"{label}: forbidden NVRAM address 0x{val:x} @ 0x{ins.address:x}"
                 )
+                assert val != 0xF20A, f"{label}: forbidden unsafe buspwr ioctl 0xF20A @ 0x{ins.address:x}"
     assert b"Backup_write" not in code and b"LICENSE_TYPE" not in code and b"/tmp/" not in code
 
 
@@ -963,10 +1023,12 @@ def main():
     print(f"=== Building {DESIGN} (Wave 47: Direct External USB-C SSD Movie Recording & Benchmark) ===")
     appfw   = Elf64Img(APPFW_P, EXP_SHA_APPFW)
     libobj  = Elf64Img(LIBOBJ_P, EXP_SHA_LIBOBJ)
-    libmpr  = Elf64Img(LIBMPR_P, EXP_SHA_LIBMPR)
-    libfsys = Elf64Img(LIBFSYS_P, EXP_SHA_LIBFSYS)
+    libmpr     = Elf64Img(LIBMPR_P, EXP_SHA_LIBMPR)
+    libfsys    = Elf64Img(LIBFSYS_P, EXP_SHA_LIBFSYS)
+    libusbctrl = Elf64Img(LIBUSBCTRL_P, EXP_SHA_LIBUSBCTRL)
 
     fsys_offs, fsys_prologs, mpr_gots, app_gots = verify_fsys_and_mpr_abis(appfw, libmpr, libfsys)
+    verify_usbctrl_abi(libusbctrl)
     audit_dead_donor_leaf(appfw)
     label_slots = build_label_slots(appfw)
     pb_s0, pb_ds, pb_ptr, pb_trees, block_rows = build_sites(appfw, label_slots)
@@ -977,7 +1039,7 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=STAGE_ROOT, prefix="_pool_") as td_s:
         pool_h = Path(td_s) / "usb_ssd_rec_pool.h"
-        build_pool_header(pool_h, appfw, libobj, libmpr, label_slots, fsys_offs, fsys_prologs, mpr_gots, app_gots)
+        build_pool_header(pool_h, appfw, libobj, libmpr, libusbctrl, label_slots, fsys_offs, fsys_prologs, mpr_gots, app_gots)
         blk_img, blk_raw_len, rows_off, syms = compile_pic_block(pool_h, block_rows)
         run_c_unit_tests(pool_h, skip_qemu=args.skip_qemu)
 
@@ -1059,7 +1121,7 @@ def main():
         "design": DESIGN,
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
-        "title": "Wave 47: Direct External USB-C SSD Movie Recording + Live USB-C/PD Probe + exFAT Benchmark + Safe Eject",
+        "title": "Wave 47/48: Direct External USB-C SSD Movie Recording + Native 5V VBUS Source / DWC3 Host + Live Beets PD Telemetry",
         "generated_by": "tools/builders/build_usb_ssd_rec_v1.py",
         "library": "appFw.so",
         "nvram_writes": 0,
@@ -1091,6 +1153,17 @@ def main():
             "libmpr_anchor": {"sym": LIBMPR_ANCHOR_SYM, "va": hex(LIBMPR_ANCHOR_VA)},
             "libmpr_got_slots": {sym: hex(va) for sym, va in zip(FSYS_HOOK_SYMS, mpr_gots)},
             "appfw_got_slots": {sym: hex(va) for sym, va in zip(APPFW_HOOK_SYMS, app_gots)},
+        },
+        "usb_host_vbus": {
+            "buspwr_dev": "/dev/usb/buspwr",
+            "ioctl_set_port_role": "0xf20d (2=Source 5V/900mA w/ CCG3 HW OCP, 1=restore stock DRP/Sink-default)",
+            "ioctl_get_typec_current": "0xf20e (__arch_copy_to_user safe; 0xf20a strictly banned)",
+            "beets_telemetry": "/proc/udm/usb_beets write '3'+'4' + syslog(SYSLOG_ACTION_READ_ALL) tail parse",
+            "libUsbControl_sha256": EXP_SHA_LIBUSBCTRL,
+            "UsbIfWrapper_GetInstance": hex(LIBUSBCTRL_GETINST_VA),
+            "UsbIfWrapper_StartHost": hex(LIBUSBCTRL_STARTHOST_VA),
+            "UsbIfWrapper_StopHost": hex(LIBUSBCTRL_STOPHOST_VA),
+            "hw_ocp_ceiling_ma": 900,
         },
         "counts": {
             "pb_s0": len(pb_s0),

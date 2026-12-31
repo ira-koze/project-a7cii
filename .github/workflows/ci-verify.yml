@@ -115,6 +115,28 @@ jobs:
       - name: Verify Wave 45 Clean-Room Ver. 2.01 Multi-Build Relocation Engine
         run: python3 -B tests/test_relocate_build_profile.py
 
+      - name: Verify Wave 48 Live 3D-MLUT USB Pusher & Sibling-Kit Clean-Room Selftest
+        run: |
+          python3 -B - <<'PY'
+          import sys, tempfile
+          from pathlib import Path
+          sys.path.insert(0, "tools")
+          import push_mlut_cube as P
+          with tempfile.TemporaryDirectory() as td:
+              for n, warm in ((17, False), (33, True)):
+                  cp = Path(td) / f"ci_{n}.cube"
+                  cp.write_text(P.make_synthetic_cube(n, f"CI_{n}", warm=warm), encoding="utf-8")
+                  ipsx, grid_n, title, _ms = P.compile_cube(cp, compiler="python")
+                  assert grid_n == n and len(ipsx) == 48128 and title == f"CI_{n}"
+          ok, detail, parsed = P._parse_mlut_uploader_result(
+              "DONE: MLUT mode=pooled slot=1 name=Warm Portra go=1 activated=1 ok=1\n"
+          )
+          assert ok and parsed.get("slot") == "1" and parsed.get("ok") == "1", (ok, detail, parsed)
+          ok_err, _, _ = P._parse_mlut_uploader_result("!! lut_copy_to_dmm failed\n")
+          assert not ok_err and "NO cold boot" in P.LIVE_RAM_OK_NOTE
+          print("PASS: push_mlut_cube.py clean-room 17^3/33^3->48128B IPSX + parser + live-RAM note")
+          PY
+
 
       - name: Verify Wave 32 Offline Storyboard .CLGR Reference Converter
         run: |
@@ -777,11 +799,11 @@ jobs:
           compile_and_run test_heal_bkid_v1 \
             "${REPO_ROOT}/tools/tests/test_heal_bkid_v1.c"
 
-          # Wave 46 Native Clean-Room C Test Suite (+1 -> 67/67 total incl. 2 pilot-ap C suites)
+          # Wave 46/49 Native Clean-Room C Test Suite (7-row Rolling Shutter Lab + HW Horizon Lock +-10/15d)
           cat > "${BUILD_DIR}/rs_lab_menu_pool.h" <<'EOF'
           /* Clean-room HOST_TEST ABI stub for test_rs_lab_menu_v1.c (zero firmware bytes). */
           #define RS_LEAF_SID             0x50cu
-          #define RS_NLABELS              6u
+          #define RS_NLABELS              8u
           #define RS_LOW_RS_REG_ADDR      0x00117000ULL
           #define RS_LOW_RS_SENTINEL_MASK 0xffffff00u
           #define RS_LOW_RS_SENTINEL_VAL  0x4c525300u
@@ -793,7 +815,9 @@ jobs:
           #define RS_GYRO_OFF             0x52534730u
           #define RS_GYRO_104             0x52534731u
           #define RS_GYRO_106             0x52534732u
-          static const u32 RS_ALIASES[5] = { 777u, 778u, 779u, 780u, 781u };
+          #define RS_GYRO_HL10            0x52534733u
+          #define RS_GYRO_HL15            0x52534734u
+          static const u32 RS_ALIASES[7] = { 777u, 778u, 779u, 780u, 781u, 782u, 783u };
           EOF
           compile_and_run test_rs_lab_menu_v1 \
             -I"${BUILD_DIR}" \
@@ -809,6 +833,47 @@ jobs:
           compile_and_run test_usb_ssd_rec_v1 \
             -I"${BUILD_DIR}" \
             "${REPO_ROOT}/tools/tests/test_usb_ssd_rec_v1.c"
+
+          # Wave 48/49 Native Clean-Room C Test Suites (+3 -> 71/71 total incl. 2 pilot-ap C suites)
+          cat > "${BUILD_DIR}/split_lut_pool.h" <<'EOF'
+          /* Clean-room HOST_TEST ABI stub for test_split_lut_v1.c (zero firmware bytes). */
+          #define SPLIT_NLABELS 6u
+          static const u32 SPLIT_ALIASES[4] = { 2474u, 2475u, 2476u, 2477u };
+          EOF
+          cat > "${BUILD_DIR}/split_scalar_ref.c" <<'EOF'
+          #define SPLIT_FORCE_SCALAR 1
+          #define split_build_knot_tables                 ref_split_build_knot_tables
+          #define split_unpack_ipsx_20x20x20              ref_split_unpack_ipsx_20x20x20
+          #define split_build_fallback_cube               ref_split_build_fallback_cube
+          #define split_hash_ipsx_quick                   ref_split_hash_ipsx_quick
+          #define split_uyvy_row_to_rgb8                  ref_split_uyvy_row_to_rgb8
+          #define split_trilinear_lookup_px               ref_split_trilinear_lookup_px
+          #define split_render_frame_rgba4444             ref_split_render_frame_rgba4444
+          #define split_composite_under_hud_rgba4444      ref_split_composite_under_hud_rgba4444
+          #define split_composite_under_hud_abgr8888      ref_split_composite_under_hud_abgr8888
+          #define split_blit_surface_and_chrome_under_hud ref_split_blit_surface_and_chrome_under_hud
+          #include "split_lut_neon.c"
+          EOF
+          compile_and_run test_split_lut_v1 \
+            -I"${BUILD_DIR}" \
+            "${REPO_ROOT}/tools/src/split_lut_neon.c" \
+            "${BUILD_DIR}/split_scalar_ref.c" \
+            "${REPO_ROOT}/tools/tests/test_split_lut_v1.c"
+
+          cat > "${BUILD_DIR}/stills_fx_pool.h" <<'EOF'
+          /* Clean-room HOST_TEST ABI stub for test_stills_fx_v1.c (zero firmware bytes). */
+          #define SFX_MAGIC   0x58465453u
+          #define SFX_NLABELS 14u
+          static const u32 SFX_ALIASES[13] = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528u, 1529u, 997u, 998u, 999u, 1000u, 1001u, 298u };
+          EOF
+          compile_and_run test_stills_fx_v1 \
+            -I"${BUILD_DIR}" \
+            "${REPO_ROOT}/tools/src/stills_fx_core.c" \
+            "${REPO_ROOT}/tools/src/stills_fx_hot.c" \
+            "${REPO_ROOT}/tools/tests/test_stills_fx_v1.c"
+
+          compile_and_run test_af_spot_custom_v1 \
+            "${REPO_ROOT}/tools/tests/test_af_spot_custom_v1.c"
 
           # Additional Verified Clean-Room Core, Resolver, Playback & Utility C Suites (+12 -> 64/64 total)
           compile_and_run test_cineei_stubs_v4 \
@@ -888,7 +953,7 @@ jobs:
 
           python3 -B -c 'import json, pathlib, sys; c = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); assert "cp" not in c and c.get("cp_patching_allowed") is False; print("PASS: pilot-ap strict AP-only policy guard")' "${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json"
 
-          echo "ALL 68/68 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 71/71 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

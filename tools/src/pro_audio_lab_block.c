@@ -6,7 +6,7 @@
  * Resource Allocation (100% Ver. 2.01 Verified, 0 Live-Leaf Leaks, 0 Collisions):
  *   - Donor Leaf : 0x05AAEA10 (didx=0x03B4 >= 0x200, grp=935 < 1425, sid=0x379E,
  *                  en9=0->1, scr=0x00B2->0x02E1, stmv=(1,1), dead parent cont 0x03B3 v4c=0/v4e=0)
- *   - 6 Contiguous Dead Iconless Rows: 0x05A690B0..0x05A69448 (aliases 2943..2948)
+ *   - 7 Contiguous Dead Iconless Rows: 0x05A690B0..0x05A69500 (aliases 2943..2949)
  *                  (native grp=935, 0 RB-tree rebinds, 0 clab_rel_ptrs, 0 live-leaf owners,
  *                  ic0c=0xFFFFFFFF, ic48=0xFFFFFFFFFFFFFFFF!)
  *   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave, 0 libObj vtable hooks!
@@ -64,10 +64,11 @@ struct audio_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 #include "pro_audio_lab_pool.h"
 #else
 #ifndef AUDIO_NLABELS
-#define AUDIO_NLABELS 7u
-static const u32 AUDIO_ALIASES[6] = { 2943u, 2944u, 2945u, 2946u, 2947u, 2948u };
+#define AUDIO_NLABELS 8u
+static const u32 AUDIO_ALIASES[7] = { 2943u, 2944u, 2945u, 2946u, 2947u, 2948u, 2949u };
 #endif
 #endif
+#include "bt_audio_bridge_abi.h"
 #include "ux_toast_bus.h"
 #include "natv_card_bus.h"
 
@@ -172,6 +173,12 @@ struct audio_data {
     u32  natv_last_seq;
     u32  meter_mode;
     u32  ui_radio;
+    /* Wave 49 Track 49D: Real-Time Safety Track (-12 dB Ch 2) + Peak Limiter ('BTAB'/'BDSP') */
+    u32  safety_dsp_mode;
+    u32  btab_linked;
+    u32  dsp_lim_slots;
+    u32  dsp_slots_proc;
+    u32  btab_poll_div;
 };
 
 _Static_assert(__builtin_offsetof(struct audio_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -369,6 +376,63 @@ static void audio_emit_toast(const char *msg, u32 accent) {
 }
 static volatile struct natv_bus *audio_natv_bus(void) {
     return (H.base >= 0x10000ULL) ? natv_discover_bus(H.base) : (volatile struct natv_bus *)0;
+}
+
+/* Fail-closed volatile RAM bridge to avcam_bt_audio_c2_v1 ('BTAB' + 'BDSP' @ 0x40146B000).
+ * Normal WB /dev/mem mapping matches av-cam.bin coherently; writes ZERO bytes unless BOTH
+ * BTAB v1 and BDSP v1 magics are verified live, and unmaps + closes immediately! */
+__attribute__((noinline))
+static int audio_btab_set_dsp_mode(u32 new_mode, u32 *out_lim_slots, u32 *out_slots_proc) {
+    static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
+    if (new_mode > BTAB_DSP_MODE_MAX) return 0;
+    long fd = sc3(56 /* SYS_openat */, -100, (long)s_mem, 2 /* O_RDWR */);
+    if (fd < 0) return 0;
+    long m = sc6(222 /* SYS_mmap */, 0, 4096L, 3 /* PROT_READ|PROT_WRITE */, 1 /* MAP_SHARED */,
+                 fd, (long)(BTAB_AVCAM_PHYS_BASE + (u64)BTAB_MBOX_PAGE));
+    int ok = 0;
+    if ((m & 0xfffL) == 0L && (u64)m >= 0x10000ULL && (u64)m < 0xfffffffffffff000ULL) {
+        volatile struct btab_mailbox *mb =
+            (volatile struct btab_mailbox *)((u64)m + (u64)BTAB_MBOX_PAGE_REL);
+        const volatile struct btab_dsp_telem *tm =
+            (const volatile struct btab_dsp_telem *)((u64)m + (u64)BTAB_DSP_PAGE_REL);
+        if (mb->magic == BTAB_MAGIC && mb->version == BTAB_VERSION &&
+            tm->magic == BTAB_DSP_MAGIC && tm->version == BTAB_DSP_VERSION) {
+            __atomic_store_n(&mb->dsp_mode, new_mode, __ATOMIC_RELEASE);
+            __asm__ volatile("dsb ish" ::: "memory");
+            if (out_lim_slots)  *out_lim_slots  = tm->lim_slots;
+            if (out_slots_proc) *out_slots_proc = tm->slots_processed;
+            ok = 1;
+        }
+        (void)sc2(215 /* SYS_munmap */, m, 4096L);
+    }
+    (void)sc1(57 /* SYS_close */, fd);
+    return ok;
+}
+
+__attribute__((noinline))
+static int audio_btab_poll_ro(u32 *out_dsp_mode, u32 *out_lim_slots, u32 *out_slots_proc) {
+    static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
+    long fd = sc3(56 /* SYS_openat */, -100, (long)s_mem, 0 /* O_RDONLY */);
+    if (fd < 0) return 0;
+    long m = sc6(222 /* SYS_mmap */, 0, 4096L, 1 /* PROT_READ */, 1 /* MAP_SHARED */,
+                 fd, (long)(BTAB_AVCAM_PHYS_BASE + (u64)BTAB_MBOX_PAGE));
+    int ok = 0;
+    if ((m & 0xfffL) == 0L && (u64)m >= 0x10000ULL && (u64)m < 0xfffffffffffff000ULL) {
+        const volatile struct btab_mailbox *mb =
+            (const volatile struct btab_mailbox *)((u64)m + (u64)BTAB_MBOX_PAGE_REL);
+        const volatile struct btab_dsp_telem *tm =
+            (const volatile struct btab_dsp_telem *)((u64)m + (u64)BTAB_DSP_PAGE_REL);
+        if (mb->magic == BTAB_MAGIC && mb->version == BTAB_VERSION &&
+            tm->magic == BTAB_DSP_MAGIC && tm->version == BTAB_DSP_VERSION) {
+            if (out_dsp_mode)   *out_dsp_mode   = __atomic_load_n(&mb->dsp_mode, __ATOMIC_ACQUIRE);
+            if (out_lim_slots)  *out_lim_slots  = tm->lim_slots;
+            if (out_slots_proc) *out_slots_proc = tm->slots_processed;
+            ok = 1;
+        }
+        (void)sc2(215 /* SYS_munmap */, m, 4096L);
+    }
+    (void)sc1(57 /* SYS_close */, fd);
+    return ok;
 }
 
 /* Real ILCE-7CM2 Ver. 2.01 has NO /dev/snd/pcm* ALSA capture nodes; skipping /dev/snd opens
@@ -885,6 +949,8 @@ extern int  audio_host_export_ltc_wav(aud_scratch_t *sc, const aud_smpte_tc_t *s
 extern int  audio_host_spawn_worker(void);
 extern u32  audio_host_label_make(void);
 extern void audio_host_emit_toast(const char *msg, u32 accent);
+extern int  audio_host_btab_set_dsp(u32 new_mode, u32 *out_lim_slots, u32 *out_slots_proc);
+extern int  audio_host_btab_poll_ro(u32 *out_dsp_mode, u32 *out_lim_slots, u32 *out_slots_proc);
 
 static u32  read_sysmode(void)       { return audio_host_sysmode(); }
 static u32  read_rec_status(void)    { return audio_host_rec_status(); }
@@ -922,6 +988,12 @@ static volatile struct natv_bus *audio_natv_bus(void) {
 }
 static int audio_live_ui_ready(void) {
     return 1;
+}
+static int audio_btab_set_dsp_mode(u32 new_mode, u32 *out_lim_slots, u32 *out_slots_proc) {
+    return audio_host_btab_set_dsp(new_mode, out_lim_slots, out_slots_proc);
+}
+static int audio_btab_poll_ro(u32 *out_dsp_mode, u32 *out_lim_slots, u32 *out_slots_proc) {
+    return audio_host_btab_poll_ro(out_dsp_mode, out_lim_slots, out_slots_proc);
 }
 #endif
 
@@ -986,10 +1058,11 @@ static void audio_clear_natv(void) {
 }
 __attribute__((noinline))
 static void audio_publish_natv_live(volatile struct audio_data *d, u32 mode, const aud_meter_state_t *m) {
-    (void)d;
     volatile struct natv_bus *nb = audio_natv_bus();
     if (!nb) return;
-    if (mode == (u32)AUD_MODE_OFF || mode >= (u32)AUD_MODE_COUNT) {
+    u32 dsp = d ? __atomic_load_n(&d->safety_dsp_mode, __ATOMIC_ACQUIRE) : 0u;
+    if (dsp > BTAB_DSP_MODE_MAX) dsp = 0u;
+    if ((mode == (u32)AUD_MODE_OFF || mode >= (u32)AUD_MODE_COUNT) && dsp == 0u) {
         audio_clear_natv();
         return;
     }
@@ -1001,21 +1074,40 @@ static void audio_publish_natv_live(volatile struct audio_data *d, u32 mode, con
         audio_clear_natv();
         return;
     }
-    if (mode == (u32)AUD_MODE_CAL_TONE || mode == (u32)AUD_MODE_SMPTE_LTC) {
+    if (mode == (u32)AUD_MODE_SAFETY_LIM || mode == (u32)AUD_MODE_CAL_TONE ||
+        mode == (u32)AUD_MODE_SMPTE_LTC || mode == (u32)AUD_MODE_OFF) {
         (void)natv_clear_card(nb, NATV_SRC_AUDIO);
+        if (dsp == BTAB_DSP_SAFETY_12) {
+            (void)natv_publish_pill(nb, NATV_SRC_AUDIO, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "SAFE -12DB");
+        } else if (dsp == BTAB_DSP_LIMITER) {
+            (void)natv_publish_pill(nb, NATV_SRC_AUDIO, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC, 0u, 0u, "LIM -3DB");
+        } else if (dsp == BTAB_DSP_SAFE_LIM) {
+            (void)natv_publish_pill(nb, NATV_SRC_AUDIO, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "SAFE+LIM");
+        } else if (mode == (u32)AUD_MODE_SAFETY_LIM || mode == (u32)AUD_MODE_OFF) {
+            (void)natv_clear_pill(nb, NATV_SRC_AUDIO);
+        }
         return;
     }
     u32 warn = (m && (m->clip_latch[0] || m->clip_latch[1] || m->phase_alert)) ? 1u : 0u;
-    u32 acc  = warn ? NATV_ACCENT_WARN : NATV_ACCENT_TEAL;
+    u32 acc  = warn ? NATV_ACCENT_WARN : ((dsp == BTAB_DSP_LIMITER) ? NATV_ACCENT_GOLD : NATV_ACCENT_TEAL);
+    char pill_txt[NATV_PILL_TEXT_CAP];
+    u32 pp = 0u;
     if (mode == (u32)AUD_MODE_AUDIO_SCOPE) {
         /* Mode 3 (Live Audio Scope): clear NATV bottom strip so the real-time OffBitmap
          * waveform renders exclusively with ZERO duplicate bottom overlay! */
         (void)natv_clear_card(nb, NATV_SRC_AUDIO);
-        (void)natv_publish_pill(nb, NATV_SRC_AUDIO, acc, NATV_PF_SHOW_REC, 0u, 0u, "AUDIO SCP");
-        return;
+        pp = aud_app_str(pill_txt, pp, sizeof(pill_txt), (dsp == 0u) ? "AUDIO SCP" : "SCP");
+    } else if (mode == (u32)AUD_MODE_VU_PHASE) {
+        pp = aud_app_str(pill_txt, pp, sizeof(pill_txt), (dsp == 0u) ? "AUDIO PHS" : "PHS");
+    } else {
+        pp = aud_app_str(pill_txt, pp, sizeof(pill_txt), (dsp == 0u) ? "AUDIO VU" : "VU");
     }
-    (void)natv_publish_pill(nb, NATV_SRC_AUDIO, acc, NATV_PF_SHOW_REC, 0u, 0u,
-                            (mode == (u32)AUD_MODE_VU_PHASE) ? "AUDIO PHS" : "AUDIO VU");
+    if (dsp == BTAB_DSP_SAFETY_12)     pp = aud_app_str(pill_txt, pp, sizeof(pill_txt), " * SAFE");
+    else if (dsp == BTAB_DSP_LIMITER)  pp = aud_app_str(pill_txt, pp, sizeof(pill_txt), " * LIM");
+    else if (dsp == BTAB_DSP_SAFE_LIM) pp = aud_app_str(pill_txt, pp, sizeof(pill_txt), " * S+L");
+    (void)natv_publish_pill(nb, NATV_SRC_AUDIO, acc, NATV_PF_SHOW_REC, 0u, 0u, pill_txt);
+    if (mode == (u32)AUD_MODE_AUDIO_SCOPE) return;
+
     struct natv_card c;
     natv_zero_card(&c);
     c.src_id = NATV_SRC_AUDIO;
@@ -1032,8 +1124,16 @@ static void audio_publish_natv_live(volatile struct audio_data *d, u32 mode, con
     c.meter_l   = audio_dbx10_to_pct(dbl);
     c.meter_r   = audio_dbx10_to_pct(dbr);
     c.meter_aux = (u32)(phq + 1000) / 20u;
-    natv_copy_str(c.title, sizeof(c.title),
-                  (mode == (u32)AUD_MODE_VU_PHASE) ? "PRO AUDIO * PHASE" : "PRO AUDIO * VU");
+    u32 tp = 0u;
+    if (mode == (u32)AUD_MODE_VU_PHASE) {
+        tp = aud_app_str(c.title, tp, sizeof(c.title), (dsp == 0u) ? "PRO AUDIO * PHASE" : "PRO AUDIO * PHS");
+    } else {
+        tp = aud_app_str(c.title, tp, sizeof(c.title), "PRO AUDIO * VU");
+    }
+    if (dsp == BTAB_DSP_SAFETY_12)     tp = aud_app_str(c.title, tp, sizeof(c.title), " * SAFE -12DB");
+    else if (dsp == BTAB_DSP_LIMITER)  tp = aud_app_str(c.title, tp, sizeof(c.title), " * LIM -3DB");
+    else if (dsp == BTAB_DSP_SAFE_LIM) tp = aud_app_str(c.title, tp, sizeof(c.title), " * SAFE+LIM");
+
     u32 p = 0u;
     p = aud_app_str(c.line1, p, sizeof(c.line1), "L ");
     p = audio_app_db(c.line1, p, sizeof(c.line1), dbl);
@@ -1067,6 +1167,38 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
     if (__atomic_exchange_n(&d->clip_clear_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
         aud_meter_reset_clip(local_m);
     }
+
+    /* 1 Hz read-only BDSP liveness sync: auto-clears safety badge if avcam_bt_audio L20 unloaded! */
+    u32 cur_dsp = __atomic_load_n(&d->safety_dsp_mode, __ATOMIC_ACQUIRE);
+    if (cur_dsp != 0u) {
+        if (d->btab_poll_div > 0u) {
+            d->btab_poll_div--;
+        } else {
+            u32 live_dsp = 0u, lim_s = 0u, proc_s = 0u;
+            d->btab_poll_div = (mode == (u32)AUD_MODE_SAFETY_LIM) ? 5u : 20u;
+            if (!audio_btab_poll_ro(&live_dsp, &lim_s, &proc_s)) {
+                cur_dsp = 0u;
+                __atomic_store_n(&d->safety_dsp_mode, 0u, __ATOMIC_RELEASE);
+                d->btab_linked = 0u;
+                if (mode == (u32)AUD_MODE_SAFETY_LIM) {
+                    __atomic_store_n(&d->mode, (u32)AUD_MODE_OFF, __ATOMIC_SEQ_CST);
+                    return 0;
+                }
+            } else {
+                d->dsp_lim_slots  = lim_s;
+                d->dsp_slots_proc = proc_s;
+                if (live_dsp <= BTAB_DSP_MODE_MAX) {
+                    cur_dsp = live_dsp;
+                    __atomic_store_n(&d->safety_dsp_mode, live_dsp, __ATOMIC_RELEASE);
+                }
+                if (cur_dsp == 0u && mode == (u32)AUD_MODE_SAFETY_LIM) {
+                    __atomic_store_n(&d->mode, (u32)AUD_MODE_OFF, __ATOMIC_SEQ_CST);
+                    return 0;
+                }
+            }
+        }
+    }
+    local_m->safety_dsp_mode = cur_dsp;
 
     /* Handle one-shot SD exports (Mode 4: 1 kHz -20dB Tone, Mode 5: SMPTE ST 12-1 LTC) */
     if (__atomic_exchange_n(&d->cal_req, 0u, __ATOMIC_ACQ_REL) != 0u) {
@@ -1127,9 +1259,11 @@ static int audio_worker_step(aud_scratch_t *sc, aud_meter_state_t *local_m, long
         audio_emit_toast(tmsg, d->pending_accent);
     }
 
-    /* One-shot export modes (4 & 5) leave 0 px OSD clutter & idle gently at 200 ms once toast is delivered */
-    if (mode == (u32)AUD_MODE_CAL_TONE || mode == (u32)AUD_MODE_SMPTE_LTC) {
+    /* Standalone Safety/Limiter mode (6) or one-shot export modes (4 & 5): 0 px OffBitmap clutter,
+     * keep crisp NATV corner pill (if Safety/Limiter active) and idle gently at 200 ms! */
+    if (mode == (u32)AUD_MODE_SAFETY_LIM || mode == (u32)AUD_MODE_CAL_TONE || mode == (u32)AUD_MODE_SMPTE_LTC) {
         __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
+        audio_publish_natv_live(d, mode, local_m);
         sleep_ms(200u);
         return 1;
     }
@@ -1358,6 +1492,7 @@ u32 audio_commit(u32 alias) {
         "AUDIO * LIVE AUDIO SCOPE",
         "AUDIO * 1KHZ -20DB TONE",
         "AUDIO * SMPTE LTC GEN",
+        "SAFETY / LIMITER",
     };
     static const u8 toast_acc[AUDL_NROWS] = {
         UX_ACCENT_SLATE,
@@ -1366,6 +1501,19 @@ u32 audio_commit(u32 alias) {
         UX_ACCENT_CYAN,
         UX_ACCENT_GOLD,
         UX_ACCENT_GOLD,
+        UX_ACCENT_TEAL,
+    };
+    static const char dsp_toasts[4][28] = {
+        "SAFETY / LIMITER * OFF",
+        "SAFE -12DB CH2 BACKUP ON",
+        "PEAK LIMITER -3DB ON",
+        "SAFE -12DB + LIM -3DB ON",
+    };
+    static const u8 dsp_acc[4] = {
+        UX_ACCENT_SLATE,
+        UX_ACCENT_TEAL,
+        UX_ACCENT_GOLD,
+        UX_ACCENT_TEAL,
     };
 
     volatile struct audio_data *d = DATA();
@@ -1390,6 +1538,11 @@ u32 audio_commit(u32 alias) {
     __atomic_store_n(&d->clip_clear_req, 1u, __ATOMIC_RELEASE);
 
     if (idx == (u32)AUD_MODE_OFF) {
+        if (audio_live_ui_ready() && (d->safety_dsp_mode != 0u || d->btab_linked != 0u)) {
+            (void)audio_btab_set_dsp_mode(BTAB_DSP_OFF, (u32 *)0, (u32 *)0);
+        }
+        __atomic_store_n(&d->safety_dsp_mode, 0u, __ATOMIC_RELEASE);
+        d->btab_linked = 0u;
         d->meter_mode = 0u;
         __atomic_store_n(&d->ui_radio, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->mode, 0u, __ATOMIC_SEQ_CST);
@@ -1399,6 +1552,49 @@ u32 audio_commit(u32 alias) {
         __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
         audio_clear_natv();
         audio_emit_toast(toast_msgs[0], toast_acc[0]);
+        request_appfw_redraw();
+        return 1u;
+    }
+
+    if (idx == (u32)AUD_MODE_SAFETY_LIM) {
+        if (!audio_live_ui_ready()) {
+            /* Offline Layer-1 QEMU verification: latch idx=6 cleanly without touching /dev/mem */
+            __atomic_store_n(&d->ui_radio, idx, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
+            return 1u;
+        }
+        u32 cur_m = d->meter_mode;
+        if (cur_m > (u32)AUD_MODE_AUDIO_SCOPE) cur_m = 0u;
+        /* Never latch radio on Row 6 so Sony 0x01B5A3A0 allows cycling 0 -> 1 -> 2 -> 3 -> 0! */
+        __atomic_store_n(&d->ui_radio, cur_m, __ATOMIC_RELEASE);
+        u32 cur_dsp  = __atomic_load_n(&d->safety_dsp_mode, __ATOMIC_ACQUIRE);
+        u32 next_dsp = (cur_dsp + 1u) & 3u;
+        u32 lim_s = 0u, proc_s = 0u;
+        if (!audio_btab_set_dsp_mode(next_dsp, &lim_s, &proc_s)) {
+            /* Strictly fail-closed when avcam_bt_audio_c2_v1 ('BTAB'+'BDSP') is not loaded! */
+            __atomic_store_n(&d->safety_dsp_mode, 0u, __ATOMIC_RELEASE);
+            d->btab_linked = 0u;
+            __atomic_store_n(&d->mode, cur_m, __ATOMIC_SEQ_CST);
+            audio_publish_natv_live(d, cur_m, (const aud_meter_state_t *)0);
+            audio_emit_toast("LOAD AVCAM AUDIO FIRST", UX_ACCENT_WARN);
+            request_appfw_redraw();
+            return 1u;
+        }
+        __atomic_store_n(&d->safety_dsp_mode, next_dsp, __ATOMIC_RELEASE);
+        d->btab_linked    = 1u;
+        d->dsp_lim_slots  = lim_s;
+        d->dsp_slots_proc = proc_s;
+        d->btab_poll_div  = (cur_m == 0u) ? 5u : 20u;
+        u32 eff_mode = (cur_m != 0u) ? cur_m
+                     : ((next_dsp != 0u) ? (u32)AUD_MODE_SAFETY_LIM : (u32)AUD_MODE_OFF);
+        __atomic_store_n(&d->mode, eff_mode, __ATOMIC_SEQ_CST);
+        if (eff_mode != (u32)AUD_MODE_OFF) {
+            audio_publish_natv_live(d, eff_mode, (const aud_meter_state_t *)0);
+            ensure_worker_started(d);
+        } else {
+            audio_clear_natv();
+        }
+        audio_emit_toast(dsp_toasts[next_dsp], dsp_acc[next_dsp]);
         request_appfw_redraw();
         return 1u;
     }

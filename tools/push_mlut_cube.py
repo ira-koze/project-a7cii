@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import struct
@@ -34,6 +35,7 @@ import tempfile
 import time
 import zlib
 from pathlib import Path
+from typing import Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -283,14 +285,300 @@ def run_simulated_camera_check(so_bytes: bytes, sha: str) -> list[str]:
         R.KNOWN_LIBS.update(saved_known)
 
 
-def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: str | None) -> int:
+LIVE_RAM_OK_NOTE = "[OK] Live 3D-MLUT pushed directly into active RAM session — NO cold boot or battery pull needed!"
+_HEX64_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_SESSION_FOLDER_RE = re.compile(r"^Session folder:\s*(.+?)\s*$", re.MULTILINE)
+
+
+class _TeeStdout:
+    """Tee stdout chunks into a buffer while still streaming live to the original stdout."""
+
+    def __init__(self, wrapped):
+        self._wrapped = wrapped
+        self._chunks: list[str] = []
+
+    def write(self, data: str) -> int:
+        if data:
+            self._chunks.append(data)
+        return self._wrapped.write(data)
+
+    def flush(self) -> None:
+        self._wrapped.flush()
+
+    def isatty(self) -> bool:
+        return bool(getattr(self._wrapped, "isatty", lambda: False)())
+
+    @property
+    def encoding(self):
+        return getattr(self._wrapped, "encoding", "utf-8")
+
+    def getvalue(self) -> str:
+        return "".join(self._chunks)
+
+
+def _candidate_camera_private_roots(
+    ct6_dir: Path,
+    ct1_common_mod=None,
+    *,
+    mod_root: Path | None = None,
+) -> list[Path]:
+    """Return deduplicated candidate `camera_private` roots across active & sibling kits."""
+    raw_cands: list[Path] = []
+    if ct1_common_mod is not None:
+        priv = getattr(ct1_common_mod, "PRIVATE_ROOT", None)
+        if priv:
+            raw_cands.append(Path(priv))
+
+    resolved_ct6 = Path(ct6_dir).resolve()
+    # Layout: <kit>/windows/tools/camera_tests/CT6_memory_read_check -> parents[2] == <kit>/windows
+    if len(resolved_ct6.parents) >= 3:
+        raw_cands.append(resolved_ct6.parents[2] / "camera_private")
+    # Also tolerate custom/flattened layouts where camera_private sits one level closer
+    if len(resolved_ct6.parents) >= 2:
+        raw_cands.append(resolved_ct6.parents[1] / "camera_private")
+
+    if mod_root is None:
+        up_env = os.environ.get("A7CII_UPSTREAM_DIR", "").strip()
+        if up_env:
+            raw_cands.append(Path(up_env) / "windows" / "camera_private")
+
+        for kit_ct6 in (KIT_CT6, TEST_CT6):
+            if len(kit_ct6.parents) >= 3:
+                raw_cands.append(kit_ct6.parents[2] / "camera_private")
+
+    # Sibling kit folders sharing the same parent mod root (e.g. a7cii-open-gate-kit-v1 & a7cii-open-gate-test)
+    kit_parents: list[Path] = [mod_root if mod_root is not None else MOD_ROOT]
+    if len(resolved_ct6.parents) >= 5:
+        kit_parents.append(resolved_ct6.parents[4])
+    for parent in kit_parents:
+        try:
+            if parent.is_dir():
+                for child in sorted(parent.iterdir()):
+                    cand = child / "windows" / "camera_private"
+                    if cand.is_dir():
+                        raw_cands.append(cand)
+        except OSError:
+            pass
+
+    out: list[Path] = []
+    seen: set[str] = set()
+    for p in raw_cands:
+        try:
+            rp = p.resolve()
+        except OSError:
+            rp = p
+        key = str(rp).lower() if os.name == "nt" else str(rp)
+        if key not in seen:
+            seen.add(key)
+            out.append(rp)
+    return out
+
+
+def _extract_session_folder_from_output(stdout_text: str) -> Path | None:
+    """Parse the exact `Session folder: <path>` emitted by ct1_common.Session.finish()."""
+    matches = _SESSION_FOLDER_RE.findall(stdout_text or "")
+    for raw in reversed(matches):
+        cleaned = raw.strip().strip('"').strip("'")
+        if cleaned:
+            return Path(cleaned)
+    return None
+
+
+def _find_created_ct6_session(
+    stdout_text: str,
+    roots: Sequence[Path],
+    before_by_root: Mapping[Path, set[Path]],
+) -> Path | None:
+    """Locate the newly created CT6 session folder via stdout first, then across all sibling roots."""
+    parsed = _extract_session_folder_from_output(stdout_text)
+    if parsed is not None and parsed.is_dir():
+        return parsed
+
+    new_dirs: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        before = before_by_root.get(root, set())
+        for cand in root.glob("CT6_*"):
+            if not cand.is_dir() or cand in before:
+                continue
+            key = str(cand.resolve()).lower() if os.name == "nt" else str(cand.resolve())
+            if key not in seen:
+                seen.add(key)
+                new_dirs.append(cand)
+    if not new_dirs:
+        return None
+    new_dirs.sort(key=lambda p: (p.stat().st_mtime, p.name))
+    return new_dirs[-1]
+
+
+def _extract_result_sha_from_manifest(man: Mapping) -> str | None:
+    """Extract the most recent saved camera RAM result SHA-256 from any CT6 manifest."""
+    if not isinstance(man, Mapping):
+        return None
+    results = man.get("results") or {}
+    if isinstance(results, Mapping):
+        for key in ("ct6", "super_ct6"):
+            blk = results.get(key)
+            if isinstance(blk, Mapping):
+                res = blk.get("result")
+                if isinstance(res, Mapping):
+                    sha = res.get("sha256")
+                    if isinstance(sha, str) and _HEX64_RE.fullmatch(sha):
+                        return sha.lower()
+        one_sess = results.get("one_session")
+        if isinstance(one_sess, Mapping):
+            steps = one_sess.get("steps")
+            if isinstance(steps, list):
+                for st in reversed(steps):
+                    if not isinstance(st, Mapping):
+                        continue
+                    ct6 = st.get("ct6")
+                    if isinstance(ct6, Mapping):
+                        res = ct6.get("result")
+                        if isinstance(res, Mapping):
+                            sha = res.get("sha256")
+                            if isinstance(sha, str) and _HEX64_RE.fullmatch(sha):
+                                return sha.lower()
+    files = man.get("files") or {}
+    if isinstance(files, Mapping):
+        rc_info = files.get("readcheck_result.txt")
+        if isinstance(rc_info, Mapping):
+            sha = rc_info.get("sha256")
+            if isinstance(sha, str) and _HEX64_RE.fullmatch(sha):
+                return sha.lower()
+    return None
+
+
+def _find_latest_saved_result_sha(roots: Sequence[Path]) -> str | None:
+    """Find the most recent saved result SHA-256 across all sibling camera_private roots."""
+    sessions: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for cand in root.glob("CT6_*"):
+            if not cand.is_dir():
+                continue
+            key = str(cand.resolve()).lower() if os.name == "nt" else str(cand.resolve())
+            if key not in seen:
+                seen.add(key)
+                sessions.append(cand)
+    sessions.sort(key=lambda p: (p.name, p.stat().st_mtime), reverse=True)
+    for folder in sessions:
+        mpath = folder / "manifest.json"
+        if not mpath.is_file():
+            continue
+        try:
+            man = json.loads(mpath.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        sha = _extract_result_sha_from_manifest(man)
+        if sha:
+            return sha
+    return None
+
+
+def _parse_mlut_uploader_result(result_text: str) -> tuple[bool, str, dict[str, str]]:
+    """Parse `readcheck_result.txt` / `result_*.bin` written by mlut_usb_uploader.c."""
+    lines = [ln.strip() for ln in (result_text or "").splitlines() if ln.strip()]
+    err_lines = [ln for ln in lines if ln.startswith("!!")]
+    if err_lines:
+        return False, f"camera MLUT uploader reported error: {err_lines[0]}", {}
+
+    done_line = next((ln for ln in reversed(lines) if ln.startswith("DONE: MLUT ")), None)
+    if not done_line:
+        return False, "camera result file did not contain a 'DONE: MLUT ...' confirmation line.", {}
+
+    parsed: dict[str, str] = {}
+    body = done_line[len("DONE: MLUT "):]
+    # Note: `name=...` may contain spaces, so split known trailing key=value tokens from the right/regex.
+    m_mode = re.search(r"\bmode=(\S+)", body)
+    m_slot = re.search(r"\bslot=(\d+)", body)
+    m_go = re.search(r"\bgo=(\d+)", body)
+    m_act = re.search(r"\bactivated=(\d+)", body)
+    m_ok = re.search(r"\bok=(\d+)", body)
+    m_name = re.search(r"\bname=(.+?)\s+go=", body)
+    if m_mode:
+        parsed["mode"] = m_mode.group(1)
+    if m_slot:
+        parsed["slot"] = m_slot.group(1)
+    if m_name:
+        parsed["name"] = m_name.group(1).strip()
+    if m_go:
+        parsed["go"] = m_go.group(1)
+    if m_act:
+        parsed["activated"] = m_act.group(1)
+    if m_ok:
+        parsed["ok"] = m_ok.group(1)
+
+    if parsed.get("ok") != "1":
+        return False, f"camera MLUT uploader did not confirm ok=1 ({done_line}).", parsed
+    if parsed.get("go") == "1" and parsed.get("activated") != "1":
+        return False, f"camera MLUT uploader did not confirm live activation ({done_line}).", parsed
+    return True, done_line, parsed
+
+
+def _verify_mlut_session_result(session_dir: Path) -> tuple[bool, str, dict[str, str]]:
+    """Verify manifest.json + captured readcheck_result.txt / result_*.bin in the created CT6 session folder."""
+    mpath = session_dir / "manifest.json"
+    if not mpath.is_file():
+        return False, f"missing manifest.json in {session_dir.name}.", {}
+    try:
+        m = json.loads(mpath.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return False, f"malformed manifest.json in {session_dir.name}: {exc}", {}
+
+    ct6 = (m.get("results") or {}).get("ct6") or {}
+    if m.get("status") != "completed":
+        err = m.get("error") or m.get("status")
+        return False, f"MLUT USB push session {session_dir.name} did not complete (status={m.get('status')!r}, detail={err!r}).", {}
+    if ct6.get("library_on_camera_after") is not False:
+        return False, (
+            f"helper /tmp/jiritsu/libJit.so removal not confirmed in {session_dir.name} "
+            f"(library_on_camera_after={ct6.get('library_on_camera_after')!r})."
+        ), {}
+    if ct6.get("result_found") is not True:
+        return False, f"MLUT USB push session {session_dir.name} did not capture a camera result file.", {}
+
+    # Inspect captured result payload (readcheck_result.txt and/or result_*.bin)
+    result_candidates: list[Path] = []
+    rc_txt = session_dir / "readcheck_result.txt"
+    if rc_txt.is_file():
+        result_candidates.append(rc_txt)
+    result_candidates.extend(sorted(session_dir.glob("result_*.bin")))
+    if not result_candidates:
+        return False, f"MLUT USB push session {session_dir.name} is missing readcheck_result.txt / result_*.bin.", {}
+
+    last_err = ""
+    for cand in result_candidates:
+        raw_bytes = cand.read_bytes()
+        text = raw_bytes.decode("utf-8", errors="replace")
+        ok, detail, parsed = _parse_mlut_uploader_result(text)
+        if ok:
+            parsed["result_file"] = cand.name
+            return True, detail, parsed
+        last_err = f"{cand.name}: {detail}"
+    return False, f"MLUT USB push verification failed in {session_dir.name} ({last_err}).", {}
+
+
+def push_over_usb(
+    so_bytes: bytes,
+    sha: str,
+    firmware_shown: str,
+    remove_lib: str | None,
+    clear_result: str | None = None,
+) -> int:
     """Push stamped single-shot libJit.so to ILCE-7CM2 over USB via ct6_level1_run (0 edits to kit files!)."""
     if firmware_shown != "2.01":
         raise SystemExit("Live USB push requires --firmware-shown 2.01 for Sony ILCE-7CM2. Nothing was sent.")
-    if remove_lib and not re.fullmatch(r"[0-9a-fA-F]{64}", remove_lib):
+    if remove_lib and not _HEX64_RE.fullmatch(remove_lib):
         raise SystemExit("--remove-library must be 64 hex chars. Nothing was sent.")
+    if clear_result and not _HEX64_RE.fullmatch(clear_result):
+        raise SystemExit("--clear-result must be 64 hex chars. Nothing was sent.")
 
-    ct6_dir, M, R, _ = _load_ct6_runner()
+    ct6_dir, M, R, c_mod = _load_ct6_runner()
     if remove_lib:
         M.EXTRA_LIBS[remove_lib.lower()] = "user-specified --remove-library"
     M.install()
@@ -298,9 +586,14 @@ def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: st
     import camera_identity_gate as _cig
     _cig.install_identity_gate(R, M.c, service_required=True)
 
-    import json as _json
-    cam_priv = Path(ct6_dir).parents[1] / "camera_private"
-    before = set(cam_priv.glob("CT6_*")) if cam_priv.is_dir() else set()
+    roots = _candidate_camera_private_roots(ct6_dir, ct1_common_mod=c_mod)
+    before_by_root = {
+        r: (set(r.glob("CT6_*")) if r.is_dir() else set())
+        for r in roots
+    }
+    auto_clear_sha = clear_result.lower() if clear_result else _find_latest_saved_result_sha(roots)
+
+    tee = _TeeStdout(sys.stdout)
     with tempfile.TemporaryDirectory(prefix="mlut_usb_") as td:
         tmp_so = Path(td) / "libJit_mlut_usb_push.so"
         tmp_so.write_bytes(so_bytes)
@@ -311,8 +604,9 @@ def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: st
         R.KNOWN_LIBS[sha] = "mlut_usb_uploader single-shot .so"
 
         saved_argv = list(sys.argv)
+        saved_stdout = sys.stdout
         try:
-            sys.argv = [
+            argv_run = [
                 "c2_level_run.py",
                 "--go",
                 "--level", "1",
@@ -320,35 +614,28 @@ def push_over_usb(so_bytes: bytes, sha: str, firmware_shown: str, remove_lib: st
                 "--firmware-shown", firmware_shown,
                 "--library-sha256", sha,
             ]
+            if auto_clear_sha:
+                argv_run.extend(["--clear-result", auto_clear_sha])
+            sys.argv = argv_run
+            sys.stdout = tee
             R.main()
         finally:
+            sys.stdout = saved_stdout
             sys.argv = saved_argv
             R.DESIGN_LIBS.pop(design_key, None)
 
-    after = sorted(set(cam_priv.glob("CT6_*")) - before) if cam_priv.is_dir() else []
-    if not after:
+    newest = _find_created_ct6_session(tee.getvalue(), roots, before_by_root)
+    if newest is None:
         print("ERROR: push_mlut_cube.py did not create a new CT6 session folder.")
         return 1
-    newest = after[-1]
-    mpath = newest / "manifest.json"
-    if not mpath.is_file():
-        print(f"ERROR: missing manifest.json in {newest.name}.")
+
+    ok, detail, parsed = _verify_mlut_session_result(newest)
+    if not ok:
+        print(f"ERROR: {detail}")
         return 1
-    try:
-        m = _json.loads(mpath.read_text(encoding="utf-8"))
-    except Exception as exc:
-        print(f"ERROR: malformed manifest.json in {newest.name}: {exc}")
-        return 1
-    ct6 = (m.get("results") or {}).get("ct6") or {}
-    if m.get("status") != "completed":
-        print(f"ERROR: MLUT USB push session {newest.name} did not complete (status={m.get('status')!r}).")
-        return 1
-    if ct6.get("library_on_camera_after") is not False:
-        print(f"ERROR: helper /tmp/jiritsu/libJit.so removal not confirmed in {newest.name} (library_on_camera_after={ct6.get('library_on_camera_after')!r}).")
-        return 1
-    if ct6.get("result_found") is not True:
-        print(f"ERROR: MLUT USB push session {newest.name} did not capture readcheck_result.txt.")
-        return 1
+
+    print(f"Verified camera result ({newest.name}/{parsed.get('result_file', 'readcheck_result.txt')}): {detail}")
+    print(LIVE_RAM_OK_NOTE)
     return 0
 
 
@@ -407,6 +694,170 @@ def run_selftest(template_path: Path, verify_qemu: bool = False) -> int:
         for ch in sim_checks:
             print(f"  [PASS] ct6 sim: {ch}")
 
+        # Test 5: Offline regression ? sibling-kit CT6 session detection, result parsing, and live-RAM note (0 USB!)
+        sib_root = td / "mock_mod_root"
+        kit1_priv = sib_root / "a7cii-open-gate-kit-v1" / "windows" / "camera_private"
+        kit0_priv = sib_root / "a7cii-open-gate-test" / "windows" / "camera_private"
+        kit1_priv.mkdir(parents=True)
+        kit0_priv.mkdir(parents=True)
+        fake_ct6 = sib_root / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+        fake_ct6.mkdir(parents=True)
+
+        roots = _candidate_camera_private_roots(fake_ct6, mod_root=sib_root)
+        assert kit0_priv.resolve() in roots and kit1_priv.resolve() in roots, f"Missing sibling roots: {roots}"
+
+        # Seed a prior telemetry one_session manifest (multi-step) + a stopped session to verify auto --clear-result SHA discovery
+        prior_sha = "a" * 64
+        tele_dir = kit1_priv / "CT6_20261231T153746Z_telemetry_all_ntsc_58steps"
+        tele_dir.mkdir()
+        (tele_dir / "manifest.json").write_text(json.dumps({
+            "status": "completed",
+            "results": {"one_session": {"steps": [{"ct6": {"result": {"sha256": prior_sha}}}]}},
+        }), encoding="utf-8")
+        stopped_dir = kit1_priv / "CT6_20261231T154314Z_level1_run_mlut_usb_push_v1"
+        stopped_dir.mkdir()
+        (stopped_dir / "manifest.json").write_text(json.dumps({
+            "status": "stopped",
+            "error": "StopTest: a result file is already on the RAM disk",
+            "results": {"ct6": {"library_sent": False}},
+        }), encoding="utf-8")
+        assert _find_latest_saved_result_sha(roots) == prior_sha
+
+        before_map = {r: (set(r.glob("CT6_*")) if r.is_dir() else set()) for r in roots}
+        # Simulate c2_level_run creating a CT6 session in the SIBLING kit root (kit1) while ct6_dir is kit0!
+        sess_dir = kit1_priv / "CT6_20261231T154349Z_level1_run_mlut_usb_push_v1"
+        sess_dir.mkdir()
+        (sess_dir / "manifest.json").write_text(json.dumps({
+            "status": "completed",
+            "results": {"ct6": {"library_on_camera_after": False, "result_found": True, "result": {"sha256": "b" * 64}}},
+        }), encoding="utf-8")
+        (sess_dir / "readcheck_result.txt").write_text(
+            "mlut_usb_uploader 1 (Wave 15 Track 3, 100% volatile RAM)\n"
+            "DONE: MLUT mode=pooled slot=1 name=Reggie_s Portra go=1 activated=1 valid_mask=0x1 ok=1\n",
+            encoding="utf-8",
+        )
+
+        # 5a. Stdout `Session folder:` parsing finds sibling kit folder immediately
+        fake_stdout = (
+            "Library sent: yes. On the camera now: no (confirmed).\n"
+            "When this test sequence is over, cold boot the camera (battery out for 10 seconds)...\n"
+            f"Session folder: {sess_dir}\n"
+            "Stage level1_run_mlut_usb_push_v1: completed\n"
+        )
+        found_a = _find_created_ct6_session(fake_stdout, roots, before_map)
+        assert found_a == sess_dir
+        # 5b. Fallback root scan ALSO finds sibling kit folder even without stdout line
+        found_b = _find_created_ct6_session("", roots, before_map)
+        assert found_b is not None and found_b.resolve() == sess_dir.resolve()
+        # 5c. Verification passes on readcheck_result.txt AND on result_*.bin, rejects !! errors
+        ok_res, detail_res, parsed_res = _verify_mlut_session_result(sess_dir)
+        assert ok_res and parsed_res.get("slot") == "1" and parsed_res.get("ok") == "1", (ok_res, detail_res, parsed_res)
+
+        bin_sess = kit1_priv / "CT6_20261231T154350Z_level1_run_mlut_usb_push_v1"
+        bin_sess.mkdir()
+        (bin_sess / "manifest.json").write_text(json.dumps({
+            "status": "completed",
+            "results": {"ct6": {"library_on_camera_after": False, "result_found": True}},
+        }), encoding="utf-8")
+        (bin_sess / "result_slot01.bin").write_bytes(
+            b"mlut_usb_uploader 1\nDONE: MLUT mode=standalone slot=1 name=Portra go=1 activated=1 ipc_err=0 vfx_err=0 ok=1\n"
+        )
+        ok_bin, _, parsed_bin = _verify_mlut_session_result(bin_sess)
+        assert ok_bin and parsed_bin.get("result_file") == "result_slot01.bin"
+
+        bad_sess = kit1_priv / "CT6_20261231T154351Z_level1_run_mlut_usb_push_v1"
+        bad_sess.mkdir()
+        (bad_sess / "manifest.json").write_text(json.dumps({
+            "status": "completed",
+            "results": {"ct6": {"library_on_camera_after": False, "result_found": True}},
+        }), encoding="utf-8")
+        (bad_sess / "readcheck_result.txt").write_text("!! lut_copy_to_dmm failed\n", encoding="utf-8")
+        ok_bad, err_bad, _ = _verify_mlut_session_result(bad_sess)
+        assert not ok_bad and "lut_copy_to_dmm" in err_bad
+        # 5d. End-to-end offline push_over_usb mock (sibling kit root, live stdout tee, auto --clear-result, live-RAM note)
+        e2e_root = td / "mock_e2e_root"
+        e2e_kit0_ct6 = e2e_root / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+        e2e_kit0_priv = e2e_root / "a7cii-open-gate-test" / "windows" / "camera_private"
+        e2e_kit1_priv = e2e_root / "a7cii-open-gate-kit-v1" / "windows" / "camera_private"
+        e2e_kit0_ct6.mkdir(parents=True)
+        e2e_kit0_priv.mkdir(parents=True)
+        e2e_kit1_priv.mkdir(parents=True)
+        # Seed a prior saved result in kit1 so auto --clear-result discovers it
+        e2e_prev_sha = "c" * 64
+        e2e_prev = e2e_kit1_priv / "CT6_20261231T150000Z_level1_run_mlut_usb_push_v1"
+        e2e_prev.mkdir()
+        (e2e_prev / "manifest.json").write_text(json.dumps({
+            "status": "completed",
+            "results": {"ct6": {"result": {"sha256": e2e_prev_sha}}},
+        }), encoding="utf-8")
+
+        captured_run_argv: list[str] = []
+        e2e_created = e2e_kit1_priv / "CT6_20261231T154355Z_level1_run_mlut_usb_push_v1"
+
+        class _FakeC:
+            PRIVATE_ROOT = e2e_kit1_priv
+
+        class _FakeM:
+            EXTRA_LIBS = {}
+            c = _FakeC()
+
+            @staticmethod
+            def install():
+                pass
+
+        class _FakeR:
+            DESIGN_LIBS = {}
+            KNOWN_LIBS = {}
+
+            @staticmethod
+            def main():
+                captured_run_argv[:] = list(sys.argv)
+                e2e_created.mkdir(parents=True, exist_ok=True)
+                (e2e_created / "manifest.json").write_text(json.dumps({
+                    "status": "completed",
+                    "results": {"ct6": {"library_on_camera_after": False, "result_found": True, "result": {"sha256": "d" * 64}}},
+                }), encoding="utf-8")
+                (e2e_created / "readcheck_result.txt").write_text(
+                    "mlut_usb_uploader 1 (Wave 15 Track 3, 100% volatile RAM)\n"
+                    "DONE: MLUT mode=pooled slot=1 name=Reggie_s Portra go=1 activated=1 valid_mask=0x1 ok=1\n",
+                    encoding="utf-8",
+                )
+                print("Library sent: yes. On the camera now: no (confirmed).")
+                print("When this test sequence is over, cold boot the camera (battery out for 10 seconds)...")
+                print(f"Session folder: {e2e_created}")
+                print("Stage level1_run_mlut_usb_push_v1: completed")
+
+        import io as _io
+        import camera_identity_gate as _cig_mod
+        saved_loader = globals()["_load_ct6_runner"]
+        saved_gate = _cig_mod.install_identity_gate
+        saved_mod_root = globals()["MOD_ROOT"]
+        saved_kit_ct6 = globals()["KIT_CT6"]
+        saved_test_ct6 = globals()["TEST_CT6"]
+        cap_out = _io.StringIO()
+        saved_out = sys.stdout
+        try:
+            globals()["_load_ct6_runner"] = lambda: (e2e_kit0_ct6, _FakeM, _FakeR, _FakeC)
+            globals()["MOD_ROOT"] = e2e_root
+            globals()["KIT_CT6"] = e2e_root / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+            globals()["TEST_CT6"] = e2e_kit0_ct6
+            _cig_mod.install_identity_gate = lambda *a, **kw: None
+            sys.stdout = cap_out
+            rc_e2e = push_over_usb(so33, sha33, "2.01", None)
+        finally:
+            sys.stdout = saved_out
+            globals()["_load_ct6_runner"] = saved_loader
+            globals()["MOD_ROOT"] = saved_mod_root
+            globals()["KIT_CT6"] = saved_kit_ct6
+            globals()["TEST_CT6"] = saved_test_ct6
+            _cig_mod.install_identity_gate = saved_gate
+
+        e2e_text = cap_out.getvalue()
+        assert rc_e2e == 0, f"Offline e2e push_over_usb failed (rc={rc_e2e}):\n{e2e_text}"
+        assert LIVE_RAM_OK_NOTE in e2e_text, f"Missing live-RAM reassurance note in:\n{e2e_text}"
+        assert "--clear-result" in captured_run_argv and e2e_prev_sha in captured_run_argv, f"Auto --clear-result missing: {captured_run_argv}"
+        print("  [PASS] sibling-kit CT6 session detection, result_*.bin/readcheck_result.txt verification, auto --clear-result SHA, and live-RAM note")
+
     print("ALL push_mlut_cube.py SELFTEST CHECKS PASSED (0 USB devices touched)!")
     return 0
 
@@ -428,6 +879,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--usb-send", action="store_true", help="Push stamped libJit.so to connected ILCE-7CM2 over USB")
     ap.add_argument("--firmware-shown", type=str, default="", help="Camera firmware version confirmation ('2.01') for --usb-send")
     ap.add_argument("--remove-library", type=str, default=None, help="SHA-256 of an unknown leftover /tmp/jiritsu/libJit.so to clear first")
+    ap.add_argument("--clear-result", type=str, default=None, help="Optional 64-hex SHA-256 of a saved /tmp_wbshd/readcheck_result.txt to clear before pushing (auto-detected if omitted)")
     ap.add_argument("--selftest", action="store_true", help="Run built-in self-test suite (0 USB devices touched)")
     args = ap.parse_args(argv)
 
@@ -467,7 +919,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.usb_send:
-        return push_over_usb(so_bytes, sha, args.firmware_shown, args.remove_library)
+        return push_over_usb(so_bytes, sha, args.firmware_shown, args.remove_library, clear_result=args.clear_result)
 
     return 0
 

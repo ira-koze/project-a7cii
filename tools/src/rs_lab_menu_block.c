@@ -1,5 +1,5 @@
 /*
- * rs_lab_menu_block.c -- Wave 46: Unified "Rolling Shutter Lab" Native Radio-List Control
+ * rs_lab_menu_block.c -- Wave 46/49: Unified "Rolling Shutter Lab" Native Radio-List Control
  *                        (`rs_lab_menu_c2_v1`, Levels 36/37/38 -- 100% RAM-Only, 0 NVRAM,
  *                        0 NAND, 0 B AP/CP RX Cave, 0 ADRP, 0 ARMv8.1 LSE, 0 FP/SIMD)
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01, ARMv8.0-A Cortex-A53)
@@ -9,15 +9,17 @@
  *   - Donor Leaf  : didx = 0x0164, LEAF_VA = 0x05A76D70, grp = 355 (0x3DF8D40[0x164]=(355,356)),
  *                   stock en9 = 0 -> 1, stmv = (0,1) -> (1,1), scr = (0x02E1, 0x00D4),
  *                   icon60 -> 0xFFFFFFFF, sid = 0x0604 -> PATCHED_SID = 0x050C (pure-dead unique),
- *                   nrows = 3 -> 5, stock rows_ptr 0x05A0B410 left 100% untouched!
- *   - Dead Rows   : 5 sole-owned dead rows from dead leaf didx = 0x00F5 (0x05A11748, en9 = 0,
- *                   stays untouched), r[2..6] @ 0x059B3118..0x059B34AF, aliases 777..781,
+ *                   nrows = 3 -> 7, stock rows_ptr 0x05A0B410 left 100% untouched!
+ *   - Dead Rows   : 7 sole-owned dead rows from dead leaf didx = 0x00F5 (0x05A11748, en9 = 0,
+ *                   stays untouched), r[2..8] @ 0x059B3118..0x059B361F, aliases 777..783,
  *                   native stmv=(1,1), iconless (0xFFFFFFFF, 0xFFFFFFFF), RB-tree 244 -> 355:
  *                     Row 0 (777): "Off (Stock 27ms)"     -> LOW_RS_OFF + RS_GYRO_OFF
  *                     Row 1 (778): "Low-RS 9.75ms (FF)"   -> LOW_RS_ON  + RS_GYRO_OFF
  *                     Row 2 (779): "RS-Gyro 1.04x (4%)"   -> LOW_RS_OFF + RS_GYRO_104
  *                     Row 3 (780): "MAX: 9.75ms + 1.04x"  -> LOW_RS_ON  + RS_GYRO_104
  *                     Row 4 (781): "RS-Gyro 1.06x (6%)"   -> LOW_RS_OFF + RS_GYRO_106
+ *                     Row 5 (782): "Horizon Lock +-10d"   -> LOW_RS_OFF + RS_GYRO_HL10
+ *                     Row 6 (783): "Horizon Lock +-15d"   -> LOW_RS_OFF + RS_GYRO_HL15
  *
  * Dual-Mailbox Sentinel-Guarded CP DMA Sync (100% Volatile RAM-Only via libsencore.so):
  *   - Reads CP mailbox via sen_dma_transfer (64 B cache-line RMW, DMYL yield-aware) FIRST.
@@ -67,7 +69,7 @@ struct rs_label_slot {
 
 #define RS_LAB_MAGIC          0x424C5352u /* 'RSLB' */
 #define RS_LAB_VERSION        1u
-#define RS_LAB_NCHOICES       5u
+#define RS_LAB_NCHOICES       7u
 #define RS_LAB_UX_SRC         61u         /* Non-overlapping NATV/UXMB source ID (after INSTAX=60) */
 
 #define RS_LIBSC_MIN_RX       0x00014000UL
@@ -76,12 +78,14 @@ struct rs_label_slot {
 #define RS_RAM_LO             0x400000000ULL
 #define RS_RAM_HI             0x500000000ULL
 
-/* Mode indices (0..4) */
+/* Mode indices (0..6) */
 #define RS_MODE_OFF           0u /* Off (Stock 27ms) */
 #define RS_MODE_LOWRS         1u /* Low-RS 9.75ms (FF) */
 #define RS_MODE_GYRO_104      2u /* RS-Gyro 1.04x (4%) */
 #define RS_MODE_MAX_STACK     3u /* MAX: 9.75ms + 1.04x */
 #define RS_MODE_GYRO_106      4u /* RS-Gyro 1.06x (6%) */
+#define RS_MODE_HLOCK_10      5u /* Horizon Lock +-10d (1.32x safe crop) */
+#define RS_MODE_HLOCK_15      6u /* Horizon Lock +-15d (1.46x safe crop) */
 
 /* Ver. 2.01 PRM_setting_movie_steadyshot (0x0286860C -> 0x07E6F5C0) enum values */
 #define RS_MSTEADY_DYN_ACTIVE 1u /* Dynamic active */
@@ -196,6 +200,8 @@ static u32 rs_want_lrs_for_mode(u32 mode) {
 static u32 rs_want_rsg_for_mode(u32 mode) {
     if (mode == RS_MODE_GYRO_104 || mode == RS_MODE_MAX_STACK) return RS_GYRO_104;
     if (mode == RS_MODE_GYRO_106) return RS_GYRO_106;
+    if (mode == RS_MODE_HLOCK_10) return RS_GYRO_HL10;
+    if (mode == RS_MODE_HLOCK_15) return RS_GYRO_HL15;
     return RS_GYRO_OFF;
 }
 
@@ -208,13 +214,17 @@ static u32 rs_rsg_sentinel_ok(u32 val) {
 }
 
 static u32 rs_mode_from_regs(u32 lrs_present, u32 lrs_val, u32 rsg_present, u32 rsg_val) {
-    u32 lrs_on  = (lrs_present && lrs_val == RS_LOW_RS_ON) ? 1u : 0u;
-    u32 rsg_104 = (rsg_present && rsg_val == RS_GYRO_104)  ? 1u : 0u;
-    u32 rsg_106 = (rsg_present && rsg_val == RS_GYRO_106)  ? 1u : 0u;
+    u32 lrs_on   = (lrs_present && lrs_val == RS_LOW_RS_ON) ? 1u : 0u;
+    u32 rsg_104  = (rsg_present && rsg_val == RS_GYRO_104)  ? 1u : 0u;
+    u32 rsg_106  = (rsg_present && rsg_val == RS_GYRO_106)  ? 1u : 0u;
+    u32 rsg_hl10 = (rsg_present && rsg_val == RS_GYRO_HL10) ? 1u : 0u;
+    u32 rsg_hl15 = (rsg_present && rsg_val == RS_GYRO_HL15) ? 1u : 0u;
     if (lrs_on && (rsg_104 || rsg_106)) return RS_MODE_MAX_STACK;
-    if (lrs_on)  return RS_MODE_LOWRS;
-    if (rsg_104) return RS_MODE_GYRO_104;
-    if (rsg_106) return RS_MODE_GYRO_106;
+    if (rsg_hl10) return RS_MODE_HLOCK_10;
+    if (rsg_hl15) return RS_MODE_HLOCK_15;
+    if (lrs_on)   return RS_MODE_LOWRS;
+    if (rsg_104)  return RS_MODE_GYRO_104;
+    if (rsg_106)  return RS_MODE_GYRO_106;
     return RS_MODE_OFF;
 }
 
@@ -739,6 +749,18 @@ static void rs_update_natv_pill(u32 active_mode, u32 msteady) {
         } else {
             (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "RS-GYRO 1.06X");
         }
+    } else if (active_mode == RS_MODE_HLOCK_10) {
+        if (ss_need_active) {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_WARN, NATV_PF_SHOW_REC, 0u, 0u, "SET SS: ACTIVE!");
+        } else {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_TEAL, NATV_PF_SHOW_REC, 0u, 0u, "HLOCK +-10D");
+        }
+    } else if (active_mode == RS_MODE_HLOCK_15) {
+        if (ss_need_active) {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_WARN, NATV_PF_SHOW_REC, 0u, 0u, "SET SS: ACTIVE!");
+        } else {
+            (void)natv_publish_pill(nbus, RS_LAB_UX_SRC, NATV_ACCENT_GOLD, NATV_PF_SHOW_REC, 0u, 0u, "HLOCK +-15D");
+        }
     }
 }
 
@@ -815,7 +837,7 @@ static u32 rs_sync_mailboxes(u32 do_write, u32 target_mode) {
     d->cur_mode    = rs_mode_from_regs(lrs_ok, final_lrs, rsg_ok, final_rsg);
 
     u32 need_lrs = (target_mode == RS_MODE_LOWRS || target_mode == RS_MODE_MAX_STACK) ? 1u : 0u;
-    u32 need_rsg = (target_mode == RS_MODE_GYRO_104 || target_mode == RS_MODE_MAX_STACK || target_mode == RS_MODE_GYRO_106) ? 1u : 0u;
+    u32 need_rsg = (target_mode >= RS_MODE_GYRO_104 && target_mode < RS_LAB_NCHOICES) ? 1u : 0u;
 
     if (!lrs_ok && !rsg_ok) {
         return (target_mode == RS_MODE_OFF) ? RS_ERR_OK : RS_ERR_NO_DRV;
@@ -920,13 +942,29 @@ static u32 rs_do_commit_inner(u32 alias) {
             } else {
                 rs_post_toast("RS MAX ACTIVE * 9.75MS + 1.04X", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2400u);
             }
-        } else {
+        } else if (active == RS_MODE_GYRO_106) {
             if (ss_need_active) {
                 rs_post_toast("RS-GYRO ARMED * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
             } else if (sm == 2u) {
                 rs_post_toast("RS-GYRO 1.06X ARMED * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2400u);
             } else {
                 rs_post_toast("RS-GYRO 1.06X ACTIVE * 6% CROP", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+            }
+        } else if (active == RS_MODE_HLOCK_10) {
+            if (ss_need_active) {
+                rs_post_toast("HORIZON LOCK * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            } else if (sm == 2u) {
+                rs_post_toast("HORIZON LOCK 10D * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2400u);
+            } else {
+                rs_post_toast("HORIZON LOCK ON * +-10D HW ROLL", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2400u);
+            }
+        } else {
+            if (ss_need_active) {
+                rs_post_toast("HORIZON LOCK * SET STEADYSHOT: ACTIVE", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            } else if (sm == 2u) {
+                rs_post_toast("HORIZON LOCK 15D * SWITCH TO MOVIE", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2400u);
+            } else {
+                rs_post_toast("HORIZON LOCK ON * +-15D HW ROLL", UX_PRIO_ACTION, UX_ACCENT_GOLD, 2400u);
             }
         }
     } else {
@@ -939,7 +977,8 @@ static u32 rs_do_commit_inner(u32 alias) {
         if (err == RS_ERR_NO_DRV) {
             if (target == RS_MODE_LOWRS) {
                 rs_post_toast("RS LAB * NEEDS --lab-lowrs", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
-            } else if (target == RS_MODE_GYRO_104 || target == RS_MODE_GYRO_106) {
+            } else if (target == RS_MODE_GYRO_104 || target == RS_MODE_GYRO_106 ||
+                       target == RS_MODE_HLOCK_10 || target == RS_MODE_HLOCK_15) {
                 rs_post_toast("RS LAB * NEEDS --rs-gyro", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
             } else {
                 rs_post_toast("RS LAB * NEEDS --lab-lowrs / --rs-gyro", UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
@@ -985,7 +1024,7 @@ u32 rs_avail(void) {
         volatile struct rs_data *d = DATA();
         if (d && __atomic_load_n(&d->inited_mode, __ATOMIC_ACQUIRE) != 0u) {
             u32 active = d->cur_mode;
-            if (active == RS_MODE_GYRO_104 || active == RS_MODE_GYRO_106 || active == RS_MODE_MAX_STACK) {
+            if (active >= RS_MODE_GYRO_104 && active < RS_LAB_NCHOICES) {
                 u32 ms = read_movie_steadyshot();
                 d->last_msteady = ms;
                 rs_update_natv_pill(active, ms);

@@ -220,11 +220,12 @@ def enc_thumb2_bl(src_va: int, dst_va: int) -> bytes:
     return struct.pack("<HH", hw1, hw2)
 
 
-def audit_a64(code: bytes, base_va: int, label: str, forbid_adrp: bool, lit_tail_bytes: int = 0):
+def audit_a64(code: bytes, base_va: int, label: str, forbid_adrp: bool, lit_tail_bytes: int = 0, forbid_fp: bool = True):
     ins_bytes = code[:len(code) - lit_tail_bytes] if lit_tail_bytes else code
     md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
     insns = list(md.disasm(ins_bytes, base_va))
     assert len(insns) * 4 == len(ins_bytes), f"{label}: undecoded words!"
+    fp_re = re.compile(r"\b[vqdshb]\d{1,2}\b")
     reg_val = {}
     for ins in insns:
         mn = ins.mnemonic.lower()
@@ -232,6 +233,8 @@ def audit_a64(code: bytes, base_va: int, label: str, forbid_adrp: bool, lit_tail
             raise AssertionError(f"{label}: forbidden ADRP @ 0x{ins.address:x}")
         if mn.startswith(LSE_PREFIXES):
             raise AssertionError(f"{label}: forbidden LSE {mn} @ 0x{ins.address:x}")
+        if forbid_fp and fp_re.search(ins.op_str):
+            raise AssertionError(f"{label}: forbidden FP/SIMD {mn} {ins.op_str} @ 0x{ins.address:x}")
         if mn in ("mov", "movz", "movk"):
             m = re.match(r"^([wx]\d+),\s*#(0x[0-9a-fA-F]+|\d+)(?:,\s*lsl\s*#(0x[0-9a-fA-F]+|\d+))?$", ins.op_str)
             if m:
@@ -647,6 +650,11 @@ def build_pb_sites(label_slots):
         assert struct.unpack_from("<ii", appfw.at(rva, 8)) == (alias, alias)
         assert appfw.u16(rva + 0x32) == 0
         guards_d.append((rva, 0, appfw.at(rva, 8), b"", rva - RW_DELTA))
+        # Row 4 (Tall Bar 1:3, 0x05a855a0) has stock sub-screen +0x18=0x045C instead of plain radio 0x04B7; normalize!
+        row_scr = appfw.u32(rva + 0x18)
+        if row_scr != 0x000004B7:
+            assert idx == 4 and row_scr == 0x0000045C, f"Unexpected row {idx} +0x18=0x{row_scr:x}"
+            writes_d.append((rva + 0x18, 1, struct.pack("<I", row_scr), struct.pack("<I", 0x000004B7), rva + 0x18 - RW_DELTA))
         writes_d.append((rva + 0x32, 1, struct.pack("<H", 0), struct.pack("<H", 1), rva + 0x32 - RW_DELTA))
     writes_d.append((LEAF_VA + 0x3E, 1, struct.pack("<H", 0), struct.pack("<H", 1), LEAF_VA + 0x3E - RW_DELTA))
 
@@ -657,8 +665,23 @@ def build_pb_sites(label_slots):
         if k == 1: assert ob != nb
     pb_s0 = [(0x0000000, 0, appfw.buf[:16], b"")]
 
+    # Un-Grey Fix (matching Wave 35 / raw_stack / evf_auto_debounce): hook ALL 5 leaf callbacks
+    # PLUS all 6 rows' +0x58 (cond) and +0x98 (avail) so Sony's dead donor PRM 0x07FE inhibit
+    # callbacks (0x01ba2418..0x01ba2300) and Row 5 conditional hide (0x01b9d724) NEVER disable AF Spot Custom!
+    ptr_specs = [
+        (LEAF_VA + 0x70, "cond"),
+        (LEAF_VA + 0x78, "get"),
+        (LEAF_VA + 0x80, "set"),
+        (LEAF_VA + 0x88, "commit"),
+        (LEAF_VA + 0xA8, "avail"),
+    ]
+    for idx in range(len(ALIASES)):
+        rva = ROW_BASE_VA + idx * ROW_BYTES
+        ptr_specs.append((rva + 0x58, "cond"))
+        ptr_specs.append((rva + 0x98, "avail"))
+    assert len(ptr_specs) == 5 + 2 * len(ALIASES) == 17
     ptrs = []
-    for va, role in [(LEAF_VA+0x70,"cond"),(LEAF_VA+0x78,"get"),(LEAF_VA+0x80,"set"),(LEAF_VA+0x88,"commit"),(LEAF_VA+0xA8,"avail")]:
+    for va, role in ptr_specs:
         assert va in appfw.relative and (va & 7) == 0 and appfw.in_relro(va, 8)
         ptrs.append((va, va - RW_DELTA, appfw.relative[va], role))
 
@@ -699,12 +722,32 @@ SECTIONS {
 """, encoding="ascii")
         obj_p, elf_p, bin_p = td / "blk.o", td / "blk.elf", td / "blk.bin"
         run([str(PY), "-B", "-m", "ziglang", "cc",
-             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-std=gnu11", "-Oz",
+             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53-fp_armv8-neon", "-std=gnu11", "-Oz",
+             "-mgeneral-regs-only",
+             "-Xclang", "-target-feature", "-Xclang", "-fp-armv8",
+             "-Xclang", "-target-feature", "-Xclang", "-neon",
+             "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize",
              "-ffreestanding", "-fno-stack-protector", "-fno-builtin",
              "-fno-asynchronous-unwind-tables", "-fno-jump-tables", "-mno-outline-atomics",
-             "-fno-tree-vectorize", "-fPIC", "-mcmodel=tiny",
+             "-fPIC", "-mcmodel=tiny",
              "-Wall", "-Wextra", "-Werror", "-I", str(pool_h.parent), "-I", str(COMMON_DIR),
              "-c", str(_paths.find_file("af_spot_custom_block.c")), "-o", str(obj_p)])
+        # Zero R_AARCH64_ABS64 / R_AARCH64_RELATIVE reloc audit on PIC object file
+        ob = obj_p.read_bytes()
+        o_shoff, = struct.unpack_from("<Q", ob, 0x28)
+        o_shent, o_shnum, o_shstr = struct.unpack_from("<HHH", ob, 0x3A)
+        o_shstr_off, = struct.unpack_from("<Q", ob, o_shoff + o_shstr * o_shent + 24)
+        for i in range(o_shnum):
+            sh = o_shoff + i * o_shent
+            sh_name, sh_type, _, _, sh_off, sh_sz = struct.unpack_from("<IIQQQQ", ob, sh)
+            if sh_type == 4:
+                snm = ob[o_shstr_off + sh_name : ob.index(b"\x00", o_shstr_off + sh_name)].decode("ascii", "ignore")
+                for roff in range(sh_off, sh_off + sh_sz, 24):
+                    r_off, r_info, _ = struct.unpack_from("<QQq", ob, roff)
+                    rtype = r_info & 0xFFFFFFFF
+                    assert rtype not in (257, 258, 1025, 1027), (
+                        f"FORBIDDEN absolute reloc type {rtype} in {snm} @ 0x{r_off:x}!"
+                    )
         run([str(PY), "-B", "-m", "ziglang", "cc",
              "-target", "aarch64-linux-gnu", "-nostdlib",
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
@@ -733,7 +776,7 @@ SECTIONS {
         code = bin_p.read_bytes()
         ro_s = syms["__rodata_start"]
         audit_a64(code[0x40:ro_s], 0x40, f"{DESIGN_PB} PIC .text", forbid_adrp=True)
-        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 NVRAM, code=0x40..0x{ro_s:x}, total={len(code)} B")
+        print(f"  Capstone PIC audit PASSED: 0 ADRP, 0 LSE, 0 FP, 0 NVRAM, 0 ABS64 relocs, code=0x40..0x{ro_s:x}, total={len(code)} B")
 
         img = bytearray(code)
         img += b"\x00" * ((-len(img)) % 16)
@@ -772,7 +815,7 @@ def audit_built_so(so_path: Path, level: int, embedded_needles: list):
     soname = raw[dynstr_off + soname_idx : raw.index(b"\x00", dynstr_off + soname_idx)].decode("ascii")
     assert soname == "libJit.so", f"{so_path.name}: DT_SONAME={soname}"
     va0, off0, sz = text_sec
-    audit_a64(raw[off0:off0+sz], va0, f"{so_path.name} .text", forbid_adrp=False)
+    audit_a64(raw[off0:off0+sz], va0, f"{so_path.name} .text", forbid_adrp=False, forbid_fp=(level >= 36))
     if level in (18, 36):
         md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
         insns = list(md.disasm(raw[off0:off0+sz], va0))
@@ -863,33 +906,45 @@ def main():
         ret_h = td / "af_reticle_cave_bytes.h"
         ret_h.write_text(f"static const unsigned char AF_RETICLE_CAVE_BYTES[{len(ret_cave)}] = {{ {hx(ret_cave)} }};\n", encoding="ascii")
 
-        # 1a. Host pure-C unit tests
+        # 1. Build PB sites & compile PIC block first so QEMU AArch64 executes REAL compiled menu callbacks + reticle cave!
+        pb_s0, pb_ds, ptrs = build_pb_sites(label_slots)
+        block, code_bytes, syms = compile_pic_block(pool_h)
+        blk_sha = hashlib.sha256(block).hexdigest()
+
+        pic_h = td / "af_pic_block_bytes.h"
+        pic_h.write_text(
+            f"#define AF_PIC_OFF_AVAIL  0x{syms['af_avail']:x}u\n"
+            f"#define AF_PIC_OFF_GET    0x{syms['af_get']:x}u\n"
+            f"#define AF_PIC_OFF_SET    0x{syms['af_set']:x}u\n"
+            f"#define AF_PIC_OFF_COND   0x{syms['af_cond']:x}u\n"
+            f"static const unsigned char AF_PIC_BLOCK_BYTES[{len(block)}] = {{ {hx(block)} }};\n",
+            encoding="ascii",
+            newline="\n",
+        )
+
+        # 2a. Host pure-C unit tests
         exe_host = _paths.host_exe(td / "test_af_spot_custom_v1.exe")
         run([str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
              "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(td),
              str(_paths.find_file("test_af_spot_custom_v1.c")), "-o", str(exe_host)])
         print("HOST:", run([str(exe_host)], cwd=td).strip())
 
-        # 1b. WSL2 QEMU AArch64 unit tests (INCLUDES REAL AArch64 execution of 108 B af_reticle_cave.S!)
+        # 2b. WSL2 QEMU AArch64 unit tests (REAL AArch64 execution of reticle cave AND compiled PIC af_avail/af_cond/af_get/af_set!)
         a64_test = STAGE_DIR / "_tmp_test_afspot_a64"
         try:
             run([str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-musl", "-static",
-                 "-O2", "-Wall", "-Wextra", "-Werror", "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(td),
+                 "-O2", "-Wall", "-Wextra", "-Werror", "-DAF_HAS_PIC_BLOCK_TEST=1",
+                 "-I", str(COMMON_DIR), "-I", str(STAGE_DIR), "-I", str(_paths.SRC_DIR), "-I", str(_paths.WORK_ROOT), "-I", str(td),
                  str(_paths.find_file("test_af_spot_custom_v1.c")), "-o", str(a64_test)])
             if not _paths.skip_qemu():
                 wsl_root = "/mnt/c/" + str(MOD_ROOT)[3:].replace("\\", "/")
                 wsl_qemu = f"{wsl_root}/qemu-bench/wsl-tools/qemu-aarch64-static"
                 wsl_bin  = "/mnt/c/" + str(a64_test.resolve())[3:].replace("\\", "/")
-                print("WSL2 QEMU AArch64 (with REAL reticle cave exec):", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
+                print("WSL2 QEMU AArch64 (REAL reticle cave + PIC menu exec):", run(["wsl", "--", wsl_qemu, wsl_bin]).strip())
             else:
                 print("  [SKIP] Optional WSL2 QEMU AArch64 check skipped.")
         finally:
             a64_test.unlink(missing_ok=True)
-
-        # 2. Build PB sites & compile PIC block
-        pb_s0, pb_ds, ptrs = build_pb_sites(label_slots)
-        block, code_bytes, syms = compile_pic_block(pool_h)
-        blk_sha = hashlib.sha256(block).hexdigest()
 
     off_of = {
         "cond": syms["af_cond"], "get": syms["af_get"],
@@ -982,6 +1037,9 @@ def main():
         "ap_reticle_cave": {"va": hex(RET_CAVE_VA), "bytes": len(ret_cave), "hook": hex(RET_HOOK_VA)},
         "menu": {
             "leaf_va": hex(LEAF_VA), "didx": hex(LEAF_MID), "group": LEAF_GRP, "sid": hex(LEAF_SID),
+            "pb_ptrs": len(pb_ptr),
+            "row_avail_cond_hooked": 2 * len(ALIASES),
+            "row4_scr_normalized": "0x045c -> 0x04b7",
             "rows": [{"alias": a, "label": LABELS_TXT[i+1], "row_va": hex(ROW_BASE_VA + i * ROW_BYTES)} for i, a in enumerate(ALIASES)],
         },
         "block": {"magic": hex(MAGIC), "bytes": len(block), "code_bytes": code_bytes, "sha256": blk_sha},

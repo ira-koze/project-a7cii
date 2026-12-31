@@ -47,14 +47,23 @@ typedef signed long long   i64;
 /* 6 Native Exclusive Iconless Menu Modes on donor leaf 0x05AC0618 (didx=0x043e, rows 3313..3318) */
 enum rs_mode {
     RS_MODE_OFF_RESTORE    = 0u, /* Row 0 (3313): Off / Restore Stock */
-    RS_MODE_STACK_4F       = 1u, /* Row 1 (3314): 4-Frame RAW NR (+6dB .DNG, Tripod/Static) */
-    RS_MODE_STACK_8F       = 2u, /* Row 2 (3315): 8-Frame RAW NR (+9dB .DNG, Tripod/Static) */
-    RS_MODE_STACK_16F      = 3u, /* Row 3 (3316): 16-Frame RAW NR (+12dB .DNG, Night/Astro) */
-    RS_MODE_HANDHELD_8F    = 4u, /* Row 4 (3317): Handheld 8f 3x3 Align + Ghost Rej (.DNG) */
+    RS_MODE_STACK_4F       = 1u, /* Row 1 sub=0: Live ND4  (2-stop,  4f,  +6 dB NR .DNG, Tripod/Static) */
+    RS_MODE_STACK_8F       = 2u, /* Row 1 sub=1: Live ND8  (3-stop,  8f,  +9 dB NR .DNG, Tripod/Static) */
+    RS_MODE_STACK_16F      = 3u, /* Row 1 sub=2: Live ND16 (4-stop, 16f, +12 dB NR .DNG, Tripod/Static) */
+    RS_MODE_HANDHELD_8F    = 4u, /* Row 2 (3315): Handheld 8f 3x3 Align + Ghost Rej (.DNG) */
     RS_MODE_CINEMADNG_SEQ  = 5u, /* Row 5 (3318): CinemaDNG Seq (14b Packed) -> /DCIM/104CDNG/Cxxxx/ */
     RS_MODE_COUNT          = 6u,
     RS_MODE_HDR_3F         = 6u, /* Wave 35 Row 3 (3316): 3-Shot RAW HDR Merge -> /DCIM/103RAWN/HDR0xxxx.DNG */
-    RS_MODE_PS4_RGB        = 7u  /* Wave 35 Row 4 (3317): 4-Shot Pixel Shift True-RGB -> /DCIM/109PXSH/PXSHxxxx.DNG */
+    RS_MODE_PS4_RGB        = 7u, /* Wave 35 Row 4 (3317): 4-Shot Pixel Shift True-RGB -> /DCIM/109PXSH/PXSHxxxx.DNG */
+    RS_MODE_STACK_32F      = 8u, /* Row 1 sub=3: Live ND32 (5-stop, 32f, +15 dB NR .DNG, Smooth-Motion) */
+    RS_MODE_STACK_64F      = 9u, /* Row 1 sub=4: Live ND64 (6-stop, 64f, +18 dB NR .DNG, Smooth-Motion) */
+    RS_MODE_MAX            = 9u,
+    /* Wave 48 Live Digital ND semantic aliases (100% ABI-identical to RS_MODE_STACK_*!) */
+    RS_MODE_LIVE_ND4       = 1u,
+    RS_MODE_LIVE_ND8       = 2u,
+    RS_MODE_LIVE_ND16      = 3u,
+    RS_MODE_LIVE_ND32      = 8u,
+    RS_MODE_LIVE_ND64      = 9u
 };
 
 /* Error & status codes */
@@ -97,7 +106,9 @@ enum rs_hud_phase {
 #define RS_MAX_HEIGHT          4704u
 #define RS_MIN_WIDTH           16u
 #define RS_MIN_HEIGHT          16u
-#define RS_MAX_FRAMES          16u      /* Max frames for RAW NR stacking */
+#define RS_MAX_FRAMES          64u      /* Max frames for Wave 48 Live ND4..ND64 / RAW NR stacking */
+#define RS_ALIGN_MAX_FRAMES    16u      /* Max frames for Handheld 3x3 Align + Ghost Rejection */
+#define RS_LIVE_ND_LEVELS      5u       /* Row 1 cycle: ND4(4f), ND8(8f), ND16(16f), ND32(32f), ND64(64f) */
 #define RS_CDNG_MAX_FRAMES     24u      /* Default 24-frame clip for in-camera CinemaDNG 1.4 Seq */
 #define RS_BAND_ROWS           64u      /* Even-aligned streaming band height (64x fewer pread64, <4MB!) */
 #define RS_ARW_HDR_PROBE_BYTES 262144ULL /* 256 KB ARW header probe (covers full Sony SR2SubIFD!) */
@@ -462,6 +473,86 @@ static inline char rs_resolve_sd_drive_3tier(rs_fsys_getdrv_fn_t get_drv,
                                              rs_fsys_probe_dcim_fn_t probe_dcim,
                                              void *probe_ctx) {
     return fsys_resolve_sd_drive_v45(get_drv, get_mnt, media_slots, probe_dcim, probe_ctx);
+}
+
+/* 12. Wave 48 In-Camera 14-Bit Live Digital ND (ND4..ND64, 2..6 stops) Pure-Integer Helpers */
+static inline const char *rs_zstr_nth_core(const char *tbl, u32 idx) {
+    while (idx > 0u) {
+        while (*tbl != '\0') tbl++;
+        tbl++;
+        idx--;
+    }
+    return tbl;
+}
+
+static inline u32 rs_row1_cycle_next_sub(u32 prev_row, u32 cur_sub) {
+    return (prev_row == 1u) ? ((cur_sub + 1u) % RS_LIVE_ND_LEVELS) : 0u;
+}
+
+static inline u32 rs_live_nd_sub_to_mode(u32 sub) {
+    if (sub == 1u) return RS_MODE_LIVE_ND8;
+    if (sub == 2u) return RS_MODE_LIVE_ND16;
+    if (sub == 3u) return RS_MODE_LIVE_ND32;
+    if (sub == 4u) return RS_MODE_LIVE_ND64;
+    return RS_MODE_LIVE_ND4;
+}
+
+static inline u32 rs_live_nd_level_idx(u32 mode) {
+    if (mode == RS_MODE_LIVE_ND4)  return 0u;
+    if (mode == RS_MODE_LIVE_ND8)  return 1u;
+    if (mode == RS_MODE_LIVE_ND16) return 2u;
+    if (mode == RS_MODE_LIVE_ND32) return 3u;
+    if (mode == RS_MODE_LIVE_ND64) return 4u;
+    return 0xFFFFFFFFu;
+}
+
+static inline int rs_mode_is_live_nd(u32 mode) {
+    return (rs_live_nd_level_idx(mode) < RS_LIVE_ND_LEVELS) ? 1 : 0;
+}
+
+static inline u32 rs_mode_target_frames(u32 mode) {
+    if (mode == RS_MODE_LIVE_ND4)       return 4u;
+    if (mode == RS_MODE_LIVE_ND8)       return 8u;
+    if (mode == RS_MODE_LIVE_ND16)      return 16u;
+    if (mode == RS_MODE_LIVE_ND32)      return 32u;
+    if (mode == RS_MODE_LIVE_ND64)      return 64u;
+    if (mode == RS_MODE_HANDHELD_8F)    return 8u;
+    if (mode == RS_MODE_HDR_3F)         return 3u;
+    if (mode == RS_MODE_PS4_RGB)        return 4u;
+    if (mode == RS_MODE_CINEMADNG_SEQ)  return RS_CDNG_MAX_FRAMES;
+    return 0u;
+}
+
+static inline u32 rs_should_use_ghost_reject(u32 do_align, u32 n_frames, u32 v3_flags) {
+    /* Static Live ND (do_align == 0) MUST average moving water/clouds/cars linearly (0 ghost reject)! */
+    if (!do_align || n_frames <= 1u || n_frames > RS_ALIGN_MAX_FRAMES) return 0u;
+    return ((v3_flags & RS_V3_FLAG_GHOST_REJECT) != 0u) ? 1u : 0u;
+}
+
+static inline const char *rs_live_nd_toast(u32 mode) {
+    static const char k_nd_toast_z[] =
+        "LIVE ND4 (2-STOP) * 4F\0"
+        "LIVE ND8 (3-STOP) * 8F\0"
+        "LIVE ND16 (4-STOP) * 16F\0"
+        "LIVE ND32 (5-STOP) * 32F\0"
+        "LIVE ND64 (6-STOP) * 64F\0";
+    u32 idx = rs_live_nd_level_idx(mode);
+    return (idx < RS_LIVE_ND_LEVELS) ? rs_zstr_nth_core(k_nd_toast_z, idx) : (const char *)0;
+}
+
+static inline const char *rs_mode_pill_label(u32 mode) {
+    static const char k_pill_z[] =
+        "LIVE ND4 (2-STOP)\0"
+        "LIVE ND8 (3-STOP)\0"
+        "LIVE ND16 (4-STOP)\0"
+        "RAW ALIGN 8F\0"
+        "CINEMADNG 14B\0"
+        "RAW HDR 3F\0"
+        "PSHIFT 4F RGB\0"
+        "LIVE ND32 (5-STOP)\0"
+        "LIVE ND64 (6-STOP)\0";
+    if (mode < 1u || mode > RS_MODE_MAX) return (const char *)0;
+    return rs_zstr_nth_core(k_pill_z, mode - 1u);
 }
 
 #endif /* RAW_STACK_CORE_H */

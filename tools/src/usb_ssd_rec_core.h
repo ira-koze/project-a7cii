@@ -1,5 +1,5 @@
 /*
- * usb_ssd_rec_core.h — Wave 47 Portable Core for Direct External USB-C SSD Movie Recording
+ * usb_ssd_rec_core.h — Wave 47/48 Portable Core for Direct External USB-C SSD Movie Recording
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) — ARMv8.0-A Cortex-A53 & Host Tests
  *
  * Pure freestanding C11 (0 libc, 0 FP/SIMD, 0 ADRP/ABS64, 0 NAND, 0 NVRAM, 0 /tmp/):
@@ -8,8 +8,9 @@
  *     PRIVATE/SONY, PRIVATE/DATABASE, and /dev/nflash* NAND paths.
  *   - Verified Ver. 2.01 FSYSDRIVEINFO (+0x58 transfer rate Mbps, +0x5C fs_type == 4 exFAT)
  *     and FSYSFREESPACE (0x34 B) decoders matching libInfraFsys.so & libmpr.so RateCheck.
- *   - Pure-integer /proc/modules (whole-token match), /sys/bus/usb/devices, /sys/block/sd*,
- *     and /proc/udm/usb_beets ("Beets" USB-PD controller) telemetry parsers.
+ *   - Verified Ver. 2.01 Cypress CCG3 ("Beets") USB-PD / VBUS Source role constants & line-by-line
+ *     newest-snapshot-wins Beets status + OCP parser, /proc/modules whole-token parser, and
+ *     /sys/bus/usb/devices + /sys/block/sd* parsers.
  *   - Anti-dedup deterministic sequential benchmark pattern + integer MB/s.tenths math
  *     + REC-active / Safe-Eject state guards + freestanding HUD string formatters.
  */
@@ -67,6 +68,37 @@ typedef uint64_t ussd_u64;
 #define USB_SSD_RATE_FLOOR_MBPS     1024u       /* 0x400 > 600 Mbps All-I, 0 collision w/ sd_speed_unlock */
 #define USB_SSD_MIN_FREE_MB         256u        /* Minimum 256 MiB free required to arm SSD movie rec */
 
+/* Verified Ver. 2.01 usb_buspwr.ko & usb_beets.ko (Cypress CCG3 0x1D0711AD) Constants
+ *   - /dev/usb/buspwr open/release return 0 unconditionally (concurrent-open safe).
+ *   - ioctl 0xf20d (by-value arg 1 or 2) -> usb_buspwric_SetPortRole (mutex_lock g_beets+0x90):
+ *       role=2 -> Beets HPI 0x0b(0), 0x0c({1,0,0,0} = Source 5V/900mA max w/ HW OCP), 0x0b(1)
+ *       role=1 -> Beets HPI 0x0b(0), 0x0c({2,0,1,2} = stock DRP / default Sink), 0x0b(1)
+ *   - ioctl 0xf20e (u32 *out via __arch_copy_to_user) -> usb_buspwric_GetTypeCCurrent (0..3).
+ *   - NEVER call ioctl 0xf20a (raw kernel pointer write without copy_to_user!).
+ */
+#define USB_SSD_BUSPWR_IOCTL_SET_ROLE 0x0000F20Du
+#define USB_SSD_BUSPWR_IOCTL_GET_CUR  0x0000F20Eu
+#define USB_SSD_PORT_ROLE_RESTORE_DRP 1u
+#define USB_SSD_PORT_ROLE_HOST_SOURCE 2u
+
+#define USB_SSD_TYPEC_CUR_NONE        0u /* Disconnected */
+#define USB_SSD_TYPEC_CUR_DEFAULT     1u /* Connected: Source 5V/900mA or Default USB */
+#define USB_SSD_TYPEC_CUR_1500MA      2u /* Sink 1.5A */
+#define USB_SSD_TYPEC_CUR_3000MA      3u /* Sink 3.0A */
+#define USB_SSD_SOURCE_MAX_MA         900u /* fw2_normal_cfg.cyacd Source PDO[3] HW OCP cap */
+
+/* Host / VBUS Activation Status */
+#define USB_SSD_HOST_ACT_IDLE         0u /* Not attempted */
+#define USB_SSD_HOST_ACT_OK           1u /* VBUS Source (0xf20d,2) + UsbIfWrapper::StartHost(0) OK */
+#define USB_SSD_HOST_ACT_VBUS_ONLY    2u /* VBUS Source active (Host already active or PM fallback) */
+#define USB_SSD_HOST_ACT_BUSY         3u /* OTG busy (active PC Gadget) — untouched */
+#define USB_SSD_HOST_ACT_FAIL         4u /* /dev/usb/buspwr or Host activation failed */
+
+/* Bounded USB-C Enumeration Poll Parameters (strictly bounded, zero watchdog risk) */
+#define USB_SSD_ENUM_POLL_MS          100u
+#define USB_SSD_ENUM_MAX_TICKS        25u  /* 25 x 100 ms = 2.5 s hard ceiling */
+#define USB_SSD_ENUM_MAX_NS           2500000000ULL
+
 /* Bounded Sequential Benchmark Parameters (4 MiB = 32 x 128 KiB, zero watchdog risk) */
 #define USB_SSD_BENCH_CHUNK_BYTES   131072u     /* 128 KiB (256 x 512 B sectors) */
 #define USB_SSD_BENCH_CHUNKS        32u         /* 4 MiB total */
@@ -118,6 +150,10 @@ struct usb_ssd_probe_info {
     ussd_u32 beets_pd;          /* 1 if PowerDelivery -PD- */
     ussd_u32 beets_vbus_mv;
     ussd_u32 beets_vbus_ma;
+    ussd_u32 beets_typec_cur;   /* ioctl 0xf20e: USB_SSD_TYPEC_CUR_* */
+    ussd_u32 beets_ocp_trip;    /* 1 if Over Current / OCP/OVP Port Disable observed */
+    ussd_u32 host_act_state;    /* USB_SSD_HOST_ACT_* */
+    ussd_u32 vbus_source_on;    /* 1 if we currently hold 0xf20d role=2 (5V Source) active */
     char     blk_dev[16];       /* e.g. "/dev/sda" */
     char     blk_model[24];     /* Sanitized ASCII model string */
 };
@@ -465,53 +501,89 @@ static inline int ussd_find_sub(const char *buf, ussd_u32 len, const char *needl
     return 0;
 }
 
-/* Parse "USB Beets IF Driver:" status lines (from /proc/udm/usb_beets / kernel log text) */
+/*
+ * Parse "USB Beets IF Driver:" status lines from kernel log tail (after writing '3' & '4'
+ * to /proc/udm/usb_beets). Scans line-by-line chronologically so the NEWEST snapshot wins,
+ * resets stale fields on new "Connected with " / "Disconnected" markers, detects HW OCP/OVP
+ * trips, and avoids clobbering Source 5000mV/900mA with cmd '4' GetReceivingPower 0mV/0mA.
+ */
 static inline void usb_ssd_parse_beets_text(const char *buf, ussd_u32 len, struct usb_ssd_probe_info *out) {
     if (!buf || len == 0u || !out) return;
-    ussd_u32 pos = 0u;
-    if (ussd_find_sub(buf, len, "Connected with ", 15u, &pos)) {
-        out->beets_connected = 1u;
-    } else if (ussd_find_sub(buf, len, "Disconnected", 12u, &pos)) {
-        out->beets_connected = 0u;
-    }
-    if (ussd_find_sub(buf, len, "Data Role : DFP", 15u, &pos)) {
-        out->beets_role = USB_SSD_ROLE_DFP_HOST;
-        out->beets_connected = 1u;
-    } else if (ussd_find_sub(buf, len, "Data Role : UFP", 15u, &pos)) {
-        out->beets_role = USB_SSD_ROLE_UFP_DEVICE;
-        out->beets_connected = 1u;
-    }
-    if (ussd_find_sub(buf, len, "Power Role : Source (", 21u, &pos)) {
-        out->beets_pwr = USB_SSD_PWR_SOURCE;
-        ussd_u32 p = pos + 21u;
-        out->beets_vbus_mv = usb_ssd_parse_u32_dec(buf + p, len - p);
-        ussd_u32 slash = 0u;
-        if (ussd_find_sub(buf + p, len - p, "/", 1u, &slash)) {
-            ussd_u32 p2 = p + slash + 1u;
-            out->beets_vbus_ma = usb_ssd_parse_u32_dec(buf + p2, len - p2);
+    ussd_u32 i = 0u;
+    while (i < len) {
+        ussd_u32 ls = i;
+        while (i < len && buf[i] != '\n' && buf[i] != '\r') i++;
+        ussd_u32 ll = i - ls;
+        const char *ln = buf + ls;
+        ussd_u32 pos = 0u;
+
+        if (ll > 0u) {
+            if (ussd_find_sub(ln, ll, "Over Current Detected", 21u, &pos) ||
+                ussd_find_sub(ln, ll, "OCP/OVP Port Disable", 20u, &pos)) {
+                out->beets_ocp_trip = 1u;
+            }
+            if (ussd_find_sub(ln, ll, "Connected with ", 15u, &pos)) {
+                out->beets_connected = 1u;
+                out->beets_role      = USB_SSD_ROLE_UNKNOWN;
+                out->beets_pwr       = USB_SSD_PWR_UNKNOWN;
+                out->beets_pd        = 0u;
+                out->beets_vbus_mv   = 0u;
+                out->beets_vbus_ma   = 0u;
+                out->beets_ocp_trip  = 0u;
+            } else if (ussd_find_sub(ln, ll, "USB Beets IF Driver: Disconnected", 33u, &pos) ||
+                       ussd_find_sub(ln, ll, "Disconnected", 12u, &pos)) {
+                out->beets_connected = 0u;
+                out->beets_role      = USB_SSD_ROLE_UNKNOWN;
+                out->beets_pwr       = USB_SSD_PWR_UNKNOWN;
+                out->beets_pd        = 0u;
+                out->beets_vbus_mv   = 0u;
+                out->beets_vbus_ma   = 0u;
+            }
+            if (ussd_find_sub(ln, ll, "Data Role : DFP", 15u, &pos)) {
+                out->beets_role      = USB_SSD_ROLE_DFP_HOST;
+                out->beets_connected = 1u;
+            } else if (ussd_find_sub(ln, ll, "Data Role : UFP", 15u, &pos)) {
+                out->beets_role      = USB_SSD_ROLE_UFP_DEVICE;
+                out->beets_connected = 1u;
+            }
+            if (ussd_find_sub(ln, ll, "Power Role : Source (", 21u, &pos)) {
+                out->beets_pwr       = USB_SSD_PWR_SOURCE;
+                out->beets_connected = 1u;
+                ussd_u32 p = pos + 21u;
+                out->beets_vbus_mv = usb_ssd_parse_u32_dec(ln + p, ll - p);
+                ussd_u32 slash = 0u;
+                if (ussd_find_sub(ln + p, ll - p, "/", 1u, &slash)) {
+                    ussd_u32 p2 = p + slash + 1u;
+                    out->beets_vbus_ma = usb_ssd_parse_u32_dec(ln + p2, ll - p2);
+                }
+            } else if (ussd_find_sub(ln, ll, "Power Role : Sink (", 19u, &pos)) {
+                out->beets_pwr       = USB_SSD_PWR_SINK;
+                out->beets_connected = 1u;
+                ussd_u32 p = pos + 19u;
+                out->beets_vbus_mv = usb_ssd_parse_u32_dec(ln + p, ll - p);
+                ussd_u32 slash = 0u;
+                if (ussd_find_sub(ln + p, ll - p, "/", 1u, &slash)) {
+                    ussd_u32 p2 = p + slash + 1u;
+                    out->beets_vbus_ma = usb_ssd_parse_u32_dec(ln + p2, ll - p2);
+                }
+            }
+            if (ussd_find_sub(ln, ll, "PowerDelivery -PD-", 18u, &pos)) {
+                out->beets_pd = 1u;
+            }
+            if (ussd_find_sub(ln, ll, "VBUS voltage = ", 15u, &pos)) {
+                ussd_u32 p = pos + 15u;
+                ussd_u32 mv = usb_ssd_parse_u32_dec(ln + p, ll - p);
+                if (mv > 0u) {
+                    out->beets_vbus_mv = mv;
+                    ussd_u32 curp = 0u;
+                    if (ussd_find_sub(ln + p, ll - p, "current = ", 10u, &curp)) {
+                        ussd_u32 p2 = p + curp + 10u;
+                        out->beets_vbus_ma = usb_ssd_parse_u32_dec(ln + p2, ll - p2);
+                    }
+                }
+            }
         }
-    } else if (ussd_find_sub(buf, len, "Power Role : Sink (", 19u, &pos)) {
-        out->beets_pwr = USB_SSD_PWR_SINK;
-        ussd_u32 p = pos + 19u;
-        out->beets_vbus_mv = usb_ssd_parse_u32_dec(buf + p, len - p);
-        ussd_u32 slash = 0u;
-        if (ussd_find_sub(buf + p, len - p, "/", 1u, &slash)) {
-            ussd_u32 p2 = p + slash + 1u;
-            out->beets_vbus_ma = usb_ssd_parse_u32_dec(buf + p2, len - p2);
-        }
-    }
-    if (ussd_find_sub(buf, len, "PowerDelivery -PD-", 18u, &pos)) {
-        out->beets_pd = 1u;
-    }
-    if (ussd_find_sub(buf, len, "VBUS voltage = ", 15u, &pos)) {
-        ussd_u32 p = pos + 15u;
-        ussd_u32 mv = usb_ssd_parse_u32_dec(buf + p, len - p);
-        if (mv > 0u) out->beets_vbus_mv = mv;
-        ussd_u32 curp = 0u;
-        if (ussd_find_sub(buf + p, len - p, "current = ", 10u, &curp)) {
-            ussd_u32 p2 = p + curp + 10u;
-            out->beets_vbus_ma = usb_ssd_parse_u32_dec(buf + p2, len - p2);
-        }
+        while (i < len && (buf[i] == '\n' || buf[i] == '\r')) i++;
     }
 }
 
@@ -630,6 +702,68 @@ static inline void usb_ssd_format_bench_toast(char *dst, ussd_u32 cap, ussd_u32 
     else if (tier == USB_SSD_TIER_4K60_200M) (void)ussd_append_str(dst, cap, p, "4K60 OK");
     else if (tier == USB_SSD_TIER_USB2_100M) (void)ussd_append_str(dst, cap, p, "USB2 100M");
     else                                     (void)ussd_append_str(dst, cap, p, "SLOW!");
+}
+
+/* Format concise live Beets USB-PD / VBUS telemetry line for NATV Probe Card (<= 47 chars) */
+static inline void usb_ssd_format_beets_line(char *dst, ussd_u32 cap, const struct usb_ssd_probe_info *pr) {
+    if (!dst || cap == 0u) return;
+    dst[0] = '\0';
+    if (!pr) return;
+
+    ussd_u32 p = 0u;
+    if (pr->beets_ocp_trip) {
+        (void)ussd_append_str(dst, cap, 0u, "OCP >900MA TRIP! USE PD HUB");
+        return;
+    }
+    if (pr->host_act_state == USB_SSD_HOST_ACT_BUSY) {
+        (void)ussd_append_str(dst, cap, 0u, "USB BUSY * UNPLUG PC FIRST");
+        return;
+    }
+    if (pr->beets_pwr == USB_SSD_PWR_SOURCE || pr->beets_pwr == USB_SSD_PWR_SINK) {
+        if (pr->beets_role == USB_SSD_ROLE_DFP_HOST)        p = ussd_append_str(dst, cap, p, "DFP ");
+        else if (pr->beets_role == USB_SSD_ROLE_UFP_DEVICE) p = ussd_append_str(dst, cap, p, "UFP ");
+        p = ussd_append_str(dst, cap, p, (pr->beets_pwr == USB_SSD_PWR_SOURCE) ? "SRC " : "SNK ");
+        if (pr->beets_vbus_mv > 0u) {
+            p = ussd_append_u32(dst, cap, p, pr->beets_vbus_mv);
+            p = ussd_append_str(dst, cap, p, "mV/");
+            p = ussd_append_u32(dst, cap, p, pr->beets_vbus_ma);
+            p = ussd_append_str(dst, cap, p, "mA");
+        } else {
+            p = ussd_append_str(dst, cap, p, (pr->beets_pwr == USB_SSD_PWR_SOURCE) ? "5V/900mA" : "5V");
+        }
+        if (pr->beets_pd) (void)ussd_append_str(dst, cap, p, " PD");
+        return;
+    }
+    if (pr->vbus_source_on) {
+        (void)ussd_append_str(dst, cap, 0u, "HOST VBUS 5V/900mA SRC ON");
+        return;
+    }
+    if (pr->beets_typec_cur == USB_SSD_TYPEC_CUR_3000MA) {
+        (void)ussd_append_str(dst, cap, 0u, "TYPE-C 5V/3000mA SINK");
+        return;
+    }
+    if (pr->beets_typec_cur == USB_SSD_TYPEC_CUR_1500MA) {
+        (void)ussd_append_str(dst, cap, 0u, "TYPE-C 5V/1500mA SINK");
+        return;
+    }
+    if (pr->beets_typec_cur == USB_SSD_TYPEC_CUR_DEFAULT) {
+        (void)ussd_append_str(dst, cap, 0u, "TYPE-C 5V CONNECTED");
+        return;
+    }
+    (void)ussd_append_str(dst, cap, 0u, "PD IDLE * NEED PD HUB >900MA");
+}
+
+/* Format explicit actionable toast when no /dev/sd* enumerated after Host/VBUS activation */
+static inline void usb_ssd_format_no_ssd_toast(char *dst, ussd_u32 cap, const struct usb_ssd_probe_info *pr) {
+    if (!dst || cap == 0u) return;
+    dst[0] = '\0';
+    if (pr && pr->beets_ocp_trip) {
+        (void)ussd_append_str(dst, cap, 0u, "OCP >900MA! USE POWERED PD HUB");
+    } else if (pr && pr->host_act_state == USB_SSD_HOST_ACT_BUSY) {
+        (void)ussd_append_str(dst, cap, 0u, "USB BUSY * UNPLUG PC CABLE");
+    } else {
+        (void)ussd_append_str(dst, cap, 0u, "NO SSD * NEED PD HUB FOR >900MA NVME");
+    }
 }
 
 #ifdef __cplusplus

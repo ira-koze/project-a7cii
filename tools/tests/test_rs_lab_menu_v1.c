@@ -201,7 +201,7 @@ static void test_playback_and_rec_guards(void) {
     g_tests_passed++;
 }
 
-static void test_both_loaded_all_5_rows(void) {
+static void test_both_loaded_all_7_rows(void) {
     reset_env(RS_LOW_RS_OFF, RS_GYRO_OFF);
 
     /* Initial read-only sync via rs_avail() + DMYL yield release verified */
@@ -245,14 +245,30 @@ static void test_both_loaded_all_5_rows(void) {
     assert(find_rs_pill() && strcmp(find_rs_pill()->text, "RS-GYRO 1.06X") == 0);
     assert(g_lrs_wr_cnt == 4u && g_rsg_wr_cnt == 2u);
 
+    /* Row 5: Horizon Lock +-10d -> LOW_RS_OFF + RS_GYRO_HL10 */
+    assert(rs_commit(RS_ALIASES[5]) == 1u);
+    assert(g_lrs_word == RS_LOW_RS_OFF && g_rsg_word == RS_GYRO_HL10);
+    assert(g_rs_host_data.cur_mode == RS_MODE_HLOCK_10 && rs_get() == RS_MODE_HLOCK_10);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "HLOCK +-10D") == 0);
+    assert(latest_toast() && strstr(latest_toast()->text, "HORIZON LOCK ON * +-10D HW ROLL") != NULL);
+    assert(g_lrs_wr_cnt == 4u && g_rsg_wr_cnt == 3u);
+
+    /* Row 6: Horizon Lock +-15d -> LOW_RS_OFF + RS_GYRO_HL15 */
+    assert(rs_commit(RS_ALIASES[6]) == 1u);
+    assert(g_lrs_word == RS_LOW_RS_OFF && g_rsg_word == RS_GYRO_HL15);
+    assert(g_rs_host_data.cur_mode == RS_MODE_HLOCK_15 && rs_get() == RS_MODE_HLOCK_15);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "HLOCK +-15D") == 0);
+    assert(latest_toast() && strstr(latest_toast()->text, "HORIZON LOCK ON * +-15D HW ROLL") != NULL);
+    assert(g_lrs_wr_cnt == 4u && g_rsg_wr_cnt == 4u);
+
     /* Row 0: Off (Stock 27ms) -> LOW_RS_OFF + RS_GYRO_OFF + NATV pill cleared */
     assert(rs_commit(RS_ALIASES[0]) == 1u);
     assert(g_lrs_word == RS_LOW_RS_OFF && g_rsg_word == RS_GYRO_OFF);
     assert(g_rs_host_data.cur_mode == RS_MODE_OFF && rs_get() == RS_MODE_OFF);
     assert(find_rs_pill() == NULL);
-    assert(g_lrs_wr_cnt == 4u && g_rsg_wr_cnt == 3u);
-    assert(g_rs_host_data.ok_cnt == 5u && g_rs_host_data.fail_cnt == 0u);
-    assert(g_notify_cnt == 5u);
+    assert(g_lrs_wr_cnt == 4u && g_rsg_wr_cnt == 5u);
+    assert(g_rs_host_data.ok_cnt == 7u && g_rs_host_data.fail_cnt == 0u);
+    assert(g_notify_cnt == 7u);
 
     g_tests_passed++;
 }
@@ -278,10 +294,12 @@ static void test_lowrs_only_sentinel_guard(void) {
     assert(g_rsg_wr_cnt == 0u && g_rs_host_data.err == RS_ERR_NO_RSG);
     assert(g_rs_host_data.cur_mode == RS_MODE_LOWRS);
 
-    /* Row 4: RS-Gyro 1.06x -> turns Low-RS OFF, NEVER writes RS_GYRO */
-    assert(rs_commit(RS_ALIASES[4]) == 0u);
-    assert(g_lrs_word == RS_LOW_RS_OFF && g_rsg_word == 0x00000000u);
-    assert(g_rsg_wr_cnt == 0u && g_rs_host_data.err == RS_ERR_NO_RSG);
+    /* Row 4..6: RS-Gyro / Horizon Lock -> turns Low-RS OFF, NEVER writes RS_GYRO */
+    for (u32 r = 4u; r < RS_LAB_NCHOICES; r++) {
+        assert(rs_commit(RS_ALIASES[r]) == 0u);
+        assert(g_lrs_word == RS_LOW_RS_OFF && g_rsg_word == 0x00000000u);
+        assert(g_rsg_wr_cnt == 0u && g_rs_host_data.err == RS_ERR_NO_RSG);
+    }
 
     /* Row 0: Off -> clean OK, still 0 RS_GYRO writes */
     assert(rs_commit(RS_ALIASES[0]) == 1u);
@@ -306,6 +324,14 @@ static void test_rsgyro_only_protects_flagship_ff60p(void) {
     assert(rs_commit(RS_ALIASES[4]) == 1u);
     assert(g_lrs_word == flagship_ff60p && g_lrs_wr_cnt == 0u);
     assert(g_rsg_word == RS_GYRO_106 && g_rs_host_data.cur_mode == RS_MODE_GYRO_106);
+
+    /* Row 5 & 6: Horizon Lock +-10d / +-15d -> succeed, Flagship 0x00117000 untouched! */
+    assert(rs_commit(RS_ALIASES[5]) == 1u);
+    assert(g_lrs_word == flagship_ff60p && g_lrs_wr_cnt == 0u);
+    assert(g_rsg_word == RS_GYRO_HL10 && g_rs_host_data.cur_mode == RS_MODE_HLOCK_10);
+    assert(rs_commit(RS_ALIASES[6]) == 1u);
+    assert(g_lrs_word == flagship_ff60p && g_lrs_wr_cnt == 0u);
+    assert(g_rsg_word == RS_GYRO_HL15 && g_rs_host_data.cur_mode == RS_MODE_HLOCK_15);
 
     /* Row 1: Low-RS 9.75ms -> disables RS-Gyro, NEVER writes 0x00117000, reports RS_ERR_NO_LRS */
     assert(rs_commit(RS_ALIASES[1]) == 0u);
@@ -441,12 +467,41 @@ static void test_steadyshot_and_prereq_toasts(void) {
     assert(rs_commit(RS_ALIASES[3]) == 0u);
     assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --lab-lowrs") != NULL);
 
+    /* Case G: Horizon Lock +-10d & +-15d SteadyShot Active prerequisite + rs_avail() auto-refresh + Stills */
+    reset_env(RS_LOW_RS_OFF, RS_GYRO_OFF);
+    g_msteady = RS_MSTEADY_STANDARD;
+    assert(rs_commit(RS_ALIASES[5]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "HORIZON LOCK * SET STEADYSHOT: ACTIVE") != NULL);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "SET SS: ACTIVE!") == 0);
+    assert(find_rs_pill()->accent == NATV_ACCENT_WARN);
+    g_msteady = RS_MSTEADY_ACTIVE;
+    assert(rs_avail() == 0u);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "HLOCK +-10D") == 0);
+    assert(find_rs_pill()->accent == NATV_ACCENT_TEAL);
+    g_msteady = RS_MSTEADY_OFF;
+    assert(rs_commit(RS_ALIASES[6]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "HORIZON LOCK * SET STEADYSHOT: ACTIVE") != NULL);
+    g_msteady = RS_MSTEADY_DYN_ACTIVE;
+    assert(rs_avail() == 0u);
+    assert(find_rs_pill() && strcmp(find_rs_pill()->text, "HLOCK +-15D") == 0);
+    assert(find_rs_pill()->accent == NATV_ACCENT_GOLD);
+    g_sysmode = 2u;
+    assert(rs_commit(RS_ALIASES[5]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "SWITCH TO MOVIE") != NULL);
+    assert(rs_commit(RS_ALIASES[6]) == 1u);
+    assert(latest_toast() && strstr(latest_toast()->text, "SWITCH TO MOVIE") != NULL);
+    reset_env(0x00000000u, 0x00000000u);
+    assert(rs_commit(RS_ALIASES[5]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --rs-gyro") != NULL);
+    assert(rs_commit(RS_ALIASES[6]) == 0u);
+    assert(latest_toast() && strstr(latest_toast()->text, "NEEDS --rs-gyro") != NULL);
+
     g_tests_passed++;
 }
 
 int main(void) {
     test_playback_and_rec_guards();
-    test_both_loaded_all_5_rows();
+    test_both_loaded_all_7_rows();
     test_lowrs_only_sentinel_guard();
     test_rsgyro_only_protects_flagship_ff60p();
     test_neither_loaded_safe_noop();

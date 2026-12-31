@@ -32,14 +32,14 @@ Keep your lens’s full field of view at **4K 50p or 60p**, capture a taller **3
 
 [![Camera screen previews showing the movie controls and an exposure waveform](docs/images/screens.jpg)](docs/FIELD_GUIDE.md)
 
-*Simulated camera screens.* [See the controls](docs/FIELD_GUIDE.md) · [Compare images](https://ira-koze.github.io/project-a7cii/#gallery) · [Browse features and test results](docs/FEATURES.md)
+*Simulated camera screens.* [See the controls](docs/FIELD_GUIDE.md) · [Compare images](https://ira-koze.github.io/project-a7cii/#gallery) · [Browse features and test results](docs/FEATURES.md) · [Hardware limits](docs/HONEST_NO_GOS_AND_LIMITS.md)
 
 ## Common questions
 
 <details>
 <summary>Has every mode been tested on a camera?</summary>
 
-No. Check the [test label for each feature](docs/FEATURES.md). For example, full-frame 4K 60p was tested on camera in 16:9. Other crops have separate results.
+No. Check the [test label for each feature](docs/FEATURES.md). For example, full-frame 4K 60p was tested on camera in 16:9, while newer v48–v49 features are marked Software tested until confirmed on camera. Confirmed firmware/silicon no-gos are documented openly ([16-bit HDMI RAW](docs/HDMI_RAW_SILICON_AUDIT.md) · [Video pre-record](docs/CACHE_REC_SILICON_AUDIT.md)).
 
 </details>
 

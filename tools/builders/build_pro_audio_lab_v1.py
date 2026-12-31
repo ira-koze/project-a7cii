@@ -10,7 +10,7 @@ Strictly staged under `wave31_pro_audio/out/` — ZERO edits to upstream repo/ki
 Exclusive Ver. 2.01 Resource Allocation (100% Dead-Owner, 0 Live-Leaf Leaks, 0 Collisions):
   - Donor Leaf : 0x05AAEA10 (didx=0x03B4 >= 0x200, grp=935 < 1425, sid=0x379E,
                  en9=0->1, scr=0x00B2->0x02E1, stmv=(1,1), dead parent cont 0x03B3 v4c=0/v4e=0)
-  - 6 Contiguous Dead Iconless Rows: 0x05A690B0..0x05A69448 (aliases 2943..2948)
+  - 7 Contiguous Dead Iconless Rows: 0x05A690B0..0x05A69500 (aliases 2943..2949)
                  (native grp=935 -> 0 RB-tree rebinds, 0 clab_rel_ptrs, 0 live-leaf owners,
                  ic0c=0xFFFFFFFF, ic48=0xFFFFFFFFFFFFFFFF!)
   - RX Cave    : 0 B AP RX cave, 0 B CP RX cave, 0 libObj vtable hooks!
@@ -88,8 +88,8 @@ LEAF_GRP     = 935
 LEAF_SID     = 0x379E      # Stock Ver. 2.01 sentinel skipped by menu commit dispatcher 0x01B6BD00!
 PATCHED_SID  = 0x0507      # Pure-dead unused sid (0 live leaves) so Sony invokes leaf->commit(+0x88)!
 LEAF_PARENT  = 0x05ABA380  # cont cid=0x03B3 (v4c=0, v4e=0)
-ROWS_BASE    = 0x05A690B0  # first 6 of 7 contiguous dead iconless rows (aliases 2943..2948)
-ALIASES      = [2943, 2944, 2945, 2946, 2947, 2948]
+ROWS_BASE    = 0x05A690B0  # all 7 native contiguous dead iconless rows (aliases 2943..2949)
+ALIASES      = [2943, 2944, 2945, 2946, 2947, 2948, 2949]
 ROW_VAS      = {a: ROWS_BASE + i * ROW_BYTES for i, a in enumerate(ALIASES)}
 LEAF_TITLE   = "Pro Audio Lab"
 ROW_LABELS   = [
@@ -99,6 +99,7 @@ ROW_LABELS   = [
     "Live Audio Scope",
     "1kHz -20dB Tone",
     "SMPTE LTC Gen",
+    "Safety -12dB / Lim",
 ]
 
 # Verified Ver. 2.01 appFw.so & libObj.so VAs
@@ -432,7 +433,7 @@ def build_pool_header(pool_h: Path):
     assert not live_sid_clash, f"PATCHED_SID 0x{PATCHED_SID:04x} clashes with live leaves: {live_sid_clash}"
     assert PATCHED_SID != LEAF_SID
     print(f"  Anti-Leak Build Proof PASSED: leaf 0x05AAEA10 (didx=0x03B4, sid 0x{LEAF_SID:04x}->0x{PATCHED_SID:04x}) "
-          "& all 6 native rows 0x05A690B0..0x05A69448 are 100% dead-owner!")
+          "& all 7 native rows 0x05A690B0..0x05A69500 are 100% dead-owner!")
 
     ec_map = {}
     for k in range(1425):
@@ -541,6 +542,7 @@ def build_sites(labels):
     guards_d = [
         (LEAF_VA + 0x10, 0, appfw.at(LEAF_VA + 0x10, 16), b"", LEAF_VA + 0x10 - RW_DELTA),
         (LEAF_VA + 0x24, 0, appfw.at(LEAF_VA + 0x24, 6),  b"", LEAF_VA + 0x24 - RW_DELTA),
+        (LEAF_VA + 0x54, 0, struct.pack("<I", 7),         b"", LEAF_VA + 0x54 - RW_DELTA),
         (LEAF_VA + 0x60, 0, appfw.at(LEAF_VA + 0x60, 4),  b"", LEAF_VA + 0x60 - RW_DELTA),
         (LEAF_VA + 0x68, 0, appfw.at(LEAF_VA + 0x68, 8),  b"", LEAF_VA + 0x68 - RW_DELTA),
         (LEAF_VA + 0x90, 0, appfw.at(LEAF_VA + 0x90, 4),  b"", LEAF_VA + 0x90 - RW_DELTA),
@@ -569,12 +571,11 @@ def build_sites(labels):
             label_sites.append((va, 2, ob, ob, va - RW_DELTA))
 
     # Leaf sites: clear stale help string (+0x04), set Main Menu ENTER-commit screen 0x02E1 (+0x20),
-    # nrows 7->6 (+0x54), patch sid 0x379E->0x0507 (+0x64) so Sony 0x01B6BD00 dispatches leaf->commit(+0x88),
+    # patch sid 0x379E->0x0507 (+0x64) so Sony 0x01B6BD00 dispatches leaf->commit(+0x88) (nrows stays stock 7!),
     # and en9 0->1 (+0x3E) STRICTLY LAST!
     leaf_sites = [
         (LEAF_VA + 0x04, 1, appfw.at(LEAF_VA + 0x04, 4), struct.pack("<I", 0xFFFFFFFF),   LEAF_VA + 0x04 - RW_DELTA),
         (LEAF_VA + 0x20, 1, appfw.at(LEAF_VA + 0x20, 4), struct.pack("<I", 0x000002E1),   LEAF_VA + 0x20 - RW_DELTA),
-        (LEAF_VA + 0x54, 1, struct.pack("<I", 7),        struct.pack("<I", len(ALIASES)), LEAF_VA + 0x54 - RW_DELTA),
         (LEAF_VA + 0x64, 1, struct.pack("<I", LEAF_SID), struct.pack("<I", PATCHED_SID),  LEAF_VA + 0x64 - RW_DELTA),
         (LEAF_VA + 0x3E, 1, b"\x00\x00",                 struct.pack("<H", 1),            LEAF_VA + 0x3E - RW_DELTA),
     ]
@@ -625,8 +626,8 @@ def build_sites(labels):
 
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("pro_audio_lab_core.h", "pro_audio_dsp.c", "pro_audio_lab_block.c",
-               "pro_audio_lab_loader.c", "fsys_sd_common.h", "ux_toast_bus.h", "natv_card_bus.h",
-               "test_pro_audio_lab_v1.c"):
+               "pro_audio_lab_loader.c", "bt_audio_bridge_abi.h", "fsys_sd_common.h",
+               "ux_toast_bus.h", "natv_card_bus.h", "test_pro_audio_lab_v1.c"):
         txt = _find_src(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
@@ -998,8 +999,8 @@ def run_layer1_coexistence_smoke():
     assert pc.get("appfw_text_restored") is True and pc.get("cp_diff_bytes") == 0
     assert cb_ok == len(cbs) and len(cbs) >= 6, f"Expected >= 6/6 pb_callbacks PASS, got {cb_ok}/{len(cbs)}"
     aud_cb = [c for c in cbs if int(c.get("didx", "0"), 16) == LEAF_DIDX]
-    assert (len(aud_cb) == 1 and aud_cb[0].get("ok") and aud_cb[0].get("transitions_ok") == 6
-            and aud_cb[0].get("row_runtime_labels") == 6 and aud_cb[0].get("leaf_title_runtime") is True), (
+    assert (len(aud_cb) == 1 and aud_cb[0].get("ok") and aud_cb[0].get("transitions_ok") == 7
+            and aud_cb[0].get("row_runtime_labels") == 7 and aud_cb[0].get("leaf_title_runtime") is True), (
         f"pro_audio_lab callback check failed: {aud_cb}"
     )
     return rep
@@ -1110,6 +1111,14 @@ def main():
         "rb_tree_rebinds": [],
         "leaf_title": LEAF_TITLE,
         "labels": ROW_LABELS,
+        "safety_dsp_wave": "49",
+        "safety_dsp_modes": [
+            "Off (100% stock passthrough)",
+            "Safety -12 dB (Ch 2 Backup)",
+            "Soft-Knee Peak Limiter (-3 dBFS)",
+            "Safety -12 dB + Peak Limiter",
+        ],
+        "btab_bridge_abi": "BTAB v1 + BDSP v1 @ 0x40146BF00..0x40146BFBF (fail-closed)", 
         "rx_cave_bytes": 0,
         "cp_cave_bytes": 0,
         "libobj_vtable_hooks": 0,

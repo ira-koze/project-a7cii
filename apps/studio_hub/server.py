@@ -1724,7 +1724,7 @@ def _dynamic_telemetry_total_steps(family: str) -> int:
                     return len(plan)
             except Exception:
                 break
-    return 58
+    return 59
 
 
 def _dynamic_setup_total_steps(profile: str) -> int:
@@ -1740,7 +1740,7 @@ def _dynamic_setup_total_steps(profile: str) -> int:
                     return len(prof_list)
             except Exception:
                 break
-    return {"shutter-only": 1, "menus-only": 61, "flagship": 71, "all": 112}.get(profile, 71)
+    return {"shutter-only": 1, "menus-only": 64, "flagship": 74, "all": 122}.get(profile, 74)
 
 
 def _sooc_recipe_swatches(SRS: Any, spec: Any) -> list[str]:
@@ -5008,7 +5008,7 @@ class StudioHubRuntime:
                 else:
                     mlut_argv.append("--dry-run")
                 cmd = [py_exe, "-B", str(pusher), *mlut_argv]
-                job.set_progress(1, 2, f"Compiling {insp['grid_size']}³ LUT -> 20³ IPSX hardware binary...")
+                job.set_progress(1, 3, f"Compiling {insp['grid_size']}³ LUT -> 20³ IPSX hardware binary...")
                 rc = self._run_subprocess(
                     cmd,
                     cwd=pusher.parent,
@@ -5018,6 +5018,16 @@ class StudioHubRuntime:
                     script_path=pusher,
                     script_argv=mlut_argv,
                 )
+                if rc == 0:
+                    job.set_progress(
+                        3,
+                        3,
+                        (
+                            f"Live 3D-MLUT '{safe_name}' active in RAM Slot {slot:02d} — no cold boot needed"
+                            if live_usb
+                            else f"Dry-run complete for Slot {slot:02d} '{safe_name}' (0 USB, 0 NAND)"
+                        ),
+                    )
                 return rc, None
 
         return self._spawn_job(

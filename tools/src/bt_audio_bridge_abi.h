@@ -1,7 +1,8 @@
 /*
- * bt_audio_bridge_abi.h — Shared Lock-Free Volatile Mailbox ABI (`BTAB` v1) between
- *                         `avcam_bt_audio_c2_v1` (av-cam.bin EL1 RTOS) and
- *                         `bt_mic_c2_v1` (AP Linux im.elf / appFw.so).
+ * bt_audio_bridge_abi.h — Shared Lock-Free Volatile Mailbox ABI (`BTAB` v1 + `BDSP` v1)
+ *                         between `avcam_bt_audio_c2_v1` (av-cam.bin EL1 RTOS) and
+ *                         AP Linux modules (`bt_mic_c2_v1`, `usb_audio_mic_c2_v1`,
+ *                         `pro_audio_lab_c2_v1`, `tc_jamsync_c2_v1`, `bt_a2dp_mon_c2_v1`).
  *
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
  *
@@ -12,11 +13,12 @@
  *   - Code Cave (Page 0x089000, inside .text): 0x089020..0x0898FF (2,272 B inside 3,128 B standalone
  *     dead CdSeqCtrlEnc avsc_cmd debug printer 0x089018..0x089C50; 0 B/BL/ADR/LDR/ADRP/KVA xrefs!):
  *       * 0x089020..0x08909F : avcam_bt_open_hook (128 B exact, 0 ADRP, 0 LSE, 0 FP)
- *       * 0x0890A0..0x0898FF : avcam_bt_send_hook + C helpers (0 ADRP, 0 LSE, 0 FP)
- *   - Volatile BTAB Mailbox (Page 0x46B000, end of .rodata alignment zero-padding 0x46BC70..0x46C000,
+ *       * 0x0890A0..0x0898FF : avcam_bt_send_hook + C BT/USB/Safety/Limiter DSP (0 ADRP, 0 LSE, 0 FP)
+ *   - Volatile BTAB + BDSP Mailbox (Page 0x46B000, end of .rodata alignment zero-padding 0x46BC70..0x46C000,
  *     strictly before ZI/BSS 0x46C000..0xBCC975, 0 ADRP/KVA/branch xrefs on entire 4KB page 0x46B000!):
- *       * 0x46BF00..0x46BF7F : struct btab_mailbox (128 B = 2 x 64 B cachelines, phys 0x40146BF00,
- *                              100% statically 0x00 on disk, zero I-cache/D-cache page sharing!)
+ *       * 0x46BF00..0x46BF7F : struct btab_mailbox   (128 B = 2 x 64 B cachelines, phys 0x40146BF00)
+ *       * 0x46BF80..0x46BFBF : struct btab_dsp_telem ( 64 B = 1 x 64 B cacheline,  phys 0x40146BF80)
+ *                              (100% statically 0x00 on disk, zero I-cache/D-cache page sharing!)
  *   - Hook sites (2 aligned 4-byte instructions):
  *       * 0x083054 (OpenLpcmMemUnit): str w9, [x19, #0x50] -> bl #0x089020
  *       * 0x082e70 (SendLpcmPin)    : str x9, [x22, #0x20] -> bl #0x0890a0
@@ -55,10 +57,18 @@ typedef unsigned long long btab_u64;
 #define BTAB_MBOX_BYTES         128u
 #define BTAB_MBOX_PHYS          (BTAB_AVCAM_PHYS_BASE + (btab_u64)BTAB_MBOX_OFF) /* 0x40146BF00ULL */
 
+/* Cacheline 2 (EL1 writer only): Real-Time Safety Track & Peak Limiter Telemetry ('BDSP' v1) */
+#define BTAB_DSP_TELEM_OFF      0x0046BF80u
+#define BTAB_DSP_PAGE_REL       (BTAB_DSP_TELEM_OFF - BTAB_MBOX_PAGE) /* 0x0F80u */
+#define BTAB_DSP_TELEM_BYTES    64u
+#define BTAB_TOTAL_MBOX_BYTES   192u
+#define BTAB_DSP_TELEM_PHYS     (BTAB_AVCAM_PHYS_BASE + (btab_u64)BTAB_DSP_TELEM_OFF) /* 0x40146BF80ULL */
+
 _Static_assert((BTAB_CAVE_PAGE & 0xFFFu) == 0u, "cave page must be 4KB aligned");
 _Static_assert((BTAB_MBOX_PAGE & 0xFFFu) == 0u, "mbox page must be 4KB aligned");
 _Static_assert((BTAB_MBOX_OFF & 63u) == 0u, "mbox must be 64-byte cacheline aligned");
-_Static_assert(BTAB_MBOX_PAGE_REL + BTAB_MBOX_BYTES <= 0x1000u, "mbox must fit inside its 4KB page");
+_Static_assert((BTAB_DSP_TELEM_OFF & 63u) == 0u, "dsp_telem must be 64-byte cacheline aligned");
+_Static_assert(BTAB_MBOX_PAGE_REL + BTAB_TOTAL_MBOX_BYTES <= 0x1000u, "mbox+dsp must fit inside 4KB page");
 
 #define BTAB_HOOK_OPEN_OFF      0x00083054u /* CdLpcmPinSender::OpenLpcmMemUnit: str w9, [x19, #0x50] */
 #define BTAB_HOOK_SEND_OFF      0x00082E70u /* CdLpcmPinSender::SendLpcmPin:     str x9, [x22, #0x20] */
@@ -66,6 +76,25 @@ _Static_assert(BTAB_MBOX_PAGE_REL + BTAB_MBOX_BYTES <= 0x1000u, "mbox must fit i
 #define BTAB_MAGIC              0x42415442u /* 'BTAB' */
 #define BTAB_VERSION            1u
 #define BTAB_AP_MAGIC           0x434D5442u /* 'BTMC' */
+#define BTAB_DSP_MAGIC          0x50534442u /* 'BDSP' */
+#define BTAB_DSP_VERSION        1u
+
+/* Real-time live recorded PCM DSP modes (btab_mailbox.dsp_mode @ +0x70, volatile RAM only) */
+#define BTAB_DSP_OFF            0u /* 100% stock passthrough (0 writes when bt_enable==0) */
+#define BTAB_DSP_SAFETY_12      1u /* Mode 1: Ch 2 (R) = Ch 1 (L) attenuated by -12.04 dB (round(L/4)) */
+#define BTAB_DSP_LIMITER        2u /* Mode 2: Soft-Knee Peak Limiter (-3 dBFS knee @ 23197) on L & R */
+#define BTAB_DSP_SAFE_LIM       3u /* Mode 3: Ch 1 soft-limited + Ch 2 unclipped -12.04 dB backup of raw L */
+#define BTAB_DSP_MODE_MAX       3u
+
+/* Pure-integer C1-smooth hyperbolic soft-knee peak limiter parameters (0 FP, 0 SIMD):
+ *   - Unity 1:1 bit-exact passthrough for |x| <= 23197 (-3.000 dBFS)
+ *   - Above 23197: y = KNEE + round(H * d / (H + d)), H = 6144
+ *     * Exact slope = 1.000 at knee (zero click, ultra-low harmonic onset)
+ *     * Odd-symmetric f(-x) = -f(x) (zero DC offset, zero even harmonics)
+ *     * Strictly monotonic non-decreasing across all [-32768..+32767]
+ *     * Peak ceiling at INT16_MIN/MAX = +/-26939 (-1.70 dBFS, 0 wraparound!) */
+#define BTAB_LIM_KNEE           23197u
+#define BTAB_LIM_HEADROOM       6144u
 
 /* Ver. 2.01 CdLpcmPinSender 2ch/16-bit 48 kHz geometry (32.000 ms slots, 8-slot ring) */
 #define BTAB_SLOT_FRAMES        1536u
@@ -129,7 +158,9 @@ struct btab_mailbox {
     btab_u64 bt_max_age_ticks;   /* +0x60: cntfrq_el0 / 4 (250 ms freshness budget) */
     btab_u32 ap_magic;           /* +0x68: BTAB_AP_MAGIC ('BTMC') */
     btab_u32 ap_flags;           /* +0x6c: BTAB_APF_* */
-    btab_u32 reserved[4];        /* +0x70..+0x7f: 0 */
+    btab_u32 dsp_mode;           /* +0x70: BTAB_DSP_* (0=Off, 1=Safe -12dB, 2=Lim -3dB, 3=Safe+Lim) */
+    btab_u32 dsp_flags;          /* +0x74: reserved DSP flags (0) */
+    btab_u32 reserved[2];        /* +0x78..+0x7f: 0 */
 };
 
 _Static_assert(sizeof(struct btab_mailbox) == BTAB_MBOX_BYTES, "btab_mailbox must be 128 B");
@@ -141,6 +172,49 @@ _Static_assert(__builtin_offsetof(struct btab_mailbox, bt_ring_phys)     == 0x48
 _Static_assert(__builtin_offsetof(struct btab_mailbox, bt_wp)            == 0x50u, "bt_wp");
 _Static_assert(__builtin_offsetof(struct btab_mailbox, bt_heartbeat_cnt) == 0x58u, "bt_heartbeat_cnt");
 _Static_assert(__builtin_offsetof(struct btab_mailbox, bt_max_age_ticks) == 0x60u, "bt_max_age_ticks");
+_Static_assert(__builtin_offsetof(struct btab_mailbox, dsp_mode)         == 0x70u, "dsp_mode");
+
+/*
+ * Cacheline 2 (64 B) at av-cam.bin + 0x46BF80 (phys 0x40146BF80):
+ * Written ONLY by av-cam.bin (EL1), read-only by AP Linux (EL0).
+ * Presence of magic == 'BDSP' & version == 1 proves live Safety Track + Peak Limiter support!
+ */
+struct btab_dsp_telem {
+    btab_u32 magic;              /* +0x00: BTAB_DSP_MAGIC ('BDSP') */
+    btab_u32 version;            /* +0x04: BTAB_DSP_VERSION (1) */
+    btab_u32 active_mode;        /* +0x08: last applied BTAB_DSP_* mode (0..3) */
+    btab_u32 slots_processed;    /* +0x0c: total 0x1800 slots DSP-processed */
+    btab_u32 lim_slots;          /* +0x10: slots where soft-knee limiter attenuated >= 1 sample */
+    btab_u32 lim_samples;        /* +0x14: total soft-limited samples */
+    btab_u32 peak_in_l;          /* +0x18: max |L| pre-DSP in last processed slot (0..32768) */
+    btab_u32 peak_in_r;          /* +0x1c: max |R| pre-DSP in last processed slot (0..32768) */
+    btab_u32 peak_out_l;         /* +0x20: max |L| post-DSP in last processed slot (0..32768) */
+    btab_u32 peak_out_r;         /* +0x24: max |R| post-DSP in last processed slot (0..32768) */
+    btab_u32 reserved[6];        /* +0x28..+0x3f: 0 */
+};
+
+_Static_assert(sizeof(struct btab_dsp_telem) == BTAB_DSP_TELEM_BYTES, "btab_dsp_telem must be 64 B");
+
+/* Pure-integer DSP primitives shared between av-cam.bin EL1 cave & Host/QEMU tests (0 FP, 0 SIMD!) */
+static inline btab_i16 btab_atten_12db(btab_i16 s) {
+    btab_i32 v = (btab_i32)s;
+    /* Exact symmetric round-to-nearest / 4 (-12.0412 dB, 0 DC offset, odd-symmetric, safe on INT16_MIN) */
+    btab_i32 out = (v >= 0) ? ((v + 2) >> 2) : -(((-v) + 2) >> 2);
+    return (btab_i16)out;
+}
+
+static inline btab_i16 btab_soft_limit_s16(btab_i16 s, btab_u32 *lim_hits) {
+    btab_i32 v = (btab_i32)s;
+    btab_u32 mag = (v < 0) ? (btab_u32)(-v) : (btab_u32)v;
+    if (mag <= BTAB_LIM_KNEE) return s;
+    btab_u32 d = mag - BTAB_LIM_KNEE;
+    btab_u32 denom = BTAB_LIM_HEADROOM + d;
+    btab_u32 comp  = (BTAB_LIM_HEADROOM * d + (denom >> 1u)) / denom;
+    btab_i32 out   = (btab_i32)(BTAB_LIM_KNEE + comp);
+    if (out > 32767) out = 32767;
+    if (lim_hits) (*lim_hits)++;
+    return (v < 0) ? (btab_i16)(-out) : (btab_i16)out;
+}
 
 /* Ver. 2.01 av-cam.bin PA->KVA region table entry @ av-cam.bin + 0x3321d8 (32 B) */
 struct btab_avcam_region {

@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Clean-Room Builder for Wave 46 `rs_gyro_rtmd_cp_c2_v1` (ILCE-7CM2 Ver. 2.01):
+"""Clean-Room Builder for Wave 46/49 `rs_gyro_rtmd_cp_c2_v1` (ILCE-7CM2 Ver. 2.01):
 Always-ON Open Gate RTMD Vertical Geometry Fix + Minimal-Crop 1.04x / 1.06x
-In-Camera Hardware 8-Strip Gyro RS-Skew Warper (Levels 16/17, cpapp-b.bin).
+In-Camera Hardware 8-Strip Gyro RS-Skew Warper + Hardware Video Horizon Lock
+(+-10d / +-15d 11x11 DST Roll Warp + 1 kHz 6-Axis IMU Fusion, Levels 16/17, cpapp-b.bin).
 
 Strictly volatile RAM-only:
   - 0 B .data / 0 B .bss / 0 B .rodata / 0 B .got in CP Thumb-2 cave
   - 0 BKID mirror RAM writes (0x01a6b884 / 0x01a0870c read-only!)
   - 0 NVRAM / 0 NAND / 0 overclock / 0 appFw.so / 0 live USB
-  - Disjoint RX Cave: 0x00606f00..0x006070ff inside dead SOLID interactive UART
-    shell `ssdbg` (0x00606edc..0x00607153; 0 callers, 1 UART cmd-table ref;
+  - Disjoint RX Cave: 0x00606f00..0x006071bf inside dead SOLID interactive UART
+    shell `ssdbg` (0x00606edc..0x006071bf incl. private literal pool; 0 callers, 1 UART cmd-table ref;
     0x00606edc patched to ARM32 `mov r0, #0; bx lr` safety stub) -> 0 collisions
     with Flagship (`og_multi_cp_w15`, `ff60p_2f_8lane`, `evffill`, `xpan_cp`,
     `wake_heal`, `anamorphic_ibis`) AND Lab (`low_rs_cp_c2_v1`)!
@@ -47,13 +48,15 @@ EXP_SHA_CPAPP = "f5a477588698ef965748903b8959a39ce4f59ffd4aee4d4234ef1670f56a142
 SSDBG_ENTRY_VA = 0x00606EDC
 SSDBG_GUARD_VA = 0x00606EE4
 DRV_RX_BASE    = 0x00606F00
-DRV_RX_LIMIT   = 0x00607100  # 512 B budget, strictly inside ssdbg (< 0x00607154)
+DRV_RX_LIMIT   = 0x006071C0  # 704 B budget, strictly inside dead ssdbg (< 0x006071c0 next fn)
 
 # Own 64-byte cache line in SOLID "BOOT" Write-Back Cacheable RW RAM
 RS_GYRO_CTRL_REG = 0x00115980
 RS_GYRO_OFF      = 0x52534730  # 'RSG0' (L16 default)
 RS_GYRO_104      = 0x52534731  # 'RSG1' (1.04x RS-Only Gyro Warper)
 RS_GYRO_106      = 0x52534732  # 'RSG2' (1.06x RS-Only Gyro Warper)
+RS_GYRO_HL10     = 0x52534733  # 'RSG3' (HW Horizon Lock +-10d, 1.32x crop)
+RS_GYRO_HL15     = 0x52534734  # 'RSG4' (HW Horizon Lock +-15d, 1.46x crop)
 
 # Verified Ver. 2.01 stock hook bytes
 HOOK_STOCK = {
@@ -64,6 +67,7 @@ HOOK_STOCK = {
     "eis_crop_3": (0x0013FC02, bytes.fromhex("f8f13bdf")),              # bl #0xb38a7c
     "strip0_1":   (0x00AA28AA, bytes.fromhex("fff7e8f9")),              # bl #0xaa1c7e (GetFrameShift1)
     "strip0_2":   (0x00AA2A1A, bytes.fromhex("fff730f9")),              # bl #0xaa1c7e (GetFrameShift2)
+    "roll_warp":  (0x00A9CD0A, bytes.fromhex("02f07ffd")),              # bl #0xa9f80c (Apply2DRollWarpTo11x11Mesh)
     "margin_flr": (0x00B397B6, bytes.fromhex("b6f8446006fb03f5")),      # ldrh.w r6,[r6,#0x44]; mul r5,r6,r3
 }
 SSDBG_ENTRY_STOCK_8B = bytes.fromhex("f04b2de908d04de2")  # ARM32: push {r4-r8,sb,fp,lr}; sub sp,sp,#8
@@ -149,6 +153,7 @@ def compile_thumb_driver(cp: bytes) -> tuple[bytes, dict[str, int]]:
         "tramp_eis_zoom_q12",
         "tramp_stblz_margin_floor",
         "tramp_centered_strip0",
+        "tramp_horizon_roll_warp",
     }
     ld_p  = WORK_DIR / "_tmp_rs_gyro.ld"
     obj_p = WORK_DIR / "_tmp_rs_gyro.o"
@@ -162,14 +167,18 @@ sym_margin_cont          = 0x00b397bf;
 sym_stock_eis_crop_ratio = 0x00b38a7d;
 sym_get_strip0_pos       = 0x00aa1c7f;
 sym_get_9strip_pos       = 0x00aa1d63;
+sym_apply_roll_warp      = 0x00a9f80d;
+sym_apply_roll_loop      = 0x00a9f92b;
 SECTIONS {{
     . = 0x{DRV_RX_BASE:08x};
     .text : {{
+        KEEP(*(.text.rs_read_mode_r4))
         KEEP(*(.text.tramp_rtmd_og_fix))
         KEEP(*(.text.tramp_eis_crop_ratio))
         KEEP(*(.text.tramp_eis_zoom_q12))
         KEEP(*(.text.tramp_stblz_margin_floor))
         KEEP(*(.text.tramp_centered_strip0))
+        KEEP(*(.text.tramp_horizon_roll_warp))
         *(.text*)
     }}
     /DISCARD/ : {{ *(.comment) *(.ARM.*) *(.note*) *(.eh_frame*) }}
@@ -377,7 +386,7 @@ def deploy_targets() -> list[tuple[Path, Path, Path]]:
 
 
 def main() -> None:
-    print(f"=== Clean-Room Builder: {DESIGN} (Wave 46 Open Gate RTMD Fix + 1.04x/1.06x RS-Only Gyro Warper) ===")
+    print(f"=== Clean-Room Builder: {DESIGN} (Wave 46/49 OG RTMD Fix + RS-Only Gyro + HW Horizon Lock +-10d/+-15d) ===")
     cp = CPAPP.read_bytes()
     cp_sha = hashlib.sha256(cp).hexdigest()
     assert cp_sha == EXP_SHA_CPAPP, f"cpapp-b.bin SHA mismatch: {cp_sha} != {EXP_SHA_CPAPP}"
@@ -399,6 +408,7 @@ def main() -> None:
         ("eis_crop_3", 0x0013FC02, enc_bl_t1(0x0013FC02, syms["tramp_eis_crop_ratio"]),                 syms["tramp_eis_crop_ratio"], "bl"),
         ("strip0_1",   0x00AA28AA, enc_bl_t1(0x00AA28AA, syms["tramp_centered_strip0"]),                syms["tramp_centered_strip0"], "bl"),
         ("strip0_2",   0x00AA2A1A, enc_bl_t1(0x00AA2A1A, syms["tramp_centered_strip0"]),                syms["tramp_centered_strip0"], "bl"),
+        ("roll_warp",  0x00A9CD0A, enc_bl_t1(0x00A9CD0A, syms["tramp_horizon_roll_warp"]),              syms["tramp_horizon_roll_warp"], "bl"),
         ("margin_flr", 0x00B397B6, enc_b_w_t4(0x00B397B6, syms["tramp_stblz_margin_floor"]) + enc_t16(0xBF00) * 2, syms["tramp_stblz_margin_floor"], "b.w"),
     ]
     print("  [HOOKS] Capstone verification:")
@@ -446,11 +456,14 @@ def main() -> None:
     # 16-byte Ver. 2.01 guards around every site + cave + mailbox
     guards = [
         (SSDBG_GUARD_VA, rd(cp, SSDBG_GUARD_VA, 16)),
+        (0x006071C0,     rd(cp, 0x006071C0, 16)),
         (0x0013DFE0,     rd(cp, 0x0013DFE0, 16)),
         (0x0013EA70,     rd(cp, 0x0013EA70, 16)),
         (0x0013EAF8,     rd(cp, 0x0013EAF8, 16)),
         (0x0013F300,     rd(cp, 0x0013F300, 16)),
         (0x0013FBF0,     rd(cp, 0x0013FBF0, 16)),
+        (0x00A9CD14,     rd(cp, 0x00A9CD14, 16)),
+        (0x00A9F92A,     rd(cp, 0x00A9F92A, 16)),
         (0x00AA2894,     rd(cp, 0x00AA2894, 16)),
         (0x00AA2A04,     rd(cp, 0x00AA2A04, 16)),
         (0x00B397A0,     rd(cp, 0x00B397A0, 16)),
@@ -489,7 +502,7 @@ def main() -> None:
     doc = {
         "design": DESIGN,
         "build": "a7c2_201",
-        "title": "Wave 46 Always-ON Open Gate RTMD Vertical Geometry Fix (27/32->1/1, 27/16->2/1) + Minimal-Crop 1.04x/1.06x In-Camera Hardware 8-Strip Gyro RS-Skew Warper",
+        "title": "Wave 46/49 Always-ON Open Gate RTMD Fix + Minimal-Crop 1.04x/1.06x RS-Only Gyro Warper + In-Camera Hardware Video Horizon Lock (+-10d/+-15d 11x11 DST Roll Warp)",
         "kind": "ram_words",
         "artifact": "cpapp-b.bin, strictly volatile RAM-only (0 BKID writes, 0 NVRAM, 0 NAND, 0 appFw.so)",
         "generated_by": "tools/builders/build_rs_gyro_rtmd_v1.py",
@@ -503,6 +516,9 @@ def main() -> None:
             "off_default": f"0x{RS_GYRO_OFF:08x} ('RSG0')",
             "mode_104x": f"0x{RS_GYRO_104:08x} ('RSG1', Q16=63015, Q12=0x10a4, 3.85% total crop)",
             "mode_106x": f"0x{RS_GYRO_106:08x} ('RSG2', Q16=61826, Q12=0x10f6, 5.66% total crop)",
+            "mode_hlock_10d": f"0x{RS_GYRO_HL10:08x} ('RSG3', Q16=49648, Q12=0x151f, 1.32x crop, +-10.5d 16:9 / +-12.5d 3:2 HW roll lock)",
+            "mode_hlock_15d": f"0x{RS_GYRO_HL15:08x} ('RSG4', Q16=44888, Q12=0x175c, 1.46x crop, +-15.5d 16:9 / +-18.5d 3:2 HW roll lock)",
+            "hlock_iir_state": "0x00115984 (CP-internal Q8 centideg gravity IIR filter, same 64B cache line)",
         },
         "symbols": {k: f"0x{v:08x}" for k, v in sorted(syms.items())},
         "sites": [{"ram_address": f"0x{va:x}", "old": ob.hex(), "new": nb.hex()} for va, ob, nb in final_words],

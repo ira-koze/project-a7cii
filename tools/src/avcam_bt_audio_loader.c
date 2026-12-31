@@ -79,7 +79,7 @@ _Static_assert((MP_AV_CAVE_PAGE & 0xFFFULL) == 0 &&
                (MP_AV_SEND_PAGE & 0xFFFULL) == 0 &&
                (MP_AV_OPEN_PAGE & 0xFFFULL) == 0, "page aligned");
 _Static_assert(MP_AV_MBOX_OFF >= MP_AV_MBOX_PAGE &&
-               MP_AV_MBOX_OFF + 128ULL <= MP_AV_MBOX_PAGE + AV_PAGE, "mbox inside page");
+               MP_AV_MBOX_OFF + 192ULL <= MP_AV_MBOX_PAGE + AV_PAGE, "mbox inside page");
 _Static_assert((MP_AV_ALIGN & (MP_AV_ALIGN - 1ULL)) == 0 &&
                (MP_AV_KVA % MP_AV_ALIGN) == 0, "alias rule");
 
@@ -627,8 +627,9 @@ static void level19_avcam_bt(void) {
     av_sync_page_sites(pmem[3], AV_PAGES[3]);
     if (ok) puts_("instruction caches: the code sites cleaned and invalidated on every processor\n");
 #else
-    /* Put Back: 1) disarm bt_enable @ mbox+0x40 & restore hooks (0x082000, 0x083000) -> sync -> drain 10ms -> restore cave & zero mbox */
+    /* Put Back: 1) disarm bt_enable (+0x40) & dsp_mode (+0x70), restore hooks -> sync -> drain 10ms -> restore cave & zero mbox+dsp */
     *(volatile u32 *)(pmem[1] + (MP_AV_MBOX_OFF + 0x40u - MP_AV_MBOX_PAGE)) = 0u;
+    *(volatile u32 *)(pmem[1] + (MP_AV_MBOX_OFF + 0x70u - MP_AV_MBOX_PAGE)) = 0u;
     ok = av_write_page_idx(pmem, (int)fd, 2);
     if (ok) ok = av_write_page_idx(pmem, (int)fd, 3);
     av_sync_page_sites(pmem[2], AV_PAGES[2]);

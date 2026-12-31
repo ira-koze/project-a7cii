@@ -221,7 +221,8 @@ struct sfx_workspace {
     sfx_u8                 grain_halation; /* 0=Off, 1=800T warm-red highlight halation/chroma */
     sfx_u8                 mist_mode;      /* 0=Off, 1=Black 1/8, 2=Black 1/4, 3=White HDF */
     sfx_u8                 color_chrome;   /* 0=Off, 1=Weak, 2=Strong */
-    sfx_u8                 grain_pad[4];
+    sfx_u8                 dsq_state;      /* Wave 46: 0=Off, 1=1.33x, 2=1.5x, 3=1.6x, 4=1.8x, 5=2.0x H */
+    sfx_u8                 grain_pad[3];
 
     /* Unified 64-byte aligned scratch pool for grain synthesis & zero-alloc ST ring fallback */
     sfx_u8 st_pool[SFX_ST_POOL_BYTES] __attribute__((aligned(64)));
@@ -241,6 +242,9 @@ sfx_err_t sfx_jpeg_probe(const sfx_u8 *src, sfx_u32 src_len,
 sfx_err_t sfx_extract_ghost_64x48(struct sfx_jpeg_dec *dec,
                                   const sfx_u8 *src, sfx_u32 src_len,
                                   sfx_u8 out_y[SFX_GHOST_W * SFX_GHOST_H]);
+
+sfx_u16 sfx_anam_desq_height(sfx_u16 src_h, sfx_u8 dsq_state);
+void    sfx_patch_exif_height(sfx_u8 *buf, sfx_u32 len, sfx_u16 old_h, sfx_u16 new_h);
 
 sfx_err_t sfx_process_jpeg(struct sfx_workspace *ws,
                            const sfx_u8 *src, sfx_u32 src_len,

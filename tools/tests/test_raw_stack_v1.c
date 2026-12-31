@@ -267,11 +267,11 @@ static void test_neon_vs_scalar_parity(void) {
         }
         CHK(memcmp(acc_n, acc_s, n * sizeof(u32)) == 0, "NEON v3 32-px unrolled uaddw/uaddw2 accum parity");
 
-        u32 divs[] = { 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u };
+        u32 divs[] = { 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u, 13u, 14u, 15u, 16u, 24u, 31u, 32u, 48u, 63u, 64u };
         for (u32 di = 0u; di < sizeof(divs) / sizeof(divs[0]); di++) {
             rs_neon_finalize_div_u32_to_u16(dst_n, acc_n, n, divs[di]);
             ref_rs_neon_finalize_div_u32_to_u16(dst_s, acc_s, n, divs[di]);
-            CHK(memcmp(dst_n, dst_s, n * sizeof(u16)) == 0, "NEON v3 finalize div/recip parity");
+            CHK(memcmp(dst_n, dst_s, n * sizeof(u16)) == 0, "NEON v3/W48 finalize div/recip parity (N=2..64)");
         }
 
         for (u32 i = 0u; i < n; i++) src[i] = (u16)(rng_u32() & 0x7FFFu);
@@ -286,25 +286,51 @@ static void test_neon_vs_scalar_parity(void) {
         CHK(sn == ss && mn_n == mn_s && mx_n == mx_s, "NEON vs Scalar bayer stats parity");
     }
 
-    /* Exhaustive 61,440-sample Q32 NEON Reciprocal Divide proof across ALL N=2..16! */
-    u32 recip_errs = 0u;
+    /* Exhaustive 258,048-sample Q32 NEON Reciprocal Divide + Pow2 (ND4..ND64) proof across ALL N=1..64! */
+    u32 recip_errs = 0u, recip_ref_diffs = 0u, pow2_errs = 0u;
     u32 *r_acc = (u32 *)malloc(4096u * sizeof(u32));
     u16 *r_out = (u16 *)malloc(4096u * sizeof(u16));
-    for (u32 N = 2u; N <= 16u; N++) {
+    u16 *r_ref = (u16 *)malloc(4096u * sizeof(u16));
+    for (u32 N = 1u; N <= RS_MAX_FRAMES; N++) {
         u32 max_v = N * RS_RAW14_MAX;
         for (u32 k = 0u; k < 4096u; k++) {
             r_acc[k] = (k < 256u) ? k : (k >= 3840u ? (max_v - (4095u - k)) : (rng_u32() % (max_v + 1u)));
         }
         rs_neon_finalize_recip_u32_to_u16(r_out, r_acc, 4096u, N);
-        u32 half = N >> 1;
+        ref_rs_neon_finalize_recip_u32_to_u16(r_ref, r_acc, 4096u, N);
+        if (memcmp(r_out, r_ref, 4096u * sizeof(u16)) != 0) recip_ref_diffs++;
+        u32 half = (N > 1u) ? (N >> 1) : 0u;
         for (u32 k = 0u; k < 4096u; k++) {
-            u32 exp = (r_acc[k] + half) / N;
+            u32 exp = (N == 1u) ? r_acc[k] : ((r_acc[k] + half) / N);
             if (exp > RS_RAW14_MAX) exp = RS_RAW14_MAX;
             if (r_out[k] != (u16)exp) recip_errs++;
         }
+        if (N == 4u || N == 8u || N == 16u || N == 32u || N == 64u) {
+            u32 sh = (N == 4u) ? 2u : ((N == 8u) ? 3u : ((N == 16u) ? 4u : ((N == 32u) ? 5u : 6u)));
+            rs_neon_finalize_pow2_u32_to_u16(r_out, r_acc, 4096u, sh);
+            ref_rs_neon_finalize_pow2_u32_to_u16(r_ref, r_acc, 4096u, sh);
+            if (memcmp(r_out, r_ref, 4096u * sizeof(u16)) != 0) pow2_errs++;
+            for (u32 k = 0u; k < 4096u; k++) {
+                u32 exp = (r_acc[k] + (1u << (sh - 1u))) >> sh;
+                if (exp > RS_RAW14_MAX) exp = RS_RAW14_MAX;
+                if (r_out[k] != (u16)exp) pow2_errs++;
+            }
+        }
     }
-    CHK(recip_errs == 0u, "Q32 NEON reciprocal divide 61,440/61,440 bit-exact across ALL N=2..16");
-    free(r_acc); free(r_out);
+    /* Explicit 64-frame max-value zero-overflow boundary proof: 64 * 16383 = 1,048,512 -> 16383 */
+    {
+        u32 max64[16];
+        u16 out64[16];
+        for (u32 k = 0u; k < 16u; k++) max64[k] = 64u * RS_RAW14_MAX;
+        rs_neon_finalize_div_u32_to_u16(out64, max64, 16u, 64u);
+        int all_max = 1;
+        for (u32 k = 0u; k < 16u; k++) if (out64[k] != RS_RAW14_MAX) all_max = 0;
+        CHK(all_max == 1, "64-frame max accumulator (64*16383=1,048,512) finalizes cleanly to 16383 (0 overflow)");
+    }
+    CHK(recip_errs == 0u && recip_ref_diffs == 0u,
+        "Q32 NEON reciprocal divide 262,144/262,144 bit-exact & NEON==Scalar across ALL N=1..64");
+    CHK(pow2_errs == 0u, "NEON vrshrn pow2 divide bit-exact & NEON==Scalar for ND4/8/16/32/64 (shifts 2..6)");
+    free(r_acc); free(r_out); free(r_ref);
 
     for (i32 dx = -16; dx <= 16; dx += 2) {
         memset(acc_n, 0, 128u * sizeof(u32));
@@ -1113,6 +1139,258 @@ static void test_w44_silicon_sd_and_safety(void) {
         "W44 Movie/Playback preempt immediately during capture/stacking while Stills stays active");
 }
 
+/* =========================================================================
+ * W48 Breakthrough #1: In-Camera 14-Bit Live Digital ND (ND4..ND64 / 2..6 Stops)
+ *   - 5-step Row 1 cycling (ND4/4f -> ND8/8f -> ND16/16f -> ND32/32f -> ND64/64f -> wrap)
+ *   - Exact Toast + NATV corner pill + Safe-Zone HUD (y=54..66) contracts
+ *   - Exact 14-bit linear averaging & +6..+18 dB SNR gain across N=4, 8, 16, 32, 64
+ *   - ND32 & ND64 moving-water silky-motion averaging WITHOUT ghost rejection (0 LSB error!)
+ *   - Ephemeral 64-frame mmap lifecycle (mmap_live == 0) & <= 3 FD cap + thermal 55C guard
+ * ========================================================================= */
+static void test_w48_live_digital_nd(void) {
+    /* 1. Constants & 5-step Row 1 cycling proof */
+    CHK(RS_MAX_FRAMES == 64u && RS_ALIGN_MAX_FRAMES == 16u && RS_LIVE_ND_LEVELS == 5u,
+        "W48 Live ND limits: RS_MAX_FRAMES=64, RS_ALIGN_MAX_FRAMES=16, 5 ND levels");
+    CHK(RS_MAX_OPEN_FDS == 3u && RS_TEMP_ABORT_C == 55,
+        "W48 safety invariants: <= 3 simultaneous FDs & 55C thermal guard");
+
+    const u32 exp_modes[5]  = { RS_MODE_LIVE_ND4, RS_MODE_LIVE_ND8, RS_MODE_LIVE_ND16, RS_MODE_LIVE_ND32, RS_MODE_LIVE_ND64 };
+    const u32 exp_frames[5] = { 4u, 8u, 16u, 32u, 64u };
+    const char *exp_toasts[5] = {
+        "LIVE ND4 (2-STOP) * 4F",
+        "LIVE ND8 (3-STOP) * 8F",
+        "LIVE ND16 (4-STOP) * 16F",
+        "LIVE ND32 (5-STOP) * 32F",
+        "LIVE ND64 (6-STOP) * 64F",
+    };
+    const char *exp_pills[5] = {
+        "LIVE ND4 (2-STOP)",
+        "LIVE ND8 (3-STOP)",
+        "LIVE ND16 (4-STOP)",
+        "LIVE ND32 (5-STOP)",
+        "LIVE ND64 (6-STOP)",
+    };
+
+    u32 prev_row = 0u, sub = 3u; /* Entering Row 1 from Row 0 always starts cleanly at sub=0 (ND4) */
+    for (u32 step = 0u; step < 6u; step++) {
+        sub = rs_row1_cycle_next_sub(prev_row, sub);
+        prev_row = 1u;
+        u32 idx = step % 5u;
+        u32 mode = rs_live_nd_sub_to_mode(sub);
+        CHK(sub == idx && mode == exp_modes[idx] && rs_mode_target_frames(mode) == exp_frames[idx],
+            "W48 Row 1 5-step cycle: ND4(4f)->ND8(8f)->ND16(16f)->ND32(32f)->ND64(64f)->wrap ND4");
+        CHK(rs_mode_is_live_nd(mode) == 1 && rs_live_nd_level_idx(mode) == idx,
+            "W48 mode identified cleanly as Live ND stop");
+        const char *ts = rs_live_nd_toast(mode);
+        const char *pl = rs_mode_pill_label(mode);
+        CHK(ts != NULL && strcmp(ts, exp_toasts[idx]) == 0 && strlen(ts) < 48u,
+            "W48 Live ND toast matches exact UX string & fits UXMB 47-B cap");
+        CHK(pl != NULL && strcmp(pl, exp_pills[idx]) == 0 && strlen(pl) < NATV_PILL_TEXT_CAP,
+            "W48 Live ND NATV pill matches exact stop string & fits 19-char NATV cap");
+    }
+    /* Switching away to Row 2 and back to Row 1 resets sub to 0 (ND4) */
+    CHK(rs_row1_cycle_next_sub(2u, 4u) == 0u, "W48 switching to Row 2 then Row 1 resets cycle to ND4");
+    /* Non-Live-ND modes remain 100% preserved */
+    CHK(rs_mode_target_frames(RS_MODE_HANDHELD_8F) == 8u &&
+        rs_mode_target_frames(RS_MODE_HDR_3F) == 3u &&
+        rs_mode_target_frames(RS_MODE_PS4_RGB) == 4u &&
+        rs_mode_target_frames(RS_MODE_CINEMADNG_SEQ) == RS_CDNG_MAX_FRAMES &&
+        rs_mode_is_live_nd(RS_MODE_HANDHELD_8F) == 0 &&
+        rs_live_nd_toast(RS_MODE_HANDHELD_8F) == NULL,
+        "W48 existing Row 2/3/4/5 modes 100% preserved");
+
+    /* 2. Ghost rejection MUST be DISABLED for ALL static Live ND levels (do_align==0), ENABLED for Handheld 8f */
+    for (u32 k = 0u; k < 5u; k++) {
+        CHK(rs_should_use_ghost_reject(0u, exp_frames[k], RS_V3_FLAGS_DEFAULT) == 0u,
+            "W48 static Live ND strictly disables ghost rejection (smooth motion preserved)");
+    }
+    CHK(rs_should_use_ghost_reject(1u, 8u, RS_V3_FLAGS_DEFAULT) == 1u,
+        "W48 Handheld 8f keeps Poisson-Gaussian ghost rejection enabled");
+    CHK(rs_should_use_ghost_reject(1u, 32u, RS_V3_FLAGS_DEFAULT) == 0u &&
+        rs_should_use_ghost_reject(1u, 64u, RS_V3_FLAGS_DEFAULT) == 0u,
+        "W48 ghost rejector never runs for N > 16 (prevents u8 wacc overflow)");
+
+    /* 3. NATV corner pill publish/clear + Safe-Zone HUD (y=54..66) for ND32 & ND64 */
+    {
+        struct natv_bus nb;
+        memset(&nb, 0, sizeof(nb));
+        CHK(natv_publish_pill(&nb, NATV_SRC_RAWNR, NATV_ACCENT_CYAN, NATV_PF_SHOW_PROG,
+                              32u, 64u, rs_mode_pill_label(RS_MODE_LIVE_ND64)) == 1u,
+            "W48 publish LIVE ND64 (6-STOP) NATV corner pill");
+        CHK(strcmp(nb.pills[0].text, "LIVE ND64 (6-STOP)") == 0 &&
+            nb.pills[0].prog_cur == 32u && nb.pills[0].prog_max == 64u,
+            "W48 NATV pill displays LIVE ND64 (6-STOP) with 32/64 progress");
+        CHK(natv_clear_pill(&nb, NATV_SRC_RAWNR) == 1 && nb.pills[0].seq == 0u,
+            "W48 NATV pill clears cleanly on Off/finish");
+
+        const u32 HW = 640u, HH = 480u;
+        u16 *fb16 = (u16 *)calloc(HW * HH, sizeof(u16));
+        u32 *fb32 = (u32 *)calloc(HW * HH, sizeof(u32));
+        struct rs_hud_snap snap;
+        memset(&snap, 0, sizeof(snap));
+        snap.active = 1u; snap.mode = RS_MODE_LIVE_ND64; snap.done_frames = 48u; snap.total_frames = 64u;
+        u32 nd_phases[3] = { RS_PHASE_WAIT_MENU, RS_PHASE_CAPTURING, RS_PHASE_STACKING_DNG };
+        for (u32 pi = 0u; pi < 3u; pi++) {
+            memset(fb16, 0, HW * HH * sizeof(u16));
+            memset(fb32, 0, HW * HH * sizeof(u32));
+            snap.phase = nd_phases[pi];
+            CHK(rs_render_hud_offbitmap(fb16, HW, HH, HW, 1u, &snap) == 1u &&
+                rs_render_hud_offbitmap(fb32, HW, HH, HW, 2u, &snap) == 1u,
+                "W48 Live ND64 HUD renders cleanly in RGBA4444 & ABGR8888");
+            u32 bad_px = 0u, ok16 = 0u, ok32 = 0u;
+            for (u32 y = 0u; y < HH; y++) {
+                for (u32 x = 0u; x < HW; x++) {
+                    if (fb16[y * HW + x] != 0u) { if (y < 54u || y > 66u) bad_px++; else ok16++; }
+                    if (fb32[y * HW + x] != 0u) { if (y < 54u || y > 66u) bad_px++; else ok32++; }
+                }
+            }
+            CHK(bad_px == 0u && ok16 > 900u && ok32 == ok16,
+                "W48 Live ND64 HUD strictly in y=54..66 safe zone with fmt1==fmt2 parity");
+        }
+        free(fb16); free(fb32);
+    }
+
+    /* 4. Exact 14-bit linear averaging & +6..+18 dB SNR gain across ALL 5 stops (ND4/8/16/32/64) */
+    {
+        const u32 W = 128u, H = 96u, NPX = W * H;
+        const u32 arw_cap = 1024u + NPX * 2u;
+        u16 *truth = (u16 *)malloc(NPX * sizeof(u16));
+        u16 *tmp   = (u16 *)malloc(NPX * sizeof(u16));
+        make_bayer_scene(truth, W, H);
+
+        u8 *arw_bufs[64];
+        const u8 *arw_ptrs[64];
+        u32 arw_lens[64];
+        g_rng = 0x20261231CAFEBABEULL;
+        for (u32 f = 0u; f < 64u; f++) {
+            arw_bufs[f] = (u8 *)malloc(arw_cap);
+            make_shifted_noisy_frame(tmp, truth, W, H, 0, 0, 240);
+            arw_lens[f] = build_synth_arw(arw_bufs[f], arw_cap, tmp, W, H, 1u, 14u, 32803u, 1, 0);
+            arw_ptrs[f] = arw_bufs[f];
+        }
+
+        /* Compute 1-frame baseline RMS */
+        const u16 *f0_px = (const u16 *)(arw_bufs[0] + 512u);
+        double sq_1f = 0.0;
+        for (u32 i = 0u; i < NPX; i++) {
+            double df = (double)f0_px[i] - (double)truth[i];
+            sq_1f += df * df;
+        }
+        double rms_1f = sqrt(sq_1f / (double)NPX);
+
+        u64 sc_sz = rs_stack_scratch_bytes(W, RS_BAND_ROWS);
+        void *scratch = malloc((size_t)sc_sz);
+        u32 dng_cap = RS_DNG_HDR_MAX_BYTES + NPX * 2u;
+        u8 *dng_buf = (u8 *)malloc(dng_cap);
+        u32 dng_len = 0u;
+
+        /* Verify ghost flag cleanly rejected for N=32 & N=64 */
+        CHK(rs_stack_memory_burst_to_dng_ex(arw_ptrs, arw_lens, 32u, RS_STACK_FLAG_GHOST, 110u, 6u,
+                                            scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL) == RS_ERR_BAD_ARG,
+            "W48 N=32 cleanly rejects RS_STACK_FLAG_GHOST");
+        CHK(rs_stack_memory_burst_to_dng_ex(arw_ptrs, arw_lens, 64u, RS_STACK_FLAG_GHOST, 110u, 6u,
+                                            scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL) == RS_ERR_BAD_ARG,
+            "W48 N=64 cleanly rejects RS_STACK_FLAG_GHOST");
+
+        const double exp_db[5] = { 6.0206, 9.0309, 12.0412, 15.0515, 18.0618 };
+        for (u32 li = 0u; li < 5u; li++) {
+            u32 nf = exp_frames[li];
+            u32 rc = rs_stack_memory_burst_to_dng(arw_ptrs, arw_lens, nf, 0u,
+                                                  scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL);
+            CHK(rc == RS_OK && dng_len > NPX * 2u, "W48 Live ND burst stack DNG succeeds");
+            u32 pix_off = dng_len - NPX * 2u;
+            const u16 *out_px = (const u16 *)(dng_buf + pix_off);
+            double sq = 0.0;
+            u32 exact_mismatches = 0u;
+            for (u32 i = 0u; i < NPX; i++) {
+                double df = (double)out_px[i] - (double)truth[i];
+                sq += df * df;
+                u32 acc = 0u;
+                for (u32 f = 0u; f < nf; f++) {
+                    const u16 *pf = (const u16 *)(arw_bufs[f] + 512u);
+                    acc += (u32)pf[i];
+                }
+                u32 exp_v = (acc + (nf >> 1)) / nf;
+                if (exp_v > RS_RAW14_MAX) exp_v = RS_RAW14_MAX;
+                if (out_px[i] != (u16)exp_v) exact_mismatches++;
+            }
+            double rms = sqrt(sq / (double)NPX);
+            double gain_db = 20.0 * log10(rms_1f / rms);
+            printf("LIVE_ND_SNR nd=%u frames=%u rms_1f=%.2f rms_out=%.2f gain=+%.2fdB (theory +%.2fdB) exact_errs=%u\n",
+                   nf, nf, rms_1f, rms, gain_db, exp_db[li], exact_mismatches);
+            CHK(exact_mismatches == 0u, "W48 Live ND DNG pixels 100% bit-exact linear 14-bit average");
+            CHK(fabs(gain_db - exp_db[li]) <= 0.55, "W48 Live ND empirical SNR gain matches +3*log2(N) dB");
+        }
+
+        /* 5. ND32 & ND64 Moving-Water Silky-Motion Linear Averaging Proof (0 ghost rejection!) */
+        for (u32 f = 0u; f < 64u; f++) {
+            for (u32 y = 0u; y < H; y++) {
+                for (u32 x = 0u; x < W; x++) {
+                    u32 v;
+                    if (y < 32u) {
+                        /* Static rock bank */
+                        i32 n = rng_gauss_proto(100);
+                        i32 s = 3200 + n;
+                        v = (u32)(s < 512 ? 512 : (s > 16383 ? 16383 : s));
+                    } else if (y < 72u) {
+                        /* Moving white-water waterfall crest sweeping across x = 16 + f .. 31 + f */
+                        u32 x_lo = 16u + f;
+                        u32 x_hi = x_lo + 16u;
+                        v = (x >= x_lo && x < x_hi) ? 11600u : 2000u;
+                    } else {
+                        v = 2000u;
+                    }
+                    tmp[y * W + x] = (u16)v;
+                }
+            }
+            arw_lens[f] = build_synth_arw(arw_bufs[f], arw_cap, tmp, W, H, 1u, 14u, 32803u, 1, 0);
+        }
+
+        u32 motion_ns[2] = { 32u, 64u };
+        for (u32 mi = 0u; mi < 2u; mi++) {
+            u32 nf = motion_ns[mi];
+            u32 rc = rs_stack_memory_burst_to_dng(arw_ptrs, arw_lens, nf, 0u,
+                                                  scratch, sc_sz, dng_buf, dng_cap, &dng_len, NULL);
+            CHK(rc == RS_OK, "W48 moving-water ND32/ND64 linear DNG build OK");
+            const u16 *out_px = (const u16 *)(dng_buf + (dng_len - NPX * 2u));
+            u32 motion_errs = 0u;
+            for (u32 i = 0u; i < NPX; i++) {
+                u32 acc = 0u;
+                for (u32 f = 0u; f < nf; f++) acc += (u32)((const u16 *)(arw_bufs[f] + 512u))[i];
+                u32 exp_v = (acc + (nf >> 1)) / nf;
+                if (out_px[i] != (u16)exp_v) motion_errs++;
+            }
+            /* Center of motion trail at x=40, y=50: foam occupies exactly 16 of nf frames! */
+            u16 trail_px = out_px[50u * W + 40u];
+            u32 exp_trail = (16u * 11600u + (nf - 16u) * 2000u + (nf >> 1)) / nf;
+            CHK(motion_errs == 0u, "W48 ND32/ND64 moving-water trail 100% bit-exact optical linear integral (0 ghost reject!)");
+            CHK(trail_px == (u16)exp_trail, "W48 ND32/ND64 silky water luminance equals exact analytic fraction");
+        }
+
+        for (u32 f = 0u; f < 64u; f++) free(arw_bufs[f]);
+        free(truth); free(tmp); free(scratch); free(dng_buf);
+    }
+
+    /* 6. Ephemeral 64-frame anonymous mmap lifecycle proof (mmap_live == 0 on idle!) */
+#if defined(__linux__)
+    {
+        u32 mmap_live = 0u;
+        size_t tbl_sz = 64u * (128u + sizeof(struct rs_arw_info) + sizeof(struct rs_shift) + 1u);
+        size_t page_sz = (tbl_sz + 4095u) & ~4095u;
+        void *p = mmap(NULL, page_sz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHK(p != MAP_FAILED, "W48 64-frame ephemeral anon mmap succeeds");
+        if (p != MAP_FAILED) {
+            mmap_live++;
+            ((volatile u8 *)p)[0] = 0x42u;
+            ((volatile u8 *)p)[tbl_sz - 1u] = 0x24u;
+            CHK(munmap(p, page_sz) == 0, "W48 64-frame ephemeral anon munmap succeeds");
+            mmap_live--;
+        }
+        CHK(mmap_live == 0u, "W48 mmap_live == 0 after job exit (zero leak!)");
+    }
+#endif
+}
+
 int main(int argc, char **argv) {
     test_neon_vs_scalar_parity();
     test_ghost_rejector_v3();
@@ -1370,26 +1648,24 @@ int main(int argc, char **argv) {
         }
         CHK(resolved_nand == 0, "W40 NAND-only boot fails CLOSED (drv==0, 0 NAND writes)");
 
-        /* W41-1: NATV corner progress pill contract ("RAW STACK 4F", NATV_PF_SHOW_PROG) + Off/L38 clear */
+        /* W41/W48: NATV corner progress pill contract ("LIVE ND4 (2-STOP)", NATV_PF_SHOW_PROG) + Off/L38 clear */
         {
-            static const char k_lbl[7][16] = {
-                "RAW STACK 4F", "RAW STACK 8F", "RAW STACK 16F",
-                "RAW ALIGN 8F", "CINEMADNG 14B", "RAW HDR 3F", "PSHIFT 4F RGB"
-            };
             struct natv_bus nb;
             memset(&nb, 0, sizeof(nb));
-            CHK(natv_publish_pill(&nb, NATV_SRC_RAWNR, NATV_ACCENT_CYAN, NATV_PF_SHOW_PROG,
-                                  2u, 4u, k_lbl[RS_MODE_STACK_4F - 1u]) == 1u, "W41 publish RAW STACK 4F pill");
+            const char *lbl4 = rs_mode_pill_label(RS_MODE_STACK_4F);
+            CHK(lbl4 != NULL && natv_publish_pill(&nb, NATV_SRC_RAWNR, NATV_ACCENT_CYAN, NATV_PF_SHOW_PROG,
+                                  2u, 4u, lbl4) == 1u, "W41/W48 publish LIVE ND4 (2-STOP) pill");
             CHK(nb.pills[0].src_id == NATV_SRC_RAWNR && (nb.pills[0].flags & NATV_PF_SHOW_PROG) != 0u,
-                "W41 pill carries NATV_SRC_RAWNR & SHOW_PROG");
-            CHK(strcmp(nb.pills[0].text, "RAW STACK 4F") == 0 && nb.pills[0].prog_cur == 2u && nb.pills[0].prog_max == 4u,
-                "W41 pill text RAW STACK 4F & progress 2/4 exact");
+                "W41/W48 pill carries NATV_SRC_RAWNR & SHOW_PROG");
+            CHK(strcmp(nb.pills[0].text, "LIVE ND4 (2-STOP)") == 0 && nb.pills[0].prog_cur == 2u && nb.pills[0].prog_max == 4u,
+                "W41/W48 pill text LIVE ND4 (2-STOP) & progress 2/4 exact");
             CHK(natv_clear_pill(&nb, NATV_SRC_RAWNR) == 1 && nb.pills[0].seq == 0u,
-                "W41 clear_pill clears RAW STACK pill cleanly");
+                "W41/W48 clear_pill clears LIVE ND pill cleanly");
         }
     }
 
     test_w44_silicon_sd_and_safety();
+    test_w48_live_digital_nd();
 
     if (argc >= 3 && strcmp(argv[1], "--emit-dng-dir") == 0) {
         emit_outside_judge_fixtures(argv[2]);

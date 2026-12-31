@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Clean-Room Builder for Wave 46:
-Unified "Rolling Shutter Lab" Native Radio-List Control
+"""Clean-Room Builder for Wave 46/49:
+Unified "Rolling Shutter Lab" Native Radio-List Control (+ HW Horizon Lock +-10d/+-15d)
 (`rs_lab_menu_c2_v1`, Levels 36/37/38 — 100% Volatile RAM-Only).
 
 Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01)
@@ -20,17 +20,17 @@ Exclusive Ver. 2.01 Donor Allocation (0 Collisions Across All Peer Modules, 0 Li
                       scr = (0x02E1, 0x00D4) (ENTER-to-commit + quick picker),
                       icon60 = 0x020019B9 -> 0xFFFFFFFF,
                       sid = 0x0604 -> PATCHED_SID = 0x050C (pure-dead globally unique SID, Gate 1D clean!),
-                      nrows = 3 -> 5, stock rows_ptr = 0x05A0B410 left 100% untouched!
+                      nrows = 3 -> 7, stock rows_ptr = 0x05A0B410 left 100% untouched!
                       0 Fn / 0 CK / 0 Main refs, 0 container parents, 0 special-case dispatcher hits.
-  - Dead Row Pool   : 5 exclusive sole-owned rows from dead leaf didx = 0x00F5 (0x05A11748,
+  - Dead Row Pool   : 7 exclusive sole-owned rows from dead leaf didx = 0x00F5 (0x05A11748,
                       en9 = 0, 0 container parents; stays en9 = 0 untouched):
-                      r[2..6] @ ROW_BASE_VA = 0x059B3118..0x059B34AF (stride 0xB8),
-                      aliases 777..781, native stmv=(1,1), iconless (0xFFFFFFFF, 0xFFFFFFFF),
+                      r[2..8] @ ROW_BASE_VA = 0x059B3118..0x059B361F (stride 0xB8),
+                      aliases 777..783, native stmv=(1,1), iconless (0xFFFFFFFF, 0xFFFFFFFF),
                       RB-tree 0x07602F70 rebind: 244 -> 355.
   - Sentinel-Guarded Dual CP Mailboxes (via libsencore.so 64 B cache-line RMW + DMYL yield):
       * LOW_RS_CTRL_REG  = 0x00117000 (sentinel mask 0xFFFFFF00 == 'LRS\0', OFF='LRS0', ON='LRS1')
         -> Never clobbers Flagship ff60p_2f_8lane_c2_v1 (0x46460000..0x46460003)!
-      * RS_GYRO_CTRL_REG = 0x00115980 (sentinel mask 0xFFFFFF00 == 'RSG\0', OFF='RSG0', 1.04x='RSG1', 1.06x='RSG2')
+      * RS_GYRO_CTRL_REG = 0x00115980 (sentinel mask 0xFFFFFF00 == 'RSG\0', OFF='RSG0', 1.04x='RSG1', 1.06x='RSG2', HL10='RSG3', HL15='RSG4')
 
 SPDX-License-Identifier: GPL-3.0-only
 """
@@ -114,7 +114,7 @@ EXP_SHA_LIBOBJ = "c0897d72a40bf0a161fa7f89e9a34eef4d19e0506c7817a5c11a6f53897cdb
 EXP_SHA_LIBSC  = "3362d4b6e03dc517b04f1eb04d4199ff16d33f6e8f1bfddce657a375778d79e7"
 
 # Exclusive Ver. 2.01 Donor Leaf 0x0164 (Tab 2 G10 Image Stabilization [4])
-# + Dead 5-Row Pool from 0x00F5 r[2..6] (aliases 777..781, RB 244 -> 355)
+# + Dead 7-Row Pool from 0x00F5 r[2..8] (aliases 777..783, RB 244 -> 355)
 LEAF_MID        = 0x0164
 LEAF_VA         = 0x05A76D70
 LEAF_GRP        = 355
@@ -131,7 +131,7 @@ ROW_OWNER_VA    = 0x05A11748
 LEAF_RBTREE_OLD = 244
 ROW_BASE_VA     = 0x059B3118
 ROW_BYTES       = 0xB8
-ALIASES         = [777, 778, 779, 780, 781]
+ALIASES         = [777, 778, 779, 780, 781, 782, 783]
 DATA_WORDS      = 20
 
 LABELS_TXT = [
@@ -141,6 +141,8 @@ LABELS_TXT = [
     "RS-Gyro 1.04x (4%)",   # Row 2 (779): LOW_RS_OFF + RS_GYRO_104
     "MAX: 9.75ms + 1.04x",  # Row 3 (780): LOW_RS_ON  + RS_GYRO_104
     "RS-Gyro 1.06x (6%)",   # Row 4 (781): LOW_RS_OFF + RS_GYRO_106
+    "Horizon Lock +-10d",   # Row 5 (782): LOW_RS_OFF + RS_GYRO_HL10
+    "Horizon Lock +-15d",   # Row 6 (783): LOW_RS_OFF + RS_GYRO_HL15
 ]
 
 # Locked Wave 46 CP Mailbox ABIs (Board #129 @rs-sensor-silicon & #130 @rs-gyro-isp)
@@ -156,6 +158,8 @@ RS_GYRO_SENTINEL_VAL    = 0x52534700  # 'RSG\0'
 RS_GYRO_OFF             = 0x52534730  # 'RSG0'
 RS_GYRO_104             = 0x52534731  # 'RSG1'
 RS_GYRO_106             = 0x52534732  # 'RSG2'
+RS_GYRO_HL10            = 0x52534733  # 'RSG3' (HW Horizon Lock +-10d, 1.32x crop)
+RS_GYRO_HL15            = 0x52534734  # 'RSG4' (HW Horizon Lock +-15d, 1.46x crop)
 
 # Verified Ver. 2.01 Firmware Addresses
 APPFW_DLSYM            = 0x0165E810
@@ -401,8 +405,8 @@ def audit_dead_donor_leaf(appfw: Elf64Img):
 
     print(
         f"  [DEAD-OWNER AUDIT] leaf 0x{LEAF_MID:04x} (0x{LEAF_VA:08x}, Tab {EXPECTED_TAB} G{EXPECTED_GRP} [{EXPECTED_ITEM}], "
-        f"grp={LEAF_GRP}, sid 0x{STOCK_SID:04x}->0x{PATCHED_SID:04x} Gate-1D clean) + 5 sole-owned dead rows "
-        f"from 0x{ROW_OWNER_MID:04x} r[2..6] (aliases {ALIASES[0]}..{ALIASES[-1]}, RB {LEAF_RBTREE_OLD}->{LEAF_GRP}): PASS!"
+        f"grp={LEAF_GRP}, sid 0x{STOCK_SID:04x}->0x{PATCHED_SID:04x} Gate-1D clean) + {len(ALIASES)} sole-owned dead rows "
+        f"from 0x{ROW_OWNER_MID:04x} r[2..{1+len(ALIASES)}] (aliases {ALIASES[0]}..{ALIASES[-1]}, RB {LEAF_RBTREE_OLD}->{LEAF_GRP}): PASS!"
     )
 
 
@@ -435,6 +439,8 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"#define RS_GYRO_OFF             0x{RS_GYRO_OFF:08x}u",
         f"#define RS_GYRO_104             0x{RS_GYRO_104:08x}u",
         f"#define RS_GYRO_106             0x{RS_GYRO_106:08x}u",
+        f"#define RS_GYRO_HL10            0x{RS_GYRO_HL10:08x}u",
+        f"#define RS_GYRO_HL15            0x{RS_GYRO_HL15:08x}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_SYSTEM_MODE       0x{APPFW_SYSTEM_MODE:x}UL",
@@ -925,7 +931,7 @@ def main():
     ap.add_argument("--skip-qemu", action="store_true")
     args = ap.parse_args()
 
-    print(f"=== Building {DESIGN} (Wave 46: Unified Rolling Shutter Lab Native Radio-List Control) ===")
+    print(f"=== Building {DESIGN} (Wave 46/49: Rolling Shutter Lab + HW Horizon Lock +-10d/+-15d) ===")
     appfw  = Elf64Img(APPFW_P, EXP_SHA_APPFW)
     libobj = Elf64Img(LIBOBJ_P, EXP_SHA_LIBOBJ)
     libsc  = Elf64Img(LIBSC_P, EXP_SHA_LIBSC)
@@ -1023,7 +1029,7 @@ def main():
         "design": DESIGN,
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
-        "title": "Wave 46: Unified Rolling Shutter Lab Native Radio-List Control (Low-RS 9.75ms + RS-Gyro 1.04x/1.06x, Sentinel-Guarded Dual CP DMA)",
+        "title": "Wave 46/49: Unified Rolling Shutter Lab Native Radio-List Control (Low-RS 9.75ms + RS-Gyro 1.04x/1.06x + HW Horizon Lock +-10d/+-15d)",
         "generated_by": "tools/builders/build_rs_lab_menu_v1.py",
         "library": "appFw.so",
         "nvram_writes": 0,
@@ -1062,6 +1068,8 @@ def main():
                 "off": hex(RS_GYRO_OFF),
                 "mode_104": hex(RS_GYRO_104),
                 "mode_106": hex(RS_GYRO_106),
+                "mode_hl10": hex(RS_GYRO_HL10),
+                "mode_hl15": hex(RS_GYRO_HL15),
             },
         },
         "counts": {

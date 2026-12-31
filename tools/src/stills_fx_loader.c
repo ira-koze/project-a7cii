@@ -44,7 +44,11 @@ struct pb_site  { u32 off; u8 len, kind; u8 stock[16], changed[16]; };
 struct pb_ptr   { u32 va, foff, old_target, new_off; };
 struct pb_treev { u32 va; int key, old, new; };
 
+#ifdef PB_PK_H
+#include PB_PK_H
+#else
 #include PB_H
+#endif
 
 #ifndef PB_MAX
 #define PB_MAX 64
@@ -86,7 +90,7 @@ _Static_assert(PB_N_S0 >= 1 && PB_N_S0 <= PB_MAX &&
 
 enum { PB_STOCK = 0, PB_TARGET = 1, PB_OTHER = 2, PB_UNREAD = 3 };
 
-static inline i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+__attribute__((noinline)) static i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     register i64 x8 __asm__("x8") = nr;
     register i64 x0 __asm__("x0") = a0;
     register i64 x1 __asm__("x1") = a1;
@@ -124,7 +128,7 @@ static void out_raw(const void *b, u64 n) {
     if (r > 0) out_total += (u64)r;
 }
 
-static void puts_(const char *s) { u64 n = 0; while (s[n]) n++; out_raw(s, n); }
+__attribute__((noinline)) static void puts_(const char *s) { u64 n = 0; while (s[n]) n++; out_raw(s, n); }
 
 static void putnum(i64 v) {
     char tmp[24], rev[24];
@@ -137,7 +141,7 @@ static void putnum(i64 v) {
     out_raw(rev, n);
 }
 
-static void puthex(const u8 *b, u64 n) {
+__attribute__((noinline)) static void puthex(const u8 *b, u64 n) {
     static const char H[] = "0123456789abcdef";
     char tmp[64];
     u32 pos = 0;
@@ -168,7 +172,7 @@ __attribute__((noinline)) static int pb_wr(u64 at, const void *in, u64 n) {
 }
 #endif
 
-static int pb_eq(const u8 *a, const u8 *b, u64 n) {
+__attribute__((noinline)) static int pb_eq(const u8 *a, const u8 *b, u64 n) {
     for (u64 i = 0; i < n; i++) if (a[i] != b[i]) return 0;
     return 1;
 }
@@ -432,6 +436,52 @@ __attribute__((noinline)) static int pb_put(u64 at, const void *bytes, u64 n, in
     if (undo && pb_rd(at, back, n) && pb_eq(back, (const u8 *)bytes, n)) return 1;
     return pb_wr(at, bytes, n) && pb_rd(at, back, n) && pb_eq(back, (const u8 *)bytes, n);
 }
+#ifdef PB_PK_H
+__attribute__((noinline)) static void pb_unpack_site(const u8 *pk, u16 pos, struct pb_site *out) {
+    const u8 *p = pk + pos;
+    out->off  = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+    out->len  = p[4];
+    out->kind = p[5];
+    p += 6;
+    for (u32 j = 0; j < 16u; j++) {
+        out->stock[j]   = (j < out->len) ? p[j] : 0u;
+        out->changed[j] = (out->kind == 1u && j < out->len) ? p[out->len + j] : 0u;
+    }
+}
+__attribute__((noinline)) static int pb_put_sites_pk(
+    const u8 *pk, const u16 *offs, u64 n, const u8 *st, u8 *done, int rev_undo, int want_st)
+{
+    int failed = 0;
+    struct pb_site s;
+    for (u64 k = 0; k < n && (!failed || rev_undo == 2); k++) {
+        u64 i = rev_undo ? (n - 1u - k) : k;
+        pb_unpack_site(pk, offs[i], &s);
+        if (rev_undo == 2) {
+            if (done[i]) (void)pb_put(pb_lo + s.off, s.stock, s.len, 1);
+        } else if ((rev_undo ? (s.kind != 0u) : (s.kind == 1u)) && st[i] == (u8)want_st) {
+            done[i] = 1;
+            failed = !pb_put(pb_lo + s.off, rev_undo ? s.stock : s.changed, s.len, 0);
+        }
+    }
+    return failed;
+}
+#else
+__attribute__((noinline)) static int pb_put_sites(
+    const struct pb_site *arr, u64 n, const u8 *st, u8 *done, int rev_undo, int want_st)
+{
+    int failed = 0;
+    for (u64 k = 0; k < n && (!failed || rev_undo == 2); k++) {
+        u64 i = rev_undo ? (n - 1u - k) : k;
+        if (rev_undo == 2) {
+            if (done[i]) (void)pb_put(pb_lo + arr[i].off, arr[i].stock, arr[i].len, 1);
+        } else if ((rev_undo ? (arr[i].kind != 0u) : (arr[i].kind == 1u)) && st[i] == (u8)want_st) {
+            done[i] = 1;
+            failed = !pb_put(pb_lo + arr[i].off, rev_undo ? arr[i].stock : arr[i].changed, arr[i].len, 0);
+        }
+    }
+    return failed;
+}
+#endif
 #endif
 
 #if LEVEL == 37
@@ -478,7 +528,31 @@ static void dump_data_words(void) {
 static void pb_run(void) {
     u8 st_s0[PB_MAX], st_ds[PB_MAX], st_p[PB_MAX], st_t[PB_MAX];
     int bad = 0, n_stock = 0, n_target = 0, n_runtime = 0, p_stock = 0;
-
+#ifdef PB_PK_H
+    u16 off_s0[PB_MAX], off_ds[PB_MAX];
+    u16 pk_pos = 0;
+    for (u64 i = 0; i < PB_N_S0; i++) {
+        struct pb_site es;
+        off_s0[i] = pk_pos;
+        pb_unpack_site(pb_s0_pk, pk_pos, &es);
+        pk_pos = (u16)(pk_pos + 6u + (u32)es.len * (es.kind == 1u ? 2u : 1u));
+        int mapped = (es.off < pb_hi - pb_lo) && (es.len <= pb_hi - pb_lo - es.off);
+        st_s0[i] = (u8)check_site(&es, mapped);
+        if (st_s0[i] >= PB_OTHER) bad = 1;
+        else if (es.kind == 1u) { if (st_s0[i]) n_target++; else n_stock++; }
+    }
+    pk_pos = 0;
+    for (u64 i = 0; i < PB_N_DS; i++) {
+        struct pb_site es;
+        off_ds[i] = pk_pos;
+        pb_unpack_site(pb_ds_pk, pk_pos, &es);
+        pk_pos = (u16)(pk_pos + 6u + (u32)es.len * (es.kind == 1u ? 2u : 1u));
+        st_ds[i] = (u8)check_site(&es, pb_mapped(es.off, es.len, (u64)es.off - PB_RW_DELTA));
+        if (st_ds[i] >= PB_OTHER) bad = 1;
+        else if (es.kind == 2u) { if (st_ds[i]) n_runtime++; }
+        else if (es.kind == 1u) { if (st_ds[i]) n_target++; else n_stock++; }
+    }
+#else
     for (u64 i = 0; i < PB_N_S0; i++) {
         const struct pb_site *e = &pb_s0[i];
         int mapped = (e->off < pb_hi - pb_lo) && (e->len <= pb_hi - pb_lo - e->off);
@@ -501,6 +575,7 @@ static void pb_run(void) {
         else if (e->kind == 2u) { if (st_ds[i]) n_runtime++; }
         else if (e->kind == 1u) { if (st_ds[i]) n_target++; else n_stock++; }
     }
+#endif
     for (u64 i = 0; i < PB_N_PTR; i++) {
 #if LEVEL == 36
         st_p[i] = (u8)l36_check_ptr(&pb_ptr[i]);
@@ -548,32 +623,24 @@ static void pb_run(void) {
     int failed = 0, tv = 0;
 
 #if LEVEL == 37
-    for (u64 i = 0; i < PB_N_S0 && !failed; i++) {
-        if (pb_s0[i].kind == 1u && st_s0[i] == PB_STOCK) {
-            done_s0[i] = 1;
-            failed = !pb_put(pb_lo + pb_s0[i].off, pb_s0[i].changed, pb_s0[i].len, 0);
-        }
-    }
+#ifdef PB_PK_H
+    failed = pb_put_sites_pk(pb_s0_pk, off_s0, PB_N_S0, st_s0, done_s0, 0, PB_STOCK);
+#else
+    failed = pb_put_sites(pb_s0, PB_N_S0, st_s0, done_s0, 0, PB_STOCK);
+#endif
     for (u64 i = 0; i < PB_N_TREE && !failed; i++) {
-        if (st_t[i] == PB_STOCK) {
-            tv = pb_trees[i].new;
-            done_t[i] = 1;
-            failed = !pb_put(pb_node[i] + 0x24u, &tv, 4u, 0);
-        }
+        if (st_t[i] == PB_STOCK) { tv = pb_trees[i].new; done_t[i] = 1; failed = !pb_put(pb_node[i] + 0x24u, &tv, 4u, 0); }
     }
     if (!failed && p_stock && !pb_block_at) failed = !pb_make_block();
     for (u64 i = 0; i < PB_N_PTR && !failed; i++) {
-        if (st_p[i] == PB_STOCK) {
-            u64 v = pb_block_at + (u64)pb_ptr[i].new_off;
-            done_p[i] = 1;
-            failed = !pb_put(pb_lo + pb_ptr[i].va, &v, 8u, 0);
-        }
+        if (st_p[i] == PB_STOCK) { u64 v = pb_block_at + (u64)pb_ptr[i].new_off; done_p[i] = 1; failed = !pb_put(pb_lo + pb_ptr[i].va, &v, 8u, 0); }
     }
-    for (u64 i = 0; i < PB_N_DS && !failed; i++) {
-        if (pb_ds[i].kind == 1u && st_ds[i] == PB_STOCK) {
-            done_ds[i] = 1;
-            failed = !pb_put(pb_lo + pb_ds[i].off, pb_ds[i].changed, pb_ds[i].len, 0);
-        }
+    if (!failed) {
+#ifdef PB_PK_H
+        failed = pb_put_sites_pk(pb_ds_pk, off_ds, PB_N_DS, st_ds, done_ds, 0, PB_STOCK);
+#else
+        failed = pb_put_sites(pb_ds, PB_N_DS, st_ds, done_ds, 0, PB_STOCK);
+#endif
     }
     if (!failed) {
         dump_data_words();
@@ -581,55 +648,36 @@ static void pb_run(void) {
         return;
     }
     /* Reverse rollback on failure */
-    for (u64 k = 0; k < PB_N_DS; k++) {
-        u64 i = PB_N_DS - 1u - k;
-        if (done_ds[i]) (void)pb_put(pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 1);
-    }
+#ifdef PB_PK_H
+    (void)pb_put_sites_pk(pb_ds_pk, off_ds, PB_N_DS, st_ds, done_ds, 2, 0);
+#else
+    (void)pb_put_sites(pb_ds, PB_N_DS, st_ds, done_ds, 2, 0);
+#endif
     for (u64 k = 0; k < PB_N_PTR; k++) {
-        u64 i = PB_N_PTR - 1u - k;
-        u64 ov = pb_lo + (u64)pb_ptr[i].old_target;
+        u64 i = PB_N_PTR - 1u - k, ov = pb_lo + (u64)pb_ptr[i].old_target;
         if (done_p[i]) (void)pb_put(pb_lo + pb_ptr[i].va, &ov, 8u, 1);
     }
     for (u64 k = 0; k < PB_N_TREE; k++) {
         u64 i = PB_N_TREE - 1u - k;
         if (done_t[i]) { tv = pb_trees[i].old; (void)pb_put(pb_node[i] + 0x24u, &tv, 4u, 1); }
     }
-    for (u64 k = 0; k < PB_N_S0; k++) {
-        u64 i = PB_N_S0 - 1u - k;
-        if (done_s0[i]) (void)pb_put(pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 1);
-    }
+#ifdef PB_PK_H
+    (void)pb_put_sites_pk(pb_s0_pk, off_s0, PB_N_S0, st_s0, done_s0, 2, 0);
+#else
+    (void)pb_put_sites(pb_s0, PB_N_S0, st_s0, done_s0, 2, 0);
+#endif
     puts_("NOT DONE: a step failed; every site this run touched was put back\n");
 #else /* LEVEL == 38 */
-    for (u64 k = 0; k < PB_N_DS && !failed; k++) {
-        u64 i = PB_N_DS - 1u - k;
-        if (pb_ds[i].kind != 0u && st_ds[i] == PB_TARGET) {
-            done_ds[i] = 1;
-            failed = !pb_put(pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 0);
-        }
-    }
+    failed = pb_put_sites(pb_ds, PB_N_DS, st_ds, done_ds, 1, PB_TARGET);
     for (u64 k = 0; k < PB_N_PTR && !failed; k++) {
-        u64 i = PB_N_PTR - 1u - k;
-        u64 ov = pb_lo + (u64)pb_ptr[i].old_target;
-        if (st_p[i] == PB_TARGET) {
-            done_p[i] = 1;
-            failed = !pb_put(pb_lo + pb_ptr[i].va, &ov, 8u, 0);
-        }
+        u64 i = PB_N_PTR - 1u - k, ov = pb_lo + (u64)pb_ptr[i].old_target;
+        if (st_p[i] == PB_TARGET) { done_p[i] = 1; failed = !pb_put(pb_lo + pb_ptr[i].va, &ov, 8u, 0); }
     }
     for (u64 k = 0; k < PB_N_TREE && !failed; k++) {
         u64 i = PB_N_TREE - 1u - k;
-        if (st_t[i] == PB_TARGET) {
-            tv = pb_trees[i].old;
-            done_t[i] = 1;
-            failed = !pb_put(pb_node[i] + 0x24u, &tv, 4u, 0);
-        }
+        if (st_t[i] == PB_TARGET) { tv = pb_trees[i].old; done_t[i] = 1; failed = !pb_put(pb_node[i] + 0x24u, &tv, 4u, 0); }
     }
-    for (u64 k = 0; k < PB_N_S0 && !failed; k++) {
-        u64 i = PB_N_S0 - 1u - k;
-        if (pb_s0[i].kind != 0u && st_s0[i] == PB_TARGET) {
-            done_s0[i] = 1;
-            failed = !pb_put(pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 0);
-        }
-    }
+    if (!failed) failed = pb_put_sites(pb_s0, PB_N_S0, st_s0, done_s0, 1, PB_TARGET);
     puts_(failed ? "NOT DONE: a step failed; every site this run touched was put back\n"
                  : "DONE: every site holds the target bytes (put back)\n");
 #endif

@@ -29,9 +29,9 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 72,
-    "camera_tested": 40,
-    "emulator_verified": 22,
+    "total": 75,
+    "camera_tested": 41,
+    "emulator_verified": 24,
     "lab_rd": 10
   },
   "capabilities": [
@@ -200,7 +200,7 @@
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 40",
+      "wave": "Wave 48",
       "source_files": [
         "tools/src/cinema_lab_block.c",
         "tools/src/big6_home_v1.c",
@@ -209,7 +209,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
       "badge": "Camera tested",
       "title": "Cinema Lab menu",
-      "summary": "Find video, photo and monitoring tools in three menu groups. A fourth appears when you add optional tools."
+      "summary": "Find video, photo and monitoring tools in three menu groups, customize the cinema Big 6 home screen, and reveal a fourth group for optional tools."
     },
     {
       "id": "focus-rack-hyperfocal-af-limiter-focusmap",
@@ -253,7 +253,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 24",
+      "wave": "Wave 48",
       "source_files": [
         "tools/src/af_spot_custom_block.c",
         "tools/src/af_spot_custom_cp.S",
@@ -448,16 +448,17 @@
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 40",
+      "wave": "Wave 48",
       "source_files": [
         "tools/src/xpan_stills_block.c",
         "tools/src/stills_fx_block.c",
-        "tools/src/stills_fx_core.c"
+        "tools/src/stills_fx_core.c",
+        "tools/src/stills_fx_hot.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE38_MELANIN_CINEMA_AND_UPRIGHT.md",
       "badge": "Camera tested",
       "title": "Custom crops and double exposure",
-      "summary": "Frame panoramas or vertical photos, combine two exposures and save crop settings alongside the original."
+      "summary": "Frame panoramas, vertical or anamorphic desqueezed photos, combine two exposures and save crop settings alongside the original."
     },
     {
       "id": "native-precapture-timeshift",
@@ -500,7 +501,7 @@
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 40",
+      "wave": "Wave 48",
       "source_files": [
         "tools/src/raw_stack_block.c",
         "tools/src/raw_stack_core.h",
@@ -510,7 +511,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
       "badge": "Camera tested",
       "title": "RAW stacking and CinemaDNG",
-      "summary": "Stack RAW bursts in camera into one .DNG for low-light and astro noise reduction, exposure-bracket HDR, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging."
+      "summary": "Stack RAW bursts in camera into one .DNG for low-light noise reduction, exposure-bracket HDR, 14-bit Live Digital ND4-ND64, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging."
     },
     {
       "id": "suspend-to-ram-wake-heal-auto-restore",
@@ -553,7 +554,7 @@
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 27",
+      "wave": "Wave 49",
       "source_files": [
         "tools/src/motion_lab_block.c",
         "tools/src/motion_lab_core.h",
@@ -586,17 +587,17 @@
       "id": "forensics-doctor-fresh-setup-ci",
       "name": "Studio Hub diagnostics",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 40",
+      "wave": "Wave 48",
       "source_files": [
         "tools/forensics_analyzer.py",
         "tools/setup_workspace.py",
         "tools/tests/test_macos_macho_compile.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_MACOS_AND_PUTBACK_FIX.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Studio Hub diagnostics",
       "summary": "Check your setup offline, review errors and export a diagnostics report with personal information removed."
     },
@@ -659,7 +660,7 @@
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 40",
+      "wave": "Wave 49",
       "source_files": [
         "tools/src/pro_audio_lab_block.c",
         "tools/src/pro_audio_dsp.c",
@@ -668,7 +669,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FSYS_PSHIFT_AND_SHUTTER_SFX.md",
       "badge": "Camera tested",
       "title": "Audio meters and timecode",
-      "summary": "Check stereo levels and phase, record a calibration tone or generate an LTC timecode file."
+      "summary": "Check stereo levels and phase, enable a -12 dB safety track with peak limiting, record a calibration tone or generate an LTC timecode file."
     },
     {
       "id": "cinema-vitals-thermal-shield-look-forge-fcpxml",
@@ -1303,7 +1304,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 46",
+      "wave": "Wave 49",
       "source_files": [
         "tools/src/low_rs_cp_drv.c",
         "tools/src/rs_gyro_rtmd_drv.c",
@@ -1312,7 +1313,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
       "badge": "Software tested",
       "title": "Low rolling shutter & gyro skew control",
-      "summary": "Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and apply subtle in-camera gyro skew correction."
+      "summary": "Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and apply in-camera gyro skew correction or hardware horizon lock."
     },
     {
       "id": "direct-usb-c-ssd-recording",
@@ -1321,7 +1322,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 47",
+      "wave": "Wave 48",
       "source_files": [
         "tools/src/usb_ssd_rec_core.h",
         "tools/src/usb_ssd_rec_block.c"
@@ -1329,7 +1330,61 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
       "badge": "Software tested",
       "title": "Direct USB-C SSD recording",
-      "summary": "Record movie clips straight to an external USB-C solid-state drive with built-in drive probing, write-speed benchmarking, automatic clip flushing, and safe eject while keeping stills on internal SD."
+      "summary": "Record movie clips straight to an external USB-C solid-state drive with 5V host power activation, drive probing, write-speed benchmarking, automatic clip flushing, and safe eject while keeping stills on internal SD."
+    },
+    {
+      "id": "tkhd-dsq-video-auto-desqueeze",
+      "name": "Anamorphic video auto-desqueeze",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 48",
+      "source_files": [
+        "tools/builders/build_tkhd_dsq_v1.py",
+        "tools/src/tkhd_dsq_cave.S",
+        "tools/tests/test_tkhd_dsq_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Anamorphic video auto-desqueeze",
+      "summary": "Automatically tags recorded anamorphic MP4 clips with display aspect metadata so they open desqueezed in editing apps while staying pass-through when De-Squeeze is off."
+    },
+    {
+      "id": "flagship-sleepers-pp789-sftp",
+      "name": "Flagship Sleepers (PP7-PP9, SFTP & release lag)",
+      "category": "ergonomics",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 49",
+      "source_files": [
+        "tools/builders/build_flagship_sleepers_v1.py",
+        "tools/tests/test_flagship_sleepers_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Flagship Sleepers (PP7-PP9, SFTP & release lag)",
+      "summary": "Unlocks seven dormant Ver. 2.01 settings in temporary memory: Picture Profiles PP7-PP9, S-Log2 Gamma Display Assist, Release Lag, Power Zoom Speed, SFTP/FTPES transfer, USB Auto mode, and extra custom keys."
+    },
+    {
+      "id": "live-split-screen-lut-compare",
+      "name": "Live 50/50 split-screen LUT compare",
+      "category": "monitoring",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 49",
+      "source_files": [
+        "tools/builders/build_split_lut_v1.py",
+        "tools/src/split_lut_block.c",
+        "tools/src/split_lut_neon.c",
+        "tools/tests/test_split_lut_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Live 50/50 split-screen LUT compare",
+      "summary": "Compare your active 3D Monitor LUT or film look side-by-side against ungraded footage live in the viewfinder with an adjustable split wipe."
     }
   ],
   "wave32_parity_blueprints": [

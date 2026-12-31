@@ -1,21 +1,29 @@
 /*
- * usb_ssd_rec_block.c — Wave 47 Direct External USB-C SSD Movie Recording PIC Block
+ * usb_ssd_rec_block.c — Wave 47/48 Direct External USB-C SSD Movie Recording PIC Block
  * Target: Sony ILCE-7CM2 (a7C II, Firmware Ver. 2.01) — ARMv8.0-A Cortex-A53
  *
  * Strictly volatile RAM-only (0 NAND, 0 NVRAM, 0 /tmp/, 0 paid Sony licenses,
- * 0 B RX cave in appFw.so/libmpr.so/libInfraFsys.so, 0 ADRP, 0 ARMv8.1 LSE,
+ * 0 B RX cave in appFw.so/libmpr.so/libInfraFsys.so/libUsbControl.so, 0 ADRP, 0 ARMv8.1 LSE,
  * 0 FP/SIMD, 0 R_AARCH64_ABS64, 0 Section 1B internal string ptrs):
  *   - Native 5-row radio-list menu on exclusive Ver. 2.01 dead donor leaf 0x045E
  *     (Tab 7 Setup > Setup Option G13 Item [8], 0x05A974D8) + 5 sole-owned dead rows
  *     from 0x0221 r[0..4] (aliases 2299..2303, RB-tree 536 -> 1105):
- *       0: Off (Internal SD)
- *       1: Probe USB-C SSD       (100% read-only /proc/modules + sysfs USB/SCSI + Beets probe)
- *       2: Mount & Bench SSD     (Fsys_Mount + exFAT verify + 4 MiB anti-dedup write/verify bench)
- *       3: Movie Rec -> SSD      (RW .got.plt movie-only M4ROOT routing + RateCheck + auto-flush)
- *       4: Safe Eject SSD        (REC-guarded disarm + Fsys_FlushVolume + Fsys_Unmount + BLKFLSBUF)
+ *       0: Off (Internal SD)     (REC-guarded disarm + unmount + restore stock USB-C role/Host)
+ *       1: Probe USB-C SSD       (Safe reversible 5V/900mA VBUS Source + DWC3 Host activation +
+ *                                 /proc/modules + sysfs USB/SCSI + live Beets PD telemetry)
+ *       2: Mount & Bench SSD     (Auto Host/VBUS if needed + Fsys_Mount + exFAT verify + 4 MiB bench)
+ *       3: Movie Rec -> SSD      (Auto Host/VBUS + RW .got.plt movie-only M4ROOT routing + auto-flush)
+ *       4: Safe Eject SSD        (REC-guarded disarm + Fsys_FlushVolume + Fsys_Unmount + BLKFLSBUF +
+ *                                 clean StopHost & Beets DRP stock role restore)
+ *   - Hardware Safety (Ver. 2.01 silicon-verified):
+ *       * /dev/usb/buspwr ioctl 0xf20d (2 = 5V/900mA Source, 1 = restore stock DRP/Sink-default).
+ *       * Cypress CCG3 (fw2_normal_cfg.cyacd) HW OCP/OVP remains 100% enabled at 5V/900mA max.
+ *       * NEVER calls ioctl 0xf20a (unsafe raw ptr deref); ioctl 0xf20e uses __arch_copy_to_user.
+ *       * Only invokes UsbIfWrapper::StartHost(0)/StopHost() when CUsbSvc is verified IDLE (5)
+ *         with non-empty host_list (zero deadlock risk, zero collision with active PC Gadget).
  *   - Zero stills redirection: C:/DCIM/... and C:/PRIVATE/CINEMALAB/... stay 100% on internal SD.
  *   - Zero collision with sd_speed_unlock_c2_v1 (touches RW .got.plt only, never 0x1056b0 / 0x3551a9c).
- *   - Clean Level 38 Put-Back hook @ H+0x34 restores all saved .got.plt slots & unmounts cleanly.
+ *   - Clean Level 38 Put-Back hook @ H+0x34 restores all saved .got.plt slots, unmounts & restores USB role.
  */
 
 #include <stdint.h>
@@ -36,18 +44,24 @@ typedef int64_t  i64;
 #define USSD_NR_CLOSE          57L
 #define USSD_NR_GETDENTS64     61L
 #define USSD_NR_READ           63L
+#define USSD_NR_WRITE          64L
 #define USSD_NR_PWRITE64       68L
+#define USSD_NR_NANOSLEEP      101L
 #define USSD_NR_CLOCK_GETTIME  113L
+#define USSD_NR_SYSLOG         116L
 #define USSD_NR_MUNMAP         215L
 #define USSD_NR_MMAP           222L
 
 #define USSD_AT_FDCWD          (-100L)
 #define USSD_O_RDONLY          0L
+#define USSD_O_WRONLY          1L
 #define USSD_O_RDWR            2L
 #define USSD_O_DIRECTORY       0x4000L
 #define USSD_O_CLOEXEC         0x80000L
 #define USSD_BLKFLSBUF         0x1261L
 #define USSD_CLOCK_MONOTONIC   1L
+#define USSD_SYSLOG_READ_ALL   3L
+#define USSD_DMESG_BUF_BYTES   4096u
 
 /* Ver. 2.01 PrFILE2 error for already-mounted device (libInfraFsys.so @ 0x2e37c) */
 #define USSD_FSYS_ERR_ALREADY_MOUNTED  0x80000021u
@@ -85,7 +99,7 @@ enum {
 #define USSD_N_MPR_HOOKS 17u
 #define USSD_N_APP_HOOKS 2u
 
-/* Function pointer typedefs matching exact Ver. 2.01 libInfraFsys.so ABIs */
+/* Function pointer typedefs matching exact Ver. 2.01 libInfraFsys.so & libUsbControl.so ABIs */
 typedef int (*fs_open_t)(const char *path, void **out_hdl, u32 mode);
 typedef int (*fs_mkdir_t)(const char *path);
 typedef int (*fs_stat_t)(const char *path, void *stat_buf);
@@ -104,6 +118,9 @@ typedef int (*fs_close_t)(void *hdl);
 typedef int (*fs_write_t)(void *hdl, const void *buf, int len);
 typedef int (*fs_read_t)(void *hdl, void *buf, int len);
 typedef int (*fs_getdrvlet_t)(const char *dev);
+
+typedef int (*usbctrl_starthost_t)(void *inst, int port);
+typedef int (*usbctrl_stophost_t)(void *inst);
 
 typedef void *(*dlsym_t)(void *, const char *);
 typedef int   (*mktext_t)(void *, const char *, void *);
@@ -182,9 +199,19 @@ struct ussd_data {
     u32 mpr_ready;
     u32 disarm_pending;  /* Set by L38 ussd_putback() if REC is active; completed in ExitMovieRec! */
 
+    /* Wave 48: Reversible USB-C Host + 5V VBUS Source state (restored strictly if we changed it!) */
+    u32 vbus_role_changed;   /* 1 iff WE issued ioctl("/dev/usb/buspwr", 0xf20d, 2) */
+    u32 host_started_by_us;  /* 1 iff WE invoked UsbIfWrapper::StartHost(0) */
+    u32 dwc3_pm_forced_on;   /* 1 iff WE wrote "on" to f10c0000.usb/power/control (fallback) */
+    u32 host_act_attempts;
+    u32 host_act_ok;
+    u32 host_last_rc;        /* USB_SSD_HOST_ACT_* */
+    u32 usbctrl_ready;       /* 1 if libUsbControl.so StartHost/StopHost prologues verified */
+
     u64 libobj_base;
     u64 libfsys_base;
     u64 libmpr_base;
+    u64 libusbctrl_base;
 
     u64 saved_mpr_got[USSD_N_MPR_HOOKS];
     u64 saved_app_got[USSD_N_APP_HOOKS];
@@ -226,6 +253,10 @@ static int shim_fsys_pgstartwt(u8 drv);
 static int shim_fsys_pgstopwt(u8 drv);
 static int shim_app_getdrvinfo(u8 drv, void *info_7c);
 static int shim_app_getfree(u8 drv, void *info_34);
+
+static void ussd_restore_hooks(void);
+static u32  ussd_flush_and_unmount(void);
+static void ussd_deactivate_host_vbus(void);
 
 static inline u32 ussd_mode_from_alias(u32 alias) {
     for (u32 i = 0u; i < USB_SSD_NROWS; i++) {
@@ -323,6 +354,13 @@ static u64 ussd_mono_ns(void) {
     return (u64)ts.sec * 1000000000ULL + (u64)ts.nsec;
 }
 
+static void ussd_sleep_ms(u32 ms) {
+    struct { i64 sec; i64 nsec; } req;
+    req.sec  = (i64)(ms / 1000u);
+    req.nsec = (i64)(ms % 1000u) * 1000000L;
+    (void)ussd_sc6(USSD_NR_NANOSLEEP, (i64)(u64)&req, 0L, 0L, 0L, 0L, 0L);
+}
+
 static int ussd_read_file_small(const char *path, char *out, u32 cap, u32 *out_len) {
     if (!path || !out || cap < 2u) return 0;
     out[0] = '\0';
@@ -339,6 +377,15 @@ static int ussd_read_file_small(const char *path, char *out, u32 cap, u32 *out_l
     out[total] = '\0';
     if (out_len) *out_len = total;
     return 1;
+}
+
+static int ussd_write_file_small(const char *path, const char *data, u32 len) {
+    if (!path || !data || len == 0u) return 0;
+    i64 fd = ussd_sc6(USSD_NR_OPENAT, USSD_AT_FDCWD, (i64)(u64)path, USSD_O_WRONLY | USSD_O_CLOEXEC, 0L, 0L, 0L);
+    if (fd < 0L) return 0;
+    i64 w = ussd_sc6(USSD_NR_WRITE, fd, (i64)(u64)data, (i64)len, 0L, 0L, 0L);
+    (void)ussd_sc6(USSD_NR_CLOSE, fd, 0L, 0L, 0L, 0L, 0L);
+    return (w > 0L) ? 1 : 0;
 }
 
 static int ussd_file_exists_ro(const char *path) {
@@ -382,31 +429,36 @@ static int ussd_ends_with(const char *s, u32 n, const char *suf, u32 sn) {
     return 1;
 }
 
-/* Single read-only /proc/self/maps scan for libObj.so, libInfraFsys.so, libmpr.so */
+/* Single read-only /proc/self/maps scan for libObj.so, libInfraFsys.so, libmpr.so, libUsbControl.so */
 __attribute__((noinline))
-static void ussd_find_lib_bases(u64 *out_obj, u64 *out_fsys, u64 *out_mpr) {
-    static const char s_maps[] = "/proc/self/maps";
-    static const char s_obj[]  = "/libObj.so";
-    static const char s_fsys[] = "/libInfraFsys.so";
-    static const char s_mpr[]  = "/libmpr.so";
+static void ussd_find_lib_bases(u64 *out_obj, u64 *out_fsys, u64 *out_mpr, u64 *out_usbctrl) {
+    static const char s_maps[]    = "/proc/self/maps";
+    static const char s_obj[]     = "/libObj.so";
+    static const char s_fsys[]    = "/libInfraFsys.so";
+    static const char s_mpr[]     = "/libmpr.so";
+    static const char s_usbctrl[] = "/libUsbControl.so";
 
     volatile struct ussd_data *d = DATA();
-    u64 obj_b  = __atomic_load_n(&d->libobj_base,  __ATOMIC_ACQUIRE);
-    u64 fsys_b = __atomic_load_n(&d->libfsys_base, __ATOMIC_ACQUIRE);
-    u64 mpr_b  = __atomic_load_n(&d->libmpr_base,  __ATOMIC_ACQUIRE);
+    u64 obj_b  = __atomic_load_n(&d->libobj_base,     __ATOMIC_ACQUIRE);
+    u64 fsys_b = __atomic_load_n(&d->libfsys_base,    __ATOMIC_ACQUIRE);
+    u64 mpr_b  = __atomic_load_n(&d->libmpr_base,     __ATOMIC_ACQUIRE);
+    u64 uc_b   = __atomic_load_n(&d->libusbctrl_base, __ATOMIC_ACQUIRE);
 
-    if ((!out_obj || obj_b) && (!out_fsys || fsys_b) && (!out_mpr || mpr_b)) {
-        if (out_obj)  *out_obj  = obj_b;
-        if (out_fsys) *out_fsys = fsys_b;
-        if (out_mpr)  *out_mpr  = mpr_b;
+    if ((!out_obj || obj_b) && (!out_fsys || fsys_b) &&
+        (!out_mpr || mpr_b) && (!out_usbctrl || uc_b)) {
+        if (out_obj)     *out_obj     = obj_b;
+        if (out_fsys)    *out_fsys    = fsys_b;
+        if (out_mpr)     *out_mpr     = mpr_b;
+        if (out_usbctrl) *out_usbctrl = uc_b;
         return;
     }
 
     i64 fd = ussd_sc6(USSD_NR_OPENAT, USSD_AT_FDCWD, (i64)(u64)s_maps, USSD_O_RDONLY | USSD_O_CLOEXEC, 0L, 0L, 0L);
     if (fd < 0L) {
-        if (out_obj)  *out_obj  = obj_b;
-        if (out_fsys) *out_fsys = fsys_b;
-        if (out_mpr)  *out_mpr  = mpr_b;
+        if (out_obj)     *out_obj     = obj_b;
+        if (out_fsys)    *out_fsys    = fsys_b;
+        if (out_mpr)     *out_mpr     = mpr_b;
+        if (out_usbctrl) *out_usbctrl = uc_b;
         return;
     }
 
@@ -427,10 +479,11 @@ static void ussd_find_lib_bases(u64 *out_obj, u64 *out_fsys, u64 *out_mpr) {
             }
             line[ln] = '\0';
             if (!over && ln >= 16u) {
-                int is_obj  = (!obj_b  && ussd_ends_with(line, ln, s_obj,  10u));
-                int is_fsys = (!fsys_b && ussd_ends_with(line, ln, s_fsys, 16u));
-                int is_mpr  = (!mpr_b  && ussd_ends_with(line, ln, s_mpr,  10u));
-                if (is_obj || is_fsys || is_mpr) {
+                int is_obj  = (!obj_b  && ussd_ends_with(line, ln, s_obj,     10u));
+                int is_fsys = (!fsys_b && ussd_ends_with(line, ln, s_fsys,    16u));
+                int is_mpr  = (!mpr_b  && ussd_ends_with(line, ln, s_mpr,     10u));
+                int is_uc   = (!uc_b   && ussd_ends_with(line, ln, s_usbctrl, 17u));
+                if (is_obj || is_fsys || is_mpr || is_uc) {
                     const char *p = line;
                     u64 lo = 0ULL, hi = 0ULL, off = 1ULL;
                     if (ussd_hex_u64(&p, &lo) && *p++ == '-' && ussd_hex_u64(&p, &hi) && *p++ == ' ') {
@@ -440,6 +493,7 @@ static void ussd_find_lib_bases(u64 *out_obj, u64 *out_fsys, u64 *out_mpr) {
                                 if (is_obj)  obj_b  = lo;
                                 if (is_fsys) fsys_b = lo;
                                 if (is_mpr)  mpr_b  = lo;
+                                if (is_uc)   uc_b   = lo;
                             }
                         }
                     }
@@ -463,9 +517,14 @@ static void ussd_find_lib_bases(u64 *out_obj, u64 *out_fsys, u64 *out_mpr) {
         __atomic_store_n(&d->libmpr_base, mpr_b, __ATOMIC_RELEASE);
     } else mpr_b = 0ULL;
 
-    if (out_obj)  *out_obj  = obj_b;
-    if (out_fsys) *out_fsys = fsys_b;
-    if (out_mpr)  *out_mpr  = mpr_b;
+    if (uc_b && *(const volatile u32 *)uc_b == 0x464c457fu) {
+        __atomic_store_n(&d->libusbctrl_base, uc_b, __ATOMIC_RELEASE);
+    } else uc_b = 0ULL;
+
+    if (out_obj)     *out_obj     = obj_b;
+    if (out_fsys)    *out_fsys    = fsys_b;
+    if (out_mpr)     *out_mpr     = mpr_b;
+    if (out_usbctrl) *out_usbctrl = uc_b;
 }
 
 static u32 read_sysmode(void) {
@@ -512,7 +571,7 @@ static u32 label_init_once(void) {
     if (H.base < 0x10000ULL) return 2u;
 
     u64 lb = 0ULL;
-    ussd_find_lib_bases(&lb, (u64 *)0, (u64 *)0);
+    ussd_find_lib_bases(&lb, (u64 *)0, (u64 *)0, (u64 *)0);
     if (!lb && ussd_prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u) &&
         *(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL) {
         u64 a = (u64)FN(dlsym_t, APPFW_DLSYM)((void *)0, s_inst);
@@ -580,7 +639,7 @@ __attribute__((noinline))
 static int ussd_resolve_fsys_and_mpr(int need_mpr) {
     volatile struct ussd_data *d = DATA();
     u64 fb = 0ULL, mb = 0ULL;
-    ussd_find_lib_bases((u64 *)0, &fb, &mb);
+    ussd_find_lib_bases((u64 *)0, &fb, &mb, (u64 *)0);
 
     if (!d->fsys_ready) {
         if (!fb) return 0;
@@ -618,7 +677,206 @@ static char ussd_resolve_sd_drive(void) {
     return drv;
 }
 
-/* Read-only Linux sysfs/proc hardware probe (0 NAND, 0 NVRAM, 0 /tmp/) */
+/* ------------------------------------------------------------------ Wave 48 Native USB-C Host & VBUS Primitives */
+
+/*
+ * Verified Ver. 2.01 /dev/usb/buspwr ioctl 0xf20d (by-value arg: 2 = Source 5V/900mA, 1 = restore stock DRP).
+ * Keeps Cypress CCG3 hardware OCP/OVP strictly enabled (0 NVRAM, 0 Backup_write).
+ */
+static int ussd_buspwr_set_role(u32 role) {
+    static const char s_buspwr[] = "/dev/usb/buspwr";
+    if (role != USB_SSD_PORT_ROLE_RESTORE_DRP && role != USB_SSD_PORT_ROLE_HOST_SOURCE) {
+        return 0;
+    }
+    i64 fd = ussd_sc6(USSD_NR_OPENAT, USSD_AT_FDCWD, (i64)(u64)s_buspwr,
+                      USSD_O_RDWR | USSD_O_CLOEXEC, 0L, 0L, 0L);
+    if (fd < 0L) return 0;
+    i64 rc = ussd_sc6(USSD_NR_IOCTL, fd, (i64)USB_SSD_BUSPWR_IOCTL_SET_ROLE, (i64)role, 0L, 0L, 0L);
+    (void)ussd_sc6(USSD_NR_CLOSE, fd, 0L, 0L, 0L, 0L, 0L);
+    return (rc == 0L) ? 1 : 0;
+}
+
+/* Verified Ver. 2.01 /dev/usb/buspwr ioctl 0xf20e (__arch_copy_to_user safe!) -> 0..3 Type-C current state */
+static int ussd_buspwr_get_typec_cur(u32 *out_cur) {
+    static const char s_buspwr[] = "/dev/usb/buspwr";
+    if (!out_cur) return 0;
+    *out_cur = 0u;
+    i64 fd = ussd_sc6(USSD_NR_OPENAT, USSD_AT_FDCWD, (i64)(u64)s_buspwr,
+                      USSD_O_RDONLY | USSD_O_CLOEXEC, 0L, 0L, 0L);
+    if (fd < 0L) return 0;
+    u32 val = 0u;
+    i64 rc = ussd_sc6(USSD_NR_IOCTL, fd, (i64)USB_SSD_BUSPWR_IOCTL_GET_CUR, (i64)(u64)&val, 0L, 0L, 0L);
+    (void)ussd_sc6(USSD_NR_CLOSE, fd, 0L, 0L, 0L, 0L, 0L);
+    if (rc == 0L && val <= USB_SSD_TYPEC_CUR_3000MA) {
+        *out_cur = val;
+        return 1;
+    }
+    return 0;
+}
+
+static int ussd_dwc3_pm_write(int force_on) {
+    static const char s_pm[]   = "/sys/devices/platform/soc/f1080000.usbs/f10c0000.usb/power/control";
+    static const char s_on[]   = "on";
+    static const char s_auto[] = "auto";
+    return ussd_write_file_small(s_pm, force_on ? s_on : s_auto, force_on ? 2u : 4u);
+}
+
+static int ussd_resolve_usbctrl(u64 *out_base) {
+    volatile struct ussd_data *d = DATA();
+    u64 uc_b = 0ULL;
+    ussd_find_lib_bases((u64 *)0, (u64 *)0, (u64 *)0, &uc_b);
+    if (out_base) *out_base = uc_b;
+    if (!uc_b) return 0;
+    if (!d->usbctrl_ready) {
+        if (!ussd_prologue_ok(uc_b, LIBUSBCTRL_GETINST,   G_USBCTRL_GETINST,   4u) ||
+            !ussd_prologue_ok(uc_b, LIBUSBCTRL_STARTHOST, G_USBCTRL_STARTHOST, 4u) ||
+            !ussd_prologue_ok(uc_b, LIBUSBCTRL_STOPHOST,  G_USBCTRL_STOPHOST,  4u)) {
+            return 0;
+        }
+        __atomic_store_n(&d->usbctrl_ready, 1u, __ATOMIC_RELEASE);
+    }
+    return 1;
+}
+
+/*
+ * Read-only CUsbSvc pre-check BEFORE touching /dev/usb/buspwr so an active PC Gadget
+ * (MTP / MSC / UVC / PC Remote) is NEVER momentarily bounced by role=2 -> role=1!
+ */
+__attribute__((noinline))
+static int ussd_usbctrl_is_otg_busy(void) {
+    u64 uc_b = 0ULL;
+    if (!ussd_resolve_usbctrl(&uc_b)) return 0;
+
+    u64 inst  = *(const volatile u64 *)(uc_b + LIBUSBCTRL_INST_PTR);
+    u64 usbif = *(const volatile u64 *)(uc_b + LIBUSBCTRL_USBIF_PTR);
+    if (inst < 0x10000ULL || usbif < 0x10000ULL) return 0;
+
+    u64 svc = *(const volatile u64 *)(usbif + LIBUSBIF_SVC_OFF);
+    if (svc < 0x10000ULL) return 0;
+
+    u32 state    = *(const volatile u32 *)(svc + LIBUSBSVC_STATE_OFF);
+    u32 host_did = *(const volatile u32 *)(svc + LIBUSBSVC_HOST_DID_OFF);
+    if (state == 5u) return 0;                      /* IDLE -> safe */
+    if (state == 3u && host_did == 0x64u) return 0; /* Already Host -> safe */
+    return 1;                                       /* Active PC Gadget / busy -> DO NOT bounce VBUS! */
+}
+
+/*
+ * Check CUsbSvc live state & invoke UsbIfWrapper::StartHost(0) ONLY when verified safe:
+ *   Returns:
+ *     1  = StartHost(0) succeeded (caller owns StopHost() cleanup!)
+ *     2  = Host (0x64) is ALREADY running (do NOT stop on exit)
+ *    -1  = OTG busy (active PC Gadget — MUST NOT disrupt!)
+ *    -2  = libUsbControl unavailable or host_list empty (fallback to PM/VBUS-only; zero StopHost hang!)
+ *    -3  = StartHost(0) returned non-zero error
+ */
+__attribute__((noinline))
+static int ussd_usbctrl_start_host(void) {
+    u64 uc_b = 0ULL;
+    if (!ussd_resolve_usbctrl(&uc_b)) return -2;
+
+    u64 inst  = *(const volatile u64 *)(uc_b + LIBUSBCTRL_INST_PTR);
+    u64 usbif = *(const volatile u64 *)(uc_b + LIBUSBCTRL_USBIF_PTR);
+    if (inst < 0x10000ULL || usbif < 0x10000ULL) return -2;
+
+    u64 svc = *(const volatile u64 *)(usbif + LIBUSBIF_SVC_OFF);
+    if (svc < 0x10000ULL) return -2;
+
+    u32 state    = *(const volatile u32 *)(svc + LIBUSBSVC_STATE_OFF);
+    u32 host_did = *(const volatile u32 *)(svc + LIBUSBSVC_HOST_DID_OFF);
+    u64 hlist    = *(const volatile u64 *)(svc + LIBUSBSVC_HOST_LIST_OFF);
+
+    if (state == 3u && host_did == 0x64u) return 2;  /* Already in Host mode */
+    if (state != 5u) return -1;                      /* OTG busy (active PC Gadget or transitioning) */
+    if (hlist < 0x10000ULL) return -2;               /* Empty host_list -> skip StartHost to guarantee 0 StopHost hang */
+
+    usbctrl_starthost_t fn_start = (usbctrl_starthost_t)(uc_b + LIBUSBCTRL_STARTHOST);
+    int rc = fn_start((void *)inst, 0);
+    return (rc == 0) ? 1 : -3;
+}
+
+__attribute__((noinline))
+static void ussd_usbctrl_stop_host(void) {
+    u64 uc_b = 0ULL;
+    if (!ussd_resolve_usbctrl(&uc_b)) return;
+
+    u64 inst  = *(const volatile u64 *)(uc_b + LIBUSBCTRL_INST_PTR);
+    u64 usbif = *(const volatile u64 *)(uc_b + LIBUSBCTRL_USBIF_PTR);
+    if (inst < 0x10000ULL || usbif < 0x10000ULL) return;
+
+    u64 svc = *(const volatile u64 *)(usbif + LIBUSBIF_SVC_OFF);
+    if (svc < 0x10000ULL) return;
+
+    u32 state    = *(const volatile u32 *)(svc + LIBUSBSVC_STATE_OFF);
+    u32 host_did = *(const volatile u32 *)(svc + LIBUSBSVC_HOST_DID_OFF);
+    u64 hlist    = *(const volatile u64 *)(svc + LIBUSBSVC_HOST_LIST_OFF);
+    if (state == 3u && host_did == 0x64u && hlist >= 0x10000ULL) {
+        usbctrl_stophost_t fn_stop = (usbctrl_stophost_t)(uc_b + LIBUSBCTRL_STOPHOST);
+        (void)fn_stop((void *)inst);
+    }
+}
+
+/* Quick non-intrusive /sys/block/sd[a-d]/size check used inside bounded enumeration poll loop */
+static int ussd_quick_blk_present(void) {
+    for (u32 bi = 0u; bi < 4u; bi++) {
+        char sp[40], vbuf[32];
+        u32 vlen = 0u, p = 0u;
+        p = ussd_append_str(sp, (u32)sizeof(sp), p, "/sys/block/sd");
+        p = ussd_append_char(sp, (u32)sizeof(sp), p, (char)('a' + bi));
+        (void)ussd_append_str(sp, (u32)sizeof(sp), p, "/size");
+        if (ussd_read_file_small(sp, vbuf, (u32)sizeof(vbuf), &vlen) &&
+            usb_ssd_parse_u64_dec(vbuf, vlen) > 0ULL) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * Safe live Beets USB-PD telemetry probe:
+ *   1) ioctl("/dev/usb/buspwr", 0xf20e, &cur) — __arch_copy_to_user verified safe!
+ *   2) Trigger cmd '3' (GetPortStatus) & '4' (GetReceivingPower) via /proc/udm/usb_beets
+ *      (pure RAM struct copies under g_beets+0x90 mutex -> printk) and read the newest 4 KB tail
+ *      via Linux syslog(SYSLOG_ACTION_READ_ALL=3) into an ephemeral anon mmap (freed immediately!).
+ */
+__attribute__((noinline))
+static void ussd_probe_beets_live(struct usb_ssd_probe_info *out) {
+    static const char s_beets[] = "/proc/udm/usb_beets";
+    static const char s_c3[]    = "3";
+    static const char s_c4[]    = "4";
+    volatile struct ussd_data *d = DATA();
+
+    u32 cur = 0u;
+    if (ussd_buspwr_get_typec_cur(&cur)) {
+        out->beets_typec_cur = cur;
+        if (cur != USB_SSD_TYPEC_CUR_NONE) out->beets_connected = 1u;
+    }
+
+    if (out->kmod_mask & USB_SSD_KMOD_USB_BEETS) {
+        (void)ussd_write_file_small(s_beets, s_c3, 1u);
+        (void)ussd_write_file_small(s_beets, s_c4, 1u);
+
+        i64 p = ussd_sc6(USSD_NR_MMAP, 0L, (i64)USSD_DMESG_BUF_BYTES, 3L, 0x22L, -1L, 0L);
+        if ((p & 0xfffL) == 0L && (u64)p >= 0x10000ULL && (u64)p < 0xfffffffffffff000ULL) {
+            __atomic_add_fetch(&d->mmap_live, 1u, __ATOMIC_RELAXED);
+            char *kbuf = (char *)(u64)p;
+            i64 n = ussd_sc6(USSD_NR_SYSLOG, USSD_SYSLOG_READ_ALL,
+                             (i64)(u64)kbuf, (i64)(USSD_DMESG_BUF_BYTES - 1u), 0L, 0L, 0L);
+            if (n > 0L) {
+                if ((u64)n >= (u64)USSD_DMESG_BUF_BYTES) n = (i64)(USSD_DMESG_BUF_BYTES - 1u);
+                kbuf[n] = '\0';
+                usb_ssd_parse_beets_text(kbuf, (u32)n, out);
+            }
+            (void)ussd_sc6(USSD_NR_MUNMAP, (i64)(u64)kbuf, (i64)USSD_DMESG_BUF_BYTES, 0L, 0L, 0L, 0L);
+            __atomic_sub_fetch(&d->mmap_live, 1u, __ATOMIC_RELAXED);
+        }
+    }
+
+    out->vbus_source_on = d->vbus_role_changed;
+    out->host_act_state = d->host_last_rc;
+}
+
+/* Linux sysfs/proc hardware + live Beets telemetry probe (0 NAND, 0 NVRAM, 0 /tmp/) */
 __attribute__((noinline))
 static void ussd_probe_hardware(struct usb_ssd_probe_info *out) {
     static const char s_pmod[]   = "/proc/modules";
@@ -662,10 +920,11 @@ static void ussd_probe_hardware(struct usb_ssd_probe_info *out) {
         }
     }
 
-    /* 2. /proc/udm/usb_beets presence (never write in read-only probe) */
+    /* 2. /proc/udm/usb_beets presence + safe live Beets USB-PD telemetry */
     if (ussd_file_exists_ro(s_beets)) {
         out->kmod_mask |= USB_SSD_KMOD_USB_BEETS;
     }
+    ussd_probe_beets_live(out);
 
     /* 3. /sys/block/sda..sdd scan */
     for (u32 bi = 0u; bi < 4u; bi++) {
@@ -748,8 +1007,8 @@ static void ussd_probe_hardware(struct usb_ssd_probe_info *out) {
                     (void)ussd_append_str(path, (u32)sizeof(path), p, "/bInterfaceClass");
                     if (ussd_read_file_small(path, vbuf, (u32)sizeof(vbuf), &vlen) &&
                         usb_ssd_parse_u32_hex(vbuf, vlen) == 0x08u) {
-                        out->usb_msc_found = 1u;
-                        out->beets_role    = USB_SSD_ROLE_DFP_HOST;
+                        out->usb_msc_found   = 1u;
+                        out->beets_role      = USB_SSD_ROLE_DFP_HOST;
                         out->beets_connected = 1u;
 
                         p = 0u;
@@ -845,6 +1104,13 @@ extern int   host_resolve_fsys_and_mpr(int need_mpr);
 extern char  host_resolve_sd_drive(void);
 extern void  host_probe_hardware(struct usb_ssd_probe_info *out);
 extern u64   host_mono_ns(void);
+extern void  host_sleep_ms(u32 ms);
+extern int   host_quick_blk_present(void);
+extern int   host_buspwr_set_role(u32 role);
+extern int   host_dwc3_pm_write(int force_on);
+extern int   host_usbctrl_is_otg_busy(void);
+extern int   host_usbctrl_start_host(void);
+extern void  host_usbctrl_stop_host(void);
 extern void  host_blk_flush_buf(const char *dev_path);
 extern int   host_file_exists_ro(const char *path);
 extern u8   *host_alloc_bench_buf(volatile struct ussd_data *d);
@@ -861,6 +1127,13 @@ extern u64   host_app_got_addr(u32 idx);
 #define ussd_resolve_sd_drive()     host_resolve_sd_drive()
 #define ussd_probe_hardware(o)      host_probe_hardware(o)
 #define ussd_mono_ns()              host_mono_ns()
+#define ussd_sleep_ms(m)            host_sleep_ms(m)
+#define ussd_quick_blk_present()    host_quick_blk_present()
+#define ussd_buspwr_set_role(r)     host_buspwr_set_role(r)
+#define ussd_dwc3_pm_write(f)       host_dwc3_pm_write(f)
+#define ussd_usbctrl_is_otg_busy()  host_usbctrl_is_otg_busy()
+#define ussd_usbctrl_start_host()   host_usbctrl_start_host()
+#define ussd_usbctrl_stop_host()    host_usbctrl_stop_host()
 #define ussd_blk_flush_buf(p)       host_blk_flush_buf(p)
 #define ussd_file_exists_ro(p)      host_file_exists_ro(p)
 #define ussd_alloc_bench_buf(d)     host_alloc_bench_buf(d)
@@ -870,6 +1143,144 @@ static inline u64 ussd_mpr_got_addr(u64 mpr_base, u32 idx) { (void)mpr_base; ret
 static inline u64 ussd_app_got_addr(u32 idx) { return host_app_got_addr(idx); }
 
 #endif /* HOST_TEST */
+
+/* ================================================================== PORTABLE HOST / VBUS ORCHESTRATION */
+
+/*
+ * Activate Sony's native USB-C 5V/900mA VBUS Source + DWC3 Host mode in exact Ver. 2.01
+ * Hotplug order (libObj.so 0x1cc12c -> 0x1cc174):
+ *   1. ioctl("/dev/usb/buspwr", 0xf20d, 2) -> Cypress CCG3 Source (5V/900mA max w/ HW OCP!)
+ *   2. UsbIfWrapper::StartHost(0) -> DWC3 xHCI Host mode (only if CUsbSvc IDLE + non-empty host_list)
+ *   3. Gracefully rolls back role=2 -> role=1 immediately if OTG is busy with an active PC Gadget!
+ * Returns 1 if VBUS Source and/or Host mode is active and ready to poll for /sys/block/sd*, 0 otherwise.
+ */
+__attribute__((noinline))
+static int ussd_activate_host_vbus(void) {
+    volatile struct ussd_data *d = DATA();
+    if (d->vbus_role_changed || d->host_started_by_us) {
+        return 1;
+    }
+
+    d->host_act_attempts++;
+    /* Read-only OTG pre-check: NEVER bounce an active PC Gadget with a VBUS role flip! */
+    if (ussd_usbctrl_is_otg_busy()) {
+        d->host_last_rc = USB_SSD_HOST_ACT_BUSY;
+        return 0;
+    }
+
+    int set_role_here = 0;
+    if (ussd_buspwr_set_role(USB_SSD_PORT_ROLE_HOST_SOURCE)) {
+        d->vbus_role_changed = 1u;
+        set_role_here = 1;
+    }
+
+    int hrc = ussd_usbctrl_start_host();
+    if (hrc == 1) {
+        d->host_started_by_us = 1u;
+        d->host_last_rc       = USB_SSD_HOST_ACT_OK;
+        d->host_act_ok++;
+        return 1;
+    }
+    if (hrc == 2) {
+        /* Host already active; VBUS Source (if set) is now supplying 5V/900mA */
+        d->host_last_rc = USB_SSD_HOST_ACT_VBUS_ONLY;
+        d->host_act_ok++;
+        return 1;
+    }
+    if (hrc == -1) {
+        /* OTG busy with active PC Gadget — immediately undo our role change and never disrupt! */
+        if (set_role_here) {
+            (void)ussd_buspwr_set_role(USB_SSD_PORT_ROLE_RESTORE_DRP);
+            d->vbus_role_changed = 0u;
+        }
+        d->host_last_rc = USB_SSD_HOST_ACT_BUSY;
+        return 0;
+    }
+    if (hrc == -2) {
+        /* Fallback when libUsbControl unavailable or host_list empty: wake DWC3 runtime PM */
+        if (ussd_dwc3_pm_write(1)) {
+            d->dwc3_pm_forced_on = 1u;
+        }
+        if (d->vbus_role_changed || d->dwc3_pm_forced_on) {
+            d->host_last_rc = USB_SSD_HOST_ACT_VBUS_ONLY;
+            d->host_act_ok++;
+            return 1;
+        }
+        d->host_last_rc = USB_SSD_HOST_ACT_FAIL;
+        return 0;
+    }
+
+    /* hrc == -3 (StartHost returned error): keep VBUS Source if it succeeded, else FAIL */
+    if (d->vbus_role_changed) {
+        d->host_last_rc = USB_SSD_HOST_ACT_VBUS_ONLY;
+        return 1;
+    }
+    d->host_last_rc = USB_SSD_HOST_ACT_FAIL;
+    return 0;
+}
+
+/*
+ * Strictly reversible teardown in exact Sony Ver. 2.01 Hotplug stop order (libObj.so 0x1cd230 -> 0x1cd3e4):
+ *   1. UsbIfWrapper::StopHost() (ONLY if host_started_by_us == 1)
+ *   2. DWC3 runtime PM -> "auto" (ONLY if dwc3_pm_forced_on == 1)
+ *   3. ioctl("/dev/usb/buspwr", 0xf20d, 1) -> stock DRP/Sink-default (ONLY if vbus_role_changed == 1)
+ */
+__attribute__((noinline))
+static void ussd_deactivate_host_vbus(void) {
+    volatile struct ussd_data *d = DATA();
+    if (d->host_started_by_us) {
+        ussd_usbctrl_stop_host();
+        d->host_started_by_us = 0u;
+    }
+    if (d->dwc3_pm_forced_on) {
+        (void)ussd_dwc3_pm_write(0);
+        d->dwc3_pm_forced_on = 0u;
+    }
+    if (d->vbus_role_changed) {
+        (void)ussd_buspwr_set_role(USB_SSD_PORT_ROLE_RESTORE_DRP);
+        d->vbus_role_changed = 0u;
+    }
+    d->host_last_rc = USB_SSD_HOST_ACT_IDLE;
+}
+
+/*
+ * Probe hardware; if no /dev/sd* is present yet, activate native USB-C Host + 5V/900mA VBUS Source
+ * and poll cleanly for up to 2.5 s (25 x 100 ms ticks, exiting immediately when /sys/block/sd* appears).
+ * If still no SSD/MSC enumerates, cleanly restores stock USB-C DRP & OTG IDLE (zero stranded VBUS!).
+ */
+__attribute__((noinline))
+static void ussd_probe_with_host_activation(struct usb_ssd_probe_info *pr) {
+    volatile struct ussd_data *d = DATA();
+    ussd_probe_hardware(pr);
+    if (pr->blk_found) {
+        return;
+    }
+
+    int activated = ussd_activate_host_vbus();
+    if (activated) {
+        u64 t0 = ussd_mono_ns();
+        for (u32 tick = 0u; tick < USB_SSD_ENUM_MAX_TICKS; tick++) {
+            if (ussd_quick_blk_present()) {
+                break;
+            }
+            ussd_sleep_ms(USB_SSD_ENUM_POLL_MS);
+            u64 now = ussd_mono_ns();
+            if (t0 > 0ULL && now > t0 && (now - t0) >= USB_SSD_ENUM_MAX_NS) {
+                break;
+            }
+        }
+        ussd_probe_hardware(pr);
+    }
+
+    u32 saved_act = d->host_last_rc;
+    if (!pr->blk_found && !pr->usb_msc_found) {
+        ussd_deactivate_host_vbus();
+        pr->vbus_source_on = 0u;
+    } else {
+        pr->vbus_source_on = d->vbus_role_changed;
+    }
+    pr->host_act_state = saved_act;
+}
 
 /* ================================================================== SHIM DISPATCHER (0 ABS64!) */
 
@@ -1100,9 +1511,6 @@ static int shim_fsys_combine(const char *dst_p, const char *src_p) {
     return real_fn(dst_p, src_p);
 }
 
-static void ussd_restore_hooks(void);
-static u32  ussd_flush_and_unmount(void);
-
 /* Gate drive-level queries on Movie mode (sysmode == 3) OR active in-flight movie REC so Stills keeps SD metrics! */
 static inline int ussd_movie_drive_query_active(volatile struct ussd_data *d) {
     return (read_sysmode() == 3u || __atomic_load_n(&d->rec_in_flight, __ATOMIC_ACQUIRE) != 0u) ? 1 : 0;
@@ -1174,7 +1582,9 @@ static int shim_fsys_exitmov(u8 drv) {
             if (__atomic_exchange_n(&d->disarm_pending, 0u, __ATOMIC_ACQ_REL) != 0u) {
                 /* Complete deferred L38 Put-Back cleanly now that recording & flush finished! */
                 ussd_restore_hooks();
-                (void)ussd_flush_and_unmount();
+                if (ussd_flush_and_unmount() == USB_SSD_ERR_OK) {
+                    ussd_deactivate_host_vbus();
+                }
                 d->cur_mode = USB_SSD_MODE_OFF;
                 ussd_clear_all_hud();
                 return 0;
@@ -1319,7 +1729,7 @@ static u32 ussd_ensure_mounted(struct usb_ssd_probe_info *pr) {
     volatile struct ussd_data *d = DATA();
     if (!ussd_resolve_fsys_and_mpr(0)) return USB_SSD_ERR_NO_FSYS;
 
-    ussd_probe_hardware(pr);
+    ussd_probe_with_host_activation(pr);
     d->kmod_mask      = pr->kmod_mask;
     d->usb_speed_mbps = pr->usb_speed_mbps;
     d->ssd_is_ro      = pr->blk_ro;
@@ -1537,6 +1947,7 @@ static u32 ussd_run_benchmark(char drv, u32 *out_mbps_x10) {
 
 static void ussd_show_probe_card(const struct usb_ssd_probe_info *pr) {
     char l1[NATV_LINE_CAP], l2[NATV_LINE_CAP], l3[NATV_LINE_CAP];
+    char tmsg[48];
     u32 p;
 
     p = 0u; l1[0] = '\0';
@@ -1573,22 +1984,23 @@ static void ussd_show_probe_card(const struct usb_ssd_probe_info *pr) {
                               (pr->kmod_mask & USB_SSD_KMOD_USB_BEETS) ? " * PD OK" : "");
     }
 
-    p = 0u; l3[0] = '\0';
-    if (pr->blk_found) {
-        p = ussd_append_str(l3, NATV_LINE_CAP, p, pr->blk_ro ? "READ-ONLY! " : "RW ");
-        p = ussd_append_str(l3, NATV_LINE_CAP, p, pr->usb_uas_cap ? "BOT(UAS-CAP) " : "BOT ");
-        if (pr->usb_max_ma > 0u) {
-            p = ussd_append_u32(l3, NATV_LINE_CAP, p, pr->usb_max_ma);
-            (void)ussd_append_str(l3, NATV_LINE_CAP, p, "mA");
-        }
+    l3[0] = '\0';
+    if (pr->blk_found && pr->blk_ro) {
+        (void)ussd_append_str(l3, NATV_LINE_CAP, 0u, "READ-ONLY! CHECK SWITCH");
     } else {
-        (void)ussd_append_str(l3, NATV_LINE_CAP, 0u, "USE POWERED HUB OR 5.1K RD CABLE");
+        usb_ssd_format_beets_line(l3, NATV_LINE_CAP, pr);
     }
 
     u32 acc = pr->blk_found ? NATV_ACCENT_TEAL : NATV_ACCENT_GOLD;
-    ussd_publish_card("USB-C SSD PROBE", l1, l2, l3, "SELECT MOUNT & BENCH OR REC", acc, 6000u);
-    ussd_post_toast(l1, pr->blk_found ? UX_PRIO_ACTION : UX_PRIO_WARN,
-                    pr->blk_found ? UX_ACCENT_TEAL : UX_ACCENT_GOLD, 2500u);
+    ussd_publish_card("USB-C SSD PROBE", l1, l2, l3,
+                      pr->blk_found ? "SELECT MOUNT & BENCH OR REC" : "NEED PD HUB FOR >900MA NVME",
+                      acc, 6000u);
+    if (pr->blk_found) {
+        ussd_post_toast(l1, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2500u);
+    } else {
+        usb_ssd_format_no_ssd_toast(tmsg, (u32)sizeof(tmsg), pr);
+        ussd_post_toast(tmsg, UX_PRIO_WARN, UX_ACCENT_GOLD, 3000u);
+    }
 }
 
 __attribute__((noinline))
@@ -1632,6 +2044,9 @@ static u32 ussd_do_commit_inner(u32 alias) {
         __atomic_store_n(&d->disarm_pending, 0u, __ATOMIC_RELEASE);
         ussd_restore_hooks();
         err = ussd_flush_and_unmount();
+        if (err == USB_SSD_ERR_OK) {
+            ussd_deactivate_host_vbus();
+        }
         d->cur_mode = USB_SSD_MODE_OFF;
         ussd_clear_all_hud();
         if (err == USB_SSD_ERR_OK) {
@@ -1641,7 +2056,7 @@ static u32 ussd_do_commit_inner(u32 alias) {
         }
     } else if (target == USB_SSD_MODE_PROBE) {
         struct usb_ssd_probe_info pr;
-        ussd_probe_hardware(&pr);
+        ussd_probe_with_host_activation(&pr);
         d->kmod_mask      = pr.kmod_mask;
         d->usb_speed_mbps = pr.usb_speed_mbps;
         d->ssd_is_ro      = pr.blk_ro;
@@ -1677,9 +2092,12 @@ static u32 ussd_do_commit_inner(u32 alias) {
                                     UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
                 }
             }
+        } else if (err == USB_SSD_ERR_NO_SSD) {
+            char tmsg[48];
+            usb_ssd_format_no_ssd_toast(tmsg, (u32)sizeof(tmsg), &pr);
+            ussd_post_toast(tmsg, UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         } else {
-            ussd_post_toast(err == USB_SSD_ERR_NO_SSD ? "SSD * NO /dev/sdX FOUND" : "SSD * MOUNT FAILED",
-                            UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+            ussd_post_toast("SSD * MOUNT FAILED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
         }
     } else if (target == USB_SSD_MODE_REC) {
         struct usb_ssd_probe_info pr;
@@ -1719,9 +2137,12 @@ static u32 ussd_do_commit_inner(u32 alias) {
                         ussd_post_toast(tmsg, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2500u);
                     }
                 }
+            } else if (err == USB_SSD_ERR_NO_SSD) {
+                char tmsg[48];
+                usb_ssd_format_no_ssd_toast(tmsg, (u32)sizeof(tmsg), &pr);
+                ussd_post_toast(tmsg, UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
             } else {
-                ussd_post_toast(err == USB_SSD_ERR_NO_SSD ? "SSD * PLUG USB-C SSD" : "SSD * MOUNT FAILED",
-                                UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
+                ussd_post_toast("SSD * MOUNT FAILED", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
             }
         }
     } else if (target == USB_SSD_MODE_EJECT) {
@@ -1730,8 +2151,9 @@ static u32 ussd_do_commit_inner(u32 alias) {
         d->cur_mode = USB_SSD_MODE_EJECT;
         ussd_update_pill(0u, 0u, 0u);
         if (err == USB_SSD_ERR_OK) {
+            ussd_deactivate_host_vbus();
             ussd_publish_card("USB-C SSD EJECTED", "SSD SAFE TO UNPLUG",
-                              "EXFAT FLUSHED & UNMOUNTED", "MOVIE REC RETURNED TO SD",
+                              "EXFAT FLUSHED & UNMOUNTED", "VBUS & ROLE RESTORED TO STOCK",
                               "UNPLUG USB-C CABLE NOW", NATV_ACCENT_TEAL, 5000u);
             ussd_post_toast("SSD SAFE TO UNPLUG", UX_PRIO_ACTION, UX_ACCENT_TEAL, 2500u);
         } else {
@@ -1836,7 +2258,7 @@ void ussd_putback(void) {
     u32 rec = read_rec_status();
     u32 rif = __atomic_load_n(&d->rec_in_flight, __ATOMIC_ACQUIRE);
     if (rec != 0u || rif != 0u) {
-        /* Never rip out mounted drive mid-recording; mark disarm pending for ExitMovieRec! */
+        /* Never rip out mounted drive or VBUS mid-recording; mark disarm pending for ExitMovieRec! */
         __atomic_store_n(&d->disarm_pending, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
         return;
@@ -1848,7 +2270,9 @@ void ussd_putback(void) {
     }
     __atomic_store_n(&d->disarm_pending, 0u, __ATOMIC_RELEASE);
     ussd_restore_hooks();
-    (void)ussd_flush_and_unmount();
+    if (ussd_flush_and_unmount() == USB_SSD_ERR_OK) {
+        ussd_deactivate_host_vbus();
+    }
     d->cur_mode = USB_SSD_MODE_OFF;
     __atomic_store_n(&d->staged, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);

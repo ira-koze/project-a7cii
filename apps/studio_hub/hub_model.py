@@ -36,8 +36,8 @@ TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 406  # Wave 47.0 unified pin set (406 SHA-256 verified .so helpers)
-MIN_FLAGSHIP_HELPERS = 246
+EXPECTED_HELPERS_TOTAL = 416  # Wave 48/49 unified pin set (416 SHA-256 verified .so helpers)
+MIN_FLAGSHIP_HELPERS = 253
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
     "og6k30p_scope",
@@ -604,9 +604,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="big6_pro",
         cli_flag="--no-big6-pro",
         category="ergonomics",
-        label="Big6 Pro UX & Custom Keys",
-        short_label="Big6 Pro UX",
-        description="1-button HOME custom key, Swipe-Down Movie Fn, Swipe-Up dismiss & Preset Focus/Zoom 1..5.",
+        label="Big6 Pro UX + FX5 Amber/Gold Theme & Custom Keys",
+        short_label="Big6 Pro + FX5",
+        description="FX5 Amber/Gold cinema Big6 theme, 1-button HOME custom key, Swipe-Down Movie Fn, Swipe-Up dismiss & Preset Focus/Zoom 1..5.",
         hw_tag="AP / L19",
         ram_impact="+1 step · ~8 KB",
         step_weight=1,
@@ -633,6 +633,17 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         description="16:9 Marker, Face Memory, Audio Vol 0-5, Vertical HUD, Power OFF w/ Monitor, Index 12/25 & more.",
         hw_tag="AP / L19",
         ram_impact="+1 step · ~6 KB",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
+        key="flagship_sleepers",
+        cli_flag="--no-flagship-sleepers",
+        category="ergonomics",
+        label="Flagship Sleepers (PP7/8/9, SFTP, Release Lag & Zoom)",
+        short_label="Flagship Sleepers",
+        description="7 verified Ver. 2.01 unlocks: PP7/8/9 S-Log2/3, Gamma Display Assist S-Log2, Release Lag Fastest/Stable, Power Zoom Speed + Fn/CK, FTPES/SFTP, USB Auto MSC/MTP, Background Defocus & Step Zoom CKs (0 NVRAM).",
+        hw_tag="AP / L19",
+        ram_impact="+1 step · ~64 B cave",
         step_weight=1,
     ),
     ModuleToggleSpec(
@@ -834,6 +845,17 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         step_weight=2,
     ),
     ModuleToggleSpec(
+        key="tkhd_dsq",
+        cli_flag="--no-tkhd-dsq",
+        category="monitoring_optics",
+        label="Anamorphic Video MP4 Auto-Desqueeze (tkhd)",
+        short_label="MP4 Auto-Desqueeze",
+        description="Writes exact anamorphic display aspect into recorded MP4 headers so clips open auto-desqueezed in Resolve, Premiere, Final Cut Pro & QuickTime (100% pass-through when De-Squeeze is Off).",
+        hw_tag="DSP / L19",
+        ram_impact="+1 step · 228 B cave",
+        step_weight=1,
+    ),
+    ModuleToggleSpec(
         key="focus_rack",
         cli_flag="--no-focus-rack",
         category="monitoring_optics",
@@ -899,8 +921,8 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         label="Pro Audio Lab (VU + Phase + Scope + 1 kHz + SMPTE LTC)",
         short_label="Pro Audio + LTC",
         description=(
-            "In-camera stereo VU meters with peak hold, L/R phase correlation, live audio scope, 1 kHz -20 dB calibration tone "
-            "& SMPTE ST 12-1 80-bit LTC WAV generator (pro_audio_lab_c2_v1, G02 #16, 0 B cave, 0 NVRAM)."
+            "In-camera stereo VU meters with peak hold, L/R phase correlation, live audio scope, 1 kHz -20 dB tone, "
+            "SMPTE ST 12-1 LTC WAV & Row 6 Dual-Mono -12 dB Safety Track + True-Peak Limiter (pro_audio_lab_c2_v1, G02 #16, 0 B cave)."
         ),
         hw_tag="AP / L37",
         ram_impact="+1 step · ~36 KB",
@@ -975,9 +997,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="stills_fx",
         cli_flag="--no-stills-fx",
         category="color_stills",
-        label="33 MP Double Exposure + Direct-DCT 35mm Grain/Halation",
-        short_label="Stills Film FX",
-        description="Sub-second NEON Loeffler DCT 35mm grain (0..9 + /DCIM/101CLEAN/), highlight halation, burst retry & 33 MP in-camera Double Exposure.",
+        label="Anamorphic Stills JPEG Export + 33 MP Double Exposure + Film FX",
+        short_label="Stills FX + Anamorphic",
+        description="Instant 1.33x–2.0x anamorphic de-squeezed JPEG export, sub-second NEON Loeffler DCT 35mm grain (0..9 + /DCIM/101CLEAN/), highlight halation & 33 MP Double Exposure.",
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~58 KB",
         step_weight=1,
@@ -1048,7 +1070,7 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         label="Motion & Time Lab (1/12800 s E-Shutter + Smooth Refl + Holy-Grail)",
         short_label="Motion & Time Lab",
         description=(
-            "Wave 42 universal 14-bit/12-bit silicon-safe 1/12800 s E-Shutter (Row 3, 0 CP caves, Mechanical 1/4000 s protected), "
+            "Wave 49 canonical libInfraFsys.so SD fix + universal 14-bit/12-bit silicon-safe 1/12800 s E-Shutter (Row 3, Mechanical 1/4000 s protected), "
             "plus ARM64 NEON Smooth Reflection stacker, Holy-Grail exposure ramping & Focus HyperTL (0 B cave, menu-safe)."
         ),
         hw_tag="NEON / L37",
@@ -1060,11 +1082,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="raw_stack",
         cli_flag="--no-raw-stack",
         category="color_stills",
-        label="14-Bit Multi-Frame RAW NR v3 NEON + CinemaDNG 1.4 Seq",
-        short_label="14-Bit RAW NR v3",
+        label="14-Bit Live Digital ND4–ND64 + RAW NR v3 NEON + CinemaDNG 1.4",
+        short_label="Live ND4–64 + RAW NR",
         description=(
-            "Wave 32 ARM64 NEON 14-bit Bayer RAW stacker (+41.62 dB ghost suppression, 14-bit pack, async flush, "
-            "SLAT/CSNP sync) & CinemaDNG 1.4 sequence writer (/DCIM/104CDNG/, 31 DNG tags, raw_stack_c2_v1, 0 B cave)."
+            "Wave 48 14-bit computational Live Digital ND (ND4/ND8/ND16/ND32/ND64) + ARM64 NEON Bayer RAW stacker "
+            "(+41.62 dB ghost suppression, HDR, Pixel Shift & CinemaDNG 1.4 /DCIM/104CDNG/, raw_stack_c2_v1, 0 B cave)."
         ),
         hw_tag="NEON / L37",
         ram_impact="+1 step · ~50 KB",
@@ -1228,6 +1250,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "instax_print": False,
             "rs_gyro": False,
             "usb_ssd": False,
+            "split_lut": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1274,6 +1297,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "instax_print": False,
             "rs_gyro": False,
             "usb_ssd": False,
+            "split_lut": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1320,6 +1344,7 @@ PRESETS: tuple[PresetSpec, ...] = (
             "instax_print": False,
             "rs_gyro": False,
             "usb_ssd": False,
+            "split_lut": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1356,6 +1381,7 @@ FILM_STILLS_KEEP_MODULES: frozenset[str] = frozenset({
     "cinema_lab",
     "fx3",
     "sleepers",
+    "flagship_sleepers",
     "battery",
     "auto_eshutter",
     "evf_auto_debounce",
@@ -1446,6 +1472,7 @@ class SuiteConfig:
     instax_print: bool = False
     rs_gyro: bool = False
     usb_ssd: bool = False
+    split_lut: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1669,6 +1696,8 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--rs-gyro is not valid with mode 'shutter-only'.")
     if cfg.usb_ssd and cfg.mode == "shutter-only":
         errors.append("--usb-ssd is not valid with mode 'shutter-only'.")
+    if cfg.split_lut and cfg.mode == "shutter-only":
+        errors.append("--split-lut is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -2137,12 +2166,14 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
         elif cfg.ff60_engine == "gate1":
             add(16, "ff60p_base_c2_v1", "CP", "sensor_video", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
         if cfg.rs_gyro:
-            add(16, "rs_gyro_rtmd_cp_c2_v1", "CP", "sensor_video", "Opt-In Wave 46 Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x 8-Strip Gyro RS-Skew Warper")
+            add(16, "rs_gyro_rtmd_cp_c2_v1", "CP", "sensor_video", "Opt-In Wave 46/49 Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x Gyro RS-Skew + HW Horizon Lock +-10/15°")
 
         if "markers_og" not in cfg.disabled_modules:
             add(19, "markers_og_c2_v1", "AP", "monitoring_optics", "Open Gate & CinemaScope Shooting Markers + Free Grids")
         if "dsq" not in cfg.disabled_modules:
             add(37, "dsqmenu_c2_v2", "AP", "monitoring_optics", "De-Squeeze Display v2 Menu + Playback Aspect Bridge")
+        if "tkhd_dsq" not in cfg.disabled_modules:
+            add(19, "tkhd_dsq_c2_v1", "DSP", "monitoring_optics", "Wave 48 Anamorphic Video MP4 Auto-Desqueeze (tkhd display aspect, pass-through when Off)")
         _append_core_ergonomics(raw, cfg)
         if cfg.hevc25:
             add(19, "hevc25_c2_v1", "AP", "sensor_video", "PAL 25p 10-Bit 4:2:2 HEVC Encoder Toggle")
@@ -2204,7 +2235,7 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
     elif cfg.ff60_engine == "gate1":
         add(16, "ff60p_base_c2_v1", "CP", "sensor_video", "Gate 1 Proven 12-Bit Uncropped FF 4K 60p Baseline")
     if cfg.rs_gyro:
-        add(16, "rs_gyro_rtmd_cp_c2_v1", "CP", "sensor_video", "Opt-In Wave 46 Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x 8-Strip Gyro RS-Skew Warper")
+        add(16, "rs_gyro_rtmd_cp_c2_v1", "CP", "sensor_video", "Opt-In Wave 46/49 Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x Gyro RS-Skew + HW Horizon Lock +-10/15°")
 
     if "markers_og" not in cfg.disabled_modules:
         add(19, "markers_og_c2_v1", "AP", "monitoring_optics", "Full Open Gate 3:2 & 2.40:1 Shooting Markers + Free Grids")
@@ -2230,6 +2261,8 @@ def build_plan_steps(cfg: SuiteConfig) -> list[PlanStep]:
 
     if "dsq" not in cfg.disabled_modules:
         add(37, "dsqmenu_c2_v2", "AP", "monitoring_optics", "De-Squeeze Display v2 Menu + Per-Clip Aspect Bridge")
+    if "tkhd_dsq" not in cfg.disabled_modules:
+        add(19, "tkhd_dsq_c2_v1", "DSP", "monitoring_optics", "Wave 48 Anamorphic Video MP4 Auto-Desqueeze (tkhd display aspect, pass-through when Off)")
     if cfg.mode == "multi":
         add(37, "og_menu_pal_c2_v1" if pal else "og_menu_c2_v1", "AP", "sensor_video", f"Wave 42 Live 6-Mode Open Gate Switcher ({family}, 4K 3:2 PredMode 1 REC Fix + Direct In-Movie Reload)")
 
@@ -2257,12 +2290,14 @@ def _append_core_ergonomics(raw: list[tuple[int, str, str, str, str]], cfg: Suit
         raw.append((19, "main_control_c2_v2", "AP", "ergonomics", "Main Control Cinema UX v2 (Scopes + OG Tiles)"))
     if "sleepers" not in d:
         raw.append((19, "sleeper_pack_c2_v1", "AP", "ergonomics", "14 Non-Licensed Cinema & AF Sleepers Pack"))
+    if "flagship_sleepers" not in d:
+        raw.append((19, "flagship_sleepers_c2_v1", "AP", "ergonomics", "Wave 49 Flagship Sleepers Pack (PP7/8/9, SFTP, Release Lag, Power Zoom Speed, USB Auto & CKs)"))
     if "battery" not in d:
         raw.append((19, "battery_ui_c2_v1", "AP", "ergonomics", "3rd-Party Battery % Restore & Caution Suppress"))
     if "auto_eshutter" not in d:
         raw.append((19, "auto_eshutter_c2_v1", "AP", "ergonomics", "Electronic Shutter & Silent Mode in AUTO (iAUTO)"))
     if "big6_pro" not in d:
-        raw.append((19, "big6_pro_c2_v1", "AP", "ergonomics", "Big6 Pro UX (HOME CK, Movie Fn Swipe, Focus/Zoom Presets)"))
+        raw.append((19, "big6_pro_c2_v1", "AP", "ergonomics", "Big6 Pro UX + Wave 48 FX5 Amber/Gold Theme (HOME CK, Movie Fn Swipe, Focus/Zoom Presets)"))
     if "cinema_pro" not in d:
         raw.append((19, "cinema_pro_pack_c2_v1", "AP", "ergonomics", "Cinema Pro Gems Pack (11 Non-Licensed Unlocks)"))
     if "frontier" not in d:
@@ -2313,7 +2348,7 @@ def _append_cinema_lab_tail(
     if "film_rolls" not in d:
         raw.append((37, "film_rolls_c2_v1", "ISP", "color_stills", "12 Live Photochemical Film Rolls (>3x Faster 61 KB Bulk Switching, Photo==Movie Parity)"))
     if "stills_fx" not in d:
-        raw.append((37, "stills_fx_c2_v1", "NEON", "color_stills", "Direct-DCT 35mm Grain, NEON Halation & 33 MP Double Exposure"))
+        raw.append((37, "stills_fx_c2_v1", "NEON", "color_stills", "Wave 48 Anamorphic Stills JPEG Export + 35mm Grain, NEON Halation & 33 MP Double Exposure"))
     if "pixel_shift" not in d:
         raw.append((37, "pixel_shift_c2_v1", "AP", "color_stills", "Zero-NVRAM Pixel Shift Multi Shooting (4/16-Shot, MID 0x130)"))
     if cfg.ff60_engine in ("gate2g", "gate1", "pal50_ff") and cfg.mode in ("multi", "menus-only"):
@@ -2345,13 +2380,13 @@ def _append_cinema_lab_tail(
     if "film_fx_live" not in d:
         raw.append((37, "film_fx_live_c2_v1", "NEON", "color_stills", "Live Film FX (NEON Halation & 35mm Grain Preview, 7 Presets, 0 B Cave, Slot #23)"))
     if "motion_lab" not in d:
-        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 42 Motion & Time Lab (1/12800 s 14-Bit E-Shutter + Smooth Refl NEON + Holy-Grail + HyperTL)"))
+        raw.append((37, "motion_lab_c2_v1", "NEON", "color_stills", "Wave 49 Motion & Time Lab (libInfraFsys.so SD Fix + 1/12800 s E-Shutter + Smooth Refl + Holy-Grail)"))
     if "raw_stack" not in d:
-        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 32 14-Bit RAW NR Stack v3 NEON (+41.62 dB ghost suppression) + CinemaDNG 1.4 Seq"))
+        raw.append((37, "raw_stack_c2_v1", "NEON", "color_stills", "Wave 48 14-Bit Live Digital ND4–ND64 + RAW NR Stack v3 NEON + HDR/Pixel Shift + CinemaDNG 1.4"))
     if "ghost_overlay" not in d:
         raw.append((37, "ghost_overlay_c2_v1", "NEON", "monitoring_optics", "Wave 30 Continuity Ghost / Onion-Skin + Split-Wipe + Edge-Diff & Live Spot IRE Meter (G02 #15)"))
     if "pro_audio_lab" not in d:
-        raw.append((37, "pro_audio_lab_c2_v1", "AP", "monitoring_optics", "Wave 31 Pro Audio Lab (Stereo VU + Phase + Scope + 1 kHz Tone + SMPTE ST 12-1 LTC, G02 #16)"))
+        raw.append((37, "pro_audio_lab_c2_v1", "AP", "monitoring_optics", "Wave 49 Pro Audio Lab (Safety -12 dB Track & Peak Limiter + Stereo VU/Phase/Scope + LTC, G02 #16)"))
     if "cinema_vitals" not in d:
         raw.append((37, "cinema_vitals_c2_v1", "AP", "monitoring_optics", "Wave 31 Cinema Vitals HUD + 2-Axis Level + 48 °C Thermal Shield + Black Box CSV (G02 #17)"))
     if "cine_fiz" not in d:
@@ -2373,7 +2408,7 @@ def _append_cinema_lab_tail(
     elif cfg.tune_grain:
         raw.append((19, "imola_tune_grain_c2_v1", "DSP", "sensor_video", "Opt-In Imola2 --tune-grain (HevcSaoMode=0, DbfAlpha/Beta=-6, VIPT)"))
     if cfg.bt_mic or cfg.bt_earbud_mic or cfg.bt_a2dp or cfg.usb_mic or cfg.tc_jamsync:
-        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Shared av-cam.bin 48 kHz LPCM BTAB Audio Ring Bridge (Fail-Safe Pass-Through)"))
+        raw.append((19, "avcam_bt_audio_c2_v1", "DSP", "ergonomics", "Wave 49 Shared av-cam.bin 48 kHz LPCM Bridge + Dual-Mono -12 dB Safety Track & True-Peak Limiter"))
     if cfg.bt_mic:
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "cinema_lab" not in d:
@@ -2431,9 +2466,11 @@ def _append_cinema_lab_tail(
     if cfg.instax_print:
         raw.append((37, "instax_print_c2_v1", "AP", "color_stills", "Opt-In Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide, libbsa.so BLE GATT, G04 #18)"))
     if cfg.ff60_engine == "lowrs" or cfg.rs_gyro:
-        raw.append((37, "rs_lab_menu_c2_v1", "AP", "sensor_video", "Opt-In Wave 46 Native Rolling Shutter Lab Menu (Tab 2 Image Stabilization G10, didx=0x0164)"))
+        raw.append((37, "rs_lab_menu_c2_v1", "AP", "sensor_video", "Opt-In Wave 46/49 7-Row Rolling Shutter Lab & HW Horizon Lock (+-10/15°) Menu (Tab 2 G10, didx=0x0164)"))
     if cfg.usb_ssd:
-        raw.append((37, "usb_ssd_rec_c2_v1", "AP", "sensor_video", "Opt-In Wave 47 Direct External USB-C SSD Movie Recording + Probe + exFAT Benchmark + Safe Eject (Tab 7 G13, didx=0x045E)"))
+        raw.append((37, "usb_ssd_rec_c2_v1", "AP", "sensor_video", "Opt-In Wave 47/48 Direct USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS + Bench + Eject (Tab 7 G13, didx=0x045E)"))
+    if cfg.split_lut:
+        raw.append((37, "split_lut_c2_v1", "NEON", "monitoring_optics", "Opt-In Wave 49 Live 50/50 Split-Screen LUT / Film Look Compare (Tab 2 G06, didx=0x0133, NATV_SRC=63)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:
@@ -2536,6 +2573,8 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--rs-gyro")
         if cfg.usb_ssd:
             argv.append("--usb-ssd")
+        if cfg.split_lut:
+            argv.append("--split-lut")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2651,6 +2690,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "instax_print",
         "rs_gyro",
         "usb_ssd",
+        "split_lut",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2709,6 +2749,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "instax_print": False,
         "rs_gyro": False,
         "usb_ssd": False,
+        "split_lut": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2772,6 +2813,7 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         instax_print=bool_vals["instax_print"],
         rs_gyro=bool_vals["rs_gyro"],
         usb_ssd=bool_vals["usb_ssd"],
+        split_lut=bool_vals["split_lut"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

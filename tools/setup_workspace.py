@@ -67,7 +67,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 119-builder DAG covering all 168 unique CUSTOM_PINS designs (406/406 pins).
+# Authoritative 122-builder DAG covering all 171 unique CUSTOM_PINS designs (416/416 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -219,8 +219,12 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_low_rs_cp_v1.py", ["low_rs_cp_c2_v1"]),
     (1, "build_rs_gyro_rtmd_v1.py", ["rs_gyro_rtmd_cp_c2_v1"]),
     (1, "build_rs_lab_menu_v1.py", ["rs_lab_menu_c2_v1"]),
-    # Wave 47 — Opt-In Direct External USB-C SSD Movie Recording + Live Probe + exFAT Benchmark + Safe Eject (--usb-ssd)
+    # Wave 47/48 — Opt-In Direct External USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS + exFAT Benchmark + Safe Eject (--usb-ssd)
     (1, "build_usb_ssd_rec_v1.py", ["usb_ssd_rec_c2_v1"]),
+    # Wave 48/49 — Anamorphic Video Auto-Desqueeze (tkhd_dsq_c2_v1), Flagship Sleepers Pack (flagship_sleepers_c2_v1), & Opt-In Live 50/50 Split-Screen LUT Compare (split_lut_c2_v1)
+    (1, "build_tkhd_dsq_v1.py", ["tkhd_dsq_c2_v1"]),
+    (1, "build_flagship_sleepers_v1.py", ["flagship_sleepers_c2_v1"]),
+    (1, "build_split_lut_v1.py", ["split_lut_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [
@@ -241,6 +245,7 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
 # Profile -> exact set of builders required (including transitive DAG dependencies)
 MENUS_ONLY_BUILDERS = [
     "build_evf_dsq_v1.py",
+    "build_tkhd_dsq_v1.py",
     "build_focusmap_og_v1.py",
     "build_modes_b_c_base.py",
     "build_markers_og_v1.py",
@@ -251,6 +256,7 @@ MENUS_ONLY_BUILDERS = [
     "build_cineei_v4.py",
     "build_main_control_v2.py",
     "build_sleeper_pack_v1.py",
+    "build_flagship_sleepers_v1.py",
     "build_battery_ui_v1.py",
     "build_auto_eshutter_v1.py",
     "build_big6_pro_v1.py",

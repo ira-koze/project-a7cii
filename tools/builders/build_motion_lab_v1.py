@@ -71,6 +71,9 @@ ROW_LABELS  = [
 ]
 
 APPFW_DLSYM             = 0x0165E810
+APPFW_DLSYM_GOT         = 0x05BC1C10
+APPFW_GETTER_MEDIA_SLOTS= 0x0285EF78
+APPFW_MEDIA_SLOTS_OFF   = 0x07E5D0F8
 APPFW_SCRMGR_PTR        = 0x075B1BB0
 APPFW_SCRMGR_GETID      = 0x01E4BA34
 APPFW_SCRMGR_TOPID      = 0x01E4BD4C
@@ -298,6 +301,7 @@ def build_pool_header(pool_h: Path):
     g_sc_free    = struct.unpack("<4I", libsc.at(LIBSC_FREE, 16))
     g_sc_ccache  = struct.unpack("<4I", libsc.at(LIBSC_CCACHE, 16))
     g_sc_xfer    = struct.unpack("<4I", libsc.at(LIBSC_XFER, 16))
+    g_dlsym      = struct.unpack("<4I", appfw.at(APPFW_DLSYM, 16))
     g_scrmgr_get = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     assert appfw.relative[0x5B54F38] == APPFW_SCRMGR_PTR
@@ -331,7 +335,8 @@ def build_pool_header(pool_h: Path):
         "G_SHUT_TYPE":  APPFW_GETTER_SHUT_TYPE,
         "G_FOCUS_MODE": APPFW_GETTER_FOCUS_MODE,
         "G_TEMP":       APPFW_GETTER_TEMP,
-        "G_REC_STATUS": APPFW_REC_STATUS_FN,
+        "G_REC_STATUS":  APPFW_REC_STATUS_FN,
+        "G_MEDIA_SLOTS": APPFW_GETTER_MEDIA_SLOTS,
     }
     g_words = {nm: struct.unpack("<5I", appfw.at(va, 20)) for nm, va in getters.items()}
     for nm, ws in g_words.items():
@@ -377,6 +382,7 @@ def build_pool_header(pool_h: Path):
         f"#define ML_NROWS                {len(ALIASES)}u",
         f"#define ML_NLABELS              {len(labels)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
+        f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
         f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
         f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
@@ -419,6 +425,7 @@ def build_pool_header(pool_h: Path):
         f"#define LIBSC_CCACHE            0x{LIBSC_CCACHE:x}UL",
         f"#define LIBSC_XFER              0x{LIBSC_XFER:x}UL",
         f"static const u32 ML_ALIASES[{len(ALIASES)}] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
+        f"static const u32 G_DLSYM[4]     = {{ {fmt_u32(g_dlsym)} }};",
         f"static const u32 G_INST[7]      = {{ {fmt_u32(g_inst)} }};",
         f"static const u32 G_MKTEXT[8]    = {{ {fmt_u32(g_mktext)} }};",
         f"static const u32 G_SC_ALLOC[4]  = {{ {fmt_u32(g_sc_alloc)} }};",
@@ -524,10 +531,13 @@ def build_sites(labels):
 def compile_and_test(td: Path, pool_h: Path):
     for fn in ("motion_lab_core.h", "motion_lab_neon.c", "motion_lab_block.c",
                "motion_lab_loader.c", "ux_toast_bus.h", "natv_card_bus.h",
-               "scope_dmm_yield.h", "test_motion_lab_v1.c"):
+               "scope_dmm_yield.h", "fsys_sd_common.h", "test_motion_lab_v1.c"):
         txt = _paths.find_file(fn).read_text(encoding="utf-8")
         audit_clean_and_zero_nvram(txt, fn)
         (td / fn).write_text(txt, encoding="utf-8", newline="\n")
+    blk_chk = (td / "motion_lab_block.c").read_text(encoding="utf-8")
+    assert "0x10000" not in blk_chk.replace("0x10000ULL", "").replace("0x10000UL", ""), "Broken x86_64 0x10000 O_DIRECTORY detected!"
+    assert "Fsys_Open" in blk_chk and "Fsys_FindFirst" in blk_chk and "ml_resolve_sd_drive_3tier" in blk_chk
     (td / "motion_lab_pool.h").write_text(pool_h.read_text(encoding="ascii"), encoding="ascii", newline="\n")
 
     (td / "ml_scalar_ref.c").write_text(

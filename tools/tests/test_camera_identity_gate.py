@@ -1886,7 +1886,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertIn((lv, des), specs, f"missing readback expectation for L{lv}:{des}")
 
         # Validate every entry strictly for structural clean-room schema, uniqueness & 64-hex SHA-256 digests
-        self.assertEqual(len(specs), 72, f"expected 72 designs (67 L36 + 5 L18), got {len(specs)}")
+        self.assertEqual(len(specs), 76, f"expected 76 designs (68 L36 + 8 L18), got {len(specs)}")
         base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "relptrs", "trees", "pointer_count", "tree_count"}
         opt_36_keys = {"libobj_hooks", "libobj_guards"}
         allowed_18_keys = {"level", "design", "library", "guards", "sites", "section_counts"}
@@ -2184,7 +2184,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertTrue(ok_syn18, f"72-design L18 self-consistency failed for {des}: {msg_syn18}")
                 verified_69 += 1
 
-        self.assertEqual(verified_69, 72)
+        self.assertEqual(verified_69, 76)
 
         # Real saved L36 midi_fiz_c2_v1 result cross-check (if present locally)
         real_midi = ct6_dir.parents[2] / "camera_private" / "CT6_20261226T182712Z_level36_run_midi_fiz_c2_v1" / "readcheck_result.txt"

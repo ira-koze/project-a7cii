@@ -144,8 +144,21 @@ struct ml_data {
     u32 eshut_fence_rejects;
     u64 rec[2u * ML_NLABELS];
 
-    /* Read-only DCIM directory scan buffer + path scratch (kept off pthread stack!) */
-    u8   dirent_buf[4096u];
+    /* Wave 49 Track 49E: Strict 0-NAND libInfraFsys.so SD state (<= 3 FDs hard cap!) */
+    u32   fsys_inited;
+    u32   fsys_avail;
+    u32   fsys_drv;
+    u32   open_fds;
+    u32   peak_open_fds;
+    u32   seq_scanned;
+    void *fsys_fn[14]; /* 0:Mount 1:Drv 2:FF 3:FN 4:Open 5:Close 6:Read 7:Write 8:Seek 9:Flush 10:FlushVol 11:Mkdir 12:Rename 13:Remove */
+
+    /* Read-only DCIM scan buffer unioned with Fsys_FindFirst 0xC80 ctx (STRICTLY off stack!) */
+    union {
+        u8 dirent_buf[4096u];
+        u8 fsys_find_ctx[ML_FSYS_FIND_CTX_BYTES];
+    } dir_io;
+    char dcim_root_buf[32u];
     char last_out_path[128u];
     char scan_paths[ML_MAX_FRAMES][128u];
     struct ml_stack_ws ws;
@@ -756,14 +769,41 @@ static u32 ml_eshut_restore(volatile struct ml_data *d, u32 show_toast) {
 }
 
 /* =========================================================================
- * Read-Only SD DCIM Scanner & Isolated /102MOTN/ Composite Writer (0 libc!)
+ * Strict 0-NAND Ver. 2.01 libInfraFsys.so SD Card I/O (<= 3 FDs Hard Cap!)
+ * POSIX fallback strictly ONLY when libInfraFsys.so is absent (host/QEMU),
+ * using exact AArch64 O_DIRECTORY = 0x4000 (NEVER x86_64 O_DIRECTORY/O_DIRECT!).
  * ========================================================================= */
+#define ML_AT_FDCWD       (-100L)
+#define ML_NR_MKDIRAT     34L
+#define ML_NR_UNLINKAT    35L
+#define ML_NR_RENAMEAT    38L
+#define ML_NR_OPENAT      56L
+#define ML_NR_CLOSE       57L
+#define ML_NR_GETDENTS64  61L
+#define ML_NR_READ        63L
+#define ML_NR_WRITE       64L
+#define ML_NR_FSYNC       82L
+
+#define ML_O_RDONLY       0x0000L
+#define ML_O_WRONLY       0x0001L
+#define ML_O_CREAT        0x0040L
+#define ML_O_TRUNC        0x0200L
+#define ML_O_DIRECTORY    0x4000L /* Exact Linux AArch64 ABI O_DIRECTORY! */
+#define ML_O_WR_NEW       (ML_O_WRONLY | ML_O_CREAT | ML_O_TRUNC)
+
 struct linux_dirent64 {
     u64 d_ino;
     i64 d_off;
     u16 d_reclen;
     u8  d_type;
     char d_name[1];
+};
+
+struct ml_sd_file {
+    void *fh;
+    int   fd;
+    u8    is_fsys;
+    u8    is_open;
 };
 
 static u32 ml_strlen(const char *s) {
@@ -784,6 +824,7 @@ static int ml_str_cmp(const char *a, const char *b) {
     return (int)(u8)*a - (int)(u8)*b;
 }
 
+__attribute__((noinline))
 static void ml_join_path(char *dst, u32 cap, const char *a, const char *b) {
     u32 p = 0u;
     for (u32 i = 0u; a[i] && p + 2u < cap; i++) dst[p++] = a[i];
@@ -792,21 +833,271 @@ static void ml_join_path(char *dst, u32 cap, const char *a, const char *b) {
     dst[p] = '\0';
 }
 
-/* Probe SD DCIM mount root: /mnt/sd0/DCIM -> /mnt/sd1/DCIM -> /mnt/sd/DCIM */
-static const char *ml_find_dcim_root(void) {
-    static const char cands[3][16] = {
-        "/mnt/sd0/DCIM",
-        "/mnt/sd1/DCIM",
-        "/mnt/sd/DCIM",
+/* Guarded dlsym: verifies BOTH APPFW_DLSYM prologue AND APPFW_DLSYM_GOT >= 0x10000ULL! */
+__attribute__((noinline))
+static void *ml_safe_dlsym(const char *sym) {
+    if (H.base < 0x10000ULL) return (void *)0;
+    if (!ml_prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return (void *)0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000ULL) return (void *)0;
+    return APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, sym);
+}
+
+static void *ml_plt_fallback(u64 plt_off, u64 got_off) {
+    return fsys_cmn_plt_fallback(H.base, ml_cetus_ready(), plt_off, got_off);
+}
+
+__attribute__((noinline))
+static void ml_fsys_init(volatile struct ml_data *d) {
+    if (d->fsys_inited && d->fsys_avail) return;
+    static const char syms_z[] =
+        "Fsys_GetMountDrives\0" "Fsys_GetDriveLetter\0" "Fsys_FindFirst\0"
+        "Fsys_FindNext\0"       "Fsys_Open\0"           "Fsys_Close\0"
+        "Fsys_Read\0"           "Fsys_Write\0"          "Fsys_Seek\0"
+        "Fsys_Flush\0"          "Fsys_FlushVolume\0"    "Fsys_Mkdir\0"
+        "Fsys_Rename\0"         "Fsys_Remove\0";
+    static const u32 plt_offs[14] = {
+        0u,
+        (u32)FSYS_V201_PLT_GET_DRV,
+        (u32)FSYS_V201_PLT_FIND_FIRST,
+        (u32)FSYS_V201_PLT_FIND_NEXT,
+        (u32)FSYS_V201_PLT_OPEN,
+        (u32)FSYS_V201_PLT_CLOSE,
+        (u32)FSYS_V201_PLT_READ,
+        (u32)FSYS_V201_PLT_WRITE,
+        (u32)FSYS_V201_PLT_SEEK,
+        0u,
+        0u,
+        (u32)FSYS_V201_PLT_MKDIR,
+        (u32)FSYS_V201_PLT_RENAME,
+        (u32)FSYS_V201_PLT_REMOVE,
     };
+    static const u32 got_offs[14] = {
+        0u,
+        (u32)FSYS_V201_GOT_GET_DRV,
+        (u32)FSYS_V201_GOT_FIND_FIRST,
+        (u32)FSYS_V201_GOT_FIND_NEXT,
+        (u32)FSYS_V201_GOT_OPEN,
+        (u32)FSYS_V201_GOT_CLOSE,
+        (u32)FSYS_V201_GOT_READ,
+        (u32)FSYS_V201_GOT_WRITE,
+        (u32)FSYS_V201_GOT_SEEK,
+        0u,
+        0u,
+        (u32)FSYS_V201_GOT_MKDIR,
+        (u32)FSYS_V201_GOT_RENAME,
+        (u32)FSYS_V201_GOT_REMOVE,
+    };
+    for (u32 i = 0u; i < 14u; i++) {
+        void *fn = ml_safe_dlsym(ml_zstr_nth(syms_z, i));
+        if (!fn && plt_offs[i] != 0u) fn = ml_plt_fallback((u64)plt_offs[i], (u64)got_offs[i]);
+        d->fsys_fn[i] = fn;
+    }
+    d->fsys_avail = (d->fsys_fn[1] && d->fsys_fn[2] && d->fsys_fn[3] &&
+                     d->fsys_fn[4] && d->fsys_fn[5] && d->fsys_fn[6] && d->fsys_fn[7] &&
+                     d->fsys_fn[11] && d->fsys_fn[12]) ? 1u : 0u;
+    if (d->fsys_avail) d->fsys_inited = 1u;
+}
+
+static int ml_fsys_probe_dcim_cb(char drv, void *ctx) {
+    volatile struct ml_data *d = (volatile struct ml_data *)ctx;
+    int (*ff)(const char *, u8, void *) = (int (*)(const char *, u8, void *))d->fsys_fn[2];
+    if (!ff) return 0;
+    u8 *fctx = (u8 *)d->dir_io.fsys_find_ctx;
+    ml_zero(fctx, ML_FSYS_FIND_CTX_BYTES);
+    char p[12];
+    if (!fsys_cmn_build_path(p, sizeof(p), drv, "DCIM", (const char *)0)) return 0;
+    if (ff(p, FSYS_CMN_ATTR_ALL, fctx) == 0 && (fctx[0x26u] & 0x10u) != 0u) return 1;
+    ml_zero(fctx, ML_FSYS_FIND_CTX_BYTES);
+    if (!fsys_cmn_build_path(p, sizeof(p), drv, "DCIM", "*")) return 0;
+    return (ff(p, FSYS_CMN_ATTR_ALL, fctx) == 0) ? 1 : 0;
+}
+
+__attribute__((noinline))
+static const char *ml_find_dcim_root(volatile struct ml_data *d) {
+    ml_fsys_init(d);
+    if (d->fsys_avail) {
+        const volatile u8 *slots = ml_prologue_ok(H.base, FSYS_V201_GETTER_MEDIA_SLOTS, G_MEDIA_SLOTS, 5u)
+                                 ? (const volatile u8 *)(H.base + FSYS_V201_MEDIA_SLOTS_OFF)
+                                 : (const volatile u8 *)0;
+        char drv = ml_resolve_sd_drive_3tier((ml_fsys_getdrv_fn_t)d->fsys_fn[1],
+                                             (ml_fsys_getmnt_fn_t)d->fsys_fn[0],
+                                             slots, ml_fsys_probe_dcim_cb, (void *)d);
+        d->fsys_drv = (u32)(u8)drv;
+        if (drv == '\0') return (const char *)0; /* FAIL CLOSED: 0 NAND, NEVER fallback to /mnt/sd*! */
+        if (!fsys_cmn_build_path((char *)d->dcim_root_buf, sizeof(d->dcim_root_buf), drv, "DCIM", (const char *)0)) {
+            return (const char *)0;
+        }
+        return (const char *)d->dcim_root_buf;
+    }
+    if (ml_cetus_ready()) return (const char *)0; /* Real camera without Fsys: fail closed! */
+    /* POSIX fallback strictly ONLY when libInfraFsys.so absent (host/QEMU), using AArch64 O_DIRECTORY=0x4000! */
+    static const char cands_z[] = "/mnt/sd/DCIM\0/mnt/sd0/DCIM\0/mnt/sd1/DCIM\0";
     for (u32 i = 0u; i < 3u; i++) {
-        i64 fd = ml_sc(56 /* openat */, -100, (i64)cands[i], 0x10000 /* O_RDONLY|O_DIRECTORY */, 0, 0, 0);
+        const char *c = ml_zstr_nth(cands_z, i);
+        i64 fd = ml_sc(ML_NR_OPENAT, ML_AT_FDCWD, (i64)c, ML_O_RDONLY | ML_O_DIRECTORY, 0, 0, 0);
         if (fd >= 0) {
-            (void)ml_sc(57 /* close */, fd, 0, 0, 0, 0, 0);
-            return cands[i];
+            (void)ml_sc(ML_NR_CLOSE, fd, 0, 0, 0, 0, 0);
+            ml_copy((void *)d->dcim_root_buf, c, ml_strlen(c) + 1u);
+            return (const char *)d->dcim_root_buf;
         }
     }
     return (const char *)0;
+}
+
+__attribute__((noinline))
+static int ml_sd_open_ex(volatile struct ml_data *d, const char *path, struct ml_sd_file *out,
+                         u32 fsys_fl, i64 posix_fl, i64 posix_mode) {
+    out->fh = (void *)0; out->fd = -1; out->is_fsys = 0u; out->is_open = 0u;
+    if (d->open_fds >= ML_MAX_OPEN_FDS) { d->err = ML_ERR_FD_LIMIT; return 0; }
+    if (d->fsys_avail) {
+        void *h = (void *)0;
+        if (((int (*)(const char *, void **, u32))d->fsys_fn[4])(path, &h, fsys_fl) != 0 || !h) return 0;
+        out->fh = h; out->is_fsys = 1u; out->is_open = 1u;
+    } else {
+        i64 fd = ml_sc(ML_NR_OPENAT, ML_AT_FDCWD, (i64)path, posix_fl, posix_mode, 0, 0);
+        if (fd < 0) return 0;
+        out->fd = (int)fd; out->is_open = 1u;
+    }
+    u32 cur = __atomic_add_fetch(&d->open_fds, 1u, __ATOMIC_RELAXED);
+    if (cur > d->peak_open_fds) d->peak_open_fds = cur;
+    return 1;
+}
+
+__attribute__((noinline))
+static void ml_sd_close(volatile struct ml_data *d, struct ml_sd_file *f) {
+    if (!f || !f->is_open) return;
+    if (f->is_fsys) (void)((int (*)(void *))d->fsys_fn[5])(f->fh);
+    else            (void)ml_sc(ML_NR_CLOSE, f->fd, 0, 0, 0, 0, 0);
+    f->fh = (void *)0; f->fd = -1; f->is_open = 0u;
+    if (d->open_fds > 0u) __atomic_sub_fetch(&d->open_fds, 1u, __ATOMIC_RELAXED);
+}
+
+static void ml_sd_mkdir(volatile struct ml_data *d, const char *dir_path) {
+    if (d->fsys_avail) {
+        if (d->fsys_fn[11]) (void)((int (*)(const char *))d->fsys_fn[11])(dir_path);
+    } else {
+        (void)ml_sc(ML_NR_MKDIRAT, ML_AT_FDCWD, (i64)dir_path, 0755, 0, 0, 0);
+    }
+}
+
+static void ml_sd_remove(volatile struct ml_data *d, const char *path) {
+    if (d->fsys_avail) {
+        if (d->fsys_fn[13]) (void)((int (*)(const char *))d->fsys_fn[13])(path);
+    } else {
+        (void)ml_sc(ML_NR_UNLINKAT, ML_AT_FDCWD, (i64)path, 0, 0, 0, 0);
+    }
+}
+
+static void ml_sd_flush(volatile struct ml_data *d, struct ml_sd_file *f) {
+    if (!f || !f->is_open) return;
+    if (f->is_fsys) { if (d->fsys_fn[9]) (void)((int (*)(void *))d->fsys_fn[9])(f->fh); }
+    else            (void)ml_sc(ML_NR_FSYNC, f->fd, 0, 0, 0, 0, 0);
+}
+
+static void ml_sd_flush_vol(volatile struct ml_data *d, const char *dir_path) {
+    if (d->fsys_avail) {
+        if (d->fsys_fn[10] && d->fsys_drv != 0u) (void)((int (*)(char))d->fsys_fn[10])((char)d->fsys_drv);
+        return;
+    }
+    if (!dir_path) return;
+    i64 dfd = ml_sc(ML_NR_OPENAT, ML_AT_FDCWD, (i64)dir_path, ML_O_RDONLY | ML_O_DIRECTORY, 0, 0, 0);
+    if (dfd >= 0) {
+        (void)ml_sc(ML_NR_FSYNC, dfd, 0, 0, 0, 0, 0);
+        (void)ml_sc(ML_NR_CLOSE, dfd, 0, 0, 0, 0, 0);
+    }
+}
+
+/* CRITICAL Ver. 2.01 contract: Fsys_Rename takes BASENAME ONLY as arg 2 & fails EEXIST if dst exists! */
+static int ml_sd_rename_atomic(volatile struct ml_data *d, const char *tmp_full, const char *dst_full) {
+    if (d->fsys_avail) {
+        const char *base = ml_fsys_basename_only(dst_full);
+        if (!base) return 0;
+        ml_sd_remove(d, dst_full);
+        return (((int (*)(const char *, const char *))d->fsys_fn[12])(tmp_full, base) == 0) ? 1 : 0;
+    }
+    return (ml_sc(ML_NR_RENAMEAT, ML_AT_FDCWD, (i64)tmp_full, ML_AT_FDCWD, (i64)dst_full, 0, 0) == 0) ? 1 : 0;
+}
+
+typedef void (*ml_dir_cb_t)(volatile struct ml_data *d, const char *name, u8 is_dir, void *ctx);
+
+__attribute__((noinline))
+static void ml_sd_foreach_dir(volatile struct ml_data *d, const char *dir_path, ml_dir_cb_t cb, void *ctx) {
+    if (!dir_path || !cb) return;
+    if (d->fsys_avail) {
+        char pat[112];
+        ml_join_path(pat, sizeof(pat), dir_path, "*");
+        u8 *fctx = (u8 *)d->dir_io.fsys_find_ctx;
+        ml_zero(fctx, ML_FSYS_FIND_CTX_BYTES);
+        if (((int (*)(const char *, u8, void *))d->fsys_fn[2])(pat, FSYS_CMN_ATTR_ALL, fctx) == 0) {
+            for (u32 g = 0u; g < 4096u; g++) {
+                const char *nm = *(const char * const *)(const void *)(fctx + 0x00u);
+                u8 is_dir = ((fctx[0x26u] & 0x10u) != 0u) ? 1u : 0u;
+                if (nm && nm[0] != '\0') cb(d, nm, is_dir, ctx);
+                if (((int (*)(void *))d->fsys_fn[3])(fctx) != 0) break;
+            }
+        }
+        return;
+    }
+    i64 fd = ml_sc(ML_NR_OPENAT, ML_AT_FDCWD, (i64)dir_path, ML_O_RDONLY | ML_O_DIRECTORY, 0, 0, 0);
+    if (fd < 0) return;
+    for (;;) {
+        i64 nr = ml_sc(ML_NR_GETDENTS64, fd, (i64)d->dir_io.dirent_buf, 4096, 0, 0, 0);
+        if (nr <= 0) break;
+        i64 pos = 0;
+        while (pos < nr) {
+            const struct linux_dirent64 *de = (const struct linux_dirent64 *)((const u8 *)d->dir_io.dirent_buf + pos);
+            cb(d, de->d_name, (de->d_type == 4u) ? 1u : 0u, ctx);
+            if (de->d_reclen == 0u) break;
+            pos += de->d_reclen;
+        }
+    }
+    (void)ml_sc(ML_NR_CLOSE, fd, 0, 0, 0, 0, 0);
+}
+
+static void ml_cb_scan_motn(volatile struct ml_data *d, const char *nm, u8 is_dir, void *ctx) {
+    (void)is_dir; (void)ctx;
+    u32 v = 0u;
+    if (ml_parse_motn_seq(nm, &v) && v > d->out_seq) d->out_seq = v;
+}
+
+static void ml_init_seq_from_sd(volatile struct ml_data *d, const char *dcim_root) {
+    if (!dcim_root || d->seq_scanned != 0u) return;
+    char out_dir[96];
+    ml_join_path(out_dir, sizeof(out_dir), dcim_root, ML_OUT_DIR_NAME);
+    ml_sd_foreach_dir(d, out_dir, ml_cb_scan_motn, (void *)0);
+    d->seq_scanned = 1u;
+}
+
+struct ml_best_sub_ctx { char best_sub[32]; };
+static void ml_cb_pick_best_sub(volatile struct ml_data *d, const char *nm, u8 is_dir, void *ctx) {
+    (void)d; (void)is_dir;
+    struct ml_best_sub_ctx *c = (struct ml_best_sub_ctx *)ctx;
+    if (ml_is_excluded_dcim_dir(nm)) return;
+    if (c->best_sub[0] == '\0' || ml_str_cmp(nm, c->best_sub) > 0) {
+        u32 k = 0u;
+        while (nm[k] && k < 31u) { c->best_sub[k] = nm[k]; k++; }
+        c->best_sub[k] = '\0';
+    }
+}
+
+struct ml_jpg_scan_ctx { const char *sub_path; u32 max_n; u32 cnt; };
+static void ml_cb_collect_jpg(volatile struct ml_data *d, const char *nm, u8 is_dir, void *ctx) {
+    struct ml_jpg_scan_ctx *c = (struct ml_jpg_scan_ctx *)ctx;
+    if (is_dir || !ml_is_jpg_name(nm)) return;
+    char full[128];
+    ml_join_path(full, 128u, c->sub_path, nm);
+    if (c->cnt < c->max_n) {
+        ml_copy((void *)d->scan_paths[c->cnt], full, 128u);
+        c->cnt++;
+    } else {
+        u32 min_i = 0u;
+        for (u32 i = 1u; i < c->cnt; i++) {
+            if (ml_str_cmp((const char *)d->scan_paths[i], (const char *)d->scan_paths[min_i]) < 0) min_i = i;
+        }
+        if (ml_str_cmp(full, (const char *)d->scan_paths[min_i]) > 0) {
+            ml_copy((void *)d->scan_paths[min_i], full, 128u);
+        }
+    }
 }
 
 /* Scan the newest N .JPG files from <dcim>/<folder>/ (excluding 102MOTN!), read-only! */
@@ -814,91 +1105,50 @@ static u32 ml_scan_latest_dcim_jpegs(volatile struct ml_data *d, const char *dci
     if (!dcim_root || max_n == 0u) return 0u;
     if (max_n > ML_MAX_FRAMES) max_n = ML_MAX_FRAMES;
 
-    /* Find lexicographically latest DCIM subfolder != 102MOTN */
-    i64 dfd = ml_sc(56, -100, (i64)dcim_root, 0x10000, 0, 0, 0);
-    if (dfd < 0) return 0u;
-    char best_sub[32];
-    best_sub[0] = '\0';
-    for (;;) {
-        i64 nr = ml_sc(61 /* getdents64 */, dfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
-        if (nr <= 0) break;
-        i64 pos = 0;
-        while (pos < nr) {
-            const struct linux_dirent64 *de = (const struct linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
-            const char *nm = de->d_name;
-            if (nm[0] >= '1' && nm[0] <= '9' && ml_str_cmp(nm, ML_OUT_DIR_NAME) != 0) {
-                if (best_sub[0] == '\0' || ml_str_cmp(nm, best_sub) > 0) {
-                    u32 k = 0u;
-                    while (nm[k] && k < 31u) { best_sub[k] = nm[k]; k++; }
-                    best_sub[k] = '\0';
-                }
-            }
-            if (de->d_reclen == 0u) break;
-            pos += de->d_reclen;
-        }
-    }
-    (void)ml_sc(57, dfd, 0, 0, 0, 0, 0);
-    if (best_sub[0] == '\0') return 0u;
+    struct ml_best_sub_ctx bctx;
+    bctx.best_sub[0] = '\0';
+    ml_sd_foreach_dir(d, dcim_root, ml_cb_pick_best_sub, &bctx);
+    if (bctx.best_sub[0] == '\0') return 0u;
 
     char sub_path[96];
-    ml_join_path(sub_path, 96u, dcim_root, best_sub);
-    i64 sfd = ml_sc(56, -100, (i64)sub_path, 0x10000, 0, 0, 0);
-    if (sfd < 0) return 0u;
-
-    /* Keep top max_n lexicographically newest .JPG filenames (originals never modified!) */
-    u32 cnt = 0u;
-    for (;;) {
-        i64 nr = ml_sc(61, sfd, (i64)d->dirent_buf, 4096, 0, 0, 0);
-        if (nr <= 0) break;
-        i64 pos = 0;
-        while (pos < nr) {
-            const struct linux_dirent64 *de = (const struct linux_dirent64 *)((const u8 *)d->dirent_buf + pos);
-            if (ml_is_jpg_name(de->d_name)) {
-                char full[128];
-                ml_join_path(full, 128u, sub_path, de->d_name);
-                if (cnt < max_n) {
-                    ml_copy((void *)d->scan_paths[cnt], full, 128u);
-                    cnt++;
-                } else {
-                    /* Replace lexicographically smallest entry if full > smallest */
-                    u32 min_i = 0u;
-                    for (u32 i = 1u; i < cnt; i++) {
-                        if (ml_str_cmp((const char *)d->scan_paths[i], (const char *)d->scan_paths[min_i]) < 0) min_i = i;
-                    }
-                    if (ml_str_cmp(full, (const char *)d->scan_paths[min_i]) > 0) {
-                        ml_copy((void *)d->scan_paths[min_i], full, 128u);
-                    }
-                }
-            }
-            if (de->d_reclen == 0u) break;
-            pos += de->d_reclen;
-        }
-    }
-    (void)ml_sc(57, sfd, 0, 0, 0, 0, 0);
-    return cnt;
+    ml_join_path(sub_path, 96u, dcim_root, bctx.best_sub);
+    struct ml_jpg_scan_ctx jctx = { sub_path, max_n, 0u };
+    ml_sd_foreach_dir(d, sub_path, ml_cb_collect_jpg, &jctx);
+    return jctx.cnt;
 }
 
-static u32 ml_read_file_into(const char *path, u8 *buf, u32 cap) {
-    i64 fd = ml_sc(56, -100, (i64)path, 0 /* O_RDONLY */, 0, 0, 0);
-    if (fd < 0) return 0u;
+__attribute__((noinline))
+static u32 ml_read_file_into(volatile struct ml_data *d, const char *path, u8 *buf, u32 cap) {
+    struct ml_sd_file sf;
+    if (!ml_sd_open_ex(d, path, &sf, FSYS_CMN_O_RDONLY, ML_O_RDONLY, 0)) return 0u;
     u32 tot = 0u;
     while (tot < cap) {
-        i64 r = ml_sc(63 /* read */, fd, (i64)(buf + tot), (i64)(cap - tot), 0, 0, 0);
-        if (r <= 0) break;
-        tot += (u32)r;
+        u32 rem = cap - tot;
+        if (sf.is_fsys) {
+            int chunk = (rem > ML_FSYS_CHUNK_MAX) ? (int)ML_FSYS_CHUNK_MAX : (int)rem;
+            int r = ((int (*)(void *, void *, int))d->fsys_fn[6])(sf.fh, buf + tot, chunk);
+            if (r <= 0) break;
+            tot += (u32)r;
+        } else {
+            i64 r = ml_sc(ML_NR_READ, sf.fd, (i64)(buf + tot), (i64)rem, 0, 0, 0);
+            if (r <= 0) break;
+            tot += (u32)r;
+        }
     }
-    (void)ml_sc(57, fd, 0, 0, 0, 0, 0);
+    ml_sd_close(d, &sf);
     return tot;
 }
 
+__attribute__((noinline))
 static int ml_write_motn_jpeg(volatile struct ml_data *d, const char *dcim_root, const u8 *buf, u32 len) {
     char out_dir[96];
     ml_join_path(out_dir, 96u, dcim_root, ML_OUT_DIR_NAME);
-    (void)ml_sc(34 /* mkdirat */, -100, (i64)out_dir, 0755, 0, 0, 0);
+    ml_sd_mkdir(d, dcim_root);
+    ml_sd_mkdir(d, out_dir);
 
     d->out_seq++;
     u32 seq = d->out_seq % 10000u;
-    char fname[16];
+    char fname[16], tname[16];
     fname[0] = 'M'; fname[1] = 'O'; fname[2] = 'T'; fname[3] = 'N';
     fname[4] = (char)('0' + ((seq / 1000u) % 10u));
     fname[5] = (char)('0' + ((seq / 100u)  % 10u));
@@ -906,22 +1156,43 @@ static int ml_write_motn_jpeg(volatile struct ml_data *d, const char *dcim_root,
     fname[7] = (char)('0' + (seq % 10u));
     fname[8] = '.'; fname[9] = 'J'; fname[10] = 'P'; fname[11] = 'G'; fname[12] = '\0';
 
-    char fpath[128];
+    ml_copy(tname, fname, 13u);
+    tname[9] = 'T'; tname[10] = 'M'; tname[11] = 'P';
+
+    char fpath[128], tpath[128];
     ml_join_path(fpath, 128u, out_dir, fname);
-    i64 fd = ml_sc(56, -100, (i64)fpath, 0x241 /* WRONLY|CREAT|TRUNC */, 0644, 0, 0);
-    if (fd < 0) return 0;
+    ml_join_path(tpath, 128u, out_dir, tname);
+
+    struct ml_sd_file sf;
+    if (!ml_sd_open_ex(d, tpath, &sf, FSYS_CMN_O_WR_NEW, ML_O_WR_NEW, 0644)) return 0;
     u32 off = 0u;
     int ok = 1;
     while (off < len) {
-        i64 w = ml_sc(64 /* write */, fd, (i64)(buf + off), (i64)(len - off), 0, 0, 0);
-        if (w <= 0) { ok = 0; break; }
-        off += (u32)w;
+        u32 rem = len - off;
+        if (sf.is_fsys) {
+            int chunk = (rem > ML_FSYS_CHUNK_MAX) ? (int)ML_FSYS_CHUNK_MAX : (int)rem;
+            int w = ((int (*)(void *, const void *, int))d->fsys_fn[7])(sf.fh, buf + off, chunk);
+            if (w <= 0) { ok = 0; break; }
+            off += (u32)w;
+        } else {
+            i64 w = ml_sc(ML_NR_WRITE, sf.fd, (i64)(buf + off), (i64)rem, 0, 0, 0);
+            if (w <= 0) { ok = 0; break; }
+            off += (u32)w;
+        }
     }
-    if (ok) (void)ml_sc(82 /* fsync */, fd, 0, 0, 0, 0, 0);
-    (void)ml_sc(57, fd, 0, 0, 0, 0, 0);
+    if (ok) ml_sd_flush(d, &sf);
+    ml_sd_close(d, &sf);
     if (ok) {
-        ml_copy((void *)d->last_out_path, fpath, 128u);
-        d->last_out_bytes = len;
+        if (!ml_sd_rename_atomic(d, tpath, fpath)) {
+            ml_sd_remove(d, tpath);
+            ok = 0;
+        } else {
+            ml_sd_flush_vol(d, out_dir);
+            ml_copy((void *)d->last_out_path, fpath, 128u);
+            d->last_out_bytes = len;
+        }
+    } else {
+        ml_sd_remove(d, tpath);
     }
     return ok;
 }
@@ -966,40 +1237,48 @@ static void ml_run_smooth_reflection(volatile struct ml_data *d, u32 n_frames) {
         }
     }
 
-    /* 2. Scan captured JPEGs from /mnt/sd0/DCIM/ (read-only!) & NEON-stack in anonymous mmap scratch */
+    /* 2. Scan captured JPEGs via 0-NAND libInfraFsys.so (read-only!) & NEON-stack in anonymous mmap scratch */
     if (!d->cancel_req && !d->shutdown && cap_ok > 0u) {
-        const char *dcim = ml_find_dcim_root();
-        u32 found = ml_scan_latest_dcim_jpegs(d, dcim, n_frames);
-        if (found > 0u) {
-            const u64 io_cap = 16ULL * 1024ULL * 1024ULL;
-            u8 *io_buf = (u8 *)ml_anon_mmap(d, io_cap);
-            if (io_buf) {
-                u32 first_len = ml_read_file_into((const char *)d->scan_paths[0], io_buf, (u32)io_cap);
-                if (first_len > 0u && ml_jpeg_parse_header((struct ml_jpeg_dec *)&d->ws.dec, io_buf, first_len) == ML_OK) {
-                    u32 w = d->ws.dec.width, h = d->ws.dec.height;
-                    u64 ws_sz = ml_stack_ws_bytes(w, h);
-                    void *ws_mem = ml_anon_mmap(d, ws_sz);
-                    if (ws_mem) {
-                        if (ml_stack_ws_init((struct ml_stack_ws *)&d->ws, ws_mem, ws_sz, w, h, found) == ML_OK) {
-                            (void)ml_stack_add_jpeg((struct ml_stack_ws *)&d->ws, io_buf, first_len);
-                            for (u32 i = 1u; i < found && !d->cancel_req && !d->shutdown; i++) {
-                                u32 fl = ml_read_file_into((const char *)d->scan_paths[i], io_buf, (u32)io_cap);
-                                if (fl > 0u) (void)ml_stack_add_jpeg((struct ml_stack_ws *)&d->ws, io_buf, fl);
-                            }
-                            u32 out_len = 0u;
-                            if (!d->cancel_req && !d->shutdown &&
-                                ml_stack_finish_jpeg((struct ml_stack_ws *)&d->ws, 92u, io_buf, (u32)io_cap, &out_len) == ML_OK) {
-                                if (ml_write_motn_jpeg(d, dcim, io_buf, out_len)) {
-                                    d->smooth_done++;
-                                    ml_toast("Motion Lab: 102MOTN Saved", UX_ACCENT_TEAL, 2000u);
+        const char *dcim = ml_find_dcim_root(d);
+        if (!dcim) {
+            d->err = ML_ERR_NO_SD;
+            d->hud.last_err = ML_ERR_NO_SD;
+            d->smooth_abort++;
+            ml_toast("Motion Lab: No SD Card", UX_ACCENT_WARN, 2000u);
+        } else {
+            ml_init_seq_from_sd(d, dcim);
+            u32 found = ml_scan_latest_dcim_jpegs(d, dcim, n_frames);
+            if (found > 0u) {
+                const u64 io_cap = 16ULL * 1024ULL * 1024ULL;
+                u8 *io_buf = (u8 *)ml_anon_mmap(d, io_cap);
+                if (io_buf) {
+                    u32 first_len = ml_read_file_into(d, (const char *)d->scan_paths[0], io_buf, (u32)io_cap);
+                    if (first_len > 0u && ml_jpeg_parse_header((struct ml_jpeg_dec *)&d->ws.dec, io_buf, first_len) == ML_OK) {
+                        u32 w = d->ws.dec.width, h = d->ws.dec.height;
+                        u64 ws_sz = ml_stack_ws_bytes(w, h);
+                        void *ws_mem = ml_anon_mmap(d, ws_sz);
+                        if (ws_mem) {
+                            if (ml_stack_ws_init((struct ml_stack_ws *)&d->ws, ws_mem, ws_sz, w, h, found) == ML_OK) {
+                                (void)ml_stack_add_jpeg((struct ml_stack_ws *)&d->ws, io_buf, first_len);
+                                for (u32 i = 1u; i < found && !d->cancel_req && !d->shutdown; i++) {
+                                    u32 fl = ml_read_file_into(d, (const char *)d->scan_paths[i], io_buf, (u32)io_cap);
+                                    if (fl > 0u) (void)ml_stack_add_jpeg((struct ml_stack_ws *)&d->ws, io_buf, fl);
+                                }
+                                u32 out_len = 0u;
+                                if (!d->cancel_req && !d->shutdown &&
+                                    ml_stack_finish_jpeg((struct ml_stack_ws *)&d->ws, 92u, io_buf, (u32)io_cap, &out_len) == ML_OK) {
+                                    if (ml_write_motn_jpeg(d, dcim, io_buf, out_len)) {
+                                        d->smooth_done++;
+                                        ml_toast("Motion Lab: 102MOTN Saved", UX_ACCENT_TEAL, 2000u);
+                                    }
                                 }
                             }
+                            /* ALWAYS unmap scratch on finish (0 leak!) */
+                            ml_anon_munmap(d, ws_mem, ws_sz);
                         }
-                        /* ALWAYS unmap scratch on finish (0 leak!) */
-                        ml_anon_munmap(d, ws_mem, ws_sz);
                     }
+                    ml_anon_munmap(d, io_buf, io_cap);
                 }
-                ml_anon_munmap(d, io_buf, io_cap);
             }
         }
     } else {

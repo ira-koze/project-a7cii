@@ -50,6 +50,11 @@ static u32 g_stub_pcm_mode   = 0u;     /* 0=silence, 1=in-phase -12dB, 2=inverte
 static int g_stub_cp_ok      = 0;
 static u32 g_stub_cp_ll = 0u, g_stub_cp_lr = 0u, g_stub_cp_pl = 0u, g_stub_cp_pr = 0u;
 static aud_smpte_tc_t g_stub_tc = { 1u, 0u, 0u, 0u, (au_u8)AUD_FPS_23976, 0u, { 0u, 0u } };
+static int g_stub_btab_loaded     = 0;
+static u32 g_stub_btab_dsp_mode   = 0u;
+static u32 g_stub_btab_writes     = 0u;
+static u32 g_stub_btab_lim_slots  = 0u;
+static u32 g_stub_btab_slots_proc = 0u;
 
 volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
     (void)appfw_base;
@@ -121,6 +126,23 @@ int audio_host_export_cal_wav(aud_scratch_t *sc) {
 int audio_host_export_ltc_wav(aud_scratch_t *sc, const aud_smpte_tc_t *start_tc, u32 seq) {
     (void)sc; (void)start_tc; (void)seq;
     g_stub_ltc_ok++;
+    return 1;
+}
+
+int audio_host_btab_set_dsp(u32 new_mode, u32 *out_lim_slots, u32 *out_slots_proc) {
+    if (!g_stub_btab_loaded || new_mode > BTAB_DSP_MODE_MAX) return 0;
+    g_stub_btab_dsp_mode = new_mode;
+    g_stub_btab_writes++;
+    if (out_lim_slots)  *out_lim_slots  = g_stub_btab_lim_slots;
+    if (out_slots_proc) *out_slots_proc = g_stub_btab_slots_proc;
+    return 1;
+}
+
+int audio_host_btab_poll_ro(u32 *out_dsp_mode, u32 *out_lim_slots, u32 *out_slots_proc) {
+    if (!g_stub_btab_loaded) return 0;
+    if (out_dsp_mode)   *out_dsp_mode   = g_stub_btab_dsp_mode;
+    if (out_lim_slots)  *out_lim_slots  = g_stub_btab_lim_slots;
+    if (out_slots_proc) *out_slots_proc = g_stub_btab_slots_proc;
     return 1;
 }
 
@@ -893,6 +915,136 @@ int main(int argc, char **argv) {
     test_cal_1khz_tone_wav();
     test_smpte_ltc_80bit_and_modulation();
     test_worker_lifecycle_menusafe_and_osd();
+    /* Wave 49 Track 49D: Real-Time Safety Track (-12 dB Ch 2) + Soft-Knee Peak Limiter Bridge Tests */
+    {
+        memset(&g_audio_host_data, 0, sizeof(g_audio_host_data));
+        memset(&g_host_ux_bus, 0, sizeof(g_host_ux_bus));
+        memset(&g_aud_natv_bus, 0, sizeof(g_aud_natv_bus));
+        g_aud_natv_bus_ptr     = &g_aud_natv_bus;
+        g_stub_sysmode         = 3u;
+        g_stub_rec_status      = 0u;
+        g_stub_sid             = 0u;
+        g_stub_btab_loaded     = 0;
+        g_stub_btab_dsp_mode   = 0u;
+        g_stub_btab_writes     = 0u;
+        g_stub_btab_lim_slots  = 7u;
+        g_stub_btab_slots_proc = 42u;
+
+        /* 1. Strictly fail-closed when avcam_bt_audio_c2_v1 is NOT loaded! */
+        audio_set((u32)AUD_MODE_SAFETY_LIM);
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Row 6 commit returns 1 on fail-closed");
+        CHECK(g_stub_btab_writes == 0u && g_audio_host_data.safety_dsp_mode == 0u &&
+              g_audio_host_data.btab_linked == 0u && g_audio_host_data.mode == 0u && audio_get() == 0u,
+              "Fail-closed: 0 writes & mode stays 0 when avcam_bt_audio absent");
+        CHECK(strcmp(g_stub_last_toast, "LOAD AVCAM AUDIO FIRST") == 0,
+              "Fail-closed emits exact toast 'LOAD AVCAM AUDIO FIRST'");
+        CHECK(g_aud_natv_bus.pills[0].seq == 0u && g_aud_natv_bus.card.seq == 0u,
+              "Fail-closed publishes zero NATV pill/card");
+
+        /* 2. Live cycling 0 -> 1 -> 2 -> 3 -> 0 when avcam_bt_audio BTAB+BDSP is loaded! */
+        g_stub_btab_loaded = 1;
+        aud_scratch_t *sc = alloc_scratch_anon(&g_audio_host_data);
+        aud_meter_state_t local_m;
+        aud_meter_init(&local_m);
+        aud_scope_init(&sc->scope);
+        g_audio_host_data.scratch_ptr = (u64)(uintptr_t)sc;
+        long pcm_fd = -1;
+
+        /* Click 1 -> Mode 1 (Safety -12 dB Ch 2 Backup) */
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Row 6 click #1 -> Safe -12dB");
+        CHECK(g_stub_btab_dsp_mode == BTAB_DSP_SAFETY_12 && g_audio_host_data.safety_dsp_mode == BTAB_DSP_SAFETY_12 &&
+              g_audio_host_data.btab_linked == 1u && g_audio_host_data.dsp_lim_slots == 7u &&
+              g_audio_host_data.dsp_slots_proc == 42u && audio_get() == 0u,
+              "Click #1 arms BTAB_DSP_SAFETY_12, mirrors BDSP telemetry, keeps radio unlatched!");
+        CHECK(strcmp(g_stub_last_toast, "SAFE -12DB CH2 BACKUP ON") == 0, "Toast #1: SAFE -12DB CH2 BACKUP ON");
+        CHECK(g_aud_natv_bus.card.seq == 0u && g_aud_natv_bus.pills[0].seq > 0u &&
+              strcmp(g_aud_natv_bus.pills[0].text, "SAFE -12DB") == 0,
+              "Standalone Safety mode shows crisp SAFE -12DB corner pill & 0 bottom card");
+        static au_u16 sfb[AUD_OUT_W * AUD_OUT_H];
+        memset(sfb, 0, sizeof(sfb));
+        CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "Standalone Safety worker step runs cleanly");
+        CHECK(audio_render_offbitmap(sfb, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 0u,
+              "Standalone Safety mode leaves 0 px OffBitmap clutter");
+
+        /* Click 2 -> Mode 2 (Peak Limiter -3 dB) */
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Row 6 click #2 -> Limiter -3dB");
+        CHECK(g_stub_btab_dsp_mode == BTAB_DSP_LIMITER && g_audio_host_data.safety_dsp_mode == BTAB_DSP_LIMITER &&
+              strcmp(g_stub_last_toast, "PEAK LIMITER -3DB ON") == 0 &&
+              strcmp(g_aud_natv_bus.pills[0].text, "LIM -3DB") == 0,
+              "Click #2 arms BTAB_DSP_LIMITER + LIM -3DB pill");
+
+        /* Click 3 -> Mode 3 (Safety -12 dB + Limiter -3 dB) */
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Row 6 click #3 -> Safe + Lim");
+        CHECK(g_stub_btab_dsp_mode == BTAB_DSP_SAFE_LIM && g_audio_host_data.safety_dsp_mode == BTAB_DSP_SAFE_LIM &&
+              strcmp(g_stub_last_toast, "SAFE -12DB + LIM -3DB ON") == 0 &&
+              strcmp(g_aud_natv_bus.pills[0].text, "SAFE+LIM") == 0,
+              "Click #3 arms BTAB_DSP_SAFE_LIM + SAFE+LIM pill");
+
+        /* Click 4 -> Mode 0 (Off) */
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Row 6 click #4 -> DSP Off");
+        CHECK(g_stub_btab_dsp_mode == BTAB_DSP_OFF && g_audio_host_data.safety_dsp_mode == BTAB_DSP_OFF &&
+              strcmp(g_stub_last_toast, "SAFETY / LIMITER * OFF") == 0 &&
+              g_aud_natv_bus.pills[0].seq == 0u && audio_worker_step(sc, &local_m, &pcm_fd) == 0,
+              "Click #4 disarms DSP, clears NATV pill, and exits standalone worker");
+
+        /* 3. Combined with Active VU Meter + OffBitmap Badge (0 px Sony bottom-bar overlap!) */
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_VU_PEAK]) == 1u, "Enable Mode 1 (VU + Peak)");
+        g_stub_pcm_mode = 1u;
+        CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "VU step without safety badge");
+        g_aud_natv_bus_ptr = NULL;
+        memset(sfb, 0, sizeof(sfb));
+        CHECK(audio_render_offbitmap(sfb, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "VU fallback render (dsp=0)");
+        u32 px_no_badge = 0u;
+        for (u32 i = 0u; i < AUD_OUT_W * AUD_OUT_H; ++i) if (sfb[i] != 0u) px_no_badge++;
+
+        g_aud_natv_bus_ptr = &g_aud_natv_bus;
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Arm Safety -12dB while VU Mode 1 active");
+        CHECK(audio_get() == (u32)AUD_MODE_VU_PEAK && g_audio_host_data.mode == (u32)AUD_MODE_VU_PEAK &&
+              g_audio_host_data.safety_dsp_mode == BTAB_DSP_SAFETY_12,
+              "Arming Safety while VU active preserves Mode 1 radio & mode");
+        CHECK(audio_worker_step(sc, &local_m, &pcm_fd) == 1, "VU step with safety badge");
+        CHECK(strcmp(g_aud_natv_bus.pills[0].text, "VU * SAFE") == 0 &&
+              strcmp(g_aud_natv_bus.card.title, "PRO AUDIO * VU * SAFE -12DB") == 0,
+              "Combined VU + Safety updates NATV pill ('VU * SAFE') and strip title!");
+
+        g_aud_natv_bus_ptr = NULL;
+        memset(sfb, 0, sizeof(sfb));
+        CHECK(audio_render_offbitmap(sfb, AUD_OUT_W, AUD_OUT_H, AUD_OUT_W, 1u, 3u) == 1u, "VU fallback render (dsp=1)");
+        u32 px_with_badge = 0u, badge_bot_ov = 0u, badge_cyan = 0u;
+        for (u32 y = 0u; y < AUD_OUT_H; ++y) {
+            for (u32 x = 0u; x < AUD_OUT_W; ++x) {
+                au_u16 p = sfb[y * AUD_OUT_W + x];
+                if (p != 0u) {
+                    px_with_badge++;
+                    if (y >= AUD_SONY_BOT_BAR_Y) badge_bot_ov++;
+                    if (p == 0x3CFFu) badge_cyan++;
+                }
+            }
+        }
+        CHECK(badge_bot_ov == 0u && badge_cyan >= 60u && px_with_badge == px_no_badge,
+              "VU OffBitmap SAFE -12DB badge renders crisp cyan glyphs strictly above y=432 (0 px overlap)");
+
+        /* 4. Row 0 (Off) cleanly disarms BTAB.dsp_mode back to 0! */
+        g_aud_natv_bus_ptr = &g_aud_natv_bus;
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_OFF]) == 1u, "Row 0 (Off) disarms both VU and Safety DSP");
+        CHECK(g_stub_btab_dsp_mode == BTAB_DSP_OFF && g_audio_host_data.safety_dsp_mode == BTAB_DSP_OFF &&
+              g_audio_host_data.btab_linked == 0u && g_aud_natv_bus.pills[0].seq == 0u,
+              "Row 0 (Off) zeroes BTAB.dsp_mode=0 & clears NATV pill/card");
+
+        /* 5. 1 Hz BDSP unload detection (avcam_bt_audio L20 put-back while Safety active!) */
+        CHECK(audio_commit(AUDIO_ALIASES[AUD_MODE_SAFETY_LIM]) == 1u, "Re-arm standalone Safety -12dB");
+        CHECK(g_audio_host_data.safety_dsp_mode == BTAB_DSP_SAFETY_12, "Standalone Safety re-armed");
+        g_stub_btab_loaded = 0; /* simulate L20 put-back clearing BTAB+BDSP */
+        int exited = 0;
+        for (u32 t = 0u; t < 12u; ++t) {
+            if (audio_worker_step(sc, &local_m, &pcm_fd) == 0) { exited = 1; break; }
+        }
+        CHECK(exited == 1 && g_audio_host_data.safety_dsp_mode == 0u && g_audio_host_data.btab_linked == 0u,
+              "1 Hz BDSP poll detects L20 unload & exits standalone Safety worker cleanly!");
+        g_audio_host_data.scratch_ptr = 0ULL;
+        free_scratch_anon(&g_audio_host_data, sc);
+        CHECK(g_audio_host_data.mmap_live == 0u, "mmap_live == 0 after Safety Audio test teardown");
+    }
 
     if (argc == 3 && strcmp(argv[1], "--dump-artifacts") == 0) {
         if (!dump_all_artifacts(argv[2])) {

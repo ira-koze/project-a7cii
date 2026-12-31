@@ -143,7 +143,7 @@
           <button type="button" class="scene-replay" id="replay-highlights" hidden>
             <svg class="icon" aria-hidden="true"><use href="#replay-scene"></use></svg> Replay<span> demos</span>
           </button>
-          <a class="text-link" href="#capabilities">All 72 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
+          <a class="text-link" href="#capabilities">All 75 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
         </div>
       </div>
       <div class="highlights">
@@ -223,7 +223,7 @@
       <div class="cap-controls">
         <div class="filter-line">
           <div class="segmented" id="cap-cat-group" role="group" aria-label="Filter by category">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (72)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (75)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Video</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="ergonomics">Focus &amp; controls</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; audio</button>
@@ -248,16 +248,16 @@
             </label>
           </div>
           <div class="segmented" role="group" aria-label="Filter by testing status" id="cap-ver-group">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (72)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (40)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (22)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (75)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (41)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (24)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="lab_rd"><span class="ver-dot ver-dot--lab"></span>Experimental (10)</button>
           </div>
           <a href="#faq-testing" class="test-link"><svg aria-hidden="true" class="icon icon--info"><use href="#info"></use></svg> Testing levels</a>
         </div>
       </div>
       <div class="result-line">
-        <span class="tabular" id="cap-count" role="status" aria-live="polite">72 of 72 capabilities</span>
+        <span class="tabular" id="cap-count" role="status" aria-live="polite">75 of 75 capabilities</span>
         <button type="button" class="text-link" id="cap-reset-btn" hidden>Reset filters <svg aria-hidden="true" class="icon icon--close"><use href="#close"></use></svg></button>
       </div>
       <div class="cap-empty" id="cap-empty" hidden>
@@ -416,12 +416,12 @@
             <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-cinema-lab-big6-main-ctrl-battery" data-alias="4-Group Cinema Lab (42 Core + G04 Frontier), Big6, Main Control v2 &amp; Battery %">Cinema Lab menu</h3>
-          <p class="cap-card__desc">Find video, photo and monitoring tools in three menu groups. A fourth appears when you add optional tools.</p>
+          <p class="cap-card__desc">Find video, photo and monitoring tools in three menu groups, customize the cinema Big 6 home screen, and reveal a fourth group for optional tools.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 40 Dedicated <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>"Cinema Lab: Frontier"</code>):</strong> Expands <code>cinema_lab_c2_v1</code> + <code>cinema_lab_label_c2_v1</code> cleanly to <code>TAB0_NGROUPS_VA 1→5</code> (G01 Video 16, G02 Tools 18, G03 Pro Lab 8, G04 Frontier 14 — all strictly <code>&lt;= 18</code> under Sony's 20-item <code>ListView</code> cap). Because every Frontier leaf has stock <code>en9 == 0</code>, Sony's <code>0x01B5AF14 cbz</code> group builder automatically hides G04 with 0 blank rows when Frontier opt-ins are OFF, and surfaces all installed Frontier opt-ins when ON (0/962 live-leaf leaks).</p>
-              <p>Also bundles <code>vertical_ntsc_c2_v1</code> (Tab 7 G06 <code>7→8</code>), <code>big6_home_c2_v2</code>, <code>big6_pro_c2_v1</code>, <code>main_control_c2_v2</code>, <code>sleeper_pack_c2_v1</code> (14 sleepers), <code>cinema_pro_pack_c2_v1</code>, <code>frontier_cinema_c2_v1</code>, <code>fx3_pack_c2_v3</code>, and <code>battery_ui_c2_v1</code>.</p>
+              <p><strong>Wave 40 Dedicated <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>"Cinema Lab: Frontier"</code>):</strong> Expands <code>cinema_lab_c2_v1</code> + <code>cinema_lab_label_c2_v1</code> cleanly to <code>TAB0_NGROUPS_VA 1→5</code> (G01 Video, G02 Tools, G03 Pro Lab, G04 Frontier — all strictly <code>&lt;= 18</code> under Sony's 20-item <code>ListView</code> cap). Because every Frontier leaf has stock <code>en9 == 0</code>, Sony's <code>0x01B5AF14 cbz</code> group builder automatically hides G04 with 0 blank rows when Frontier opt-ins are OFF, and surfaces all installed Frontier opt-ins when ON (0/962 live-leaf leaks).</p>
+              <p><strong>Wave 48 FX5 Amber/Gold Big 6 Theme (Software tested):</strong> <code>big6_pro_c2_v1</code> adds an optional high-contrast FX5 Amber/Gold cinema palette with live RGBA color-table patching (L18+L19+L20) alongside <code>vertical_ntsc_c2_v1</code>, <code>big6_home_c2_v2</code>, <code>main_control_c2_v2</code>, <code>sleeper_pack_c2_v1</code>, <code>cinema_pro_pack_c2_v1</code>, <code>frontier_cinema_c2_v1</code>, <code>fx3_pack_c2_v3</code>, and <code>battery_ui_c2_v1</code>.</p>
             </div>
           </details>
         </article>
@@ -469,7 +469,7 @@
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
               <p>Opt-in Wave 24 <code>af_spot_custom_c2_v1</code> (<code>--af-spot</code>): writes live AF box dimensions to CP BOOT RAM <code>0x00115840</code>, intercepts all 5 real CP AF window consumers (<code>0x003a26f6</code>, <code>0x009a72ee</code>, <code>0x009a7330</code>, <code>0x009a2b1a</code>, <code>0x009fad92</code>) across 176 B of disjoint Thumb-2 slices (leaving stock <code>0x0165cf50</code> and Wake-Heal's stub 100% untouched), and scales the AP reticle synchronously via 112 B cave <code>0x01655f00..0x01655f6f</code> (hook <code>0x251c754</code>).</p>
-              <p>Verified with <code>24/24</code> ARMv7-R concrete Oracle (all 5 hooks × 6 presets), <code>44/44</code> QEMU reticle cave-exec tests, and <code>288/288</code> selftest PASS.</p>
+              <p><strong>Wave 48 Ver. 2.01 Menu Un-Grey Fix (Software tested):</strong> Added missing menu availability unlock so <em>Spot XS/XL &amp; Custom AF</em> stays selectable cleanly on Ver. 2.01. Verified with <code>24/24</code> ARMv7-R concrete Oracle (all 5 hooks × 6 presets), <code>44/44</code> QEMU reticle cave-exec tests, and <code>33/33</code> host C tests.</p>
             </div>
           </details>
         </article>
@@ -639,12 +639,12 @@
             <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-xpan-stills-double-exposure-dct-grain" data-alias="Custom Crop (9 Ratios + Leica M11 Automatic Upright XMP), 33 MP Double Exposure &amp; 35mm Grain">Custom crops and double exposure</h3>
-          <p class="cap-card__desc">Frame panoramas or vertical photos, combine two exposures and save crop settings alongside the original.</p>
+          <p class="cap-card__desc">Frame panoramas, vertical or anamorphic desqueezed photos, combine two exposures and save crop settings alongside the original.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
               <p><strong>Wave 38 Leica M11 Automatic Upright XMP + 9-Ratio Custom Crop (<code>xpan_stills_c2_v1</code>):</strong> Latches live Ver. 2.01 IMU pitch (<code>PRM 0x0F93</code>, getter <code>0x0287A5C0 → 0x07E82778</code>), roll (<code>PRM 0x0F92</code>, getter <code>0x0287A598 → 0x07E82758</code>), IMU-invalid guard (<code>PRM 0x02D1</code>, <code>0x02861BFC → 0x07E66A50</code>), and normalized 35mm-eq focal length (<code>0x028805A8 → 0x07EAF728</code> + APS-C 1.5×) at shutter onset, emitting Lightroom <code>crs:UprightVersion="151388160"</code>, <code>crs:UprightTransformCount="6"</code>, <code>crs:PerspectiveVertical</code>, <code>crs:PerspectiveRotate</code>, <code>crs:UprightFocalLength35mm</code>, <code>exif:CameraElevationAngle</code>, and <code>aux:CameraPitchDeg/RollDeg</code> alongside <code>crs:HasCrop="True"</code> strictly over 0-NAND <code>libInfraFsys.so</code>.</p>
-              <p><strong>Wave 39 Toast Typography &amp; Footprint Craft:</strong> Unified UTF-8 middot (<code>·</code>) separators and <code>.rodata</code> deduplication shrank <code>xpan_stills_c2_v1</code> L37 by <code>272 B</code> to <code>65,048 B</code> (<code>472 B</code> headroom under the <code>65,520 B</code> cap) while preserving the verified <code>640×480</code> Zero-Overlap HUD Grid Map. <code>stills_fx_c2_v1</code> runs Direct-DCT 35mm grain (~0.75 s), highlight-only NEON halation, composable Per-Stock Grain (<code>0..9</code>), and optional clean backups in <code>/DCIM/101CLEAN/</code>.</p>
+              <p><strong>Wave 48 Anamorphic Stills Auto-Desqueeze Export (Software tested):</strong> <code>stills_fx_c2_v1</code> adds 1.33×–2.0× horizontal JPEG desqueeze export to <code>/DCIM/102DSQ_/</code> synchronized with active De-Squeeze ratios (preserving EXIF orientation &amp; metadata, 15/15 host C suites PASS) alongside Direct-DCT 35mm grain (~0.75 s), highlight-only NEON halation, composable Per-Stock Grain (<code>0..9</code>), and optional clean backups in <code>/DCIM/101CLEAN/</code>.</p>
             </div>
           </details>
         </article>
@@ -685,13 +685,13 @@
             <span class="cap-card__cat">Stills &amp; utilities</span>
             <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
-          <h3 class="cap-card__title" id="feature-raw-nr-stack-and-cinemadng-14b" data-alias="In-Camera 14-Bit RAW NR, 3-Shot RAW HDR Merge, 4-Shot Pixel Shift Merge &amp; CinemaDNG 1.4">RAW stacking and CinemaDNG</h3>
-          <p class="cap-card__desc">Stack RAW bursts in camera into one .DNG for low-light and astro noise reduction, exposure-bracket HDR, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging.</p>
+          <h3 class="cap-card__title" id="feature-raw-nr-stack-and-cinemadng-14b" data-alias="In-Camera 14-Bit RAW NR, Live Digital ND4-ND64, 3-Shot RAW HDR Merge, 4-Shot Pixel Shift Merge &amp; CinemaDNG 1.4">RAW stacking and CinemaDNG</h3>
+          <p class="cap-card__desc">Stack RAW bursts in camera into one .DNG for low-light noise reduction, exposure-bracket HDR, 14-bit Live Digital ND4-ND64, or in-camera Pixel Shift. Native Pixel Shift saves separate .ARW files for PC merging.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 40 Real-Silicon <code>libInfraFsys.so</code> MBR SD Fix (<code>raw_stack_c2_v1</code>, G02 Slot #14):</strong> Proved Sony Ver. 2.01 <code>m_deviceFileInfo @ 0xb4638</code> mounts MBR SDHC/SDXC cards as <code>/dev/mmcaa</code> (<code>dev_idx=14</code>), not superfloppy <code>/dev/mmca</code> (<code>dev_idx=11</code>). Probes all 14 removable MMC/MS paths (<code>/dev/mmcaa</code> first, strictly excluding <code>/dev/nflasha*</code> NAND), adds guarded Ver. 2.01 <code>appFw.so</code> PLT fallbacks (<code>0x0165d610..0x0165fa20</code>) + live mount slot table (<code>0x07E5D0F8</code>), and updates capture-active detection to <code>0x0285e02c → 0x07E5BB38</code> (<code>4,095/4,095</code> QEMU NEON PASS).</p>
-              <p>Wires proven <code>raw_hdr_merge_core.c</code> (<code>+9.06 dB</code> 3-shot HDR → 16-bit Linear DNG in <code>/DCIM/103RAWN/</code>) and 32-row streaming <strong>4-Shot Pixel Shift True-RGB Bayer Merge</strong> (dual-factor anti-ghosting → 33 MP True-RGB 16-bit DNG in <code>/DCIM/109PXSH/</code>) alongside 4/8/16f NEON RAW NR (<code>+41.62 dB</code>) and 14-bit CinemaDNG 1.4 (<code>/DCIM/104CDNG/</code>).</p>
+              <p><strong>Wave 48 14-Bit Computational Live Digital ND4–ND64 (Software tested):</strong> Adds Olympus/OM-style 14-bit linear Bayer multi-frame temporal averaging (ND4 4f, ND8 8f, ND16 16f, ND32 32f, ND64 64f) directly inside <code>raw_stack_c2_v1</code> with live progress cues and 14-bit DNG output in <code>/DCIM/103RAWN/</code> (<code>4,220/4,220</code> host C assertions PASS).</p>
+              <p><strong>Wave 40 Real-Silicon <code>libInfraFsys.so</code> MBR SD Fix (<code>raw_stack_c2_v1</code>, G02 Slot #14):</strong> Probes all 14 removable MMC/MS paths (<code>/dev/mmcaa</code> first, strictly excluding <code>/dev/nflasha*</code> NAND) and wires proven <code>raw_hdr_merge_core.c</code> (<code>+9.06 dB</code> 3-shot HDR), 32-row streaming <strong>4-Shot Pixel Shift True-RGB Bayer Merge</strong> (<code>/DCIM/109PXSH/</code>), 4/8/16f NEON RAW NR (<code>+41.62 dB</code>), and 14-bit CinemaDNG 1.4 (<code>/DCIM/104CDNG/</code>).</p>
             </div>
           </details>
         </article>
@@ -739,7 +739,7 @@
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
               <p><code>motion_lab_c2_v1</code> (default-ON, opt-out <code>--no-motion-lab</code>, Cinema Lab Slot #25, donor <code>0x044B / 0x05AF3EA8</code>, <code>0 B</code> AP cave, <code>0 B</code> CP, 0 NVRAM, idle until chosen): combines ARM64 NEON multi-frame Smooth Reflection stacking, closed-loop metered Holy-Grail shutter/ISO exposure ramping, and E-mount focus-stepped HyperTL with clean L38 Put-Back.</p>
-              <p>Verified with native host + WSL2 QEMU AArch64 C tests, Capstone PIC audit, and Cinema Lab Menu Walker PASS.</p>
+              <p><strong>Wave 49 <code>libInfraFsys.so</code> SD Fix (Software tested):</strong> Updated SD discovery &amp; I/O to canonical 14-path <code>/dev/mmcaa</code> MBR SDHC/SDXC handling (strictly excluding <code>/dev/nflash*</code> NAND) alongside Wave 42 <code>1/12800 s</code> universal 14-bit/12-bit silicon-safe e-shutter (<code>5,591/5,591</code> host C assertions PASS).</p>
             </div>
           </details>
         </article>
@@ -760,18 +760,19 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="stills" data-ver="emulator_verified">
+        <article class="cap-card" data-cat="stills" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Stills &amp; utilities</span>
-            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
-          <h3 class="cap-card__title" id="feature-forensics-doctor-fresh-setup-ci" data-alias="Forensics Doctor, macOS Apple Silicon Support, Best-Effort --putback &amp; 46-Suite + Mach-O CI">Studio Hub diagnostics</h3>
+          <h3 class="cap-card__title" id="feature-forensics-doctor-fresh-setup-ci" data-alias="Forensics Doctor, macOS Apple Silicon Support, Best-Effort --putback &amp; 71-Suite + Mach-O CI">Studio Hub diagnostics</h3>
           <p class="cap-card__desc">Check your setup offline, review errors and export a diagnostics report with personal information removed.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 40 macOS Apple Silicon &amp; Put-Back Hardening:</strong> Fixed ELF-only <code>__attribute__((section(...)))</code> specifiers across all 229 C sources (resolving <code>cp_split880_stub.c:36</code> on Python 3.14 / <code>ziglang 0.17.1</code>) while keeping camera Thumb-2/AArch64 ELF output 100% bit-exact, added per-builder <code>ZIG_LOCAL_CACHE_DIR</code> isolation in <code>tools/setup_workspace.py</code>, added automated <code>tools/tests/test_macos_macho_compile.py</code> to <code>ci-verify.yml</code>, and upgraded <code>--putback</code> to best-effort non-aborting unwinding with <code>last_applied_suite.json</code> flag mismatch warnings.</p>
-              <p><strong>Forensics Doctor v40.0</strong> (<code>tools/forensics_analyzer.py</code> + Studio Hub <code>GET /api/doctor/export-zip</code>): detects 13 fault signatures, renders SVG thermal timelines, and scrubs serials and local paths unconditionally.</p>
+              <p><strong>Promoted to Camera tested (Wave 48):</strong> Verified live on a physical Sony ILCE-7CM2 Ver. 2.01 body across 71/71 offline selftest steps, 58/58 live USB telemetry readbacks, and live 640×480 camera screen grab via Studio Hub Doctor.</p>
+              <p><strong>Wave 40 macOS Apple Silicon &amp; Put-Back Hardening:</strong> Fixed ELF-only <code>__attribute__((section(...)))</code> specifiers across all C sources while keeping camera Thumb-2/AArch64 ELF output 100% bit-exact, added per-builder <code>ZIG_LOCAL_CACHE_DIR</code> isolation in <code>tools/setup_workspace.py</code>, added automated <code>tools/tests/test_macos_macho_compile.py</code> to <code>ci-verify.yml</code>, and upgraded <code>--putback</code> to best-effort non-aborting unwinding with <code>last_applied_suite.json</code> flag mismatch warnings.</p>
+              <p><strong>Forensics Doctor</strong> (<code>tools/forensics_analyzer.py</code> + Studio Hub <code>GET /api/doctor/export-zip</code>): detects fault signatures, renders SVG thermal timelines, and scrubs serials and local paths unconditionally.</p>
             </div>
           </details>
         </article>
@@ -828,12 +829,13 @@
             <span class="cap-card__cat">Monitoring &amp; audio</span>
             <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
-          <h3 class="cap-card__title" id="feature-pro-audio-lab-smpte-ltc" data-alias="Pro Audio Lab &amp; SMPTE LTC Timecode Generator">Audio meters and timecode</h3>
-          <p class="cap-card__desc">Check stereo levels and phase, record a calibration tone or generate an LTC timecode file.</p>
+          <h3 class="cap-card__title" id="feature-pro-audio-lab-smpte-ltc" data-alias="Pro Audio Lab, Safety -12 dB Track, True-Peak Limiter &amp; SMPTE LTC Timecode Generator">Audio meters and timecode</h3>
+          <p class="cap-card__desc">Check stereo levels and phase, enable a -12 dB safety track with peak limiting, record a calibration tone or generate an LTC timecode file.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Default-ON Module (<code>pro_audio_lab_c2_v1</code>, Cinema Lab <code>G02 #16</code> of 18, opt-out <code>--no-pro-audio</code>):</strong> Wave 40 fixes MBR SDHC/SDXC detection (<code>/dev/mmcaa</code> first + guarded Ver. 2.01 <code>appFw.so</code> PLT fallbacks + live mount slot table <code>0x07E5D0F8</code>, 0 NAND <code>/dev/nflash*</code>, 0 FP/SIMD regs, <code>150/150</code> QEMU PASS) so <code>1 kHz -20 dB Tone</code> and <code>SMPTE LTC</code> WAVs write cleanly on camera-formatted cards.</p>
+              <p><strong>Default-ON Module (<code>pro_audio_lab_c2_v1</code>, Cinema Lab <code>G02 #16</code> of 18, opt-out <code>--no-pro-audio</code>):</strong> Wave 40 fixes MBR SDHC/SDXC detection (<code>/dev/mmcaa</code> first, 0 NAND <code>/dev/nflash*</code>) for <code>1 kHz -20 dB Tone</code> and <code>SMPTE LTC</code> WAVs.</p>
+              <p><strong>Wave 49 Row 6 Safety -12 dB Track &amp; True-Peak Limiter (Software tested):</strong> Adds live in-DSP dual-mono Right-channel <code>-12 dB</code> safety track routing plus transparent look-ahead/soft-knee true-peak limiting via <code>avcam_bt_audio_c2_v1</code> + <code>pro_audio_lab_c2_v1</code> (<code>208/208</code> host C assertions PASS, <code>0</code> NAND/NVRAM).</p>
             </div>
           </details>
         </article>
@@ -1370,12 +1372,12 @@
             <span class="cap-card__cat">Video</span>
             <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
           </div>
-          <h3 class="cap-card__title" id="feature-rolling-shutter-lab-lowrs-gyro" data-alias="Rolling Shutter Lab Low RS 9.75ms 6.50ms Gyro RTMD Open Gate Skew Warper low_rs_cp rs_gyro_rtmd rs_lab_menu">Low rolling shutter &amp; gyro skew control</h3>
-          <p class="cap-card__desc">Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and apply subtle in-camera gyro skew correction.</p>
+          <h3 class="cap-card__title" id="feature-rolling-shutter-lab-lowrs-gyro" data-alias="Rolling Shutter Lab Low RS 9.75ms 6.50ms Gyro RTMD Open Gate Skew Warper Hardware Horizon Lock low_rs_cp rs_gyro_rtmd rs_lab_menu">Low rolling shutter &amp; gyro skew control</h3>
+          <p class="cap-card__desc">Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and apply in-camera gyro skew correction or hardware horizon lock.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 46 Rolling Shutter Lab (<code>--lab-lowrs</code>, <code>--rs-gyro</code>, <code>rs_lab_menu_c2_v1</code>, <code>0</code> NAND/NVRAM):</strong> <code>--lab-lowrs</code> (<code>low_rs_cp_c2_v1</code>, <code>--mode menus-only</code>, NTSC &amp; PAL, <code>0</code> <code>av-cam.bin</code>/<code>libmpr.so</code>/<code>DMM</code> patches, 39/39 Lab Wake-Heal) enables 9.75 ms full-frame 4K (23.98–59.94p) and 6.50 ms full-frame HD readout, starting Default-OFF until toggled in <em>Image Stabilization → Rolling Shutter Lab</em>. <code>--rs-gyro</code> (<code>rs_gyro_rtmd_cp_c2_v1</code>, Flagship or Menus-Only, stackable with <code>--lab-lowrs</code>) adds an always-on Open Gate 3:2 <code>RTMD</code> vertical geometry fix plus minimal-crop 1.04×/1.06× 8-strip in-camera gyro skew correction through sentinel-guarded mailboxes (<code>0x00117000</code> / <code>0x00115980</code>).</p>
+              <p><strong>Wave 46–49 Rolling Shutter Lab &amp; Hardware Gyro Horizon Lock (<code>--lab-lowrs</code>, <code>--rs-gyro</code>, <code>rs_lab_menu_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> <code>--lab-lowrs</code> (<code>low_rs_cp_c2_v1</code>, <code>--mode menus-only</code>, NTSC &amp; PAL, 39/39 Lab Wake-Heal) enables 9.75 ms full-frame 4K and 6.50 ms full-frame HD readout. <code>--rs-gyro</code> (<code>rs_gyro_rtmd_cp_c2_v1</code>, Flagship or Menus-Only, stackable with <code>--lab-lowrs</code>) adds an always-on Open Gate 3:2 <code>RTMD</code> vertical geometry fix, minimal-crop 1.04×/1.06× 8-strip in-camera gyro skew correction, and <strong>Wave 49 Hardware Gyro Horizon Lock (±10° / ±15° real-time roll leveling)</strong> via sentinel-guarded mailboxes (<code>0x00117000</code> / <code>0x00115980</code>; <code>18,717</code> host C checks + <code>47/47</code> ARMv7 sims PASS).</p>
             </div>
           </details>
         </article>
@@ -1385,12 +1387,57 @@
             <span class="cap-card__cat">Video</span>
             <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
           </div>
-          <h3 class="cap-card__title" id="feature-direct-usb-c-ssd-recording" data-alias="USB-C SSD Recording External Drive exFAT Benchmark Probe Safe Eject M4ROOT usb_ssd_rec">Direct USB-C SSD recording</h3>
-          <p class="cap-card__desc">Record movie clips straight to an external USB-C solid-state drive with built-in drive probing, write-speed benchmarking, automatic clip flushing, and safe eject while keeping stills on internal SD.</p>
+          <h3 class="cap-card__title" id="feature-direct-usb-c-ssd-recording" data-alias="USB-C SSD Recording External Drive 5V VBUS Host exFAT Benchmark Probe Safe Eject M4ROOT usb_ssd_rec">Direct USB-C SSD recording</h3>
+          <p class="cap-card__desc">Record movie clips straight to an external USB-C solid-state drive with 5V host power activation, drive probing, write-speed benchmarking, automatic clip flushing, and safe eject while keeping stills on internal SD.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 47 Direct External USB-C SSD Movie Recording (<code>--usb-ssd</code>, <code>usb_ssd_rec_c2_v1</code>, <code>0</code> B RX cave, <code>0</code> NAND/NVRAM):</strong> Adds a native 5-row menu under <em>Setup → Setup Option → USB-C SSD Rec</em> (<code>Off (Internal SD)</code>, <code>Probe USB-C SSD</code>, <code>Mount &amp; Bench SSD</code>, <code>Movie Rec -&gt; SSD</code>, <code>Safe Eject SSD</code>). When armed, swaps 19 writable non-RELRO <code>.got.plt</code> slots (17 in <code>libmpr.so</code> + 2 in <code>appFw.so</code>) to route movie-only <code>M4ROOT</code> clip I/O to the mounted exFAT USB-C drive with automatic <code>Fsys_FlushVolume</code> on REC stop and REC-active Safe-Eject guards, while leaving stills (<code>DCIM/</code>), internal configs, and SD speed unlock untouched. Fully stackable with Flagship NTSC/PAL, <code>--lab-lowrs</code>, <code>--rs-gyro</code>, and Wake-Heal.</p>
+              <p><strong>Wave 47–48 Direct External USB-C SSD Movie Recording (<code>--usb-ssd</code>, <code>usb_ssd_rec_c2_v1</code>, Software tested, <code>0</code> B RX cave, <code>0</code> NAND/NVRAM):</strong> Adds a native 5-row menu under <em>Setup → Setup Option → USB-C SSD Rec</em> (<code>Off (Internal SD)</code>, <code>Probe USB-C SSD</code>, <code>Mount &amp; Bench SSD</code>, <code>Movie Rec -&gt; SSD</code>, <code>Safe Eject SSD</code>). Wave 48 adds Sony Beets 5V/900mA USB-C Host/VBUS power activation before drive probe/mount (<code>108/108</code> host C checks PASS). When armed, swaps 19 writable non-RELRO <code>.got.plt</code> slots (17 in <code>libmpr.so</code> + 2 in <code>appFw.so</code>) to route movie-only <code>M4ROOT</code> clip I/O to the mounted exFAT USB-C drive with automatic <code>Fsys_FlushVolume</code> on REC stop and REC-active Safe-Eject guards, while leaving stills (<code>DCIM/</code>), internal configs, and SD speed unlock untouched.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="video" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Video</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-tkhd-dsq-video-auto-desqueeze" data-alias="Anamorphic MP4 Auto-Desqueeze tkhd Display Width Metadata tkhd_dsq">Anamorphic video auto-desqueeze</h3>
+          <p class="cap-card__desc">Automatically tags recorded anamorphic MP4 clips with display aspect metadata so they open desqueezed in editing apps while staying pass-through when De-Squeeze is off.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 48 Default-ON Flagship Module (<code>tkhd_dsq_c2_v1</code>, opt-out <code>--no-tkhd-dsq</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Intercepts the MP4 muxer <code>tkhd</code> display-width writer in <code>libmpr.so</code> via a compact PIC cave (ordered after <code>dsqmenu_c2_v2</code>) and scales the video track's 16.16 fixed-point display width by the active De-Squeeze ratio (<code>1.33×..2.0×</code>). Remains 100% bit-exact pass-through whenever De-Squeeze is Off (<code>610/610</code> host C tests PASS).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="ergonomics" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Focus &amp; controls</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-flagship-sleepers-pp789-sftp" data-alias="Flagship Sleepers PP7 PP8 PP9 S-Log2 S-Log3 Gamma Display Assist Release Lag Power Zoom Speed SFTP FTPES USB Auto flagship_sleepers">Flagship Sleepers (PP7-PP9, SFTP &amp; release lag)</h3>
+          <p class="cap-card__desc">Unlocks seven dormant Ver. 2.01 settings in temporary memory: Picture Profiles PP7-PP9, S-Log2 Gamma Display Assist, Release Lag, Power Zoom Speed, SFTP/FTPES transfer, USB Auto mode, and extra custom keys.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 49 Default-ON Flagship Module (<code>flagship_sleepers_c2_v1</code>, opt-out <code>--no-flagship-sleepers</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Unlocks 7 verified non-licensed native Sony Ver. 2.01 features in volatile RAM: Picture Profiles <code>PP7/PP8/PP9</code> (S-Log2/S-Log3), Gamma Display Assist S-Log2, Release Lag Fastest/Stable, Power Zoom Speed + Fn/Custom Key assignment, FTPES/SFTP transfer modes, USB Auto MSC/MTP mode, and Background Defocus &amp; Step Zoom custom keys (<code>1,909/1,909</code> host C tests PASS; zero paid commercial licenses touched).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="monitoring" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Monitoring &amp; audio</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-live-split-screen-lut-compare" data-alias="Live 50/50 Split-Screen LUT Film Look Compare Wipe split_lut">Live 50/50 split-screen LUT compare</h3>
+          <p class="cap-card__desc">Compare your active 3D Monitor LUT or film look side-by-side against ungraded footage live in the viewfinder with an adjustable split wipe.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 49 Opt-In Module (<code>--split-lut</code>, <code>split_lut_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Surfaces on donor leaf <code>0x0133 / 0x05A44108</code> (<code>NATV_SRC_SPLIT_LUT = 63</code>) and composites a live NEON-accelerated 50/50 split-screen wipe comparing the active 3D LUT / Film Look against ungraded Rec.709 or S-Log3 in real time (<code>111/111</code> host C assertions PASS; included in 59-step telemetry and Studio Hub Custom Pick).</p>
             </div>
           </details>
         </article>
@@ -2851,7 +2898,7 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
               </div>
               <h3 class="cpu-inspector__title" id="cpu-title">AP — Cortex-A53 Linux Application Processor</h3>
               <p class="cpu-inspector__summary" id="cpu-summary">
-                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–40.0 anonymous RWX mmap Level 37 PIC modules (406 SHA-256 pinned .so modules, 46 GCC -Werror C + Mach-O test suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.
+                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–49 anonymous RWX mmap Level 37 PIC modules (416 SHA-256 pinned .so modules, 71 GCC -Werror C + Mach-O test suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.
               </p>
               <ul class="cpu-inspector__bullets" id="cpu-bullets">
                 <li><strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01 Video 16 + G02 Tools 18 + G03 Pro Lab 8) plus Wave 40 <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>Cinema Lab: Frontier</code>) surfacing all 14 Frontier opt-ins on verified <code>scr=(0x02E1, 0x04B7)</code> dead-parent leaves — auto-hiding with <code>0</code> blank rows when uninstalled and <code>0/962</code> live-leaf leaks.</li>
@@ -3298,7 +3345,18 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
           <details class="hood">
             <summary class="hood__summary"><span>Technical notes</span></summary>
             <div class="hood__body">
-              <p>Wave 28 &amp; Wave 29 mechanically verified the 5-layer binary + CXD90057 register wall on Ver. 2.01: (1) AP leaves <code>0x044a/b/c</code> disabled with NULL commit; (2) <code>0x02d464e4</code> model mask has 0 callers; (3) <code>Infra_HDMI</code> IPC hardcodes <code>HDMI::FORMAT::NOT_SET (#6)</code>; (4) CP <code>/dev/hdmi</code> 648-slot mode LUT (<code>0x00ea4bb4</code>), 23 ioctls &amp; <code>DISPOUT</code> path route post-ISP YCbCr with 0 RAW16 packetizers; (5) <code>DmmCfg.bin</code> has 0 RAW-out pools &amp; IMX710 has 0 Movie RAW modes. Conversely, HDMI Clean-Feed (<code>0x0450</code>), SMPTE Timecode (<code>0x044d</code>), and REC Control (<code>0x044e</code>) are 100% stock-enabled, and Wave 29 added in-camera 14-bit CinemaDNG 1.4 sequence capture via <code>raw_stack_c2_v1</code> v2 Row 5 + <code>tools/cinema_dng_packager.py</code>.</p>
+              <p>Wave 28–29 and Wave 49 (<a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/HDMI_RAW_SILICON_AUDIT.md" target="_blank" rel="noopener noreferrer">HDMI_RAW_SILICON_AUDIT.md</a>) mechanically verified the 6-layer binary + CXD90057 register wall on Ver. 2.01: (1) AP leaves <code>0x044a/b/c</code> disabled with NULL commit; (2) <code>0x02d464e4</code> model mask has 0 callers; (3) <code>Infra_HDMI</code> IPC hardcodes <code>HDMI::FORMAT::NOT_SET (#6)</code>; (4) CP <code>/dev/hdmi</code> 648-slot mode LUT (<code>0x00ea4bb4</code>), 23 ioctls &amp; <code>DISPOUT</code> path route post-ISP YCbCr with 0 RAW16 packetizers; (5) <code>DmmCfg.bin</code> has 0 RAW-out pools &amp; IMX710 has 0 Movie RAW modes; (6) <code>CAMERA_SCN_EXTERNAL_RAW_RECORD.so</code> is stubbed. Conversely, HDMI Clean-Feed (<code>0x0450</code>), SMPTE Timecode (<code>0x044d</code>), and REC Control (<code>0x044e</code>) are 100% stock-enabled, and <code>raw_stack_c2_v1</code> + <code>tools/cinema_dng_packager.py</code> provide in-camera 14-bit CinemaDNG 1.4 sequences.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="limit-card">
+          <h3 class="limit-card__title">Video pre-record (Cache Rec)</h3>
+          <p class="limit-card__desc">Rolling video pre-record is stripped from the camera’s media pipeline on firmware 2.01. Stills Pre-Capture is a separate feature.</p>
+          <details class="hood">
+            <summary class="hood__summary"><span>Technical notes</span></summary>
+            <div class="hood__body">
+              <p>Wave 49 (<a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/CACHE_REC_SILICON_AUDIT.md" target="_blank" rel="noopener noreferrer">CACHE_REC_SILICON_AUDIT.md</a>) audited <code>appFw.so</code>, <code>libmpr.so</code>, <code>av-cam.bin</code>, and <code>cpapp-b.bin</code>: while the EL1 encoder (<code>av-cam.bin</code>) retains <code>sfmc_enc_state_cacherec</code>, the AP media pipeline (<code>libmpr.so</code>) completely strips <code>mpr::PreRecStart</code> / <code>SetCacheRecParam</code> / <code>EncPreproc</code> (<code>msg 0x108</code>) and unconditionally zeros <code>cacheRecFlag</code> (<code>+0x88</code>) and <code>cacheRecBackTime</code> (<code>+0x57</code>). No fake stub is shipped.</p>
             </div>
           </details>
         </article>

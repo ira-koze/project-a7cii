@@ -7,19 +7,23 @@
  *   - 0x089020 (`avcam_bt_open_hook`): called via `bl #0x089020` @ 0x083054 (OpenLpcmMemUnit)
  *       * Executes displaced `str w9, [x19, #0x50]`
  *       * Exports {magic='BTAB', lpcm_phys, lpcm_size, open_count++} into mailbox @ +0x46BF00
+ *         and stamps {magic='BDSP', version=1} into DSP telemetry @ +0x46BF80
  *       * Preserves ALL registers (x0..x28, x29, x30) and NZCV!
  *   - 0x0890A0 (`avcam_bt_send_hook`): called via `bl #0x0890A0` @ 0x082e70 (SendLpcmPin)
  *       * Executes displaced `str x9, [x22, #0x20]`
  *       * Updates {magic='BTAB', lpcm_phys, lpcm_size, active_slot, chunk_bytes, avcam_ticks++}
- *       * If bt_enable==1 AND chunk_bytes==0x1800 AND heartbeat fresh (<= 250 ms via cntvct_el0)
- *         AND bt_ring has >= 0x1800 fresh bytes:
+ *       * Stage 1 (Optional BT/USB Mic Injection): if bt_enable==1 AND chunk_bytes==0x1800 AND
+ *         heartbeat fresh (<= 250 ms via cntvct_el0) AND bt_ring has >= 0x1800 fresh bytes:
  *           - Injects 48 kHz stereo s16 PCM with pure-integer Q8 gain + s16 saturation
- *           - Click-free 256-frame (5.33 ms) linear crossfade on engage
- *           - Cleans D-cache (dc cvac + dsb sy) so hardware DMA/encoder sees fresh samples
+ *           - Click-free 256-frame (5.33 ms) linear crossfade on engage/disengage
  *           - Advances bt_rp += 0x1800 (RELEASE)
- *       * Otherwise (Off, disconnected, stale > 250 ms, underrun, 4ch/24-bit, bad PA):
- *           - If previously engaged, performs 256-frame click-free disengage crossfade to stock mic
- *           - Otherwise ZERO writes to slot buffer -> 100% bit-exact stock mic pass-through!
+ *       * Stage 2 (Optional Real-Time Safety Audio Track -12 dB + Soft-Knee Peak Limiter):
+ *         controlled by volatile RAM m->dsp_mode (+0x70, strictly 0..3):
+ *           - 0 (OFF): ZERO extra writes -> 100% bit-exact stock passthrough when BT inactive!
+ *           - 1 (SAFETY_12): Ch 2 (R) = round(Ch 1 (L) / 4) (-12.04 dB backup), Ch 1 untouched
+ *           - 2 (LIMITER): C1-smooth hyperbolic soft-knee limiter above 23,197 (-3 dBFS) on L & R
+ *           - 3 (SAFE_LIM): Ch 1 soft-limited at -3 dBFS knee + Ch 2 unclipped -12.04 dB raw L backup
+ *       * Cleans D-cache (dc cvac + dsb sy) whenever any sample in the slot was modified!
  *       * Preserves ALL registers (x0..x28, x29, x30) and NZCV!
  */
 #include "bt_audio_bridge_abi.h"
@@ -52,12 +56,14 @@ static inline btab_i16 btab_apply_gain(btab_i16 s, btab_u32 gain_q8) {
     return btab_clamp_s16(scaled);
 }
 
+static inline btab_u32 btab_abs_s16(btab_i16 s) {
+    btab_i32 v = (btab_i32)s;
+    return (v < 0) ? (btab_u32)(-v) : (btab_u32)v;
+}
+
 /*
  * Translate a physical address via Ver. 2.01 av-cam.bin's own linear region table
  * at (base_va + 0x3321d8) — ZERO hardcoded KVA delta!
- *   - Checks region[0..3] (phys_start <= addr && addr + len <= phys_start + size).
- *   - Also accepts an already-translated KVA inside [kva_start, kva_start + size).
- *   - Returns 0 on any invalid / out-of-bounds / overflow range.
  */
 static btab_u64 btab_translate_addr(btab_u64 base_va, btab_u64 addr, btab_u64 len) {
     if (addr == 0ULL || len == 0ULL) return 0ULL;
@@ -72,11 +78,9 @@ static btab_u64 btab_translate_addr(btab_u64 base_va, btab_u64 addr, btab_u64 le
         btab_u64 r_kva = regs[i].kva_start;
         btab_u64 r_sz  = regs[i].size;
         if (r_sz == 0ULL) continue;
-        /* Case 1: physical address inside region[i] */
         if (addr >= r_pa && end <= r_pa + r_sz) {
             return r_kva + (addr - r_pa);
         }
-        /* Case 2: already a KVA inside region[i] */
         if (r_kva != 0ULL && addr >= r_kva && end <= r_kva + r_sz) {
             return addr;
         }
@@ -84,11 +88,66 @@ static btab_u64 btab_translate_addr(btab_u64 base_va, btab_u64 addr, btab_u64 le
     return 0ULL;
 }
 
+/*
+ * In-place pure-integer Safety Track (-12.04 dB Ch 2 backup) + Soft-Knee Peak Limiter (-3 dBFS).
+ * Caller guarantees slot_kva != 0 and slot holds exact 1,536 stereo s16 frames (0x1800 B).
+ */
+static void btab_apply_safety_dsp(volatile btab_i16 *dst, btab_u32 dsp_mode,
+                                  volatile struct btab_dsp_telem *t) {
+    btab_u32 pin_l = 0u, pin_r = 0u, pout_l = 0u, pout_r = 0u;
+    btab_u32 lim_hits = 0u;
+
+    for (btab_u32 f = 0u; f < BTAB_SLOT_FRAMES; f++) {
+        btab_i16 in_l = dst[f << 1];
+        btab_i16 in_r = dst[(f << 1) + 1u];
+
+        btab_u32 ail = btab_abs_s16(in_l);
+        btab_u32 air = btab_abs_s16(in_r);
+        if (ail > pin_l) pin_l = ail;
+        if (air > pin_r) pin_r = air;
+
+        btab_i16 out_l = in_l;
+        btab_i16 out_r = in_r;
+
+        if (dsp_mode == BTAB_DSP_SAFETY_12) {
+            out_r = btab_atten_12db(in_l);
+        } else if (dsp_mode == BTAB_DSP_LIMITER) {
+            out_l = btab_soft_limit_s16(in_l, &lim_hits);
+            out_r = btab_soft_limit_s16(in_r, &lim_hits);
+        } else {
+            /* BTAB_DSP_SAFE_LIM: soft-limit Ch 1 at -3 dBFS knee + unclipped -12 dB raw Ch 1 backup on Ch 2 */
+            out_l = btab_soft_limit_s16(in_l, &lim_hits);
+            out_r = btab_atten_12db(in_l);
+        }
+
+        dst[f << 1]        = out_l;
+        dst[(f << 1) + 1u] = out_r;
+
+        btab_u32 aol = btab_abs_s16(out_l);
+        btab_u32 aor = btab_abs_s16(out_r);
+        if (aol > pout_l) pout_l = aol;
+        if (aor > pout_r) pout_r = aor;
+    }
+
+    t->active_mode     = dsp_mode;
+    t->slots_processed = t->slots_processed + 1u;
+    if (lim_hits > 0u) {
+        t->lim_slots   = t->lim_slots + 1u;
+        t->lim_samples = t->lim_samples + lim_hits;
+    }
+    t->peak_in_l  = pin_l;
+    t->peak_in_r  = pin_r;
+    t->peak_out_l = pout_l;
+    t->peak_out_r = pout_r;
+}
+
 /* Called from avcam_bt_open_hook (0x089020) after displaced `str w9, [x19, #0x50]` */
 __attribute__((used, noinline))
 void avcam_bt_on_open_c(btab_u64 sender_obj, btab_u64 base_va) {
     volatile struct btab_mailbox *m =
         (volatile struct btab_mailbox *)(base_va + (btab_u64)BTAB_MBOX_OFF);
+    volatile struct btab_dsp_telem *t =
+        (volatile struct btab_dsp_telem *)(base_va + (btab_u64)BTAB_DSP_TELEM_OFF);
 
     if (sender_obj != 0ULL) {
         btab_u64 lpcm_phys = *(const volatile btab_u64 *)(sender_obj + 0x58ULL);
@@ -102,6 +161,9 @@ void avcam_bt_on_open_c(btab_u64 sender_obj, btab_u64 base_va) {
     m->last_bt_r     = 0;
     m->version       = BTAB_VERSION;
     __atomic_store_n(&m->magic, BTAB_MAGIC, __ATOMIC_RELEASE);
+
+    t->version       = BTAB_DSP_VERSION;
+    __atomic_store_n(&t->magic, BTAB_DSP_MAGIC, __ATOMIC_RELEASE);
 }
 
 /* Called from avcam_bt_send_hook (0x0890A0) after displaced `str x9, [x22, #0x20]` */
@@ -110,8 +172,10 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
                         btab_u32 chunk_bytes, btab_u64 base_va) {
     volatile struct btab_mailbox *m =
         (volatile struct btab_mailbox *)(base_va + (btab_u64)BTAB_MBOX_OFF);
+    volatile struct btab_dsp_telem *t =
+        (volatile struct btab_dsp_telem *)(base_va + (btab_u64)BTAB_DSP_TELEM_OFF);
 
-    /* Always export live CdLpcmPinSender telemetry into Cacheline 0 */
+    /* Always export live CdLpcmPinSender telemetry into Cacheline 0 & stamp BDSP header */
     m->lpcm_phys   = lpcm_base;
     if (sender_obj != 0ULL) {
         m->lpcm_size   = *(const volatile btab_u32 *)(sender_obj + 0x60ULL);
@@ -121,6 +185,9 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
     m->avcam_ticks = m->avcam_ticks + 1u;
     m->version     = BTAB_VERSION;
     __atomic_store_n(&m->magic, BTAB_MAGIC, __ATOMIC_RELEASE);
+
+    t->version     = BTAB_DSP_VERSION;
+    __atomic_store_n(&t->magic, BTAB_DSP_MAGIC, __ATOMIC_RELEASE);
 
     /* Validate target LPCM slot geometry (strictly 2ch / 16-bit 48 kHz = 0x1800 B) */
     btab_u64 slot_kva = 0ULL;
@@ -138,7 +205,9 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
     }
 
     /* Acquire AP control fields from Cacheline 1 */
-    btab_u32 bt_en = __atomic_load_n(&m->bt_enable, __ATOMIC_ACQUIRE);
+    btab_u32 bt_en    = __atomic_load_n(&m->bt_enable, __ATOMIC_ACQUIRE);
+    btab_u32 dsp_mode = __atomic_load_n(&m->dsp_mode,  __ATOMIC_ACQUIRE);
+    if (dsp_mode > BTAB_DSP_MODE_MAX) dsp_mode = BTAB_DSP_OFF;
 
     btab_u64 ring_kva = 0ULL;
     btab_u32 rp = m->bt_rp;
@@ -170,7 +239,6 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
         wp = __atomic_load_n(&m->bt_wp, __ATOMIC_ACQUIRE);
         btab_u32 avail = (btab_u32)(wp - rp);
         if (avail < BTAB_SLOT_BYTES || avail > BTAB_RING_BYTES) {
-            /* If ring pointers jumped beyond capacity (e.g., AP reset), snap rp to latest window cleanly */
             if (avail > BTAB_RING_BYTES) {
                 __atomic_store_n(&m->bt_rp, wp, __ATOMIC_RELEASE);
             }
@@ -178,7 +246,9 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
         }
     }
 
-    /* Active BT Mic injection path */
+    btab_u32 dirty_bytes = 0u;
+
+    /* Stage 1: Active BT/USB Mic injection path */
     if (bt_en == 1u && reject == BTAB_REJ_NONE && slot_kva != 0ULL && ring_kva != 0ULL) {
         btab_u32 gain_q8 = __atomic_load_n(&m->gain_q8, __ATOMIC_RELAXED);
         if (gain_q8 == 0u) gain_q8 = BTAB_GAIN_0DB_Q8;
@@ -187,7 +257,7 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
 
         volatile btab_i16 *dst = (volatile btab_i16 *)slot_kva;
         const volatile btab_i16 *ring = (const volatile btab_i16 *)ring_kva;
-        btab_u32 ring_samples = BTAB_RING_BYTES >> 1; /* 24,576 s16 samples = 12,288 stereo frames */
+        btab_u32 ring_samples = BTAB_RING_BYTES >> 1;
         btab_u32 rd_samp = (rp % BTAB_RING_BYTES) >> 1;
         btab_u32 engaged = m->xfade_engaged;
 
@@ -202,7 +272,6 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
             btab_i16 br = btab_apply_gain(ring[sidx + 1u], gain_q8);
 
             if (engaged == 0u && f < BTAB_XFADE_FRAMES) {
-                /* Click-free 256-frame linear crossfade from stock mic -> BT mic */
                 btab_i32 sl = (btab_i32)dst[f << 1];
                 btab_i32 sr = (btab_i32)dst[(f << 1) + 1u];
                 btab_i32 w_bt = (btab_i32)f;
@@ -217,40 +286,51 @@ void avcam_bt_on_send_c(btab_u64 sender_obj, btab_u64 slot_addr, btab_u64 lpcm_b
             last_r = br;
         }
 
-        btab_dcache_clean_range(slot_kva, BTAB_SLOT_BYTES);
         m->last_bt_l          = last_l;
         m->last_bt_r          = last_r;
         m->xfade_engaged      = 1u;
         m->last_reject_reason = BTAB_REJ_NONE;
         m->slots_injected     = m->slots_injected + 1u;
         __atomic_store_n(&m->bt_rp, rp + BTAB_SLOT_BYTES, __ATOMIC_RELEASE);
-        return;
-    }
-
-    /* Fallback / Pass-Through path: click-free disengage if previously engaged, else 100% untouched stock! */
-    m->last_reject_reason = reject;
-    if (m->xfade_engaged != 0u && slot_kva != 0ULL && chunk_bytes == BTAB_SLOT_BYTES) {
-        volatile btab_i16 *dst = (volatile btab_i16 *)slot_kva;
-        btab_i32 prev_l = (btab_i32)m->last_bt_l;
-        btab_i32 prev_r = (btab_i32)m->last_bt_r;
-        for (btab_u32 f = 0u; f < BTAB_XFADE_FRAMES; f++) {
-            btab_i32 sl = (btab_i32)dst[f << 1];
-            btab_i32 sr = (btab_i32)dst[(f << 1) + 1u];
-            btab_i32 w_st = (btab_i32)f;
-            btab_i32 w_bt = (btab_i32)(BTAB_XFADE_FRAMES - f);
-            dst[f << 1]        = btab_clamp_s16((prev_l * w_bt + sl * w_st) >> 8);
-            dst[(f << 1) + 1u] = btab_clamp_s16((prev_r * w_bt + sr * w_st) >> 8);
-        }
-        btab_dcache_clean_range(slot_kva, BTAB_XFADE_FRAMES * 4u);
-        m->xfade_engaged = 0u;
-    } else if (m->xfade_engaged != 0u) {
-        m->xfade_engaged = 0u;
-    }
-
-    if (bt_en == 1u) {
-        m->slots_underrun = m->slots_underrun + 1u;
+        dirty_bytes = BTAB_SLOT_BYTES;
     } else {
-        m->slots_passthrough = m->slots_passthrough + 1u;
+        /* Fallback / Pass-Through path: click-free disengage if previously engaged, else untouched stock! */
+        m->last_reject_reason = reject;
+        if (m->xfade_engaged != 0u && slot_kva != 0ULL && chunk_bytes == BTAB_SLOT_BYTES) {
+            volatile btab_i16 *dst = (volatile btab_i16 *)slot_kva;
+            btab_i32 prev_l = (btab_i32)m->last_bt_l;
+            btab_i32 prev_r = (btab_i32)m->last_bt_r;
+            for (btab_u32 f = 0u; f < BTAB_XFADE_FRAMES; f++) {
+                btab_i32 sl = (btab_i32)dst[f << 1];
+                btab_i32 sr = (btab_i32)dst[(f << 1) + 1u];
+                btab_i32 w_st = (btab_i32)f;
+                btab_i32 w_bt = (btab_i32)(BTAB_XFADE_FRAMES - f);
+                dst[f << 1]        = btab_clamp_s16((prev_l * w_bt + sl * w_st) >> 8);
+                dst[(f << 1) + 1u] = btab_clamp_s16((prev_r * w_bt + sr * w_st) >> 8);
+            }
+            dirty_bytes = BTAB_XFADE_FRAMES * 4u;
+            m->xfade_engaged = 0u;
+        } else if (m->xfade_engaged != 0u) {
+            m->xfade_engaged = 0u;
+        }
+
+        if (bt_en == 1u) {
+            m->slots_underrun = m->slots_underrun + 1u;
+        } else {
+            m->slots_passthrough = m->slots_passthrough + 1u;
+        }
+    }
+
+    /* Stage 2: Optional Real-Time Safety Audio Track (-12 dB Ch 2) + Soft-Knee Peak Limiter (-3 dBFS) */
+    if (dsp_mode != BTAB_DSP_OFF && slot_kva != 0ULL && chunk_bytes == BTAB_SLOT_BYTES) {
+        btab_apply_safety_dsp((volatile btab_i16 *)slot_kva, dsp_mode, t);
+        dirty_bytes = BTAB_SLOT_BYTES;
+    } else {
+        t->active_mode = BTAB_DSP_OFF;
+    }
+
+    if (dirty_bytes != 0u && slot_kva != 0ULL) {
+        btab_dcache_clean_range(slot_kva, dirty_bytes);
     }
 }
 

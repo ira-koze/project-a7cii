@@ -12,6 +12,14 @@
 #ifndef MOTION_LAB_CORE_H
 #define MOTION_LAB_CORE_H
 
+#if (defined(_WIN32) || defined(__x86_64__)) && !defined(HOST_TEST)
+#define HOST_TEST 1
+#include "fsys_sd_common.h"
+#undef HOST_TEST
+#else
+#include "fsys_sd_common.h"
+#endif
+
 typedef unsigned char      u8;
 typedef signed char        i8;
 typedef unsigned short     u16;
@@ -55,7 +63,9 @@ enum ml_err {
     ML_ERR_NO_SENCORE      = 17u,
     ML_ERR_DMA_FAIL        = 18u,
     ML_ERR_CP_GUARD        = 19u,
-    ML_ERR_CP_VERIFY       = 20u
+    ML_ERR_CP_VERIFY       = 20u,
+    ML_ERR_NO_SD           = 21u,
+    ML_ERR_FD_LIMIT        = 22u
 };
 
 /* NEON JPEG stacker limits: supports up to 33 MP (7008x4672) strip-by-strip OR full-frame mmap scratch */
@@ -399,6 +409,91 @@ static inline int ml_eshut_is_stock(const struct ml_eshut_snap *s) {
             s->s_tvmax  == ML_TV_ESHUT_STOCK     &&
             s->s_var    == ML_TV_ESHUT_VAR_STOCK &&
             s->s_ae_max == ML_TV_ESHUT_STOCK) ? 1 : 0;
+}
+
+/* =========================================================================
+ * Wave 49 Track 49E: Strict 0-NAND Ver. 2.01 libInfraFsys.so SD Helpers
+ *   - Exact AArch64 Linux O_DIRECTORY = 0x4000 (NEVER x86_64 0x10000 O_DIRECT!)
+ *   - Hard <= 3 simultaneous open FD limit & 0xC80 B (> 0xC28 B) FindFirst ctx
+ *   - Basename-only Fsys_Rename contract & reboot-safe MOTNxxxx.JPG parser
+ * ========================================================================= */
+#define ML_AARCH64_O_DIRECTORY  0x4000u
+#define ML_MAX_OPEN_FDS         3u
+#define ML_FSYS_CHUNK_MAX       262144u
+#define ML_FSYS_FIND_CTX_BYTES  0xC80u
+
+static inline const char *ml_zstr_nth(const char *tbl, u32 idx) {
+    while (idx > 0u) {
+        while (*tbl != '\0') tbl++;
+        tbl++;
+        idx--;
+    }
+    return tbl;
+}
+
+static inline const char *ml_fsys_basename_only(const char *path) {
+    if (!path || path[0] == '\0') return (const char *)0;
+    const char *last = path;
+    for (const char *p = path; *p != '\0'; p++) {
+        if (*p == '/' || *p == '\\') last = p + 1;
+    }
+    if (last[0] == '\0') return (const char *)0;
+    if (last[0] == '.' && (last[1] == '\0' || (last[1] == '.' && last[2] == '\0'))) {
+        return (const char *)0;
+    }
+    return last;
+}
+
+static inline int ml_str_eq_ci(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        u8 ca = (u8)*a++, cb = (u8)*b++;
+        if (ca >= 'a' && ca <= 'z') ca = (u8)(ca - 'a' + 'A');
+        if (cb >= 'a' && cb <= 'z') cb = (u8)(cb - 'a' + 'A');
+        if (ca != cb) return 0;
+    }
+    return (*a == '\0' && *b == '\0') ? 1 : 0;
+}
+
+static inline int ml_is_excluded_dcim_dir(const char *nm) {
+    if (!nm || nm[0] < '1' || nm[0] > '9') return 1;
+    if (ml_str_eq_ci(nm, ML_OUT_DIR_NAME)) return 1;
+    if (ml_str_eq_ci(nm, "103RAWN")) return 1;
+    if (ml_str_eq_ci(nm, "104CDNG")) return 1;
+    if (ml_str_eq_ci(nm, "109PXSH")) return 1;
+    return 0;
+}
+
+static inline int ml_parse_motn_seq(const char *nm, u32 *out_seq) {
+    if (!nm || !out_seq) return 0;
+    u32 n = 0u;
+    while (nm[n] != '\0') n++;
+    if (n != 12u) return 0;
+    u8 p0 = (u8)nm[0] & ~0x20u, p1 = (u8)nm[1] & ~0x20u;
+    u8 p2 = (u8)nm[2] & ~0x20u, p3 = (u8)nm[3] & ~0x20u;
+    if (p0 != 'M' || p1 != 'O' || p2 != 'T' || p3 != 'N') return 0;
+    if (nm[8] != '.') return 0;
+    u8 e0 = (u8)nm[9] & ~0x20u, e1 = (u8)nm[10] & ~0x20u, e2 = (u8)nm[11] & ~0x20u;
+    if (e0 != 'J' || e1 != 'P' || e2 != 'G') return 0;
+    u32 v = 0u;
+    for (u32 i = 4u; i < 8u; i++) {
+        if (nm[i] < '0' || nm[i] > '9') return 0;
+        v = v * 10u + (u32)(nm[i] - '0');
+    }
+    *out_seq = v;
+    return 1;
+}
+
+typedef fsys_cmn_getdrv_fn_t     ml_fsys_getdrv_fn_t;
+typedef fsys_cmn_getmnt_fn_t     ml_fsys_getmnt_fn_t;
+typedef fsys_cmn_probe_dcim_fn_t ml_fsys_probe_dcim_fn_t;
+
+static inline char ml_resolve_sd_drive_3tier(ml_fsys_getdrv_fn_t get_drv,
+                                             ml_fsys_getmnt_fn_t get_mnt,
+                                             const volatile u8 *media_slots,
+                                             ml_fsys_probe_dcim_fn_t probe_dcim,
+                                             void *probe_ctx) {
+    return fsys_resolve_sd_drive_v45(get_drv, get_mnt, media_slots, probe_dcim, probe_ctx);
 }
 
 #endif

@@ -579,8 +579,63 @@ static void sfx_emit_dht_seg(struct sfx_jpeg_enc *e, sfx_u8 tc_th,
     sfx_enc_bytes_raw(e, vals, nvals);
 }
 
-static void sfx_enc_init_header(struct sfx_jpeg_enc *e, const struct sfx_jpeg_dec *d,
-                                sfx_u8 *dst, sfx_u32 dst_cap, sfx_u32 q_scale_pct) {
+sfx_u16 sfx_anam_desq_height(sfx_u16 src_h, sfx_u8 dsq_state) {
+    if (dsq_state < 1u || dsq_state > 5u || src_h <= 16u) return src_h;
+    static const sfx_u8 k_rn[5] = { 3u, 2u, 5u, 5u, 1u };
+    static const sfx_u8 k_rd[5] = { 4u, 3u, 8u, 9u, 2u };
+    sfx_u32 rn = k_rn[dsq_state - 1u], rd = k_rd[dsq_state - 1u];
+    sfx_u32 h = (((sfx_u32)src_h * rn + (rd >> 1)) / rd) & ~15u;
+    if (h < 16u) h = 16u;
+    if (h > (sfx_u32)src_h) h = (sfx_u32)src_h;
+    return (sfx_u16)h;
+}
+
+__attribute__((noinline)) static sfx_u32 sfx_exif_rd(const sfx_u8 *p, int le, sfx_u32 n) {
+    sfx_u32 v = 0u;
+    for (sfx_u32 i = 0u; i < n; i++) v |= (sfx_u32)p[le ? i : (n - 1u - i)] << (8u * i);
+    return v;
+}
+
+__attribute__((noinline)) void sfx_patch_exif_height(sfx_u8 *buf, sfx_u32 len, sfx_u16 old_h, sfx_u16 new_h) {
+    if (!buf || len < 22u || old_h == new_h) return;
+    sfx_u32 pos = (sfx_exif_rd(buf, 0, 2u) == 0xFFD8u) ? 2u : 0u;
+    while (pos + 4u <= len && buf[pos] == 0xFFu) {
+        sfx_u8 m = buf[pos + 1u];
+        if (m == 0xDAu || m == 0xD9u || m == 0xC0u || m == 0xDBu) break;
+        sfx_u32 slen = sfx_exif_rd(buf + pos + 2u, 0, 2u);
+        if (slen < 2u || pos + 2u + slen > len) break;
+        if (m == 0xE1u && slen >= 16u && sfx_exif_rd(buf + pos + 4u, 0, 4u) == 0x45786966u &&
+            sfx_exif_rd(buf + pos + 8u, 0, 2u) == 0u) {
+            sfx_u8 *tiff = buf + pos + 10u;
+            sfx_u32 hdr = sfx_exif_rd(tiff, 0, 4u), tlen = slen - 8u;
+            int le = (hdr == 0x49492A00u) ? 1 : (hdr == 0x4D4D002Au) ? 0 : -1;
+            if (le >= 0) {
+                sfx_u32 offs[2] = { sfx_exif_rd(tiff + 4u, le, 4u), 0u };
+                for (sfx_u32 pass = 0u; pass < 2u; pass++) {
+                    sfx_u32 off = offs[pass], want = pass ? 0xA003u : 0x0101u;
+                    if ((pass && !off) || off + 2u > tlen) continue;
+                    sfx_u32 cnt = sfx_exif_rd(tiff + off, le, 2u);
+                    for (sfx_u32 i = 0u, eo = off + 2u; i < cnt && eo + 12u <= tlen; i++, eo += 12u) {
+                        sfx_u32 tag = sfx_exif_rd(tiff + eo, le, 2u), typ = sfx_exif_rd(tiff + eo + 2u, le, 2u);
+                        if (sfx_exif_rd(tiff + eo + 4u, le, 4u) != 1u) continue;
+                        if (tag == 0x8769u && typ == 4u && !pass) offs[1] = sfx_exif_rd(tiff + eo + 8u, le, 4u);
+                        else if (tag == want && (typ == 3u || typ == 4u)) {
+                            sfx_u32 sz = (typ == 3u) ? 2u : 4u;
+                            if (sfx_exif_rd(tiff + eo + 8u, le, sz) == (sfx_u32)old_h) {
+                                for (sfx_u32 k = 0u; k < sz; k++)
+                                    tiff[eo + 8u + (le ? k : (sz - 1u - k))] = (sfx_u8)((sfx_u32)new_h >> (8u * k));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        pos += 2u + slen;
+    }
+}
+
+__attribute__((noinline)) static void sfx_enc_init_header(struct sfx_jpeg_enc *e, const struct sfx_jpeg_dec *d,
+                                sfx_u16 out_h, sfx_u8 *dst, sfx_u32 dst_cap, sfx_u32 q_scale_pct) {
     sfx_memzero(e, (sfx_u32)sizeof(*e));
     e->out = dst;
     e->cap = dst_cap;
@@ -588,7 +643,9 @@ static void sfx_enc_init_header(struct sfx_jpeg_enc *e, const struct sfx_jpeg_de
     if (d->soi_off > 0u) sfx_enc_bytes_raw(e, d->data, d->soi_off);
     if (d->had_soi) sfx_enc_be16(e, 0xFFD8u);
     for (sfx_u32 i = 0u; i < d->n_meta; i++) {
+        sfx_u32 mpos = e->pos;
         sfx_enc_bytes_raw(e, d->data + d->meta_off[i], d->meta_len[i]);
+        if (out_h != d->height && !e->overflow) sfx_patch_exif_height(e->out + mpos, d->meta_len[i], d->height, out_h);
     }
 
     const sfx_u16 *src_q0 = d->qt[d->comp[0].qt_id];
@@ -615,7 +672,7 @@ static void sfx_enc_init_header(struct sfx_jpeg_enc *e, const struct sfx_jpeg_de
     sfx_enc_be16(e, 0xFFC0u);
     sfx_enc_be16(e, (sfx_u16)(8u + 3u * (sfx_u32)d->ncomp));
     sfx_enc_byte_raw(e, 8u);
-    sfx_enc_be16(e, d->height);
+    sfx_enc_be16(e, out_h);
     sfx_enc_be16(e, d->width);
     sfx_enc_byte_raw(e, d->ncomp);
     for (sfx_u32 c = 0u; c < d->ncomp; c++) {
@@ -780,6 +837,29 @@ __attribute__((noinline)) static void sfx_dezigzag_sparse(const sfx_s16 zz[64], 
     }
 }
 
+__attribute__((noinline)) static void sfx_dup_strip_rows(
+    sfx_u8 *y, sfx_u32 ys, sfx_u8 *cb, sfx_u8 *cr, sfx_u32 cs,
+    sfx_u32 pad_w, sfx_u32 cw, sfx_u32 from_r, sfx_u32 src_r)
+{
+    for (sfx_u32 r = from_r; r < SFX_STRIP_H; r++) {
+        sfx_memcpy(y  + r * ys, y  + src_r * ys, pad_w);
+        sfx_memcpy(cb + r * cs, cb + src_r * cs, cw);
+        sfx_memcpy(cr + r * cs, cr + src_r * cs, cw);
+    }
+}
+
+__attribute__((noinline)) static const sfx_s16 *sfx_fetch_idct_blk(
+    struct sfx_jpeg_dec *d, sfx_u32 comp,
+    const sfx_s16 (*opt_blks)[64], const sfx_u64 *opt_nzs, sfx_u32 *p_bi, sfx_s16 tmp[64])
+{
+    if (opt_blks) {
+        sfx_u32 bi = (*p_bi)++;
+        if (opt_nzs) { sfx_dezigzag_sparse(opt_blks[bi], opt_nzs[bi], tmp); return tmp; }
+        return opt_blks[bi];
+    }
+    return sfx_decode_block(d, comp, tmp) ? tmp : (const sfx_s16 *)0;
+}
+
 __attribute__((noinline)) static sfx_err_t sfx_idct_strip_common(
     struct sfx_jpeg_dec *d, sfx_u32 strip_idx,
     const sfx_s16 (*opt_blks)[64], const sfx_u64 *opt_nzs,
@@ -803,12 +883,7 @@ __attribute__((noinline)) static sfx_err_t sfx_idct_strip_common(
         sfx_u32 my = my0 + mr;
         sfx_u32 row_off = mr * (sfx_u32)d->mcu_h;
         if (my >= d->mcus_y) {
-            sfx_u32 src_r = (row_off > 0u) ? (row_off - 1u) : 0u;
-            for (sfx_u32 r = row_off; r < SFX_STRIP_H; r++) {
-                sfx_memcpy(dst_y  + r * y_stride, dst_y  + src_r * y_stride, pad_w);
-                sfx_memcpy(dst_cb + r * c_stride, dst_cb + src_r * c_stride, cw);
-                sfx_memcpy(dst_cr + r * c_stride, dst_cr + src_r * c_stride, cw);
-            }
+            sfx_dup_strip_rows(dst_y, y_stride, dst_cb, dst_cr, c_stride, pad_w, cw, row_off, row_off ? (row_off - 1u) : 0u);
             break;
         }
         for (sfx_u32 mx = 0u; mx < d->mcus_x; mx++) {
@@ -818,15 +893,8 @@ __attribute__((noinline)) static sfx_err_t sfx_idct_strip_common(
             sfx_u32 x0 = mx * (sfx_u32)d->mcu_w;
             for (sfx_u32 vy = 0u; vy < d->comp[0].v_samp; vy++) {
                 for (sfx_u32 hx = 0u; hx < d->comp[0].h_samp; hx++) {
-                    const sfx_s16 *cp;
-                    if (opt_blks) {
-                        if (opt_nzs) { sfx_dezigzag_sparse(opt_blks[bi], opt_nzs[bi], tmp_coef); cp = tmp_coef; }
-                        else         { cp = opt_blks[bi]; }
-                        bi++;
-                    } else {
-                        if (!sfx_decode_block(d, 0u, tmp_coef)) return SFX_ERR_DECODE_SCAN;
-                        cp = tmp_coef;
-                    }
+                    const sfx_s16 *cp = sfx_fetch_idct_blk(d, 0u, opt_blks, opt_nzs, &bi, tmp_coef);
+                    if (!cp) return SFX_ERR_DECODE_SCAN;
                     sfx_idct_8x8(cp, qt_y, dst_y + (row_off + vy * 8u) * y_stride + x0 + hx * 8u, y_stride);
                 }
             }
@@ -837,15 +905,8 @@ __attribute__((noinline)) static sfx_err_t sfx_idct_strip_common(
                 }
             } else {
                 for (sfx_u32 c = 1u; c <= 2u; c++) {
-                    const sfx_s16 *cp;
-                    if (opt_blks) {
-                        if (opt_nzs) { sfx_dezigzag_sparse(opt_blks[bi], opt_nzs[bi], tmp_coef); cp = tmp_coef; }
-                        else         { cp = opt_blks[bi]; }
-                        bi++;
-                    } else {
-                        if (!sfx_decode_block(d, c, tmp_coef)) return SFX_ERR_DECODE_SCAN;
-                        cp = tmp_coef;
-                    }
+                    const sfx_s16 *cp = sfx_fetch_idct_blk(d, c, opt_blks, opt_nzs, &bi, tmp_coef);
+                    if (!cp) return SFX_ERR_DECODE_SCAN;
                     const sfx_u16 *qtc = d->qt[d->comp[c].qt_id];
                     sfx_u8 *plane = (c == 1u) ? dst_cb : dst_cr;
                     if (native_422) {
@@ -854,28 +915,21 @@ __attribute__((noinline)) static sfx_err_t sfx_idct_strip_common(
                         sfx_idct_8x8(cp, qtc, plane + row_off * c_stride + x0, c_stride);
                     } else {
                         sfx_idct_8x8(cp, qtc, &cblk[0][0], 8u);
-                        if (d->h_max == 2u) {
-                            for (sfx_u32 r = 0u; r < 8u; r++) {
-                                sfx_u8 row16[16];
-                                row16[0] = cblk[r][0];
+                        sfx_u32 hm = d->h_max, vm = d->v_max, rw = hm * 8u;
+                        for (sfx_u32 r = 0u; r < 8u; r++) {
+                            sfx_u8 row16[16];
+                            const sfx_u8 *src_r = cblk[r];
+                            if (hm == 2u) {
+                                row16[0] = cblk[r][0]; row16[15] = cblk[r][7];
                                 for (sfx_u32 i = 0u; i < 7u; i++) {
                                     sfx_u32 a = cblk[r][i], b = cblk[r][i + 1u];
                                     row16[2u * i + 1u] = (sfx_u8)((3u * a + b + 2u) >> 2);
                                     row16[2u * i + 2u] = (sfx_u8)((a + 3u * b + 2u) >> 2);
                                 }
-                                row16[15] = cblk[r][7];
-                                if (d->v_max == 2u) {
-                                    sfx_memcpy(plane + (row_off + 2u * r) * c_stride + x0, row16, 16u);
-                                    sfx_memcpy(plane + (row_off + 2u * r + 1u) * c_stride + x0, row16, 16u);
-                                } else {
-                                    sfx_memcpy(plane + (row_off + r) * c_stride + x0, row16, 16u);
-                                }
+                                src_r = row16;
                             }
-                        } else {
-                            for (sfx_u32 r = 0u; r < 8u; r++) {
-                                sfx_memcpy(plane + (row_off + 2u * r) * c_stride + x0, cblk[r], 8u);
-                                sfx_memcpy(plane + (row_off + 2u * r + 1u) * c_stride + x0, cblk[r], 8u);
-                            }
+                            for (sfx_u32 vv = 0u; vv < vm; vv++)
+                                sfx_memcpy(plane + (row_off + vm * r + vv) * c_stride + x0, src_r, rw);
                         }
                     }
                 }
@@ -895,11 +949,8 @@ __attribute__((noinline)) static sfx_err_t sfx_idct_strip_common(
         sfx_u8 pcb = rcb[valid_cw - 1u], pcr = rcr[valid_cw - 1u];
         for (sfx_u32 x = valid_cw; x < cw; x++) { rcb[x] = pcb; rcr[x] = pcr; }
     }
-    for (sfx_u32 r = valid_rows; r < SFX_STRIP_H; r++) {
-        sfx_memcpy(dst_y  + r * y_stride, dst_y  + (valid_rows - 1u) * y_stride, pad_w);
-        sfx_memcpy(dst_cb + r * c_stride, dst_cb + (valid_rows - 1u) * c_stride, cw);
-        sfx_memcpy(dst_cr + r * c_stride, dst_cr + (valid_rows - 1u) * c_stride, cw);
-    }
+    if (valid_rows < SFX_STRIP_H)
+        sfx_dup_strip_rows(dst_y, y_stride, dst_cb, dst_cr, c_stride, pad_w, cw, valid_rows, valid_rows - 1u);
     return SFX_OK;
 }
 
@@ -947,21 +998,14 @@ __attribute__((noinline)) static sfx_err_t sfx_fdct_strip_common(
                         nz = sfx_fdct_quant_8x8_zz(plane + row_off * c_stride + x0, c_stride,
                                                    e->qt_enc[1], e->qt_recip[1], dst_z);
                     } else {
+                        sfx_u32 hm = d->h_max, vm = d->v_max, sh = (hm - 1u) + (vm - 1u), rnd = 1u << (sh - 1u);
                         for (sfx_u32 r = 0u; r < 8u; r++) {
-                            if (d->h_max == 2u && d->v_max == 2u) {
-                                const sfx_u8 *p0 = plane + (row_off + 2u * r) * c_stride + x0;
-                                const sfx_u8 *p1 = plane + (row_off + 2u * r + 1u) * c_stride + x0;
-                                for (sfx_u32 i = 0u; i < 8u; i++)
-                                    cblk[r][i] = (sfx_u8)(((sfx_u32)p0[2u*i] + p0[2u*i+1u] + p1[2u*i] + p1[2u*i+1u] + 2u) >> 2);
-                            } else if (d->h_max == 2u) {
-                                const sfx_u8 *p = plane + (row_off + r) * c_stride + x0;
-                                for (sfx_u32 i = 0u; i < 8u; i++)
-                                    cblk[r][i] = (sfx_u8)(((sfx_u32)p[2u*i] + p[2u*i+1u] + 1u) >> 1);
-                            } else {
-                                const sfx_u8 *p0 = plane + (row_off + 2u * r) * c_stride + x0;
-                                const sfx_u8 *p1 = plane + (row_off + 2u * r + 1u) * c_stride + x0;
-                                for (sfx_u32 i = 0u; i < 8u; i++)
-                                    cblk[r][i] = (sfx_u8)(((sfx_u32)p0[i] + p1[i] + 1u) >> 1);
+                            const sfx_u8 *p0 = plane + (row_off + vm * r) * c_stride + x0;
+                            const sfx_u8 *p1 = (vm == 2u) ? (p0 + c_stride) : p0;
+                            for (sfx_u32 i = 0u; i < 8u; i++) {
+                                sfx_u32 s = (hm == 2u) ? ((sfx_u32)p0[2u*i] + p0[2u*i+1u]) : (sfx_u32)p0[i];
+                                if (vm == 2u) s += (hm == 2u) ? ((sfx_u32)p1[2u*i] + p1[2u*i+1u]) : (sfx_u32)p1[i];
+                                cblk[r][i] = (sfx_u8)((s + rnd) >> sh);
                             }
                         }
                         nz = sfx_fdct_quant_8x8_zz(&cblk[0][0], 8u, e->qt_enc[1], e->qt_recip[1], dst_z);
@@ -1321,18 +1365,22 @@ __attribute__((noinline)) static void sfx_apply_color_chrome_strip(
     }
 }
 
+static const sfx_u8 SFX_MIST_MUL[4] = { 0u, 5u, 9u, 11u };
+static const sfx_u8 SFX_MIST_CAP[4] = { 0u, 44u, 72u, 96u };
+
 __attribute__((noinline)) static void sfx_bloom_chroma_px(
     sfx_u8 *pcb, sfx_u8 *pcr, sfx_u32 hval, sfx_s32 yv, int has_halo, sfx_u8 mist_mode)
 {
+    sfx_s32 base = (sfx_s32)hval * (255 - yv);
     if (has_halo) {
-        sfx_s32 glow = ((sfx_s32)hval * (255 - yv)) >> 12;
+        sfx_s32 glow = base >> 12;
         if (glow > 64) glow = 64;
         *pcr = sfx_clamp_u8((sfx_s32)*pcr + glow);
         *pcb = sfx_clamp_u8((sfx_s32)*pcb - ((glow * 5) >> 4));
     }
     if (mist_mode >= 2u) {
-        sfx_s32 mg = ((sfx_s32)hval * (255 - yv) * ((mist_mode == 2u) ? 9 : 11)) >> 15;
-        sfx_s32 cap = (mist_mode == 2u) ? 72 : 96;
+        sfx_s32 mg = (base * (sfx_s32)SFX_MIST_MUL[mist_mode]) >> 15;
+        sfx_s32 cap = (sfx_s32)SFX_MIST_CAP[mist_mode];
         if (mg > cap) mg = cap;
         if (mg > 4) {
             sfx_s32 vs = (mist_mode == 3u) ? ((mg * 3) >> 1) : mg;
@@ -1462,8 +1510,8 @@ __attribute__((noinline)) static void sfx_800t_halo_only_inplace(
                         dy += (glow * 7) >> 4;
                     }
                     if (mist_mode != 0u) {
-                        sfx_s32 mg = ((sfx_s32)hval * (255 - yv) * ((mist_mode == 1u) ? 5 : ((mist_mode == 2u) ? 9 : 11))) >> 15;
-                        sfx_s32 cap = (mist_mode == 1u) ? 44 : ((mist_mode == 2u) ? 72 : 96);
+                        sfx_s32 mg = ((sfx_s32)hval * (255 - yv) * (sfx_s32)SFX_MIST_MUL[mist_mode]) >> 15;
+                        sfx_s32 cap = (sfx_s32)SFX_MIST_CAP[mist_mode];
                         if (mg > cap) mg = cap;
                         dy += mg + ((mist_mode == 3u) ? (mg >> 3) : 0);
                     }
@@ -1589,6 +1637,27 @@ __attribute__((noinline)) static void sfx_dexp_compute_strip_mcu(
     }
 }
 
+__attribute__((noinline)) static void sfx_frame_patch_blk8(
+    sfx_s16 *blk, sfx_u64 *nz, const sfx_u16 *qt_in,
+    const sfx_u16 *qt_out, const sfx_u32 *qr_out,
+    sfx_u32 x0, sfx_u32 y0, sfx_u32 sx, sfx_u32 sy,
+    const sfx_u32 lim[8], sfx_u8 v_mat, sfx_u8 v_hl)
+{
+    sfx_s16 nat[64];
+    sfx_u8  blk8[8][8];
+    sfx_dezigzag_sparse(blk, *nz, nat);
+    sfx_idct_8x8(nat, qt_in, &blk8[0][0], 8u);
+    for (sfx_u32 r = 0u; r < 8u; r++) {
+        sfx_u32 yy = y0 + r * sy;
+        for (sfx_u32 c = 0u; c < 8u; c++) {
+            sfx_u32 xx = x0 + c * sx;
+            if (xx < lim[0] || xx >= lim[1] || yy < lim[2] || yy >= lim[3]) blk8[r][c] = v_mat;
+            else if (xx < lim[4] || xx >= lim[5] || yy < lim[6] || yy >= lim[7]) blk8[r][c] = v_hl;
+        }
+    }
+    *nz = sfx_fdct_quant_8x8_zz(&blk8[0][0], 8u, qt_out, qr_out, blk);
+}
+
 __attribute__((noinline)) static void sfx_frame_compute_strip_mcu(
     const struct sfx_jpeg_dec *d1, const struct sfx_jpeg_enc *e,
     sfx_u32 strip_idx, sfx_u32 q_scale_pct,
@@ -1611,8 +1680,7 @@ __attribute__((noinline)) static void sfx_frame_compute_strip_mcu(
     const sfx_u32 bpm = hs * vs + (d1->ncomp > 1u ? 2u : 0u);
     const sfx_u16 *qt_y = d1->qt[d1->comp[0].qt_id];
     sfx_u32 bi = 0u;
-    sfx_s16 nat[64];
-    sfx_u8  blk8[8][8];
+    const sfx_u32 lim[8] = { bx, w - bx, bt, h - bb, ix0, ix1, iy0, iy1 };
 
     for (sfx_u32 mr = 0u; mr < mcu_rows; mr++) {
         sfx_u32 my = my0 + mr;
@@ -1642,34 +1710,15 @@ __attribute__((noinline)) static void sfx_frame_compute_strip_mcu(
             sfx_u32 k = 0u;
             for (sfx_u32 vy = 0u; vy < vs; vy++) {
                 for (sfx_u32 hx = 0u; hx < hs; hx++, k++) {
-                    sfx_dezigzag_sparse(blks[bi + k], nzs[bi + k], nat);
-                    sfx_idct_8x8(nat, qt_y, &blk8[0][0], 8u);
-                    for (sfx_u32 r = 0u; r < 8u; r++) {
-                        sfx_u32 yy = py0 + vy * 8u + r;
-                        for (sfx_u32 c = 0u; c < 8u; c++) {
-                            sfx_u32 xx = px0 + hx * 8u + c;
-                            if (xx < bx || xx >= w - bx || yy < bt || yy >= h - bb) blk8[r][c] = 246u;
-                            else if (xx < ix0 || xx >= ix1 || yy < iy0 || yy >= iy1) blk8[r][c] = 48u;
-                        }
-                    }
-                    nzs[bi + k] = sfx_fdct_quant_8x8_zz(&blk8[0][0], 8u, e->qt_enc[0], e->qt_recip[0], blks[bi + k]);
+                    sfx_frame_patch_blk8(blks[bi + k], &nzs[bi + k], qt_y, e->qt_enc[0], e->qt_recip[0],
+                                         px0 + hx * 8u, py0 + vy * 8u, 1u, 1u, lim, 246u, 48u);
                 }
             }
             if (d1->ncomp > 1u) {
-                for (sfx_u32 comp = 1u; comp <= 2u; comp++) {
-                    sfx_u8 paper_c = (comp == 1u) ? 126u : 129u;
-                    sfx_dezigzag_sparse(blks[bi + k], nzs[bi + k], nat);
-                    sfx_idct_8x8(nat, d1->qt[d1->comp[comp].qt_id], &blk8[0][0], 8u);
-                    for (sfx_u32 r = 0u; r < 8u; r++) {
-                        sfx_u32 yy = py0 + r * vs;
-                        for (sfx_u32 c = 0u; c < 8u; c++) {
-                            sfx_u32 xx = px0 + c * hs;
-                            if (xx < bx || xx >= w - bx || yy < bt || yy >= h - bb) blk8[r][c] = paper_c;
-                            else if (xx < ix0 || xx >= ix1 || yy < iy0 || yy >= iy1) blk8[r][c] = 128u;
-                        }
-                    }
-                    nzs[bi + k] = sfx_fdct_quant_8x8_zz(&blk8[0][0], 8u, e->qt_enc[1], e->qt_recip[1], blks[bi + k]);
-                    k++;
+                for (sfx_u32 comp = 1u; comp <= 2u; comp++, k++) {
+                    sfx_frame_patch_blk8(blks[bi + k], &nzs[bi + k], d1->qt[d1->comp[comp].qt_id],
+                                         e->qt_enc[1], e->qt_recip[1],
+                                         px0, py0, hs, vs, lim, (comp == 1u) ? 126u : 129u, 128u);
                 }
             }
         }
@@ -1737,10 +1786,42 @@ struct sfx_mt_slot {
     volatile sfx_u8 has_pixels;
 };
 
+__attribute__((noinline)) static void sfx_blend_planar_strip(
+    sfx_u8 *y1, sfx_u8 *cb1, sfx_u8 *cr1,
+    const sfx_u8 *y2, const sfx_u8 *cb2, const sfx_u8 *cr2,
+    sfx_u32 pad_w, sfx_u32 cw, sfx_u8 ncomp, int native_422,
+    int is_max_luma, const sfx_u16 inv_wsum[560])
+{
+    for (sfx_u32 r = 0u; r < SFX_STRIP_H; r++) {
+        sfx_u32 yo = r * pad_w, co = r * cw;
+        if (ncomp > 1u) {
+            for (sfx_u32 cx = 0u; cx + 8u <= cw; cx += 8u) {
+                sfx_u8 yc1[8], yc2[8];
+                const sfx_u8 *py1 = y1 + yo + cx, *py2 = y2 + yo + cx;
+                if (native_422) {
+                    for (sfx_u32 k = 0u; k < 8u; k++) {
+                        sfx_u32 x2 = (cx + k) * 2u;
+                        yc1[k] = (sfx_u8)(((sfx_u32)y1[yo + x2] + y1[yo + x2 + 1u]) >> 1);
+                        yc2[k] = (sfx_u8)(((sfx_u32)y2[yo + x2] + y2[yo + x2 + 1u]) >> 1);
+                    }
+                    py1 = yc1; py2 = yc2;
+                }
+                if (is_max_luma) sfx_max_c_row8(py2, py1, cb2 + co + cx, cb1 + co + cx, cr2 + co + cx, cr1 + co + cx, cb1 + co + cx, cr1 + co + cx);
+                else             sfx_blend_c_row8(py2, py1, cb2 + co + cx, cb1 + co + cx, cr2 + co + cx, cr1 + co + cx, cb1 + co + cx, cr1 + co + cx, inv_wsum);
+            }
+        }
+        for (sfx_u32 x = 0u; x + 8u <= pad_w; x += 8u) {
+            if (is_max_luma) sfx_max_y_row8(y2 + yo + x, y1 + yo + x, y1 + yo + x);
+            else             sfx_blend_y_row8(y2 + yo + x, y1 + yo + x, y1 + yo + x);
+        }
+    }
+}
+
 struct sfx_mt_anam_src {
     volatile sfx_u32 dec_strip;
     volatile sfx_u32 p1_strip;
     sfx_s16 (*dct)[64];
+    sfx_s16 (*dct2)[64];
     sfx_u8   *pix_y;
     sfx_u8   *pix_cb;
     sfx_u8   *pix_cr;
@@ -1753,6 +1834,7 @@ struct sfx_mt_ctx {
     sfx_u32 shot_seed;
     sfx_u32 q_scale_pct;
     sfx_u32 n_strips;
+    sfx_u32 out_strips;
     sfx_u32 pad_w;
     sfx_u32 c_stride;
     sfx_u32 h_stride;
@@ -1762,6 +1844,7 @@ struct sfx_mt_ctx {
     sfx_u32 anam_sn;
     sfx_u32 anam_smask;
     int     anam_shared_dct;
+    int     anam_dual;       /* Wave 46: 1=full-res pre-blend (Double Exp), 2=post-blend (Live Comp) */
     int     native_422;
     int     tight_cap;
     int     compose_grain; /* Wave 24: apply composable Per-Stock Grain inside same ring pass! */
@@ -1786,6 +1869,9 @@ struct sfx_mt_ctx {
     sfx_u8  *anam_out_y[4];
     sfx_u8  *anam_out_cb[4];
     sfx_u8  *anam_out_cr[4];
+    sfx_u8  *anam_d2_y[4];
+    sfx_u8  *anam_d2_cb[4];
+    sfx_u8  *anam_d2_cr[4];
 
     volatile sfx_u32 n_threads;
     volatile sfx_u32 abort_flag;
@@ -1858,292 +1944,260 @@ __attribute__((noinline)) static void sfx_compose_grain_if(
     }
 }
 
+__attribute__((noinline)) static void sfx_anam_render_strip(
+    struct sfx_mt_ctx *c, sfx_u32 os, sfx_u8 *oy, sfx_u8 *ob, sfx_u8 *or_)
+{
+    const sfx_u32 h = c->ws->dec1.height, cw = c->c_stride, pw = c->pad_w, asmask = c->anam_smask;
+    for (sfx_u32 r = 0u; r < SFX_STRIP_H; r++) {
+        sfx_u32 yd = os * SFX_STRIP_H + r;
+        if (yd >= h) yd = h - 1u;
+        if (yd < c->y_top || yd >= c->y_bot) {
+            sfx_memset_u8(oy + r * pw, 0u, pw);
+            sfx_memset_u8(ob + r * cw, 128u, cw);
+            sfx_memset_u8(or_ + r * cw, 128u, cw);
+            continue;
+        }
+        sfx_u32 s_fp = sfx_anam_map_row(yd, c->y_top, c->h_act, h);
+        sfx_u32 r0 = s_fp >> 8, frac = s_fp & 0xFFu;
+        sfx_u32 r1 = (r0 + 1u < h) ? (r0 + 1u) : r0;
+        sfx_u32 r2 = (r0 + 2u < h) ? (r0 + 2u) : r1;
+        const struct sfx_mt_anam_src *s0 = &c->anam_src[(r0 / SFX_STRIP_H) & asmask];
+        const struct sfx_mt_anam_src *s1 = &c->anam_src[(r1 / SFX_STRIP_H) & asmask];
+        const struct sfx_mt_anam_src *s2 = &c->anam_src[(r2 / SFX_STRIP_H) & asmask];
+        sfx_u32 i0 = r0 % SFX_STRIP_H, i1 = r1 % SFX_STRIP_H, i2 = r2 % SFX_STRIP_H;
+        sfx_u32 w0 = (256u - frac) * 3u, w1 = 256u + frac * 2u, w2 = frac;
+        sfx_anam_filter_row(s0->pix_y  + i0 * pw, s1->pix_y  + i1 * pw, s2->pix_y  + i2 * pw, oy  + r * pw, pw, w0, w1, w2);
+        sfx_anam_filter_row(s0->pix_cb + i0 * cw, s1->pix_cb + i1 * cw, s2->pix_cb + i2 * cw, ob  + r * cw, cw, w0, w1, w2);
+        sfx_anam_filter_row(s0->pix_cr + i0 * cw, s1->pix_cr + i1 * cw, s2->pix_cr + i2 * cw, or_ + r * cw, cw, w0, w1, w2);
+    }
+}
+
+__attribute__((noinline)) static sfx_u32 sfx_anam_win_hi(const struct sfx_mt_ctx *c, sfx_u32 es) {
+    int matte = 0; sfx_u32 nl = c->n_strips, nh = 0u;
+    if (es < c->out_strips) sfx_anam_strip_bounds(c, es, &matte, &nl, &nh);
+    sfx_u32 p1_lim = __atomic_load_n(&c->next_p1, __ATOMIC_ACQUIRE) + (c->anam_shared_dct ? 1u : (c->anam_sn - 1u));
+    sfx_u32 win_hi = nl + (c->anam_shared_dct ? c->anam_sn : (c->anam_sn - 2u));
+    return (p1_lim < win_hi) ? p1_lim : win_hi;
+}
+
+__attribute__((noinline)) static int sfx_mt_try_enc(struct sfx_mt_ctx *c, sfx_u32 es) {
+    int is_anam = (c->pipe_kind == SFX_PIPE_ANAM);
+    int matte = 0; sfx_u32 nl = 0u, nh = 0u;
+    if (is_anam) sfx_anam_strip_bounds(c, es, &matte, &nl, &nh);
+    struct sfx_mt_slot *sl = &c->slots[es & c->ring_mask];
+    if ((!matte && __atomic_load_n(&sl->enc_strip, __ATOMIC_ACQUIRE) != es) || !sfx_try_acq(&c->enc_lock))
+        return 0;
+    int did = 0;
+    es = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
+    if (es < c->out_strips && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
+        if (is_anam) sfx_anam_strip_bounds(c, es, &matte, &nl, &nh);
+        sl = &c->slots[es & c->ring_mask];
+        if (matte || __atomic_load_n(&sl->enc_strip, __ATOMIC_ACQUIRE) == es) {
+            sfx_err_t er = matte ? sfx_encode_matte_strip(&c->ws->enc, &c->ws->dec1, es)
+                                 : sfx_encode_strip_dct(&c->ws->enc, &c->ws->dec1, es, (const sfx_s16 (*)[64])sl->dct1, sl->nzs);
+            if (!is_anam && er == SFX_OK && c->tight_cap) {
+                sfx_u64 pos = (sfx_u64)c->ws->enc.pos * 100ULL, cap = (sfx_u64)c->dst_cap;
+                if ((es == c->pace1 && pos > cap * 17ULL) || (es == c->pace2 && pos > cap * 30ULL) ||
+                    (es == c->pace3 && pos > cap * 55ULL)) er = SFX_ERR_OUT_OVERFLOW;
+            }
+            if (er != SFX_OK) sfx_mt_fail(c, er);
+            else {
+                if (!matte) __atomic_store_n(&sl->dec_bits, 0u, __ATOMIC_RELEASE);
+                __atomic_store_n(&c->next_enc, es + 1u, __ATOMIC_RELEASE);
+                sfx_mt_wake(c);
+            }
+            did = 1;
+        }
+    }
+    sfx_rel(&c->enc_lock);
+    return did;
+}
+
+__attribute__((noinline)) static int sfx_mt_try_dec(struct sfx_mt_ctx *c, sfx_u32 es) {
+    struct sfx_workspace *ws = c->ws;
+    sfx_u32 pk = c->pipe_kind, rn = c->ring_n, rmask = c->ring_mask;
+    sfx_u32 dec_win = (pk == SFX_PIPE_800T) ? (rn - 2u) : rn;
+    sfx_u32 d1s = __atomic_load_n(&c->next_dec1, __ATOMIC_ACQUIRE);
+    sfx_u32 lim1 = (pk == SFX_PIPE_ANAM) ? sfx_anam_win_hi(c, es) : (es + dec_win);
+    if (d1s < c->n_strips && d1s < lim1 && sfx_try_acq(&c->dec1_lock)) {
+        int did = 0;
+        d1s = __atomic_load_n(&c->next_dec1, __ATOMIC_ACQUIRE);
+        es  = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
+        lim1 = (pk == SFX_PIPE_ANAM) ? sfx_anam_win_hi(c, es) : (es + dec_win);
+        if (d1s < c->n_strips && d1s < lim1 && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
+            sfx_err_t er;
+            if (pk == SFX_PIPE_ANAM) {
+                struct sfx_mt_anam_src *as = &c->anam_src[d1s & c->anam_smask];
+                er = sfx_decode_strip_dct(&ws->dec1, d1s, as->dct, (sfx_u64 *)0, 0);
+                if (er == SFX_OK && c->anam_dual == 1) er = sfx_decode_strip_dct(&ws->dec2, d1s, as->dct2, (sfx_u64 *)0, 0);
+                if (er == SFX_OK) __atomic_store_n(&as->dec_strip, d1s, __ATOMIC_RELEASE);
+            } else {
+                struct sfx_mt_slot *sl = &c->slots[d1s & rmask];
+                int all_zz = (pk != SFX_PIPE_DEXP);
+                er = sfx_decode_strip_dct(&ws->dec1, d1s, sl->dct1, all_zz ? sl->nzs : (sfx_u64 *)0, all_zz);
+                if (er == SFX_OK) {
+                    if (pk == SFX_PIPE_DEXP) {
+                        if ((__atomic_fetch_or(&sl->dec_bits, 1u, __ATOMIC_ACQ_REL) | 1u) == 3u)
+                            __atomic_store_n(&sl->dec_strip, d1s, __ATOMIC_RELEASE);
+                    } else __atomic_store_n(&sl->dec_strip, d1s, __ATOMIC_RELEASE);
+                }
+            }
+            if (er != SFX_OK) sfx_mt_fail(c, er);
+            else { __atomic_store_n(&c->next_dec1, d1s + 1u, __ATOMIC_RELEASE); sfx_mt_wake(c); }
+            did = 1;
+        }
+        sfx_rel(&c->dec1_lock);
+        if (did) return 1;
+    }
+    if (pk == SFX_PIPE_DEXP || (pk == SFX_PIPE_ANAM && c->anam_dual == 2)) {
+        sfx_u32 max_d2 = (pk == SFX_PIPE_ANAM) ? c->out_strips : c->n_strips;
+        sfx_u32 d2s = __atomic_load_n(&c->next_dec2, __ATOMIC_ACQUIRE);
+        if (d2s < max_d2 && d2s < es + dec_win && sfx_try_acq(&c->dec2_lock)) {
+            int did = 0;
+            d2s = __atomic_load_n(&c->next_dec2, __ATOMIC_ACQUIRE);
+            es  = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
+            if (d2s < max_d2 && d2s < es + dec_win && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
+                struct sfx_mt_slot *sl = &c->slots[d2s & rmask];
+                sfx_err_t er = sfx_decode_strip_dct(&ws->dec2, d2s, sl->dct2, (sfx_u64 *)0, 0);
+                if (er != SFX_OK) sfx_mt_fail(c, er);
+                else {
+                    if (pk == SFX_PIPE_DEXP) {
+                        if ((__atomic_fetch_or(&sl->dec_bits, 2u, __ATOMIC_ACQ_REL) | 2u) == 3u)
+                            __atomic_store_n(&sl->dec_strip, d2s, __ATOMIC_RELEASE);
+                    } else __atomic_store_n(&sl->dec_bits, 2u, __ATOMIC_RELEASE);
+                    __atomic_store_n(&c->next_dec2, d2s + 1u, __ATOMIC_RELEASE);
+                    sfx_mt_wake(c);
+                }
+                did = 1;
+            }
+            sfx_rel(&c->dec2_lock);
+            if (did) return 1;
+        }
+    }
+    return 0;
+}
+
+__attribute__((noinline)) static int sfx_mt_try_p2(struct sfx_mt_ctx *c, sfx_u32 wid, sfx_u32 es) {
+    struct sfx_workspace *ws = c->ws;
+    sfx_u32 rmask = c->ring_mask;
+    if (c->pipe_kind == SFX_PIPE_800T) {
+        sfx_u32 p2 = __atomic_load_n(&c->next_p2, __ATOMIC_ACQUIRE);
+        if (p2 >= c->n_strips) return 0;
+        int ok = (__atomic_load_n(&c->slots[p2 & rmask].p1_strip, __ATOMIC_ACQUIRE) == p2) &&
+                 (p2 == 0u || __atomic_load_n(&c->slots[(p2 - 1u) & rmask].p1_strip, __ATOMIC_ACQUIRE) == p2 - 1u) &&
+                 (p2 + 1u >= c->n_strips || __atomic_load_n(&c->slots[(p2 + 1u) & rmask].p1_strip, __ATOMIC_ACQUIRE) == p2 + 1u);
+        if (!ok || !__atomic_compare_exchange_n(&c->next_p2, &p2, p2 + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+        struct sfx_mt_slot *sc = &c->slots[p2 & rmask];
+        struct sfx_mt_slot *sp = (p2 == 0u) ? sc : &c->slots[(p2 - 1u) & rmask];
+        struct sfx_mt_slot *sn = (p2 + 1u < c->n_strips) ? &c->slots[(p2 + 1u) & rmask] : sc;
+        sfx_800t_p2_strip(&ws->dec1, &ws->enc, p2, &ws->grain, c->q_scale_pct,
+                          c->luma_lut, c->chrm_lut, sc->dct1, sc->nzs, sc->has_pixels,
+                          sc->pix_y, c->pad_w, sc->pix_cb, sc->pix_cr, c->c_stride, c->native_422,
+                          sp->hal_h, sp->hal_any, sc->hal_h, sc->hal_any, sn->hal_h, sn->hal_any, c->h_stride,
+                          c->v_acc_t[wid], c->v_acc_sl[wid], c->v_acc_sr[wid], c->hv_row[wid], c->pad_w,
+                          c->has_halo, c->mist_mode, c->color_chrome, c->has_grain);
+        __atomic_store_n(&sc->enc_strip, p2, __ATOMIC_RELEASE);
+        sfx_mt_wake(c);
+        return 1;
+    }
+    if (c->pipe_kind != SFX_PIPE_ANAM) return 0;
+    sfx_u32 os = __atomic_load_n(&c->next_p2, __ATOMIC_ACQUIRE);
+    if (os < es) return __atomic_compare_exchange_n(&c->next_p2, &os, es, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    if (os >= c->out_strips || os >= es + c->ring_n) return 0;
+    int matte = 0; sfx_u32 nl = 0u, nh = 0u;
+    sfx_anam_strip_bounds(c, os, &matte, &nl, &nh);
+    if (matte) return __atomic_compare_exchange_n(&c->next_p2, &os, os + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    struct sfx_mt_slot *osl = &c->slots[os & rmask];
+    if (c->anam_dual == 2 && __atomic_load_n(&osl->dec_bits, __ATOMIC_ACQUIRE) != 2u) return 0;
+    for (sfx_u32 s = nl; s <= nh; s++)
+        if (__atomic_load_n(&c->anam_src[s & c->anam_smask].p1_strip, __ATOMIC_ACQUIRE) != s) return 0;
+    if (!__atomic_compare_exchange_n(&c->next_p2, &os, os + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+    sfx_u8 *oy = c->anam_out_y[wid], *ob = c->anam_out_cb[wid], *or_ = c->anam_out_cr[wid];
+    sfx_u32 cw = c->c_stride;
+    sfx_anam_render_strip(c, os, oy, ob, or_);
+    if (c->anam_dual == 2) {
+        sfx_idct_strip_common(&ws->dec2, os, (const sfx_s16 (*)[64])osl->dct2, (const sfx_u64 *)0,
+                              c->anam_d2_y[wid], c->pad_w, c->anam_d2_cb[wid], c->anam_d2_cr[wid], cw, c->native_422);
+        sfx_blend_planar_strip(oy, ob, or_, c->anam_d2_y[wid], c->anam_d2_cb[wid], c->anam_d2_cr[wid],
+                               c->pad_w, cw, ws->dec1.ncomp, c->native_422, (c->mode == SFX_MODE_LIVE_COMP) ? 1 : 0, c->inv_wsum);
+    }
+    if (c->color_chrome != 0u)
+        sfx_apply_color_chrome_strip(oy, c->pad_w, ob, or_, cw, c->native_422, c->pad_w, ws->dec1.ncomp, c->color_chrome);
+    sfx_fdct_strip_common(&ws->enc, &ws->dec1, os, oy, c->pad_w, ob, or_, cw, c->native_422, osl->dct1, osl->nzs);
+    sfx_compose_grain_if(c, os, osl->dct1, osl->nzs);
+    __atomic_store_n(&osl->enc_strip, os, __ATOMIC_RELEASE);
+    sfx_mt_wake(c);
+    return 1;
+}
+
+__attribute__((noinline)) static int sfx_mt_try_p1(struct sfx_mt_ctx *c, sfx_u32 wid) {
+    struct sfx_workspace *ws = c->ws;
+    sfx_u32 p1 = __atomic_load_n(&c->next_p1, __ATOMIC_ACQUIRE);
+    if (p1 >= c->n_strips) return 0;
+    if (c->pipe_kind == SFX_PIPE_ANAM) {
+        struct sfx_mt_anam_src *as = &c->anam_src[p1 & c->anam_smask];
+        if (__atomic_load_n(&as->dec_strip, __ATOMIC_ACQUIRE) != p1 ||
+            !__atomic_compare_exchange_n(&c->next_p1, &p1, p1 + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+        sfx_idct_strip_common(&ws->dec1, p1, (const sfx_s16 (*)[64])as->dct, (const sfx_u64 *)0,
+                              as->pix_y, c->pad_w, as->pix_cb, as->pix_cr, c->c_stride, c->native_422);
+        if (c->anam_dual == 1) {
+            sfx_idct_strip_common(&ws->dec2, p1, (const sfx_s16 (*)[64])as->dct2, (const sfx_u64 *)0,
+                                  c->anam_out_y[wid], c->pad_w, c->anam_out_cb[wid], c->anam_out_cr[wid], c->c_stride, c->native_422);
+            sfx_blend_planar_strip(as->pix_y, as->pix_cb, as->pix_cr,
+                                   c->anam_out_y[wid], c->anam_out_cb[wid], c->anam_out_cr[wid],
+                                   c->pad_w, c->c_stride, ws->dec1.ncomp, c->native_422,
+                                   (c->mode == SFX_MODE_LIVE_COMP) ? 1 : 0, c->inv_wsum);
+        }
+        __atomic_store_n(&as->p1_strip, p1, __ATOMIC_RELEASE);
+        sfx_mt_wake(c);
+        return 1;
+    }
+    struct sfx_mt_slot *sl = &c->slots[p1 & c->ring_mask];
+    if (__atomic_load_n(&sl->dec_strip, __ATOMIC_ACQUIRE) != p1 ||
+        !__atomic_compare_exchange_n(&c->next_p1, &p1, p1 + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) return 0;
+    if (c->pipe_kind == SFX_PIPE_GRAIN) {
+        sfx_dct_grain_strip(&ws->dec1, &ws->enc, p1, &ws->grain, c->q_scale_pct, 0,
+                            c->luma_lut, c->chrm_lut, 0, sl->dct1, sl->nzs);
+    } else if (c->pipe_kind == SFX_PIPE_FRAME) {
+        sfx_frame_compute_strip_mcu(&ws->dec1, &ws->enc, p1, c->q_scale_pct, sl->dct1, sl->nzs);
+        sfx_compose_grain_if(c, p1, sl->dct1, sl->nzs);
+    } else if (c->pipe_kind == SFX_PIPE_DEXP) {
+        sfx_dexp_compute_strip_mcu(&ws->dec2, &ws->dec1, &ws->enc, p1, c->inv_wsum,
+                                   (c->mode == SFX_MODE_LIVE_COMP) ? 1 : 0,
+                                   sl->dct1, (const sfx_s16 (*)[64])sl->dct2, sl->nzs);
+        sfx_compose_grain_if(c, p1, sl->dct1, sl->nzs);
+    } else {
+        sfx_800t_p1_strip(&ws->dec1, p1, (const sfx_s16 (*)[64])sl->dct1, sl->nzs,
+                          sl->pix_y, c->pad_w, sl->pix_cb, sl->pix_cr, c->c_stride, c->native_422,
+                          sl->hal_h, c->h_stride, sl->hal_any, &sl->has_pixels,
+                          c->has_halo, c->mist_mode);
+        __atomic_store_n(&sl->p1_strip, p1, __ATOMIC_RELEASE);
+        sfx_mt_wake(c);
+        return 1;
+    }
+    __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
+    sfx_mt_wake(c);
+    return 1;
+}
+
 static void sfx_mt_worker_loop(struct sfx_mt_ctx *c, sfx_u32 wid) {
     struct sfx_workspace *ws = c->ws;
-    const struct sfx_jpeg_dec *d1 = &ws->dec1;
-    const struct sfx_jpeg_dec *d2 = &ws->dec2;
-    const sfx_u32 n_strips  = c->n_strips;
-    const sfx_u32 rmask     = c->ring_mask;
-    const sfx_u32 rn        = c->ring_n;
-    const sfx_u32 asmask    = c->anam_smask;
-    const sfx_u32 asn       = c->anam_sn;
     sfx_u32 idle_spins = 0u;
-
     while (!__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
         sfx_u32 seq_before = __atomic_load_n(&c->wake_seq, __ATOMIC_ACQUIRE);
         sfx_u32 es = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
-        if (es >= n_strips) break;
-
-        int did_work = 0;
-
-        /* Priority 1: Encode next_enc strip */
-        if (c->pipe_kind == SFX_PIPE_ANAM) {
-            int matte = 0; sfx_u32 nl = 0, nh = 0;
-            sfx_anam_strip_bounds(c, es, &matte, &nl, &nh);
-            int ready = matte || (__atomic_load_n(&c->slots[es & rmask].enc_strip, __ATOMIC_ACQUIRE) == es);
-            if (ready && sfx_try_acq(&c->enc_lock)) {
-                es = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
-                if (es < n_strips && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
-                    sfx_anam_strip_bounds(c, es, &matte, &nl, &nh);
-                    if (matte) {
-                        sfx_err_t er = sfx_encode_matte_strip(&ws->enc, d1, es);
-                        if (er != SFX_OK) sfx_mt_fail(c, er);
-                        else { __atomic_store_n(&c->next_enc, es + 1u, __ATOMIC_RELEASE); sfx_mt_wake(c); }
-                        did_work = 1;
-                    } else if (__atomic_load_n(&c->slots[es & rmask].enc_strip, __ATOMIC_ACQUIRE) == es) {
-                        struct sfx_mt_slot *sl = &c->slots[es & rmask];
-                        sfx_err_t er = sfx_encode_strip_dct(&ws->enc, d1, es, (const sfx_s16 (*)[64])sl->dct1, sl->nzs);
-                        if (er != SFX_OK) sfx_mt_fail(c, er);
-                        else { __atomic_store_n(&c->next_enc, es + 1u, __ATOMIC_RELEASE); sfx_mt_wake(c); }
-                        did_work = 1;
-                    }
-                }
-                sfx_rel(&c->enc_lock);
-                if (did_work) { idle_spins = 0u; continue; }
-            }
-        } else {
-            struct sfx_mt_slot *esl = &c->slots[es & rmask];
-            if (__atomic_load_n(&esl->enc_strip, __ATOMIC_ACQUIRE) == es && sfx_try_acq(&c->enc_lock)) {
-                es = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
-                esl = &c->slots[es & rmask];
-                if (es < n_strips && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE) &&
-                    __atomic_load_n(&esl->enc_strip, __ATOMIC_ACQUIRE) == es) {
-                    sfx_err_t er = sfx_encode_strip_dct(&ws->enc, d1, es, (const sfx_s16 (*)[64])esl->dct1, esl->nzs);
-                    if (er == SFX_OK && c->tight_cap) {
-                        if ((es == c->pace1 && (sfx_u64)ws->enc.pos * 100ULL > (sfx_u64)c->dst_cap * 17ULL) ||
-                            (es == c->pace2 && (sfx_u64)ws->enc.pos * 100ULL > (sfx_u64)c->dst_cap * 30ULL) ||
-                            (es == c->pace3 && (sfx_u64)ws->enc.pos * 100ULL > (sfx_u64)c->dst_cap * 55ULL)) {
-                            er = SFX_ERR_OUT_OVERFLOW;
-                        }
-                    }
-                    if (er != SFX_OK) sfx_mt_fail(c, er);
-                    else {
-                        __atomic_store_n(&esl->dec_bits, 0u, __ATOMIC_RELEASE);
-                        __atomic_store_n(&c->next_enc, es + 1u, __ATOMIC_RELEASE);
-                        sfx_mt_wake(c);
-                    }
-                    did_work = 1;
-                }
-                sfx_rel(&c->enc_lock);
-                if (did_work) { idle_spins = 0u; continue; }
-            }
+        if (es >= c->out_strips) break;
+        if (sfx_mt_try_enc(c, es) || sfx_mt_try_dec(c, es) ||
+            sfx_mt_try_p2(c, wid, es) || sfx_mt_try_p1(c, wid)) {
+            idle_spins = 0u;
+            continue;
         }
-
-        /* Priority 2: Huffman Decode */
-        if (c->pipe_kind == SFX_PIPE_ANAM) {
-            sfx_u32 sd = __atomic_load_n(&c->next_dec1, __ATOMIC_ACQUIRE);
-            int matte_e = 0; sfx_u32 nl_e = 0, nh_e = 0;
-            sfx_anam_strip_bounds(c, es, &matte_e, &nl_e, &nh_e);
-            sfx_u32 p1_lim = __atomic_load_n(&c->next_p1, __ATOMIC_ACQUIRE) + (c->anam_shared_dct ? 1u : (asn - 1u));
-            sfx_u32 win_hi = nl_e + (c->anam_shared_dct ? asn : (asn - 2u));
-            if (p1_lim < win_hi) win_hi = p1_lim;
-            if (sd < n_strips && sd < win_hi && sfx_try_acq(&c->dec1_lock)) {
-                sd = __atomic_load_n(&c->next_dec1, __ATOMIC_ACQUIRE);
-                es = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
-                if (es < n_strips) sfx_anam_strip_bounds(c, es, &matte_e, &nl_e, &nh_e);
-                else nl_e = n_strips;
-                win_hi = nl_e + (c->anam_shared_dct ? asn : (asn - 2u));
-                p1_lim = __atomic_load_n(&c->next_p1, __ATOMIC_ACQUIRE) + (c->anam_shared_dct ? 1u : (asn - 1u));
-                if (p1_lim < win_hi) win_hi = p1_lim;
-                if (sd < n_strips && sd < win_hi && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
-                    struct sfx_mt_anam_src *as = &c->anam_src[sd & asmask];
-                    sfx_err_t er = sfx_decode_strip_dct(&ws->dec1, sd, as->dct, (sfx_u64 *)0, 0);
-                    if (er != SFX_OK) sfx_mt_fail(c, er);
-                    else {
-                        __atomic_store_n(&as->dec_strip, sd, __ATOMIC_RELEASE);
-                        __atomic_store_n(&c->next_dec1, sd + 1u, __ATOMIC_RELEASE);
-                        sfx_mt_wake(c);
-                    }
-                    did_work = 1;
-                }
-                sfx_rel(&c->dec1_lock);
-                if (did_work) { idle_spins = 0u; continue; }
-            }
-        } else {
-            sfx_u32 dec_win = (c->pipe_kind == SFX_PIPE_800T) ? (rn - 2u) : rn;
-            sfx_u32 d1s = __atomic_load_n(&c->next_dec1, __ATOMIC_ACQUIRE);
-            if (d1s < n_strips && d1s < es + dec_win && sfx_try_acq(&c->dec1_lock)) {
-                d1s = __atomic_load_n(&c->next_dec1, __ATOMIC_ACQUIRE);
-                es  = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
-                if (d1s < n_strips && d1s < es + dec_win && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
-                    struct sfx_mt_slot *sl = &c->slots[d1s & rmask];
-                    int all_zz = (c->pipe_kind == SFX_PIPE_GRAIN || c->pipe_kind == SFX_PIPE_800T || c->pipe_kind == SFX_PIPE_FRAME);
-                    sfx_err_t er = sfx_decode_strip_dct(&ws->dec1, d1s, sl->dct1, all_zz ? sl->nzs : (sfx_u64 *)0, all_zz);
-                    if (er != SFX_OK) sfx_mt_fail(c, er);
-                    else {
-                        if (c->pipe_kind == SFX_PIPE_DEXP) {
-                            sfx_u32 prev = __atomic_fetch_or(&sl->dec_bits, 1u, __ATOMIC_ACQ_REL);
-                            if ((prev | 1u) == 3u) __atomic_store_n(&sl->dec_strip, d1s, __ATOMIC_RELEASE);
-                        } else {
-                            __atomic_store_n(&sl->dec_strip, d1s, __ATOMIC_RELEASE);
-                        }
-                        __atomic_store_n(&c->next_dec1, d1s + 1u, __ATOMIC_RELEASE);
-                        sfx_mt_wake(c);
-                    }
-                    did_work = 1;
-                }
-                sfx_rel(&c->dec1_lock);
-                if (did_work) { idle_spins = 0u; continue; }
-            }
-
-            if (c->pipe_kind == SFX_PIPE_DEXP) {
-                sfx_u32 d2s = __atomic_load_n(&c->next_dec2, __ATOMIC_ACQUIRE);
-                if (d2s < n_strips && d2s < es + dec_win && sfx_try_acq(&c->dec2_lock)) {
-                    d2s = __atomic_load_n(&c->next_dec2, __ATOMIC_ACQUIRE);
-                    es  = __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE);
-                    if (d2s < n_strips && d2s < es + dec_win && !__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE)) {
-                        struct sfx_mt_slot *sl = &c->slots[d2s & rmask];
-                        sfx_err_t er = sfx_decode_strip_dct(&ws->dec2, d2s, sl->dct2, (sfx_u64 *)0, 0);
-                        if (er != SFX_OK) sfx_mt_fail(c, er);
-                        else {
-                            sfx_u32 prev = __atomic_fetch_or(&sl->dec_bits, 2u, __ATOMIC_ACQ_REL);
-                            if ((prev | 2u) == 3u) __atomic_store_n(&sl->dec_strip, d2s, __ATOMIC_RELEASE);
-                            __atomic_store_n(&c->next_dec2, d2s + 1u, __ATOMIC_RELEASE);
-                            sfx_mt_wake(c);
-                        }
-                        did_work = 1;
-                    }
-                    sfx_rel(&c->dec2_lock);
-                    if (did_work) { idle_spins = 0u; continue; }
-                }
-            }
-        }
-
-        /* Priority 3: Parallel Compute Stage P2 */
-        if (c->pipe_kind == SFX_PIPE_800T) {
-            sfx_u32 p2 = __atomic_load_n(&c->next_p2, __ATOMIC_ACQUIRE);
-            if (p2 < n_strips) {
-                int cur_ok  = (__atomic_load_n(&c->slots[p2 & rmask].p1_strip, __ATOMIC_ACQUIRE) == p2);
-                int prev_ok = (p2 == 0u) || (__atomic_load_n(&c->slots[(p2 - 1u) & rmask].p1_strip, __ATOMIC_ACQUIRE) == p2 - 1u);
-                int next_ok = (p2 + 1u >= n_strips) || (__atomic_load_n(&c->slots[(p2 + 1u) & rmask].p1_strip, __ATOMIC_ACQUIRE) == p2 + 1u);
-                if (cur_ok && prev_ok && next_ok &&
-                    __atomic_compare_exchange_n(&c->next_p2, &p2, p2 + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                    struct sfx_mt_slot *sc = &c->slots[p2 & rmask];
-                    struct sfx_mt_slot *sp = (p2 == 0u) ? sc : &c->slots[(p2 - 1u) & rmask];
-                    struct sfx_mt_slot *sn = (p2 + 1u < n_strips) ? &c->slots[(p2 + 1u) & rmask] : sc;
-                    sfx_800t_p2_strip(
-                        &ws->dec1, &ws->enc, p2, &ws->grain, c->q_scale_pct,
-                        c->luma_lut, c->chrm_lut, sc->dct1, sc->nzs, sc->has_pixels,
-                        sc->pix_y, c->pad_w, sc->pix_cb, sc->pix_cr, c->c_stride, c->native_422,
-                        sp->hal_h, sp->hal_any, sc->hal_h, sc->hal_any, sn->hal_h, sn->hal_any, c->h_stride,
-                        c->v_acc_t[wid], c->v_acc_sl[wid], c->v_acc_sr[wid], c->hv_row[wid], c->pad_w,
-                        c->has_halo, c->mist_mode, c->color_chrome, c->has_grain);
-                    __atomic_store_n(&sc->enc_strip, p2, __ATOMIC_RELEASE);
-                    sfx_mt_wake(c);
-                    idle_spins = 0u;
-                    continue;
-                }
-            }
-        } else if (c->pipe_kind == SFX_PIPE_ANAM) {
-            sfx_u32 os = __atomic_load_n(&c->next_p2, __ATOMIC_ACQUIRE);
-            if (os < es) {
-                if (__atomic_compare_exchange_n(&c->next_p2, &os, es, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                    idle_spins = 0u; continue;
-                }
-            } else if (os < n_strips && os < es + rn) {
-                int matte = 0; sfx_u32 nl = 0, nh = 0;
-                sfx_anam_strip_bounds(c, os, &matte, &nl, &nh);
-                if (matte) {
-                    if (__atomic_compare_exchange_n(&c->next_p2, &os, os + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                        idle_spins = 0u; continue;
-                    }
-                } else {
-                    int all_ready = 1;
-                    for (sfx_u32 s = nl; all_ready && s <= nh; s++) {
-                        if (__atomic_load_n(&c->anam_src[s & asmask].p1_strip, __ATOMIC_ACQUIRE) != s) all_ready = 0;
-                    }
-                    if (all_ready &&
-                        __atomic_compare_exchange_n(&c->next_p2, &os, os + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                        sfx_u8 *oy = c->anam_out_y[wid], *ob = c->anam_out_cb[wid], *or_ = c->anam_out_cr[wid];
-                        sfx_u32 cw = c->c_stride;
-                        for (sfx_u32 r = 0u; r < SFX_STRIP_H; r++) {
-                            sfx_u32 yd = os * SFX_STRIP_H + r;
-                            if (yd >= d1->height) yd = d1->height - 1u;
-                            if (yd < c->y_top || yd >= c->y_bot) {
-                                sfx_memset_u8(oy + r * c->pad_w, 0u, c->pad_w);
-                                sfx_memset_u8(ob + r * cw, 128u, cw);
-                                sfx_memset_u8(or_ + r * cw, 128u, cw);
-                                continue;
-                            }
-                            sfx_u32 s_fp = sfx_anam_map_row(yd, c->y_top, c->h_act, d1->height);
-                            sfx_u32 r0 = s_fp >> 8, frac = s_fp & 0xFFu;
-                            sfx_u32 r1 = (r0 + 1u < d1->height) ? (r0 + 1u) : r0;
-                            sfx_u32 r2 = (r0 + 2u < d1->height) ? (r0 + 2u) : r1;
-                            const struct sfx_mt_anam_src *s0 = &c->anam_src[(r0 / SFX_STRIP_H) & asmask];
-                            const struct sfx_mt_anam_src *s1 = &c->anam_src[(r1 / SFX_STRIP_H) & asmask];
-                            const struct sfx_mt_anam_src *s2 = &c->anam_src[(r2 / SFX_STRIP_H) & asmask];
-                            sfx_u32 i0 = r0 % SFX_STRIP_H, i1 = r1 % SFX_STRIP_H, i2 = r2 % SFX_STRIP_H;
-                            sfx_u32 w0 = (256u - frac) * 3u, w1 = 256u + frac * 2u, w2 = frac;
-                            sfx_anam_filter_row(s0->pix_y  + i0 * c->pad_w, s1->pix_y  + i1 * c->pad_w, s2->pix_y  + i2 * c->pad_w, oy  + r * c->pad_w, c->pad_w, w0, w1, w2);
-                            sfx_anam_filter_row(s0->pix_cb + i0 * cw,       s1->pix_cb + i1 * cw,       s2->pix_cb + i2 * cw,       ob  + r * cw,       cw,       w0, w1, w2);
-                            sfx_anam_filter_row(s0->pix_cr + i0 * cw,       s1->pix_cr + i1 * cw,       s2->pix_cr + i2 * cw,       or_ + r * cw,       cw,       w0, w1, w2);
-                        }
-                        struct sfx_mt_slot *osl = &c->slots[os & rmask];
-                        sfx_fdct_strip_common(&ws->enc, d1, os, oy, c->pad_w, ob, or_, cw, c->native_422, osl->dct1, osl->nzs);
-                        sfx_compose_grain_if(c, os, osl->dct1, osl->nzs);
-                        __atomic_store_n(&osl->enc_strip, os, __ATOMIC_RELEASE);
-                        sfx_mt_wake(c);
-                        idle_spins = 0u;
-                        continue;
-                    }
-                }
-            }
-        }
-
-        /* Priority 4: Parallel Compute Stage P1 */
-        {
-            sfx_u32 p1 = __atomic_load_n(&c->next_p1, __ATOMIC_ACQUIRE);
-            if (p1 < n_strips) {
-                if (c->pipe_kind == SFX_PIPE_ANAM) {
-                    struct sfx_mt_anam_src *as = &c->anam_src[p1 & asmask];
-                    if (__atomic_load_n(&as->dec_strip, __ATOMIC_ACQUIRE) == p1 &&
-                        __atomic_compare_exchange_n(&c->next_p1, &p1, p1 + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                        sfx_idct_strip_common(&ws->dec1, p1, (const sfx_s16 (*)[64])as->dct, (const sfx_u64 *)0,
-                                              as->pix_y, c->pad_w, as->pix_cb, as->pix_cr, c->c_stride, c->native_422);
-                        __atomic_store_n(&as->p1_strip, p1, __ATOMIC_RELEASE);
-                        sfx_mt_wake(c);
-                        idle_spins = 0u;
-                        continue;
-                    }
-                } else {
-                    struct sfx_mt_slot *sl = &c->slots[p1 & rmask];
-                    if (__atomic_load_n(&sl->dec_strip, __ATOMIC_ACQUIRE) == p1 &&
-                        __atomic_compare_exchange_n(&c->next_p1, &p1, p1 + 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-                        if (c->pipe_kind == SFX_PIPE_GRAIN) {
-                            sfx_dct_grain_strip(d1, &ws->enc, p1, &ws->grain, c->q_scale_pct, 0,
-                                                c->luma_lut, c->chrm_lut, 0, sl->dct1, sl->nzs);
-                            __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
-                        } else if (c->pipe_kind == SFX_PIPE_FRAME) {
-                            sfx_frame_compute_strip_mcu(d1, &ws->enc, p1, c->q_scale_pct, sl->dct1, sl->nzs);
-                            sfx_compose_grain_if(c, p1, sl->dct1, sl->nzs);
-                            __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
-                        } else if (c->pipe_kind == SFX_PIPE_DEXP) {
-                            sfx_dexp_compute_strip_mcu(d2, d1, &ws->enc, p1, c->inv_wsum,
-                                                       (c->mode == SFX_MODE_LIVE_COMP) ? 1 : 0,
-                                                       sl->dct1, (const sfx_s16 (*)[64])sl->dct2, sl->nzs);
-                            sfx_compose_grain_if(c, p1, sl->dct1, sl->nzs);
-                            __atomic_store_n(&sl->enc_strip, p1, __ATOMIC_RELEASE);
-                        } else {
-                            sfx_800t_p1_strip(&ws->dec1, p1, (const sfx_s16 (*)[64])sl->dct1, sl->nzs,
-                                              sl->pix_y, c->pad_w, sl->pix_cb, sl->pix_cr, c->c_stride, c->native_422,
-                                              sl->hal_h, c->h_stride, sl->hal_any, &sl->has_pixels,
-                                              c->has_halo, c->mist_mode);
-                            __atomic_store_n(&sl->p1_strip, p1, __ATOMIC_RELEASE);
-                        }
-                        sfx_mt_wake(c);
-                        idle_spins = 0u;
-                        continue;
-                    }
-                }
-            }
-        }
-
         if (idle_spins < 64u || __atomic_load_n(&c->n_threads, __ATOMIC_ACQUIRE) <= 1u) {
             idle_spins++;
             sfx_cpu_relax();
         } else {
             if (__atomic_load_n(&c->abort_flag, __ATOMIC_ACQUIRE) ||
-                __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE) >= n_strips) break;
+                __atomic_load_n(&c->next_enc, __ATOMIC_ACQUIRE) >= c->out_strips) break;
             if (ws->mt.wait_u32) ws->mt.wait_u32(&c->wake_seq, seq_before, ws->mt.ctx);
             else sfx_cpu_relax();
             idle_spins = 0u;
@@ -2159,20 +2213,22 @@ void *sfx_worker_trampoline(void *arg) {
 
 static inline sfx_u64 sfx_align64(sfx_u64 v) { return (v + 63ULL) & ~63ULL; }
 
-static sfx_u64 sfx_calc_pipe_bytes(sfx_u32 pipe_kind, sfx_u32 rn, sfx_u32 asn, sfx_u32 n_scr,
-                                   int anam_shared_dct, sfx_u64 sz_dct, sfx_u64 sz_nzs,
-                                   sfx_u64 sz_py, sfx_u64 sz_pc, sfx_u64 sz_hal,
+__attribute__((noinline)) static sfx_u64 sfx_calc_pipe_bytes(sfx_u32 pipe_kind, sfx_u32 rn, sfx_u32 asn, sfx_u32 n_scr,
+                                   int anam_shared_dct, int anam_dual, sfx_u64 sz_dct, sfx_u64 sz_dct2,
+                                   sfx_u64 sz_nzs, sfx_u64 sz_py, sfx_u64 sz_pc, sfx_u64 sz_hal,
                                    sfx_u64 sz_vacc, sfx_u64 sz_hvr) {
     sfx_u64 need = sfx_align64((sfx_u64)sizeof(struct sfx_mt_ctx));
     need += (sfx_u64)rn * (sz_dct + sz_nzs);
-    if (pipe_kind == SFX_PIPE_DEXP) {
-        need += (sfx_u64)rn * sz_dct;
-    } else if (pipe_kind == SFX_PIPE_800T) {
+    if (pipe_kind == SFX_PIPE_DEXP || (pipe_kind == SFX_PIPE_ANAM && anam_dual == 2)) {
+        need += (sfx_u64)rn * sz_dct2;
+    }
+    if (pipe_kind == SFX_PIPE_800T) {
         need += (sfx_u64)rn * (sz_py + 2ULL * sz_pc + sz_hal);
         need += (sfx_u64)n_scr * (3ULL * sz_vacc + sz_hvr);
     } else if (pipe_kind == SFX_PIPE_ANAM) {
         need += (sfx_u64)asn * (sz_py + 2ULL * sz_pc) + (anam_shared_dct ? sz_dct : ((sfx_u64)asn * sz_dct));
-        need += (sfx_u64)n_scr * (sz_py + 2ULL * sz_pc);
+        if (anam_dual == 1) need += (anam_shared_dct ? sz_dct2 : ((sfx_u64)asn * sz_dct2));
+        need += (sfx_u64)n_scr * (sz_py + 2ULL * sz_pc) * ((anam_dual == 2) ? 2ULL : 1ULL);
     }
     return need;
 }
@@ -2180,20 +2236,29 @@ static sfx_u64 sfx_calc_pipe_bytes(sfx_u32 pipe_kind, sfx_u32 rn, sfx_u32 asn, s
 __attribute__((noinline)) static sfx_err_t sfx_run_unified_pipeline(
     struct sfx_workspace *ws, sfx_u32 pipe_kind, sfx_mode_t mode,
     sfx_u32 shot_seed, sfx_u32 q_scale_pct, sfx_u32 dst_cap, sfx_u32 src_len,
-    sfx_u32 y_top, sfx_u32 y_bot, sfx_u32 h_act, int want_mt)
+    sfx_u32 y_top, sfx_u32 y_bot, sfx_u32 h_act, sfx_u16 out_h, int anam_dual, int want_mt)
 {
     const struct sfx_jpeg_dec *d = &ws->dec1;
     sfx_u32 pad_w = d->mcus_x * (sfx_u32)d->mcu_w;
-    sfx_u32 n_strips = (d->height + SFX_STRIP_H - 1u) / SFX_STRIP_H;
-    int native_422 = sfx_is_native_422(d);
+    sfx_u32 n_strips   = (d->height + SFX_STRIP_H - 1u) / SFX_STRIP_H;
+    sfx_u32 out_strips = (out_h + SFX_STRIP_H - 1u) / SFX_STRIP_H;
+    int native_422 = sfx_is_native_422(d) && (anam_dual == 0 || sfx_is_native_422(&ws->dec2));
     sfx_u32 c_stride = native_422 ? (pad_w >> 1) : pad_w;
     sfx_u32 h_stride = (((d->width + 1u) >> 1) + 7u) & ~7u;
     sfx_u32 mcu_rows = (d->mcu_h == 16u) ? 1u : 2u;
     sfx_u32 blks_per_mcu = (sfx_u32)d->comp[0].h_samp * (sfx_u32)d->comp[0].v_samp + (d->ncomp > 1u ? 2u : 0u);
     sfx_u32 strip_blks = mcu_rows * d->mcus_x * blks_per_mcu;
+    sfx_u32 strip_blks2 = strip_blks;
+    if (anam_dual != 0) {
+        const struct sfx_jpeg_dec *d2 = &ws->dec2;
+        sfx_u32 mr2 = (d2->mcu_h == 16u) ? 1u : 2u;
+        sfx_u32 bpm2 = (sfx_u32)d2->comp[0].h_samp * (sfx_u32)d2->comp[0].v_samp + (d2->ncomp > 1u ? 2u : 0u);
+        strip_blks2 = mr2 * d2->mcus_x * bpm2;
+    }
 
-    sfx_u64 sz_dct  = sfx_align64((sfx_u64)strip_blks * 64ULL * 2ULL);
-    sfx_u64 sz_nzs  = sfx_align64((sfx_u64)strip_blks * 8ULL);
+    sfx_u64 sz_dct  = sfx_align64((sfx_u64)strip_blks  * 64ULL * 2ULL);
+    sfx_u64 sz_dct2 = sfx_align64((sfx_u64)strip_blks2 * 64ULL * 2ULL);
+    sfx_u64 sz_nzs  = sfx_align64((sfx_u64)strip_blks  * 8ULL);
     sfx_u64 sz_py   = sfx_align64((sfx_u64)SFX_STRIP_H * (sfx_u64)pad_w);
     sfx_u64 sz_pc   = sfx_align64((sfx_u64)SFX_STRIP_H * (sfx_u64)c_stride);
     sfx_u64 sz_hal  = sfx_align64((sfx_u64)SFX_STRIP_H * (sfx_u64)h_stride * 2ULL);
@@ -2207,8 +2272,8 @@ __attribute__((noinline)) static sfx_err_t sfx_run_unified_pipeline(
     int use_mt = 0;
 
     if (want_mt && ws->mt.spawn && ws->mt.join && ws->mt.alloc && ws->mt.free_fn) {
-        sfx_u64 need_mt = sfx_calc_pipe_bytes(pipe_kind, 8u, 16u, 4u, 0,
-                                              sz_dct, sz_nzs, sz_py, sz_pc, sz_hal, sz_vacc, sz_hvr);
+        sfx_u64 need_mt = sfx_calc_pipe_bytes(pipe_kind, 8u, 16u, 4u, 0, anam_dual,
+                                              sz_dct, sz_dct2, sz_nzs, sz_py, sz_pc, sz_hal, sz_vacc, sz_hvr);
         mem = (sfx_u8 *)ws->mt.alloc(need_mt, &ring_cap, ws->mt.ctx);
         if (mem) {
             rn = 8u; asn = 16u; n_scr = 4u; anam_shared_dct = 0; use_mt = 1;
@@ -2218,9 +2283,9 @@ __attribute__((noinline)) static sfx_err_t sfx_run_unified_pipeline(
     if (!mem) {
         /* Single-threaded zero-alloc inline mode using ws->st_pool! */
         rn = (pipe_kind == SFX_PIPE_800T) ? 4u : 1u;
-        asn = 4u; n_scr = 1u; anam_shared_dct = 1;
-        sfx_u64 need_st = sfx_calc_pipe_bytes(pipe_kind, rn, asn, n_scr, anam_shared_dct,
-                                              sz_dct, sz_nzs, sz_py, sz_pc, sz_hal, sz_vacc, sz_hvr);
+        asn = (d->width <= 2048u) ? 8u : 4u; n_scr = 1u; anam_shared_dct = 1;
+        sfx_u64 need_st = sfx_calc_pipe_bytes(pipe_kind, rn, asn, n_scr, anam_shared_dct, anam_dual,
+                                              sz_dct, sz_dct2, sz_nzs, sz_py, sz_pc, sz_hal, sz_vacc, sz_hvr);
         if (need_st <= (sfx_u64)SFX_ST_POOL_BYTES) {
             mem = ws->st_pool;
         } else if (ws->mt.alloc && ws->mt.free_fn) {
@@ -2233,11 +2298,12 @@ __attribute__((noinline)) static sfx_err_t sfx_run_unified_pipeline(
     sfx_memzero(ctx, (sfx_u32)sizeof(*ctx));
     ctx->ws = ws; ctx->pipe_kind = pipe_kind; ctx->mode = mode;
     ctx->shot_seed = shot_seed; ctx->q_scale_pct = q_scale_pct;
-    ctx->n_strips = n_strips; ctx->pad_w = pad_w;
+    ctx->n_strips = n_strips; ctx->out_strips = out_strips; ctx->pad_w = pad_w;
     ctx->c_stride = c_stride; ctx->h_stride = h_stride; ctx->dst_cap = dst_cap;
     ctx->ring_n = rn; ctx->ring_mask = rn - 1u;
     ctx->anam_sn = asn; ctx->anam_smask = asn - 1u;
     ctx->anam_shared_dct = anam_shared_dct;
+    ctx->anam_dual = anam_dual;
     ctx->native_422 = native_422;
     ctx->y_top = y_top; ctx->y_bot = y_bot; ctx->h_act = h_act;
     ctx->mist_mode     = (ws->mist_mode < (sfx_u8)SFX_MIST_COUNT) ? ws->mist_mode : 0u;
@@ -2246,60 +2312,69 @@ __attribute__((noinline)) static sfx_err_t sfx_run_unified_pipeline(
                           (ws->grain_level >= 1u && ws->grain_level <= 9u && ws->grain_halation != 0u));
     ctx->has_grain     = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC ||
                           mode == SFX_MODE_GRAIN_800T || (ws->grain_level >= 1u && ws->grain_level <= 9u));
-    ctx->compose_grain = (ws->grain_level >= 1u && ws->grain_level <= 9u &&
-                          pipe_kind != SFX_PIPE_GRAIN && pipe_kind != SFX_PIPE_800T);
+    ctx->compose_grain = (ctx->has_grain && pipe_kind != SFX_PIPE_GRAIN && pipe_kind != SFX_PIPE_800T);
     ctx->tight_cap = ((pipe_kind == SFX_PIPE_GRAIN || ctx->has_grain || ctx->compose_grain) &&
                       q_scale_pct == 100u && n_strips >= 32u &&
                       (sfx_u64)dst_cap < (sfx_u64)src_len * 3ULL);
-    ctx->pace1 = n_strips >> 3; ctx->pace2 = n_strips >> 2; ctx->pace3 = n_strips >> 1;
+    ctx->pace1 = out_strips >> 3; ctx->pace2 = out_strips >> 2; ctx->pace3 = out_strips >> 1;
 
     if (ctx->has_grain || ctx->compose_grain) {
         sfx_build_amp_luts(mode, ws->grain_level, ws->grain_halation, ctx->luma_lut, ctx->chrm_lut);
     }
-    if (pipe_kind == SFX_PIPE_DEXP) {
+    if (pipe_kind == SFX_PIPE_DEXP || anam_dual != 0) {
         for (sfx_u32 k = 48u; k < 560u; k++) ctx->inv_wsum[k] = (sfx_u16)((65536u + (k - 1u)) / k);
     }
 
-    sfx_u64 off = sfx_align64((sfx_u64)sizeof(struct sfx_mt_ctx));
+    sfx_u8 *cur = mem + sfx_align64((sfx_u64)sizeof(struct sfx_mt_ctx));
     for (sfx_u32 i = 0u; i < rn; i++) {
-        ctx->slots[i].dec_strip = 0xFFFFFFFFu;
-        ctx->slots[i].p1_strip  = 0xFFFFFFFFu;
-        ctx->slots[i].enc_strip = 0xFFFFFFFFu;
-        ctx->slots[i].dct1 = (sfx_s16 (*)[64])(void *)(mem + off); off += sz_dct;
-        ctx->slots[i].nzs  = (sfx_u64 *)(void *)(mem + off);       off += sz_nzs;
-        if (pipe_kind == SFX_PIPE_DEXP) {
-            ctx->slots[i].dct2 = (sfx_s16 (*)[64])(void *)(mem + off); off += sz_dct;
+        struct sfx_mt_slot *sl = &ctx->slots[i];
+        sl->dec_strip = sl->p1_strip = sl->enc_strip = 0xFFFFFFFFu;
+        sl->dct1 = (sfx_s16 (*)[64])(void *)cur; cur += sz_dct;
+        sl->nzs  = (sfx_u64 *)(void *)cur;       cur += sz_nzs;
+        if (pipe_kind == SFX_PIPE_DEXP || (pipe_kind == SFX_PIPE_ANAM && anam_dual == 2)) {
+            sl->dct2 = (sfx_s16 (*)[64])(void *)cur; cur += sz_dct2;
         } else if (pipe_kind == SFX_PIPE_800T) {
-            ctx->slots[i].pix_y  = mem + off; off += sz_py;
-            ctx->slots[i].pix_cb = mem + off; off += sz_pc;
-            ctx->slots[i].pix_cr = mem + off; off += sz_pc;
-            ctx->slots[i].hal_h  = (sfx_u16 *)(void *)(mem + off); off += sz_hal;
-            if (!use_mt) sfx_memzero(ctx->slots[i].hal_h, (sfx_u32)sz_hal);
+            sl->pix_y  = cur; cur += sz_py;
+            sl->pix_cb = cur; cur += sz_pc;
+            sl->pix_cr = cur; cur += sz_pc;
+            sl->hal_h  = (sfx_u16 *)(void *)cur; cur += sz_hal;
+            if (!use_mt) sfx_memzero(sl->hal_h, (sfx_u32)sz_hal);
         }
     }
     if (pipe_kind == SFX_PIPE_800T) {
         for (sfx_u32 w = 0u; w < n_scr; w++) {
-            ctx->v_acc_t[w]  = (sfx_u32 *)(void *)(mem + off); off += sz_vacc;
-            ctx->v_acc_sl[w] = (sfx_u32 *)(void *)(mem + off); off += sz_vacc;
-            ctx->v_acc_sr[w] = (sfx_u32 *)(void *)(mem + off); off += sz_vacc;
-            ctx->hv_row[w]   = (sfx_u16 *)(void *)(mem + off); off += sz_hvr;
+            ctx->v_acc_t[w]  = (sfx_u32 *)(void *)cur; cur += sz_vacc;
+            ctx->v_acc_sl[w] = (sfx_u32 *)(void *)cur; cur += sz_vacc;
+            ctx->v_acc_sr[w] = (sfx_u32 *)(void *)cur; cur += sz_vacc;
+            ctx->hv_row[w]   = (sfx_u16 *)(void *)cur; cur += sz_hvr;
         }
     } else if (pipe_kind == SFX_PIPE_ANAM) {
-        sfx_s16 (*shared_dct)[64] = (sfx_s16 (*)[64])0;
-        if (anam_shared_dct) { shared_dct = (sfx_s16 (*)[64])(void *)(mem + off); off += sz_dct; }
+        sfx_s16 (*sd1)[64] = (sfx_s16 (*)[64])0, (*sd2)[64] = (sfx_s16 (*)[64])0;
+        if (anam_shared_dct) {
+            sd1 = (sfx_s16 (*)[64])(void *)cur; cur += sz_dct;
+            if (anam_dual == 1) { sd2 = (sfx_s16 (*)[64])(void *)cur; cur += sz_dct2; }
+        }
         for (sfx_u32 i = 0u; i < asn; i++) {
-            ctx->anam_src[i].dec_strip = 0xFFFFFFFFu;
-            ctx->anam_src[i].p1_strip  = 0xFFFFFFFFu;
-            if (anam_shared_dct) { ctx->anam_src[i].dct = shared_dct; }
-            else { ctx->anam_src[i].dct = (sfx_s16 (*)[64])(void *)(mem + off); off += sz_dct; }
-            ctx->anam_src[i].pix_y  = mem + off; off += sz_py;
-            ctx->anam_src[i].pix_cb = mem + off; off += sz_pc;
-            ctx->anam_src[i].pix_cr = mem + off; off += sz_pc;
+            struct sfx_mt_anam_src *as = &ctx->anam_src[i];
+            as->dec_strip = as->p1_strip = 0xFFFFFFFFu;
+            if (anam_shared_dct) { as->dct = sd1; as->dct2 = sd2; }
+            else {
+                as->dct = (sfx_s16 (*)[64])(void *)cur; cur += sz_dct;
+                if (anam_dual == 1) { as->dct2 = (sfx_s16 (*)[64])(void *)cur; cur += sz_dct2; }
+            }
+            as->pix_y  = cur; cur += sz_py;
+            as->pix_cb = cur; cur += sz_pc;
+            as->pix_cr = cur; cur += sz_pc;
         }
         for (sfx_u32 w = 0u; w < n_scr; w++) {
-            ctx->anam_out_y[w]  = mem + off; off += sz_py;
-            ctx->anam_out_cb[w] = mem + off; off += sz_pc;
-            ctx->anam_out_cr[w] = mem + off; off += sz_pc;
+            ctx->anam_out_y[w]  = cur; cur += sz_py;
+            ctx->anam_out_cb[w] = cur; cur += sz_pc;
+            ctx->anam_out_cr[w] = cur; cur += sz_pc;
+            if (anam_dual == 2) {
+                ctx->anam_d2_y[w]  = cur; cur += sz_py;
+                ctx->anam_d2_cb[w] = cur; cur += sz_pc;
+                ctx->anam_d2_cr[w] = cur; cur += sz_pc;
+            }
         }
     }
 
@@ -2354,18 +2429,7 @@ __attribute__((noinline)) static sfx_err_t sfx_dexp_mismatched_samp(
         er = sfx_idct_strip_common(&ws->dec1, s, (const sfx_s16 (*)[64])0, (const sfx_u64 *)0,
                                    y1, pad_w, cb1, cr1, pad_w, 0);
         if (er != SFX_OK) return er;
-        for (sfx_u32 r = 0u; r < SFX_STRIP_H; r++) {
-            sfx_u32 ro = r * pad_w;
-            for (sfx_u32 x = 0u; x + 8u <= pad_w; x += 8u) {
-                if (is_max_luma) {
-                    if (d->ncomp > 1u) sfx_max_c_row8(y2+ro+x, y1+ro+x, cb2+ro+x, cb1+ro+x, cr2+ro+x, cr1+ro+x, cb1+ro+x, cr1+ro+x);
-                    sfx_max_y_row8(y2+ro+x, y1+ro+x, y1+ro+x);
-                } else {
-                    if (d->ncomp > 1u) sfx_blend_c_row8(y2+ro+x, y1+ro+x, cb2+ro+x, cb1+ro+x, cr2+ro+x, cr1+ro+x, cb1+ro+x, cr1+ro+x, inv_wsum);
-                    sfx_blend_y_row8(y2+ro+x, y1+ro+x, y1+ro+x);
-                }
-            }
-        }
+        sfx_blend_planar_strip(y1, cb1, cr1, y2, cb2, cr2, pad_w, pad_w, d->ncomp, 0, is_max_luma, inv_wsum);
         er = sfx_fdct_strip_common(&ws->enc, d, s, y1, pad_w, cb1, cr1, pad_w, 0,
                                    (sfx_s16 (*)[64])0, (sfx_u64 *)0);
         if (er != SFX_OK) return er;
@@ -2387,20 +2451,32 @@ static sfx_err_t sfx_run_pipeline_once(struct sfx_workspace *ws,
     sfx_u32 height = d->height;
     sfx_u32 pad_w = d->mcus_x * (sfx_u32)d->mcu_w;
     sfx_u32 n_strips = (height + SFX_STRIP_H - 1u) / SFX_STRIP_H;
+    sfx_u8  dsq = (ws->dsq_state >= 1u && ws->dsq_state <= 5u) ? ws->dsq_state : 0u;
+    int true_desq = (dsq != 0u && mode != SFX_MODE_ANAMORPH_133 &&
+                     mode != SFX_MODE_ANAMORPH_160 && mode != SFX_MODE_GALLERY_FRAME);
+    sfx_u16 out_height = true_desq ? sfx_anam_desq_height(d->height, dsq) : d->height;
+    if (out_height >= d->height) true_desq = 0;
     if (out_w) *out_w = d->width;
-    if (out_h) *out_h = d->height;
+    if (out_h) *out_h = out_height;
 
     int is_dual_frame = (mode == SFX_MODE_DOUBLE_EXP || mode == SFX_MODE_LIVE_COMP);
-    int dexp_same_samp = 0;
+    int dexp_same_samp = 0, anam_dual = 0;
     if (is_dual_frame) {
         if (!frame1_jpg || frame1_len == 0u) return SFX_ERR_BAD_ARG;
         er = sfx_parse_jpeg(&ws->dec2, frame1_jpg, frame1_len, 0);
         if (er != SFX_OK) return er;
-        if (ws->dec2.width != d->width || ws->dec2.height != d->height) return SFX_ERR_DEXP_MISMATCH;
+        if (ws->dec2.width != d->width) return SFX_ERR_DEXP_MISMATCH;
+        if (true_desq && ws->dec2.height == out_height) {
+            anam_dual = 2;
+        } else if (ws->dec2.height == d->height) {
+            anam_dual = true_desq ? 1 : 0;
+        } else {
+            return SFX_ERR_DEXP_MISMATCH;
+        }
         dexp_same_samp = (ws->dec2.ncomp == d->ncomp && ws->dec2.h_max == d->h_max && ws->dec2.v_max == d->v_max);
     }
 
-    sfx_enc_init_header(&ws->enc, d, dst, dst_cap, q_scale_pct);
+    sfx_enc_init_header(&ws->enc, d, out_height, dst, dst_cap, q_scale_pct);
     if (ws->enc.overflow) return SFX_ERR_OUT_OVERFLOW;
 
     int has_grain = (mode == SFX_MODE_GRAIN_FINE || mode == SFX_MODE_GRAIN_CLASSIC ||
@@ -2409,8 +2485,8 @@ static sfx_err_t sfx_run_pipeline_once(struct sfx_workspace *ws,
         sfx_build_grain_sheet(ws, mode, shot_seed);
     }
 
-    sfx_u32 y_top = 0u, y_bot = height, h_act = height;
-    if (mode == SFX_MODE_ANAMORPH_133 || mode == SFX_MODE_ANAMORPH_160) {
+    sfx_u32 y_top = 0u, y_bot = out_height, h_act = out_height;
+    if (!true_desq && (mode == SFX_MODE_ANAMORPH_133 || mode == SFX_MODE_ANAMORPH_160)) {
         sfx_u32 rnum = (mode == SFX_MODE_ANAMORPH_133) ? 300u : 100u;
         sfx_u32 rden = (mode == SFX_MODE_ANAMORPH_133) ? 400u : 160u;
         h_act = ((height * rnum + (rden >> 1)) / rden) & ~1u;
@@ -2420,7 +2496,7 @@ static sfx_err_t sfx_run_pipeline_once(struct sfx_workspace *ws,
         y_bot = y_top + h_act;
     }
 
-    if (is_dual_frame && !dexp_same_samp) {
+    if (is_dual_frame && !true_desq && !dexp_same_samp) {
         er = sfx_dexp_mismatched_samp(ws, n_strips, pad_w, (mode == SFX_MODE_LIVE_COMP) ? 1 : 0);
     } else {
         int want_mt = (n_strips >= 16u && d->mcus_x * d->mcus_y >= 512u);
@@ -2429,19 +2505,19 @@ static sfx_err_t sfx_run_pipeline_once(struct sfx_workspace *ws,
         int want_halo = (mode == SFX_MODE_GRAIN_800T ||
                          (ws->grain_level >= 1u && ws->grain_level <= 9u && ws->grain_halation != 0u));
         sfx_u32 pk;
-        if (is_dual_frame) {
+        if (true_desq || mode == SFX_MODE_ANAMORPH_133 || mode == SFX_MODE_ANAMORPH_160) {
+            pk = SFX_PIPE_ANAM;
+        } else if (is_dual_frame) {
             pk = SFX_PIPE_DEXP;
         } else if (mode == SFX_MODE_GALLERY_FRAME) {
             pk = SFX_PIPE_FRAME;
-        } else if (mode == SFX_MODE_ANAMORPH_133 || mode == SFX_MODE_ANAMORPH_160) {
-            pk = SFX_PIPE_ANAM;
         } else if (want_halo || mist != 0u || chrome != 0u) {
             pk = SFX_PIPE_800T;
         } else {
             pk = SFX_PIPE_GRAIN;
         }
         er = sfx_run_unified_pipeline(ws, pk, mode, shot_seed, q_scale_pct, dst_cap, src_len,
-                                      y_top, y_bot, h_act, want_mt);
+                                      y_top, y_bot, h_act, out_height, anam_dual, want_mt);
     }
     if (er != SFX_OK) return er;
 
@@ -2462,7 +2538,8 @@ sfx_err_t sfx_process_jpeg(struct sfx_workspace *ws,
 
     if (mode == SFX_MODE_OFF && (ws->grain_level == 0u || ws->grain_level > 9u) &&
         (ws->mist_mode == 0u || ws->mist_mode >= (sfx_u8)SFX_MIST_COUNT) &&
-        (ws->color_chrome == 0u || ws->color_chrome >= (sfx_u8)SFX_CHROME_COUNT)) {
+        (ws->color_chrome == 0u || ws->color_chrome >= (sfx_u8)SFX_CHROME_COUNT) &&
+        (ws->dsq_state == 0u || ws->dsq_state > 5u)) {
         if (src_len > dst_cap) return SFX_ERR_OUT_OVERFLOW;
         sfx_memcpy(dst, src, src_len);
         *out_len = src_len;
@@ -2546,9 +2623,9 @@ sfx_err_t sfx_extract_ghost_64x48(struct sfx_jpeg_dec *dec,
                             sfx_u32 gx1 = ((bx + 1u) * SFX_GHOST_W) / y_bw;
                             if (gx1 <= gx0) gx1 = gx0 + 1u;
 
+                            sfx_u32 slot = bv & 1u;
                             if (down_y) {
-                                sfx_u32 by = my * vs + bv;
-                                sfx_u32 gy = (by * SFX_GHOST_H) / y_bh;
+                                sfx_u32 gy = ((my * vs + bv) * SFX_GHOST_H) / y_bh;
                                 if (gy >= SFX_GHOST_H) gy = SFX_GHOST_H - 1u;
                                 while (gy >= cur_gy + 2u && cur_gy < SFX_GHOST_H) {
                                     sfx_ghost_flush_row(rsum[cur_gy & 1u], rcnt[cur_gy & 1u],
@@ -2557,17 +2634,11 @@ sfx_err_t sfx_extract_ghost_64x48(struct sfx_jpeg_dec *dec,
                                     sfx_memzero(rcnt[cur_gy & 1u], SFX_GHOST_W * 2u);
                                     cur_gy++;
                                 }
-                                sfx_u32 slot = gy & 1u;
-                                for (sfx_u32 gx = gx0; gx < gx1 && gx < SFX_GHOST_W; gx++) {
-                                    rsum[slot][gx] += lum;
-                                    rcnt[slot][gx]++;
-                                }
-                            } else {
-                                sfx_u32 slot = bv & 1u;
-                                for (sfx_u32 gx = gx0; gx < gx1 && gx < SFX_GHOST_W; gx++) {
-                                    rsum[slot][gx] += lum;
-                                    rcnt[slot][gx]++;
-                                }
+                                slot = gy & 1u;
+                            }
+                            for (sfx_u32 gx = gx0; gx < gx1 && gx < SFX_GHOST_W; gx++) {
+                                rsum[slot][gx] += lum;
+                                rcnt[slot][gx]++;
                             }
                         }
                     }

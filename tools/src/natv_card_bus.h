@@ -91,6 +91,7 @@ typedef __UINT64_TYPE__ natv_u64;
 #define NATV_SRC_FREED_VP       58u
 #define NATV_SRC_MIDI_FIZ       59u
 #define NATV_SRC_INSTAX_PRINT   60u
+#define NATV_SRC_SPLIT_LUT      63u
 #define NATV_SRC_SLATE          16u /* UX_SRC_SLATE */
 #define NATV_SRC_RECIPE         4u  /* UX_SRC_RECIPE */
 #define NATV_SRC_RACK           6u  /* UX_SRC_RACK */

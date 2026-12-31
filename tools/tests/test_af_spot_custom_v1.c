@@ -26,6 +26,9 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 #if defined(__aarch64__) && defined(__linux__)
 #include <sys/mman.h>
 #include "af_reticle_cave_bytes.h"
+#ifdef AF_HAS_PIC_BLOCK_TEST
+#include "af_pic_block_bytes.h"
+#endif
 #endif
 
 static int g_pass = 0, g_fail = 0;
@@ -184,6 +187,40 @@ int main(void) {
 
 #if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_reticle_cave();
+#ifdef AF_HAS_PIC_BLOCK_TEST
+    {
+        /* Execute real compiled AArch64 PIC block callbacks (af_avail, af_cond, af_set, af_get)! */
+        size_t blen = (sizeof(AF_PIC_BLOCK_BYTES) + 0xfffUL) & ~0xfffUL;
+        u8 *blk_pg = (u8 *)mmap(NULL, blen, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        u8 *dat_pg = (u8 *)mmap(NULL, 0x1000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        CHK(blk_pg != MAP_FAILED && dat_pg != MAP_FAILED, "AArch64 PIC block mmap");
+        if (blk_pg != MAP_FAILED && dat_pg != MAP_FAILED) {
+            memcpy(blk_pg, AF_PIC_BLOCK_BYTES, sizeof(AF_PIC_BLOCK_BYTES));
+            struct hdr *ph = (struct hdr *)blk_pg;
+            struct data *pd = (struct data *)dat_pg;
+            memset(pd, 0, sizeof *pd);
+            ph->base = 0x100000UL;
+            ph->data = (u64)pd;
+            pd->label = 1u; /* skip live appFw/libObj dlsym in isolated QEMU harness */
+            __builtin___clear_cache((char *)blk_pg, (char *)(blk_pg + sizeof(AF_PIC_BLOCK_BYTES)));
+
+            typedef u32 (*u32_fn0_t)(void);
+            typedef u32 (*u32_fn1_t)(u32);
+            u32_fn0_t fn_avail = (u32_fn0_t)(blk_pg + AF_PIC_OFF_AVAIL);
+            u32_fn0_t fn_cond  = (u32_fn0_t)(blk_pg + AF_PIC_OFF_COND);
+            u32_fn0_t fn_get   = (u32_fn0_t)(blk_pg + AF_PIC_OFF_GET);
+            u32_fn1_t fn_set   = (u32_fn1_t)(blk_pg + AF_PIC_OFF_SET);
+
+            CHK(fn_avail() == 0u, "AArch64 PIC af_avail() returns 0 (enabled, NOT disabled)");
+            CHK(fn_cond()  == 1u, "AArch64 PIC af_cond() returns 1 (all 6 rows visible)");
+            CHK(fn_get()   == 0u, "AArch64 PIC af_get() defaults to 0 (Off)");
+            CHK(fn_set(3u) == 1u && fn_get() == 3u, "AArch64 PIC af_set(3) stages Wide Bar (3:1)");
+            CHK(fn_set(5u) == 1u && fn_get() == 5u, "AArch64 PIC af_set(5) stages Micro Spot");
+            munmap(blk_pg, blen);
+            munmap(dat_pg, 0x1000);
+        }
+    }
+#endif
 #endif
 
     printf("test_af_spot_custom_v1: PASS=%d FAIL=%d\n", g_pass, g_fail);

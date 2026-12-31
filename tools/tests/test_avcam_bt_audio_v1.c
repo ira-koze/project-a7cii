@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 #if defined(__aarch64__) && defined(__linux__)
@@ -165,6 +166,77 @@ int host_kview(int fd, u64 phys, u8 *out, u32 len) {
     return 0;
 }
 void host_sleep_ms(u32 ms) { (void)ms; g_sleep_calls++; }
+
+static void test_safety_and_limiter_dsp_math_exhaustive(void) {
+    /* 1. Exhaustive audit across ALL 65,536 int16_t samples [-32768..+32767] */
+    int atten_sym_ok = 1, atten_mono_ok = 1;
+    int lim_unity_ok = 1, lim_sym_ok = 1, lim_mono_ok = 1, lim_ceil_ok = 1;
+    int16_t prev_a = -32768, prev_l = -32768;
+
+    for (int32_t x = -32768; x <= 32767; x++) {
+        int16_t s = (int16_t)x;
+        int16_t a = btab_atten_12db(s);
+        btab_u32 hits = 0u;
+        int16_t l = btab_soft_limit_s16(s, &hits);
+
+        if (x > -32768) {
+            if (a < prev_a) atten_mono_ok = 0;
+            if (l < prev_l) lim_mono_ok = 0;
+        }
+        prev_a = a;
+        prev_l = l;
+
+        if (x >= -32767) {
+            if (btab_atten_12db((int16_t)(-x)) != (int16_t)(-a)) atten_sym_ok = 0;
+            if (btab_soft_limit_s16((int16_t)(-x), NULL) != (int16_t)(-l)) lim_sym_ok = 0;
+        }
+
+        int32_t mag = (x < 0) ? -x : x;
+        if (mag <= (int32_t)BTAB_LIM_KNEE) {
+            if (l != s || hits != 0u) lim_unity_ok = 0;
+        } else {
+            if (hits != 1u) lim_unity_ok = 0;
+            int32_t lmag = (l < 0) ? -(int32_t)l : (int32_t)l;
+            if (lmag <= (int32_t)BTAB_LIM_KNEE || lmag > mag || (mag >= (int32_t)BTAB_LIM_KNEE + 64 && lmag >= mag) || lmag > 26940) lim_ceil_ok = 0;
+        }
+    }
+    CHECK(atten_sym_ok && atten_mono_ok, "Safety -12dB: odd-symmetric & monotonic across all 65,536 s16 inputs");
+    CHECK(btab_atten_12db(0) == 0 && btab_atten_12db(32767) == 8192 && btab_atten_12db(-32768) == -8192,
+          "Safety -12dB: exact endpoints (0->0, +32767->+8192, -32768->-8192, 0 wraparound)");
+    CHECK(lim_unity_ok, "Limiter: 100% bit-exact 1:1 unity for |x|<=23197 (-3 dBFS) & active above knee");
+    CHECK(lim_sym_ok && lim_mono_ok && lim_ceil_ok,
+          "Limiter: odd-symmetric, strictly monotonic, ceiling <= 26940 (-1.70 dBFS), 0 wraparound at INT16_MIN/MAX");
+
+    /* 2. Verify C1 smooth knee slope = 1.00 at 23197 & exact -12.04 dB RMS attenuation on 1 kHz sine */
+    CHECK(btab_soft_limit_s16(23197, NULL) == 23197 &&
+          btab_soft_limit_s16(23198, NULL) == 23198 &&
+          btab_soft_limit_s16(23199, NULL) == 23199,
+          "Limiter: C1-smooth slope=1.0 at -3 dBFS knee onset (0 click discontinuity)");
+
+    double sq_in = 0.0, sq_safe = 0.0, sq_lim_q = 0.0, sq_lim_h = 0.0, sum_safe = 0.0, sum_lim = 0.0;
+    int16_t max_lim_h = 0;
+    for (u32 i = 0u; i < 4800u; i++) {
+        double ph = 2.0 * 3.14159265358979323846 * (double)i / 48.0;
+        int16_t s_hot   = (int16_t)llround(32700.0 * sin(ph));
+        int16_t s_quiet = (int16_t)llround(16000.0 * sin(ph));
+        int16_t sf = btab_atten_12db(s_hot);
+        int16_t lq = btab_soft_limit_s16(s_quiet, NULL);
+        int16_t lh = btab_soft_limit_s16(s_hot, NULL);
+        sq_in    += (double)s_hot * (double)s_hot;
+        sq_safe  += (double)sf * (double)sf;
+        sum_safe += (double)sf;
+        sq_lim_q += (double)(lq - s_quiet) * (double)(lq - s_quiet);
+        sq_lim_h += (double)lh * (double)lh;
+        sum_lim  += (double)lh;
+        if (lh > max_lim_h) max_lim_h = lh;
+    }
+    double atten_db = 10.0 * log10(sq_safe / sq_in);
+    CHECK(fabs(atten_db - (-12.0412)) < 0.02, "Safety -12dB: exact -12.04 +/- 0.02 dB RMS attenuation on 1 kHz sine");
+    CHECK(fabs(sum_safe) < 1e-6 && fabs(sum_lim) < 1e-6, "Safety & Limiter: 0.000 DC offset on symmetric sine");
+    CHECK(sq_lim_q == 0.0, "Limiter: 0.000% THD (bit-exact) on -6 dBFS sine below -3 dBFS knee");
+    CHECK(max_lim_h <= 26940 && sq_lim_h < sq_in, "Limiter: smoothly caps hot 0 dBFS sine below -1.7 dBFS");
+}
+
 
 #if defined(__aarch64__) && defined(__linux__)
 /* ---- REAL WSL2 QEMU AArch64 Machine-Code Execution Proof of the av-cam.bin Hooks! ---- */
@@ -489,6 +561,127 @@ static void test_real_aarch64_avcam_hook_execution(void) {
         CHECK(memcmp(lpcm_buf, stock_ref, BTAB_SLOT_BYTES) == 0, "Bad bt_ring_phys leaves stock buffer untouched");
     }
 
+
+    /* --- Test 10..14: REAL AArch64 Machine-Code Safety Track (-12 dB) & Soft-Knee Limiter DSP! --- */
+    {
+        volatile struct btab_dsp_telem *telem =
+            (volatile struct btab_dsp_telem *)(img + BTAB_DSP_TELEM_OFF);
+        CHECK(telem->magic == BTAB_DSP_MAGIC && telem->version == BTAB_DSP_VERSION,
+              "QEMU: BDSP telemetry header stamped by av-cam.bin cave");
+
+        /* Disarm BT mic so Tests 10..12 prove real stock-mic live DSP processing! */
+        mbox->bt_enable = 0u;
+        mbox->bt_ring_phys = FAKE_BT_PA;
+
+        int16_t hot_mic[BTAB_SLOT_FRAMES * 2u];
+        for (u32 f = 0u; f < BTAB_SLOT_FRAMES; f++) {
+            int16_t l;
+            int16_t r;
+            if (f == 0u)      { l = 32767;  r = 32767;  }
+            else if (f == 1u) { l = -32768; r = -32768; }
+            else if (f == 2u) { l = 23197;  r = -23197; }
+            else if (f == 3u) { l = 28000;  r = -28000; }
+            else              { l = (int16_t)((int)(f & 255u) * 60 - 7680); r = (int16_t)(5000 - (int)(f & 127u) * 40); }
+            hot_mic[f * 2u]      = l;
+            hot_mic[f * 2u + 1u] = r;
+        }
+
+        /* Test 10: Mode 1 — Safety Track -12 dB Ch 2 Backup (Ch 1 untouched, Ch 2 = round(L/4)) */
+        mbox->dsp_mode = BTAB_DSP_SAFETY_12;
+        memcpy(lpcm_buf, hot_mic, BTAB_SLOT_BYTES);
+        u32 ok_m1 = run_real_send_hook(img, sender_obj, ssau_entry, FAKE_LPCM_PA, FAKE_LPCM_PA, BTAB_SLOT_BYTES);
+        CHECK(ok_m1 == 1u, "QEMU Mode 1 (Safety -12dB) preserves w8==1 & all GPRs");
+        {
+            const int16_t *out = (const int16_t *)lpcm_buf;
+            int m1_ok = 1;
+            for (u32 f = 0u; f < BTAB_SLOT_FRAMES; f++) {
+                if (out[f * 2u] != hot_mic[f * 2u] || out[f * 2u + 1u] != btab_atten_12db(hot_mic[f * 2u])) {
+                    m1_ok = 0; break;
+                }
+            }
+            CHECK(m1_ok, "QEMU Mode 1: Ch 1 untouched & Ch 2 exact -12.04 dB backup across all 1,536 frames");
+            CHECK(out[0] == 32767 && out[1] == 8192 && out[2] == -32768 && out[3] == -8192,
+                  "QEMU Mode 1: exact +/-8192 safety channel on INT16_MAX/INT16_MIN peaks");
+            CHECK(telem->active_mode == BTAB_DSP_SAFETY_12 && telem->slots_processed == 1u && telem->peak_out_r == 8192u,
+                  "QEMU Mode 1: BDSP telemetry updated accurately");
+        }
+
+        /* Test 11: Mode 2 — Soft-Knee Peak Limiter (-3 dBFS knee @ 23197) on both L & R */
+        mbox->dsp_mode = BTAB_DSP_LIMITER;
+        memcpy(lpcm_buf, hot_mic, BTAB_SLOT_BYTES);
+        u32 ok_m2 = run_real_send_hook(img, sender_obj, ssau_entry, FAKE_LPCM_PA, FAKE_LPCM_PA, BTAB_SLOT_BYTES);
+        CHECK(ok_m2 == 1u, "QEMU Mode 2 (Limiter) preserves GPRs");
+        {
+            const int16_t *out = (const int16_t *)lpcm_buf;
+            int m2_ok = 1;
+            for (u32 f = 0u; f < BTAB_SLOT_FRAMES; f++) {
+                if (out[f * 2u] != btab_soft_limit_s16(hot_mic[f * 2u], NULL) ||
+                    out[f * 2u + 1u] != btab_soft_limit_s16(hot_mic[f * 2u + 1u], NULL)) {
+                    m2_ok = 0; break;
+                }
+            }
+            CHECK(m2_ok, "QEMU Mode 2: exact soft-knee limiting across all 1,536 stereo frames");
+            CHECK(out[0] == 26939 && out[1] == 26939 && out[2] == -26939 && out[3] == -26939,
+                  "QEMU Mode 2: INT16_MAX/MIN capped smoothly at +/-26939 (-1.70 dBFS, 0 wrap)");
+            CHECK(out[4] == 23197 && out[5] == -23197, "QEMU Mode 2: bit-exact unity at -3 dBFS knee 23197");
+            CHECK(telem->active_mode == BTAB_DSP_LIMITER && telem->lim_slots == 1u && telem->lim_samples == 6u,
+                  "QEMU Mode 2: BDSP lim_slots==1 & exact 6 limited samples reported");
+        }
+
+        /* Test 12: Mode 3 — Combined Safety -12 dB + Peak Limiter (Ch 1 soft-limited, Ch 2 raw -12 dB!) */
+        mbox->dsp_mode = BTAB_DSP_SAFE_LIM;
+        memcpy(lpcm_buf, hot_mic, BTAB_SLOT_BYTES);
+        u32 ok_m3 = run_real_send_hook(img, sender_obj, ssau_entry, FAKE_LPCM_PA, FAKE_LPCM_PA, BTAB_SLOT_BYTES);
+        CHECK(ok_m3 == 1u, "QEMU Mode 3 (Safe+Lim) preserves GPRs");
+        {
+            const int16_t *out = (const int16_t *)lpcm_buf;
+            int m3_ok = 1;
+            for (u32 f = 0u; f < BTAB_SLOT_FRAMES; f++) {
+                if (out[f * 2u] != btab_soft_limit_s16(hot_mic[f * 2u], NULL) ||
+                    out[f * 2u + 1u] != btab_atten_12db(hot_mic[f * 2u])) {
+                    m3_ok = 0; break;
+                }
+            }
+            CHECK(m3_ok, "QEMU Mode 3: Ch 1 soft-limited AND Ch 2 unclipped -12 dB raw Ch 1 backup");
+            CHECK(out[0] == 26939 && out[1] == 8192 && out[2] == -26939 && out[3] == -8192,
+                  "QEMU Mode 3: Ch 1=+/-26939, Ch 2=+/-8192 (raw unclipped backup!)");
+        }
+
+        /* Test 13: BT/USB Mic Injection + Mode 3 Safety+Limiter combined! */
+        {
+            mbox->bt_wp = mbox->bt_rp;
+            u32 bt_off = mbox->bt_wp % BTAB_RING_BYTES;
+            memcpy(bt_buf + bt_off, hot_mic, BTAB_SLOT_BYTES);
+            mbox->bt_wp += BTAB_SLOT_BYTES;
+            mbox->gain_q8 = BTAB_GAIN_0DB_Q8;
+            mbox->bt_heartbeat_cnt = read_cntvct_test();
+            mbox->bt_enable = 1u;
+            mbox->xfade_engaged = 1u;
+            mbox->dsp_mode = BTAB_DSP_SAFE_LIM;
+            memset(lpcm_buf, 0, BTAB_SLOT_BYTES);
+            (void)run_real_send_hook(img, sender_obj, ssau_entry, FAKE_LPCM_PA, FAKE_LPCM_PA, BTAB_SLOT_BYTES);
+            const int16_t *out = (const int16_t *)lpcm_buf;
+            CHECK(out[0] == 26939 && out[1] == 8192 && out[2] == -26939 && out[3] == -8192,
+                  "QEMU Mode 3 + BT Mic active: wireless PCM seamlessly soft-limited + -12 dB Ch 2 backed up");
+            mbox->bt_enable = 0u;
+            mbox->xfade_engaged = 0u;
+        }
+
+        /* Test 14: 4ch/24-bit (0x6000) & invalid dsp_mode==99 fail-safe -> 100% untouched stock! */
+        mbox->dsp_mode = BTAB_DSP_SAFE_LIM;
+        memcpy(lpcm_buf, hot_mic, BTAB_SLOT_BYTES);
+        (void)run_real_send_hook(img, sender_obj, ssau_entry, FAKE_LPCM_PA, FAKE_LPCM_PA, 0x6000u);
+        CHECK(memcmp(lpcm_buf, hot_mic, BTAB_SLOT_BYTES) == 0 && telem->active_mode == BTAB_DSP_OFF,
+              "QEMU: 4ch/24-bit 0x6000 untouched even when dsp_mode==3");
+
+        mbox->dsp_mode = 99u;
+        memcpy(lpcm_buf, hot_mic, BTAB_SLOT_BYTES);
+        (void)run_real_send_hook(img, sender_obj, ssau_entry, FAKE_LPCM_PA, FAKE_LPCM_PA, BTAB_SLOT_BYTES);
+        CHECK(memcmp(lpcm_buf, hot_mic, BTAB_SLOT_BYTES) == 0 && telem->active_mode == BTAB_DSP_OFF,
+              "QEMU: invalid dsp_mode==99 fails closed to 100% untouched passthrough");
+        mbox->dsp_mode = BTAB_DSP_OFF;
+    }
+
     munmap(bt_buf, BTAB_RING_BYTES);
     munmap(lpcm_buf, BTAB_RING_BYTES);
     munmap(img, img_sz);
@@ -497,6 +690,9 @@ static void test_real_aarch64_avcam_hook_execution(void) {
 
 int main(int argc, char **argv) {
     const char *dump_path = (argc >= 2) ? argv[1] : NULL;
+
+    /* Part 0: Exhaustive 65,536-input Safety -12dB & Soft-Knee Limiter DSP proof (Host + QEMU) */
+    test_safety_and_limiter_dsp_math_exhaustive();
 
     /* Part 1: Test L19 / L20 VIPT loader state machine */
 #if LEVEL == 19
@@ -533,9 +729,14 @@ int main(int argc, char **argv) {
     /* Simulate live runtime mailbox written by av-cam.bin & AP before L20 put-back! */
     {
         struct btab_mailbox *m = (struct btab_mailbox *)(g_page_buf[1] + (BTAB_MBOX_OFF - MP_AV_MBOX_PAGE));
+        struct btab_dsp_telem *t = (struct btab_dsp_telem *)(g_page_buf[1] + (BTAB_DSP_TELEM_OFF - MP_AV_MBOX_PAGE));
         m->magic = BTAB_MAGIC;
         m->bt_enable = 1u;
+        m->dsp_mode = BTAB_DSP_SAFE_LIM;
         m->slots_injected = 777u;
+        t->magic = BTAB_DSP_MAGIC;
+        t->version = BTAB_DSP_VERSION;
+        t->slots_processed = 42u;
     }
     g_sleep_calls = 0;
     avcam_bt_audio_run_for_test();
@@ -545,7 +746,7 @@ int main(int argc, char **argv) {
     /* Verify mailbox was cleanly zeroed back to 100% stock! */
     {
         int all_zero = 1;
-        for (u32 k = 0; k < BTAB_MBOX_BYTES; k++) {
+        for (u32 k = 0; k < BTAB_TOTAL_MBOX_BYTES; k++) {
             if (g_page_buf[1][(BTAB_MBOX_OFF - MP_AV_MBOX_PAGE) + k] != 0u) all_zero = 0;
         }
         CHECK(all_zero == 1, "L20 cleanly zeroed runtime mailbox back to stock");

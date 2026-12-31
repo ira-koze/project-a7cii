@@ -125,12 +125,14 @@ def check_rela_overlaps(lib_name: str, sec_name: str, entries):
 
 COMMON_UI = [
     "markers_og_c2_v1",
+    "tkhd_dsq_c2_v1",
     "shutter_dial_c2_v22",
     "fx3_pack_c2_v3",
     "big6_home_c2_v2",
     "cineei_ui_c2_v4",
     "main_control_c2_v2",
     "sleeper_pack_c2_v1",
+    "flagship_sleepers_c2_v1",
     "battery_ui_c2_v1",
     "auto_eshutter_c2_v1",
     "big6_pro_c2_v1",
@@ -587,6 +589,36 @@ PROFILES = {
         COMMON_UI,
         ["low_rs_cp_c2_v1", "rs_gyro_rtmd_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
         W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    # Wave 48/49 Opt-In Live 50/50 Split-Screen LUT Compare (--split-lut) stacked with Flagship NTSC, PAL, Low-RS+RS-Gyro+USB-SSD, and MAX Frontier
+    "multi-lab-ff60p-2f-rs-gyro-usb-ssd-split-lut": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1"],
+    ),
+    "multi-pal-split-lut": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"],
+        ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "split_lut_c2_v1"],
+    ),
+    "menus-only-lab-lowrs-rs-gyro-usb-ssd-split-lut": (
+        COMMON_UI,
+        ["low_rs_cp_c2_v1", "rs_gyro_rtmd_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "multi-all-frontier-v49": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        [
+            "og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "tc_jamsync_c2_v1", "freed_vp_c2_v1", "midi_fiz_c2_v1", "instax_print_c2_v1",
+            "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
     ),
 }
 

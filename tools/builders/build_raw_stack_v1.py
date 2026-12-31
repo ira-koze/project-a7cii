@@ -81,7 +81,7 @@ ROW_VAS     = {3313 + i: ROWS_BASE + i * ROW_BYTES for i in range(6)}
 LEAF_TITLE  = "RAW Lab / CinemaDNG"
 ROW_LABELS  = [
     "Off",
-    "RAW NR 4f/8f/16f DNG",
+    "Live ND4-64 / RAW NR",
     "Handheld 8f Align DNG",
     "3-Shot RAW HDR (.DNG)",
     "4-Shot Pixel Shift RGB",
@@ -823,6 +823,9 @@ def audit_built_so(so_path: Path, level: int):
     for off in range(0, len(raw) - 3, 4):
         w, = struct.unpack_from("<I", raw, off)
         assert w not in FORBIDDEN_NVRAM_U32
+    low_raw = raw.lower()
+    for tok in FORBIDDEN_CLEANROOM_TOKS:
+        assert tok.encode("ascii") not in low_raw, f"FORBIDDEN clean-room token {tok!r} in {so_path.name}!"
 
 
 def audit_collisions(pb_s0, pb_ds, ptrs):
@@ -1006,10 +1009,49 @@ def run_layer1_qemu_coexistence(helper_c2_dir: Path, helper_pp_dir: Path):
     return rep
 
 
+def deploy_dual_kits(helper_c2_dir: Path, helper_dir: Path, helper_pp_dir: Path, design_json: Path, pins: dict):
+    """Mirror built .so, expected_pb_*.h, and design JSON into BOTH kits and verify exact SHA-256 parity."""
+    kit_roots = [
+        MOD_ROOT / name
+        for name in ("a7cii-open-gate-test", "a7cii-open-gate-kit-v1")
+        if (MOD_ROOT / name / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check").is_dir()
+    ]
+    if not kit_roots:
+        return []
+    pb_src = helper_pp_dir / f"expected_pb_{DESIGN}.h"
+    pb_sha = hashlib.sha256(pb_src.read_bytes()).hexdigest()
+    js_sha = hashlib.sha256(design_json.read_bytes()).hexdigest()
+    deployed = []
+    for kroot in kit_roots:
+        kct6 = kroot / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+        kc2  = kct6 / "helper_c2"
+        kh   = kct6 / "helper"
+        kpp  = kct6 / "helper_pp"
+        kdes1 = kroot / "windows" / "tools" / "modding" / "designs"
+        kdes2 = kct6 / "designs"
+        for lv, (exp_sha, exp_sz) in sorted(pins.items()):
+            fn = f"libJit_c2_level{lv}_{DESIGN}.so"
+            dst = _paths.safe_copy2(helper_c2_dir / fn, kc2 / fn)
+            raw = dst.read_bytes()
+            assert len(raw) == exp_sz and hashlib.sha256(raw).hexdigest() == exp_sha, f"Kit parity mismatch: {dst}"
+        for hdst_dir in (kh, kpp):
+            if hdst_dir.is_dir():
+                hdst = _paths.safe_copy2(pb_src, hdst_dir / pb_src.name)
+                assert hashlib.sha256(hdst.read_bytes()).hexdigest() == pb_sha, f"Header parity mismatch: {hdst}"
+        for ddir in (kdes1, kdes2):
+            if ddir.is_dir():
+                ddst = _paths.safe_copy2(design_json, ddir / design_json.name)
+                assert hashlib.sha256(ddst.read_bytes()).hexdigest() == js_sha, f"JSON parity mismatch: {ddst}"
+        deployed.append(kroot.name)
+        print(f"  DUAL-KIT DEPLOY PASS ({kroot.name}): L36/L37/L38 .so + expected_pb + JSON SHA-256 verified!")
+    return deployed
+
+
 def main():
     global OUT_DIR
-    ap = argparse.ArgumentParser(description="Build & Verify Wave 32 raw_stack_c2_v1 v3")
+    ap = argparse.ArgumentParser(description="Build & Verify Wave 48 raw_stack_c2_v1 (Live Digital ND4..ND64)")
     ap.add_argument("--out-dir", type=Path, default=None, help="Staged output root directory")
+    ap.add_argument("--no-deploy-kits", action="store_true", help="Skip mirroring built outputs into sibling kits")
     args = ap.parse_args()
     if args.out_dir is not None:
         OUT_DIR = args.out_dir.resolve()
@@ -1106,8 +1148,15 @@ def main():
     meta = {
         "design": DESIGN,
         "camera": "ILCE-7CM2 (a7C II), firmware 2.01",
-        "wave": "32",
-        "module_revision": 3,
+        "wave": "48",
+        "module_revision": 5,
+        "live_nd_levels": [
+            "ND4 (2-stop, 4f, +6 dB)",
+            "ND8 (3-stop, 8f, +9 dB)",
+            "ND16 (4-stop, 16f, +12 dB)",
+            "ND32 (5-stop, 32f, +15 dB)",
+            "ND64 (6-stop, 64f, +18 dB)",
+        ],
         "title": LEAF_TITLE,
         "magic": hex(MAGIC),
         "donor_leaf_va": hex(LEAF_VA),
@@ -1161,8 +1210,16 @@ def main():
         },
         "pins": {str(lv): {"sha256": sha, "bytes": sz} for lv, (sha, sz) in pins.items()},
     }
-    (designs_dir / f"{DESIGN}.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"=== {DESIGN} v3 COMPLETE ===")
+    design_json = designs_dir / f"{DESIGN}.json"
+    design_json.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if (
+        not args.no_deploy_kits
+        and args.out_dir is None
+        and not os.environ.get("A7CII_OUT_C2")
+        and not os.environ.get("A7CII_HELPER_DIR")
+    ):
+        deploy_dual_kits(helper_c2_dir, helper_dir, helper_pp_dir, design_json, pins)
+    print(f"=== {DESIGN} Wave 48 Live Digital ND4..64 COMPLETE ===")
 
 
 if __name__ == "__main__":

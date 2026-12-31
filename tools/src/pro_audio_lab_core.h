@@ -40,7 +40,7 @@ typedef long long          au_i64;
 /* Peer ABI magic & header constants (0-cave OffBitmap peer hook at hdr.e_hook @ +0x34) */
 #define AUDL_MAGIC              0x4C445541u /* 'AUDL' */
 #define AUDL_VERSION            1u
-#define AUDL_NROWS              6u
+#define AUDL_NROWS              7u
 
 /* Audio format & synthesis constants */
 #define AUD_SAMPLE_RATE         48000u
@@ -72,7 +72,7 @@ typedef long long          au_i64;
 #define AUD_SONY_TOP_SAFE_Y     42u
 #define AUD_SONY_BOT_BAR_Y      432u
 
-/* 6 Instant Cinema Audio Modes (matches 6 exclusive dead iconless menu rows 0..5) */
+/* 7 Instant Cinema Audio Modes (matches all 7 native dead iconless menu rows 0..6) */
 typedef enum {
     AUD_MODE_OFF            = 0,
     AUD_MODE_VU_PEAK        = 1,
@@ -80,7 +80,8 @@ typedef enum {
     AUD_MODE_AUDIO_SCOPE    = 3,
     AUD_MODE_CAL_TONE       = 4,
     AUD_MODE_SMPTE_LTC      = 5,
-    AUD_MODE_COUNT          = 6
+    AUD_MODE_SAFETY_LIM     = 6,
+    AUD_MODE_COUNT          = 7
 } aud_mode_t;
 
 /* Supported SMPTE ST 12-1 LTC frame rates (pure integer rational timing, 0 FP-arith!) */
@@ -124,6 +125,7 @@ typedef struct {
     au_i32 phase_corr_q10;       /* -1000..+1000 stereo phase correlation */
     au_u32 phase_alert;          /* 1 if phase_corr_q10 < -200 (inverted lavs!) */
     au_u32 seq;                  /* Monotonic update counter */
+    au_u32 safety_dsp_mode;      /* 0=Off, 1=Safe -12dB, 2=Lim -3dB, 3=Safe+Lim */
 } aud_meter_state_t;
 
 typedef struct {

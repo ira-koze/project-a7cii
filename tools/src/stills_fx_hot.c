@@ -1020,18 +1020,15 @@ void sfx_dexp_blend_mcu(
                 }
 #endif
                 py1 = yc1; py2 = yc2;
-            } else if (hs == 2u && vs == 2u) {
+            } else if (vs == 2u) {
+                sfx_u32 sh = hs; /* hs==2 -> >>2, hs==1 -> >>1 */
                 for (sfx_u32 k = 0u; k < 8u; k++) {
-                    yc1[k] = (sfx_u8)(((sfx_u32)y1[2u * r][2u * k] + y1[2u * r][2u * k + 1u] +
-                                       y1[2u * r + 1u][2u * k] + y1[2u * r + 1u][2u * k + 1u]) >> 2);
-                    yc2[k] = (sfx_u8)(((sfx_u32)y2[2u * r][2u * k] + y2[2u * r][2u * k + 1u] +
-                                       y2[2u * r + 1u][2u * k] + y2[2u * r + 1u][2u * k + 1u]) >> 2);
-                }
-                py1 = yc1; py2 = yc2;
-            } else if (hs == 1u && vs == 2u) {
-                for (sfx_u32 k = 0u; k < 8u; k++) {
-                    yc1[k] = (sfx_u8)(((sfx_u32)y1[2u * r][k] + y1[2u * r + 1u][k]) >> 1);
-                    yc2[k] = (sfx_u8)(((sfx_u32)y2[2u * r][k] + y2[2u * r + 1u][k]) >> 1);
+                    sfx_u32 x = k * hs;
+                    sfx_u32 s1 = (sfx_u32)y1[2u*r][x] + y1[2u*r+1u][x];
+                    sfx_u32 s2 = (sfx_u32)y2[2u*r][x] + y2[2u*r+1u][x];
+                    if (hs == 2u) { s1 += (sfx_u32)y1[2u*r][x+1u] + y1[2u*r+1u][x+1u]; s2 += (sfx_u32)y2[2u*r][x+1u] + y2[2u*r+1u][x+1u]; }
+                    yc1[k] = (sfx_u8)(s1 >> sh);
+                    yc2[k] = (sfx_u8)(s2 >> sh);
                 }
                 py1 = yc1; py2 = yc2;
             }

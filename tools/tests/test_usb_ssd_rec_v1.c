@@ -1,5 +1,5 @@
 /*
- * test_usb_ssd_rec_v1.c — Host + WSL2 QEMU AArch64 Unit Test Suite for Wave 47 usb_ssd_rec_c2_v1
+ * test_usb_ssd_rec_v1.c — Host + WSL2 QEMU AArch64 Unit Test Suite for Wave 47/48 usb_ssd_rec_c2_v1
  * Compile: ziglang cc -O2 -Wall -Wextra -Werror -std=gnu11 -DHOST_TEST -I<pool_dir> -Itools/src
  *          tools/tests/test_usb_ssd_rec_v1.c -o test_usb_ssd_rec_v1
  */
@@ -37,6 +37,23 @@ static u32 g_mock_blk_flush_cnt = 0u;
 static char g_mock_blk_flush_dev[32];
 static u64 g_mock_now_ns = 1000000000ULL;
 static u64 g_mock_step_ns = 500000ULL; /* 0.5 ms per chunk -> 16 ms for 32 chunks (~262 MB/s) */
+
+/* Wave 48 Host / VBUS / Beets Mocks */
+static int g_mock_buspwr_ok = 1;
+static int g_mock_otg_busy = 0;       /* 1=active PC Gadget detected by read-only pre-check */
+static int g_mock_start_host_rc = 1;  /* 1=OK, 2=already, -1=BUSY, -2=fallback, -3=err */
+static int g_mock_dwc3_pm_ok = 1;
+static u32 g_mock_role_seq[16];
+static u32 g_mock_role_seq_n = 0u;
+static u32 g_mock_start_host_cnt = 0u;
+static u32 g_mock_stop_host_cnt = 0u;
+static u32 g_mock_pm_on_cnt = 0u;
+static u32 g_mock_pm_auto_cnt = 0u;
+static u32 g_mock_sleep_calls = 0u;
+static u32 g_mock_enum_after_ticks = 0u; /* >0: simulate bus-powered SSD appearing after N poll ticks! */
+static u32 g_mock_enum_tick_cur = 0u;
+static int g_mock_ocp_after_vbus = 0;
+static struct usb_ssd_probe_info g_mock_enum_probe;
 
 static u64 g_mock_mpr_got[USSD_N_MPR_HOOKS];
 static u64 g_mock_app_got[USSD_N_APP_HOOKS];
@@ -198,8 +215,46 @@ void host_notify_sid(void)       { g_mock_notify_cnt++; }
 void host_ensure_labels(void)    { g_ussd_host_data.label = 1u; }
 void host_kick_draw_state_b(void){ g_mock_kick_cnt++; }
 char host_resolve_sd_drive(void) { g_ussd_host_data.sd_drv = 'C'; return 'C'; }
-void host_probe_hardware(struct usb_ssd_probe_info *out) { *out = g_mock_probe; }
+void host_probe_hardware(struct usb_ssd_probe_info *out) {
+    *out = g_mock_probe;
+    if (g_mock_ocp_after_vbus && g_ussd_host_data.vbus_role_changed) {
+        out->beets_ocp_trip = 1u;
+    }
+    out->vbus_source_on = g_ussd_host_data.vbus_role_changed;
+    out->host_act_state = g_ussd_host_data.host_last_rc;
+}
 u64  host_mono_ns(void)          { return g_mock_now_ns; }
+void host_sleep_ms(u32 ms) {
+    g_mock_sleep_calls++;
+    g_mock_now_ns += (u64)ms * 1000000ULL;
+    if (g_mock_enum_after_ticks > 0u) {
+        g_mock_enum_tick_cur++;
+        if (g_mock_enum_tick_cur >= g_mock_enum_after_ticks) {
+            g_mock_probe = g_mock_enum_probe;
+        }
+    }
+}
+int  host_quick_blk_present(void) { return g_mock_probe.blk_found ? 1 : 0; }
+int  host_buspwr_set_role(u32 role) {
+    if (role != USB_SSD_PORT_ROLE_RESTORE_DRP && role != USB_SSD_PORT_ROLE_HOST_SOURCE) return 0;
+    if (!g_mock_buspwr_ok) return 0;
+    if (g_mock_role_seq_n < 16u) g_mock_role_seq[g_mock_role_seq_n++] = role;
+    return 1;
+}
+int  host_dwc3_pm_write(int force_on) {
+    if (!g_mock_dwc3_pm_ok) return 0;
+    if (force_on) g_mock_pm_on_cnt++;
+    else g_mock_pm_auto_cnt++;
+    return 1;
+}
+int  host_usbctrl_is_otg_busy(void) { return g_mock_otg_busy; }
+int  host_usbctrl_start_host(void) {
+    g_mock_start_host_cnt++;
+    return g_mock_start_host_rc;
+}
+void host_usbctrl_stop_host(void) {
+    g_mock_stop_host_cnt++;
+}
 int  host_file_exists_ro(const char *path) { return (path && strcmp(path, "/dev/sda") == 0 && g_mock_probe.blk_found) ? 1 : 0; }
 void host_blk_flush_buf(const char *dev_path) {
     g_mock_blk_flush_cnt++;
@@ -249,10 +304,36 @@ int host_resolve_fsys_and_mpr(int need_mpr) {
     return 1;
 }
 
+static void fill_healthy_ssd_probe(struct usb_ssd_probe_info *p) {
+    memset(p, 0, sizeof(*p));
+    p->kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_XHCI_PLAT | USB_SSD_KMOD_USB_BEETS;
+    p->usb_speed_mbps = 5000u;
+    p->usb_vid = 0x04E8u;
+    p->usb_pid = 0x61F5u;
+    p->usb_msc_found = 1u;
+    p->usb_uas_cap = 1u;
+    p->usb_max_ma = 896u;
+    p->blk_found = 1u;
+    p->blk_idx = 0u;
+    p->blk_ro = 0u;
+    p->blk_sec_sz = 512u;
+    p->blk_sectors = 1953525168ULL; /* 1 TB -> 931 GiB */
+    p->blk_cap_gb = 931u;
+    p->beets_connected = 1u;
+    p->beets_role = USB_SSD_ROLE_DFP_HOST;
+    p->beets_pwr = USB_SSD_PWR_SOURCE;
+    p->beets_vbus_mv = 5000u;
+    p->beets_vbus_ma = 900u;
+    p->beets_typec_cur = USB_SSD_TYPEC_CUR_DEFAULT;
+    snprintf(p->blk_dev, sizeof(p->blk_dev), "/dev/sda");
+    snprintf(p->blk_model, sizeof(p->blk_model), "Samsung PSSD T7");
+}
+
 static void reset_mocks(void) {
     memset(&g_ussd_host_data, 0, sizeof(g_ussd_host_data));
     memset(&g_mock_natv_bus, 0, sizeof(g_mock_natv_bus));
     memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    memset(&g_mock_enum_probe, 0, sizeof(g_mock_enum_probe));
     g_mock_sysmode = 3u;
     g_mock_rec_stat = 0u;
     g_mock_notify_cnt = 0u;
@@ -270,21 +351,20 @@ static void reset_mocks(void) {
     g_mkdir_cnt = g_flush_cnt = g_unmount_cnt = g_remove_cnt = 0u;
     g_last_open_path[0] = g_last_rename_old[0] = g_last_rename_new[0] = '\0';
 
-    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_XHCI_PLAT | USB_SSD_KMOD_USB_BEETS;
-    g_mock_probe.usb_speed_mbps = 5000u;
-    g_mock_probe.usb_vid = 0x04E8u;
-    g_mock_probe.usb_pid = 0x61F5u;
-    g_mock_probe.usb_msc_found = 1u;
-    g_mock_probe.usb_uas_cap = 1u;
-    g_mock_probe.usb_max_ma = 896u;
-    g_mock_probe.blk_found = 1u;
-    g_mock_probe.blk_idx = 0u;
-    g_mock_probe.blk_ro = 0u;
-    g_mock_probe.blk_sec_sz = 512u;
-    g_mock_probe.blk_sectors = 1953525168ULL; /* 1 TB -> 931 GiB */
-    g_mock_probe.blk_cap_gb = 931u;
-    snprintf(g_mock_probe.blk_dev, sizeof(g_mock_probe.blk_dev), "/dev/sda");
-    snprintf(g_mock_probe.blk_model, sizeof(g_mock_probe.blk_model), "Samsung PSSD T7");
+    g_mock_buspwr_ok = 1;
+    g_mock_otg_busy = 0;
+    g_mock_start_host_rc = 1;
+    g_mock_dwc3_pm_ok = 1;
+    g_mock_role_seq_n = 0u;
+    memset(g_mock_role_seq, 0, sizeof(g_mock_role_seq));
+    g_mock_start_host_cnt = g_mock_stop_host_cnt = 0u;
+    g_mock_pm_on_cnt = g_mock_pm_auto_cnt = 0u;
+    g_mock_sleep_calls = 0u;
+    g_mock_enum_after_ticks = 0u;
+    g_mock_enum_tick_cur = 0u;
+    g_mock_ocp_after_vbus = 0;
+
+    fill_healthy_ssd_probe(&g_mock_probe);
 
     for (u32 i = 0u; i < USSD_N_MPR_HOOKS; i++) g_mock_mpr_got[i] = 0x110000ULL + (u64)i * 0x10ULL;
     g_mock_app_got[0] = 0x220000ULL;
@@ -357,18 +437,60 @@ static void test_parsers_and_math(void) {
           (m1 & USB_SSD_KMOD_XHCI_PLAT) != 0u &&
           (m1 & USB_SSD_KMOD_USB_BEETS) != 0u, "full /proc/modules parse");
 
-    /* Beets USB-PD parser */
+    /* Beets USB-PD chronological multi-snapshot parser (newest snapshot MUST win + 0mV cmd '4' must NOT clobber Source!) */
     struct usb_ssd_probe_info pr;
     memset(&pr, 0, sizeof(pr));
-    const char *beets_log =
-        "USB Beets IF Driver: Connected with PD\n"
-        "USB Beets IF Driver: Data Role : DFP (communications_capable = 1, suspend_supported = 0)\n"
-        "USB Beets IF Driver: Power Role : Source (5000mV/900mA)\n"
-        "USB Beets IF Driver: Type : PowerDelivery -PD-\n";
-    usb_ssd_parse_beets_text(beets_log, (u32)strlen(beets_log), &pr);
+    const char *beets_multi =
+        "[ 10.1] USB Beets IF Driver: Connected with PC\n"
+        "[ 10.1] USB Beets IF Driver: Data Role : UFP (communications_capable = 1, suspend_supported = 1)\n"
+        "[ 10.1] USB Beets IF Driver: Power Role : Sink (5000mV/500mA)\n"
+        "[ 42.0] USB Beets IF Driver: Connected with PD\n"
+        "[ 42.0] USB Beets IF Driver: Data Role : DFP (communications_capable = 1, suspend_supported = 0)\n"
+        "[ 42.0] USB Beets IF Driver: Power Role : Source (5000mV/900mA)\n"
+        "[ 42.0] USB Beets IF Driver: Type : PowerDelivery -PD-\n"
+        "[ 42.1] USB Beets IF Driver: VBUS voltage = 0mV, current = 0mA)\n";
+    usb_ssd_parse_beets_text(beets_multi, (u32)strlen(beets_multi), &pr);
     CHECK(pr.beets_connected == 1u && pr.beets_role == USB_SSD_ROLE_DFP_HOST &&
           pr.beets_pwr == USB_SSD_PWR_SOURCE && pr.beets_pd == 1u &&
-          pr.beets_vbus_mv == 5000u && pr.beets_vbus_ma == 900u, "beets DFP PD Source parse");
+          pr.beets_vbus_mv == 5000u && pr.beets_vbus_ma == 900u && pr.beets_ocp_trip == 0u,
+          "beets multi-snapshot newest DFP Source wins & 0mV cmd4 does not clobber");
+
+    char bline[48], ntoast[48];
+    usb_ssd_format_beets_line(bline, sizeof(bline), &pr);
+    CHECK(strcmp(bline, "DFP SRC 5000mV/900mA PD") == 0, "beets line format DFP SRC PD");
+
+    /* Older Source -> Disconnected + OCP/OVP Port Disable detection */
+    const char *beets_ocp =
+        "[ 50.0] USB Beets IF Driver: Power Role : Source (5000mV/900mA)\n"
+        "[ 50.2] Over Current Detected\n"
+        "[ 50.2] OCP/OVP Port Disable\n"
+        "[ 50.3] USB Beets IF Driver: Disconnected\n";
+    usb_ssd_parse_beets_text(beets_ocp, (u32)strlen(beets_ocp), &pr);
+    CHECK(pr.beets_connected == 0u && pr.beets_pwr == USB_SSD_PWR_UNKNOWN &&
+          pr.beets_vbus_mv == 0u && pr.beets_ocp_trip == 1u, "beets OCP + Disconnected parse");
+    usb_ssd_format_beets_line(bline, sizeof(bline), &pr);
+    usb_ssd_format_no_ssd_toast(ntoast, sizeof(ntoast), &pr);
+    CHECK(strcmp(bline, "OCP >900MA TRIP! USE PD HUB") == 0 &&
+          strcmp(ntoast, "OCP >900MA! USE POWERED PD HUB") == 0, "OCP line & toast format");
+
+    /* Non-OCP idle No-SSD toast & PD Sink hub formatting */
+    memset(&pr, 0, sizeof(pr));
+    usb_ssd_format_no_ssd_toast(ntoast, sizeof(ntoast), &pr);
+    CHECK(strcmp(ntoast, "NO SSD * NEED PD HUB FOR >900MA NVME") == 0, "No-SSD actionable PD hub toast");
+    pr.host_act_state = USB_SSD_HOST_ACT_BUSY;
+    usb_ssd_format_no_ssd_toast(ntoast, sizeof(ntoast), &pr);
+    CHECK(strcmp(ntoast, "USB BUSY * UNPLUG PC CABLE") == 0, "OTG busy toast");
+
+    memset(&pr, 0, sizeof(pr));
+    const char *beets_pd_hub =
+        "USB Beets IF Driver: Connected with HUB\n"
+        "USB Beets IF Driver: Data Role : DFP (communications_capable = 1, suspend_supported = 0)\n"
+        "USB Beets IF Driver: Power Role : Sink (9000mV/2500mA)\n"
+        "USB Beets IF Driver: Type : PowerDelivery -PD-\n"
+        "USB Beets IF Driver: VBUS voltage = 9000mV, current = 2500mA)\n";
+    usb_ssd_parse_beets_text(beets_pd_hub, (u32)strlen(beets_pd_hub), &pr);
+    usb_ssd_format_beets_line(bline, sizeof(bline), &pr);
+    CHECK(strcmp(bline, "DFP SNK 9000mV/2500mA PD") == 0, "PD pass-through hub DFP SNK 9V/2.5A format");
 
     /* DriveInfo patcher */
     u8 dinfo[USB_SSD_FSYS_DRVINFO_BYTES];
@@ -420,11 +542,14 @@ static void test_full_block_lifecycle(void) {
     CHECK(ussd_get() == USB_SSD_MODE_OFF, "initial mode OFF");
     CHECK(ussd_set(USB_SSD_MODE_REC) == 1u && ussd_get() == USB_SSD_MODE_REC, "staged getter");
 
-    /* 2. Row 1: Probe USB-C SSD (read-only, 0 GOT writes, 0 mounts) */
-    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u, "Row 1 Probe succeeds");
-    CHECK(g_ussd_host_data.ssd_mounted == 0u && g_ussd_host_data.hooks_installed == 0u, "Probe is read-only");
-    CHECK(g_mock_natv_bus.card.seq > 0u && strcmp((const char *)g_mock_natv_bus.card.title, "USB-C SSD PROBE") == 0,
-          "Probe published NATV card");
+    /* 2. Row 1: Pre-existing Powered Hub SSD -> 0 role ioctls, 0 StartHost calls! */
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u, "Row 1 Probe succeeds on pre-existing SSD");
+    CHECK(g_ussd_host_data.ssd_mounted == 0u && g_ussd_host_data.hooks_installed == 0u &&
+          g_mock_role_seq_n == 0u && g_mock_start_host_cnt == 0u,
+          "Pre-existing SSD skips unnecessary VBUS/Host role writes");
+    CHECK(g_mock_natv_bus.card.seq > 0u && strcmp((const char *)g_mock_natv_bus.card.title, "USB-C SSD PROBE") == 0 &&
+          strcmp((const char *)g_mock_natv_bus.card.line3, "DFP SRC 5000mV/900mA") == 0,
+          "Probe published NATV card with live Beets telemetry");
 
     /* 3. Row 2: Mount & Bench SSD — verify FAT32 rejection + auto-unmount, corruption detection, then healthy exFAT pass */
     g_mock_ssd_fstype = 3u; /* FAT32 */
@@ -558,6 +683,8 @@ static void test_full_block_lifecycle(void) {
     }
     if (g_mock_app_got[0] != 0x220000ULL || g_mock_app_got[1] != 0x220010ULL) got_exact = 0;
     CHECK(got_exact == 1, "All 19 .got.plt slots restored bit-exact on Safe Eject");
+    CHECK(g_mock_role_seq_n == 0u && g_mock_stop_host_cnt == 0u,
+          "Never restores USB-C role or StopHost when we did not activate them");
 
     /* 7. Re-arm Row 3 & verify idle Level 38 Put-Back cleans EVERYTHING */
     CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_REC]) == 1u &&
@@ -595,10 +722,150 @@ static void test_full_block_lifecycle(void) {
     CHECK(got_exact == 1, "All 19 .got.plt slots restored bit-exact after deferred L38");
 }
 
+static void test_wave48_native_host_vbus_activation(void) {
+    /* Case A: Bus-powered <900 mA SSD unpowered initially -> Probe activates 0xf20d(2) + StartHost(0),
+     * enumerates on tick 3, keeps VBUS+Host ON for Bench/Rec, refuses VBUS cut during busy unmount,
+     * and cleanly restores StopHost() + 0xf20d(1) on Safe Eject! */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    fill_healthy_ssd_probe(&g_mock_enum_probe);
+    g_mock_enum_after_ticks = 3u;
+
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u, "Case A: Probe activates Host+VBUS & finds SSD");
+    CHECK(g_mock_role_seq_n == 1u && g_mock_role_seq[0] == USB_SSD_PORT_ROLE_HOST_SOURCE,
+          "Case A: exact polarity ioctl 0xf20d role=2 (Source 5V/900mA)");
+    CHECK(g_mock_start_host_cnt == 1u && g_mock_stop_host_cnt == 0u &&
+          g_ussd_host_data.vbus_role_changed == 1u && g_ussd_host_data.host_started_by_us == 1u &&
+          g_ussd_host_data.host_last_rc == USB_SSD_HOST_ACT_OK &&
+          g_mock_sleep_calls == 3u && g_ussd_host_data.probe.blk_found == 1u,
+          "Case A: bounded poll exited at tick 3 and kept Host+VBUS active for Bench/Rec");
+
+    /* Bench + Rec proceed immediately without duplicate activation */
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_BENCH]) == 1u &&
+          ussd_commit(USSD_ALIASES[USB_SSD_MODE_REC]) == 1u &&
+          g_mock_role_seq_n == 1u && g_mock_start_host_cnt == 1u,
+          "Case A: Bench & Rec reuse active Host+VBUS with 0 duplicate activations");
+
+    /* Busy Safe Eject MUST NOT cut VBUS or StopHost while exFAT is still mounted! */
+    g_mock_unmount_rc = -1;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_EJECT]) == 0u &&
+          g_ussd_host_data.vbus_role_changed == 1u && g_ussd_host_data.host_started_by_us == 1u &&
+          g_mock_stop_host_cnt == 0u && g_mock_role_seq_n == 1u,
+          "Case A: Busy Safe Eject keeps VBUS+Host ON until unmount succeeds");
+
+    /* Retry Safe Eject succeeds -> StopHost() + ioctl 0xf20d(1) restore stock DRP! */
+    g_mock_unmount_rc = 0;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_EJECT]) == 1u &&
+          g_mock_stop_host_cnt == 1u && g_mock_role_seq_n == 2u &&
+          g_mock_role_seq[1] == USB_SSD_PORT_ROLE_RESTORE_DRP &&
+          g_ussd_host_data.vbus_role_changed == 0u && g_ussd_host_data.host_started_by_us == 0u &&
+          strcmp((const char *)g_mock_natv_bus.card.line3, "VBUS & ROLE RESTORED TO STOCK") == 0,
+          "Case A: Safe Eject restores StopHost() + 0xf20d role=1 stock DRP");
+
+    /* Case B: No SSD / >900 mA NVMe fails to enumerate -> bounded poll expires, restores StopHost() + role=1! */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u, "Case B: Probe completes cleanly on empty port");
+    CHECK(g_mock_sleep_calls == USB_SSD_ENUM_MAX_TICKS &&
+          g_mock_role_seq_n == 2u &&
+          g_mock_role_seq[0] == USB_SSD_PORT_ROLE_HOST_SOURCE &&
+          g_mock_role_seq[1] == USB_SSD_PORT_ROLE_RESTORE_DRP &&
+          g_mock_start_host_cnt == 1u && g_mock_stop_host_cnt == 1u &&
+          g_ussd_host_data.vbus_role_changed == 0u && g_ussd_host_data.host_started_by_us == 0u &&
+          strcmp((const char *)g_mock_natv_bus.card.hints, "NEED PD HUB FOR >900MA NVME") == 0,
+          "Case B: Empty port restores stock role=1 & StopHost() with 0 stranded VBUS");
+
+    /* Case C: OCP >900 mA hardware trip during enumeration -> restores stock role=1 & shows OCP card! */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    g_mock_ocp_after_vbus = 1;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u &&
+          g_ussd_host_data.probe.beets_ocp_trip == 1u &&
+          g_ussd_host_data.vbus_role_changed == 0u && g_mock_stop_host_cnt == 1u &&
+          strcmp((const char *)g_mock_natv_bus.card.line3, "OCP >900MA TRIP! USE PD HUB") == 0,
+          "Case C: HW OCP trip restores stock role=1 & reports OCP >900MA guidance");
+
+    /* Case D1: Active PC Gadget detected by read-only pre-check -> 0 buspwr ioctls, 0 PC bounce! */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    g_mock_otg_busy = 1;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u &&
+          g_mock_role_seq_n == 0u && g_mock_start_host_cnt == 0u &&
+          g_mock_sleep_calls == 0u && g_mock_stop_host_cnt == 0u &&
+          g_ussd_host_data.vbus_role_changed == 0u &&
+          g_ussd_host_data.probe.host_act_state == USB_SSD_HOST_ACT_BUSY &&
+          strcmp((const char *)g_mock_natv_bus.card.line3, "USB BUSY * UNPLUG PC FIRST") == 0,
+          "Case D1: Read-only OTG pre-check skips buspwr ioctl completely (0 PC Gadget bounce)");
+
+    /* Case D2: Defense-in-depth race (OTG turns busy after pre-check, StartHost=-1) -> immediate role=1 rollback! */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    g_mock_start_host_rc = -1;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u &&
+          g_mock_role_seq_n == 2u &&
+          g_mock_role_seq[0] == USB_SSD_PORT_ROLE_HOST_SOURCE &&
+          g_mock_role_seq[1] == USB_SSD_PORT_ROLE_RESTORE_DRP &&
+          g_mock_sleep_calls == 0u && g_mock_stop_host_cnt == 0u &&
+          g_ussd_host_data.vbus_role_changed == 0u &&
+          g_ussd_host_data.probe.host_act_state == USB_SSD_HOST_ACT_BUSY &&
+          strcmp((const char *)g_mock_natv_bus.card.line3, "USB BUSY * UNPLUG PC FIRST") == 0,
+          "Case D2: Race-condition OTG busy rolls back role=1 immediately");
+
+    /* Case E: Direct Row 2 Bench & Deferred L38 Put-Back with active Host+VBUS */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    fill_healthy_ssd_probe(&g_mock_enum_probe);
+    g_mock_enum_after_ticks = 2u;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_BENCH]) == 1u &&
+          g_ussd_host_data.vbus_role_changed == 1u && g_ussd_host_data.host_started_by_us == 1u,
+          "Case E: Direct Row 2 Bench auto-activates Host+VBUS & succeeds");
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_REC]) == 1u, "Case E: Row 3 Rec arms");
+    fs_drv_op_t mpr_enter = (fs_drv_op_t)(uintptr_t)g_mock_mpr_got[FS_ENTERMOV];
+    fs_drv_op_t mpr_exit  = (fs_drv_op_t)(uintptr_t)g_mock_mpr_got[FS_EXITMOV];
+    CHECK(mpr_enter('C') == 0 && g_ussd_host_data.rec_in_flight == 1u, "Case E: start REC");
+    ussd_putback();
+    CHECK(g_ussd_host_data.disarm_pending == 1u &&
+          g_ussd_host_data.vbus_role_changed == 1u && g_ussd_host_data.host_started_by_us == 1u &&
+          g_mock_stop_host_cnt == 0u,
+          "Case E: Deferred L38 during REC NEVER cuts VBUS or StopHost mid-recording");
+    CHECK(mpr_exit('C') == 0 &&
+          g_ussd_host_data.disarm_pending == 0u &&
+          g_ussd_host_data.ssd_mounted == 0u &&
+          g_ussd_host_data.vbus_role_changed == 0u &&
+          g_ussd_host_data.host_started_by_us == 0u &&
+          g_mock_stop_host_cnt == 1u &&
+          g_mock_role_seq_n == 2u && g_mock_role_seq[1] == USB_SSD_PORT_ROLE_RESTORE_DRP,
+          "Case E: ExitMovieRec completes deferred L38 flush + unmount + StopHost + role=1 restore");
+
+    /* Case F: Fallback PM path (host_list empty -> StartHost returns -2) -> dwc3 PM on/auto + role 2/1! */
+    reset_mocks();
+    memset(&g_mock_probe, 0, sizeof(g_mock_probe));
+    g_mock_probe.kmod_mask = USB_SSD_KMOD_ALL_MSC | USB_SSD_KMOD_USB_BEETS;
+    fill_healthy_ssd_probe(&g_mock_enum_probe);
+    g_mock_enum_after_ticks = 1u;
+    g_mock_start_host_rc = -2;
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_PROBE]) == 1u &&
+          g_ussd_host_data.vbus_role_changed == 1u && g_ussd_host_data.dwc3_pm_forced_on == 1u &&
+          g_ussd_host_data.host_started_by_us == 0u && g_mock_pm_on_cnt == 1u,
+          "Case F: Fallback path sets role=2 + DWC3 PM on");
+    CHECK(ussd_commit(USSD_ALIASES[USB_SSD_MODE_OFF]) == 1u &&
+          g_ussd_host_data.vbus_role_changed == 0u && g_ussd_host_data.dwc3_pm_forced_on == 0u &&
+          g_mock_pm_auto_cnt == 1u && g_mock_stop_host_cnt == 0u &&
+          g_mock_role_seq_n == 2u && g_mock_role_seq[1] == USB_SSD_PORT_ROLE_RESTORE_DRP,
+          "Case F: Row 0 Off restores DWC3 PM auto + role=1 stock DRP");
+}
+
 int main(void) {
     test_path_router();
     test_parsers_and_math();
     test_full_block_lifecycle();
+    test_wave48_native_host_vbus_activation();
 
 #if defined(__aarch64__)
     const char *tgt = "AArch64";

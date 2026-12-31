@@ -31,7 +31,15 @@ Big6 Home Screen Pro UX + Cinema Workflow Custom Keys & Movie/Playback Fn Menu:
        * T2/G2  #10 Regist. Faces Priority (0x211, Still+Movie), cnt 10->11.
        * T4/G2  #6 Vertical Display (0x418, Still+Movie), cnt 6->7.
 
-RX cave usage: 0 B! Reserved cave 0x1657900..0x1657cff (1,024 B) left 100% FREE & untouched.
+  4. FX5 Cinema Amber/Gold Big 6 Home Screen Accent (scr7286_0001):
+     - Hooks view_tp_button_01_for_big6::get_resid_font_style() (0x182cb18: mov w0, #0xa000 -> b #0x1655800)
+       into a 48 B zero-ADRP, zero-LSE cave at 0x1655800..0x165582f (100% free gap 0x1655500..0x16559ff).
+     - Unfocused FPS (tile_type=1), S&Q FPS (tile_type=2), and Shutter/Shutter Angle (tile_type=5) render
+       in native Sony Cinema Amber/Gold (0x0207a042 = #dd8800 from style_cmn.uxc), while ISO/Base ISO (3,4),
+       Aperture (6,7), Picture Profile/Select LUT (8,9), and White Balance (10) stay crisp white (0x0207a000).
+     - Preserves native Sony Orange focus highlight (0x0207a001 = #dd6600) and touch-pressed amber (0x0207a042).
+
+RX cave usage: 48 B (0x1655800..0x165582f inside free gap 0x1655500..0x16559ff).
 """
 
 import sys as _sys_p
@@ -139,23 +147,87 @@ for nm, lva in FN_LEAVES_VERIFY:
         assert relas_map.get(lva + off, 0) == 0, f"{nm} leaf+0x{off:x} has reloc!"
         assert struct.unpack_from("<Q", appfw, lva - 0x10000 + off)[0] == 0, f"{nm} leaf+0x{off:x} non-zero!"
 
-# 2. Build MP_LM guards & ordered writes (guards -> .text -> CK -> existing Fn -> new Fn items -> Fn counts)
+# 2. Build MP_LM guards & ordered writes (guards -> .text cave -> .text hooks -> CK -> existing Fn -> new Fn items -> Fn counts)
+AMBER_CAVE_VA = 0x1655800
+AMBER_HOOK_VA = 0x182cb18
+AMBER_RET_VA  = 0x182cb04
+
+def enc_b(pc: int, tgt: int) -> int:
+    diff = (tgt - pc) // 4
+    assert -(1 << 25) <= diff < (1 << 25), f"b out of range: 0x{pc:x} -> 0x{tgt:x}"
+    return 0x14000000 | (diff & 0x03FFFFFF)
+
+# Assemble 48 B zero-ADRP, zero-LSE FX5 Cinema Amber/Gold Big 6 tile-style cave @ 0x1655800..0x165582f:
+#   On entry from 0x182cb18: x1 = this (view_tp_button_01_for_big6*, preserved by 0x182caa4).
+#   Unfocused FPS (1), S&Q FPS (2), Shutter/Angle (5) -> 0x0207a042 (#dd8800 Sony Cinema Amber/Gold).
+#   Unfocused ISO (3), Base ISO (4), Aperture (6,7), PP (8), LUT (9), WB (10), or null -> 0x0207a000 (#dddddd).
+amber_words = [
+    0xB4000141,                           # 0x1655800: cbz  x1, #0x1655828
+    0xB9421022,                           # 0x1655804: ldr  w2, [x1, #0x210]
+    0x7100045F,                           # 0x1655808: cmp  w2, #1            (FPS)
+    0x540000A0,                           # 0x165580c: b.eq #0x1655820
+    0x7100085F,                           # 0x1655810: cmp  w2, #2            (S&Q FPS)
+    0x54000060,                           # 0x1655814: b.eq #0x1655820
+    0x7100145F,                           # 0x1655818: cmp  w2, #5            (Shutter Speed / Angle)
+    0x54000061,                           # 0x165581c: b.ne #0x1655828
+    0x52940840,                           # 0x1655820: mov  w0, #0xa042       (0x0207a042 Sony Cinema Amber/Gold)
+    enc_b(AMBER_CAVE_VA + 0x24, AMBER_RET_VA),  # 0x1655824: b #0x182cb04
+    0x52940000,                           # 0x1655828: mov  w0, #0xa000       (0x0207a000 Crisp White)
+    enc_b(AMBER_CAVE_VA + 0x2C, AMBER_RET_VA),  # 0x165582c: b #0x182cb04
+]
+amber_cave_bytes = struct.pack("<12I", *amber_words)
+amber_hook_bytes = struct.pack("<I", enc_b(AMBER_HOOK_VA, AMBER_CAVE_VA))
+
+# Strict Capstone disassembly verification of every cave & hook instruction (0 ADRP/ADR, 0 ARMv8.1 LSE!)
+LSE_PREFIXES = (
+    "ldadd", "ldclr", "ldeor", "ldset", "ldsmax", "ldsmin", "ldumax", "ldumin",
+    "stadd", "stclr", "steor", "stset", "stsmax", "stsmin", "stumax", "stumin",
+    "swp", "cas", "casp",
+)
+cave_insns = list(md.disasm(amber_cave_bytes, AMBER_CAVE_VA))
+assert len(cave_insns) == 12, f"Expected 12 cave insns, got {len(cave_insns)}"
+expected_cave_asm = [
+    ("cbz",  "x1, #0x1655828"),
+    ("ldr",  "w2, [x1, #0x210]"),
+    ("cmp",  "w2, #1"),
+    ("b.eq", "#0x1655820"),
+    ("cmp",  "w2, #2"),
+    ("b.eq", "#0x1655820"),
+    ("cmp",  "w2, #5"),
+    ("b.ne", "#0x1655828"),
+    ("mov",  "w0, #0xa042"),
+    ("b",    "#0x182cb04"),
+    ("mov",  "w0, #0xa000"),
+    ("b",    "#0x182cb04"),
+]
+for ins, (em, eo) in zip(cave_insns, expected_cave_asm):
+    assert ins.mnemonic not in ("adrp", "adr") and not ins.mnemonic.startswith(LSE_PREFIXES)
+    assert (ins.mnemonic, ins.op_str) == (em, eo), f"Cave mismatch @ 0x{ins.address:x}: {(ins.mnemonic, ins.op_str)} != {(em, eo)}"
+print(f"  [CAVE OK] 0x{AMBER_CAVE_VA:07x}..0x{AMBER_CAVE_VA+len(amber_cave_bytes):07x} ({len(amber_cave_bytes)} B, 12 insns, 0 ADRP/ADR, 0 LSE)")
+
 lm_guards = [
     (0x0,       fw_lm(0x0, 16)),        # ELF header
+    (0x1655830, fw_lm(0x1655830, 16)),  # Reserved big6_pro RX cave tail guard (disjoint from 0x1655800..0x165582f)
+    (0x182cae8, fw_lm(0x182cae8, 16)),  # view_tp_button_01_for_big6::get_resid_font_style body (disjoint from 0x182cb18)
     (0x238c100, fw_lm(0x238c100, 16)),  # scr7286_0001_controller::swipe_up prologue (disjoint from 0x238c130)
     (0x3ea2af4, fw_lm(0x3ea2af4, 16)),  # CK T4/G0 #5 HOME header (didx=0x564, disjoint from +0x82)
     (0x3e6eaac, fw_lm(0x3e6eaac, 16)),  # CK T2/G0 #7 Preset Focus/Zoom 1 header (didx=0x58f, disjoint from +0x82)
 ]
 
-# (a) .text UX polish: scr7286_0001 Swipe Up always dismisses Big6 even when Swipe Down == Off
+# (a) .text patches: cave writes STRICTLY BEFORE 0x182cb18 hook branch (MP_LM_ORDERED = 1), plus Swipe Up polish!
 text_writes = [
-    (0x238c130, bytes.fromhex("f6010035"), bytes.fromhex("1f2003d5")),  # cbnz w22, #0x238c16c -> nop
+    (AMBER_CAVE_VA + 0x00, fw_lm(AMBER_CAVE_VA + 0x00, 16), amber_cave_bytes[0x00:0x10]),
+    (AMBER_CAVE_VA + 0x10, fw_lm(AMBER_CAVE_VA + 0x10, 16), amber_cave_bytes[0x10:0x20]),
+    (AMBER_CAVE_VA + 0x20, fw_lm(AMBER_CAVE_VA + 0x20, 16), amber_cave_bytes[0x20:0x30]),
+    (AMBER_HOOK_VA,        bytes.fromhex("00009452"),        amber_hook_bytes),            # mov w0, #0xa000 -> b #0x1655800
+    (0x238c130,            bytes.fromhex("f6010035"),        bytes.fromhex("1f2003d5")),   # cbnz w22, #0x238c16c -> nop
 ]
 for va, old_b, new_b in text_writes:
     assert fw_lm(va, len(old_b)) == old_b
-    i_old = list(md.disasm(old_b, va))[0]
-    i_new = list(md.disasm(new_b, va))[0]
-    print(f"  .text 0x{va:07x}: '{i_old.mnemonic} {i_old.op_str}' -> '{i_new.mnemonic} {i_new.op_str}'")
+    if len(old_b) == 4:
+        i_old = list(md.disasm(old_b, va))[0]
+        i_new = list(md.disasm(new_b, va))[0]
+        print(f"  .text 0x{va:07x}: '{i_old.mnemonic} {i_old.op_str}' -> '{i_new.mnemonic} {i_new.op_str}'")
 
 # (b) Custom Key (0x3e3a0b8) col 9 (a7C II) — all existing hidden rows, 0 count bumps!
 CK_ZERO14          = b"\x00" * 14
@@ -305,7 +377,7 @@ print(f"\nHeader counts: mp_lm={total_lm} ({len(lm_guards)} guards + {len(lm_wri
 
 out_h = HELPER / "expected_mp_big6_pro_c2_v1.h"
 lines = [
-    '/* Generated by build_big6_pro_v1.py — Big6 Home Pro UX (HOME 1-button Custom Key + Swipe Up dismiss) + Cinema/Sleeper Custom Keys (Preset Focus/Zoom 1..5, Audio Signal Volume) & Movie/Playback Fn Menu for a7C II Ver. 2.01. 0 B RX cave used (0x1657900..0x1657cff left free). */',
+    '/* Generated by build_big6_pro_v1.py — Big6 Home Pro UX (HOME 1-button Custom Key + Swipe Up dismiss) + Cinema/Sleeper Custom Keys (Preset Focus/Zoom 1..5, Audio Signal Volume) & Movie/Playback Fn Menu for a7C II Ver. 2.01. 48 B RX cave used (0x1655800..0x165582f FX5 Cinema Amber/Gold Big 6 accent). */',
     '#define MP_DESIGN "big6_pro_c2_v1"',
     '#define MP_LIB "appFw.so"',
     '#define MP_LM_ORDERED 1',
@@ -337,36 +409,98 @@ out_h.write_text("\n".join(lines) + "\n", encoding="utf8")
 _paths.safe_copy2(out_h, KIT_H / out_h.name)
 print(f"Dual-deployed {out_h.name}")
 
-# 6. Compile & run host unit tests (-O2 -Wall -Wextra -Werror) against the generated header!
+# 6. Compile & run host + WSL2 QEMU AArch64 unit tests (-O2 -Wall -Wextra -Werror) against generated header!
 test_exe = _paths.host_exe((_paths.work_dir("build_big6_pro_v1") / "test_big6_pro_v1.exe"))
 run([
-    str(PY), "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
+    str(PY), "-B", "-m", "ziglang", "cc", "-O2", "-Wall", "-Wextra", "-Werror",
     f"-I{HELPER}", str(TESTS / "test_big6_pro_v1.c"), "-o", str(test_exe)
 ])
 test_out = run([str(test_exe)])
 print(test_out.strip())
 
-# 7. Cross-compile Level 19 & Level 20 .so files with ziglang + readcheck.c, and copy to BOTH helper_c2 dirs!
+if not _paths.skip_qemu():
+    sys.path.insert(0, str(MOD_ROOT / "qemu-bench"))
+    import layer1_qemu_harness as L1
+    qemu_bin, _ = L1.ensure_guest_binaries(PY)
+    aarch64_exe = _paths.work_dir("build_big6_pro_v1") / "test_big6_pro_v1_aarch64"
+    run([
+        str(PY), "-B", "-m", "ziglang", "cc",
+        "-target", "aarch64-linux-musl", "-mcpu=cortex_a53", "-mno-outline-atomics",
+        "-static", "-O2", "-Wall", "-Wextra", "-Werror",
+        f"-I{HELPER}", str(TESTS / "test_big6_pro_v1.c"), "-lm", "-o", str(aarch64_exe)
+    ])
+    q_out = run(["wsl", "-d", "Ubuntu", "--", L1.win_to_wsl_path(qemu_bin), L1.win_to_wsl_path(aarch64_exe)])
+    print("  WSL2 QEMU AArch64:", q_out.strip())
+
+# 7. Cross-compile Level 19 & Level 20 .so files with Cortex-A53 flags, audit & dual-deploy to BOTH kits!
+BOTH_CT6 = [
+    MOD_ROOT / "a7cii-open-gate-test" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check",
+    MOD_ROOT / "a7cii-open-gate-kit-v1" / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check",
+]
+for _ct6 in BOTH_CT6:
+    if (_ct6 / "helper").is_dir() and (_ct6 / "helper" / out_h.name).resolve() != out_h.resolve():
+        _paths.safe_copy2(out_h, _ct6 / "helper" / out_h.name)
+
 cc_base = [
-    str(PY), "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu", "-std=gnu11", "-O1",
+    str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
+    "-mcpu=cortex_a53", "-mno-outline-atomics", "-std=gnu11", "-O1",
     "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
     "-fno-stack-protector", "-fno-builtin", "-fno-asynchronous-unwind-tables",
     "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-g0", "-s",
     "-Wl,-z,max-page-size=4096"
 ]
 built_hashes = {}
-for lv in (19, 20):
+for lv in (18, 19, 20):
     out_so = HELPER_C2 / f"libJit_c2_level{lv}_big6_pro_c2_v1.so"
     run(cc_base + [f"-DLEVEL={lv}", '-DMP_H="expected_mp_big6_pro_c2_v1.h"',
                    "-DAVCAM_PHYS=0x401000000UL", "readcheck.c", "-o", str(out_so)], cwd=HELPER)
     so_bytes = out_so.read_bytes()
     assert len(so_bytes) <= 65520, f"{out_so.name} exceeded 65520 B limit ({len(so_bytes)} B)!"
+    assert b"libJit.so\x00" in so_bytes, f"{out_so.name} missing DT_SONAME libJit.so!"
+    for tok in (b"Backup_write", b"backup_write", b"/dev/nflash", b"mtdblock"):
+        assert tok not in so_bytes, f"{out_so.name} contains forbidden NVRAM/NAND token {tok!r}!"
+    # Audit .text for 0 ARMv8.1 LSE
+    e_shoff_s = struct.unpack_from("<Q", so_bytes, 0x28)[0]
+    e_shent_s, e_shnum_s, e_shstr_s = struct.unpack_from("<HHH", so_bytes, 0x3a)
+    shstr_s = struct.unpack_from("<Q", so_bytes, e_shoff_s + e_shstr_s * e_shent_s + 24)[0]
+    for si in range(e_shnum_s):
+        sh = e_shoff_s + si * e_shent_s
+        nidx = struct.unpack_from("<I", so_bytes, sh)[0]
+        snm = so_bytes[shstr_s + nidx : so_bytes.index(b"\x00", shstr_s + nidx)].decode("ascii", "ignore")
+        if snm == ".text":
+            _, _, va0, off0, sz0 = struct.unpack_from("<IIQQQ", so_bytes, sh)
+            insns_so = list(md.disasm(so_bytes[off0 : off0 + sz0], va0))
+            for idx_s, ins in enumerate(insns_so):
+                assert not ins.mnemonic.startswith(LSE_PREFIXES), f"{out_so.name} LSE: {ins.mnemonic}"
+                if lv == 18 and ins.mnemonic == "mov" and ins.op_str in ("w0, #0x44", "x0, #0x44", "w8, #0x44", "x8, #0x44"):
+                    for j_s in range(idx_s + 1, min(len(insns_so), idx_s + 12)):
+                        assert insns_so[j_s].mnemonic not in ("svc", "bl"), f"{out_so.name} L18 MUST NOT issue pwrite64!"
     sha = hashlib.sha256(so_bytes).hexdigest()
-    kit_dst = KIT_C2 / out_so.name
-    kit_dst.write_bytes(so_bytes)
-    assert hashlib.sha256(kit_dst.read_bytes()).hexdigest() == sha, "Kit copy SHA mismatch!"
+    for dst_dir in [KIT_C2] + [_c / "helper_c2" for _c in BOTH_CT6]:
+        if dst_dir.is_dir():
+            kit_dst = dst_dir / out_so.name
+            if kit_dst.resolve() != out_so.resolve():
+                kit_dst.write_bytes(so_bytes)
+            assert hashlib.sha256(kit_dst.read_bytes()).hexdigest() == sha, f"Kit copy SHA mismatch in {dst_dir}!"
     built_hashes[lv] = (out_so.name, len(so_bytes), sha)
-    print(f"BUILT {out_so.name}: {len(so_bytes)} bytes (limit 65520), SHA256={sha} (copied to kit)")
+    print(f"BUILT {out_so.name}: {len(so_bytes)} bytes (limit 65520), 0 LSE, 0 NVRAM, SHA256={sha}")
+
+# 7b. Run c2_level_run --selftest (36/36 x L19 + L20 = 72/72 PASS!)
+import importlib.util as _ilu
+_ct6_dir = _paths.CT6_DIR
+if str(_ct6_dir) not in sys.path:
+    sys.path.insert(0, str(_ct6_dir))
+_spec = _ilu.spec_from_file_location("c2_level_run", str(_ct6_dir / "c2_level_run.py"))
+_c2m = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(_c2m)
+for lv, (nm, sz, sha) in built_hashes.items():
+    _c2m.PINS[(lv, "big6_pro_c2_v1")] = sha
+_c2m.install()
+for lv, (nm, sz, sha) in built_hashes.items():
+    _c2m.R.LIB_SHA256 = sha
+    done = _c2m.R.selftest((HELPER_C2 / nm).read_bytes())
+    assert len(done) == 36, f"Level {lv} selftest count {len(done)} != 36"
+    print(f"  c2_level_run --selftest Level {lv} (big6_pro_c2_v1): {len(done)}/36 PASS!")
 
 # 8. Exhaustive 9-module collision & guard-clash audit against ALL active appFw.so modules + dsqmenu_c2_v1!
 print("\n=== 9-MODULE COLLISION & GUARD-CLASH AUDIT ===")

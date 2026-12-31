@@ -141,9 +141,10 @@ void aud_meter_init(aud_meter_state_t *st) {
         st->peak_hold_ticks[ch]  = 0u;
         st->clip_latch[ch]       = 0u;
     }
-    st->phase_corr_q10 = 0;
-    st->phase_alert    = 0u;
-    st->seq            = 0u;
+    st->phase_corr_q10  = 0;
+    st->phase_alert     = 0u;
+    st->seq             = 0u;
+    st->safety_dsp_mode = 0u;
 }
 
 void aud_meter_reset_clip(aud_meter_state_t *st) {
@@ -987,6 +988,13 @@ void aud_render_hud_offbmp(
                 aud_row_draw_text(line, panel_w, 404u, gy, "0", col_red);
                 aud_row_draw_text(line, panel_w, 434u, gy, has_clip ? "CLIP!" : "PPM PEAK",
                                   has_clip ? col_red : col_dim);
+                if (meter->safety_dsp_mode == 1u) {
+                    aud_row_draw_text(line, panel_w, 522u, gy, "SAFE -12DB", col_cyan);
+                } else if (meter->safety_dsp_mode == 2u) {
+                    aud_row_draw_text(line, panel_w, 534u, gy, "LIM -3DB", col_gold);
+                } else if (meter->safety_dsp_mode == 3u) {
+                    aud_row_draw_text(line, panel_w, 534u, gy, "SAFE+LIM", col_cyan);
+                }
             }
 
             /* Dual L/R 48-segment VU bars (L: dy=15..25, R: dy=30..40) */
@@ -1120,6 +1128,13 @@ void aud_render_hud_offbmp(
             /* Right readout panel (x=362..584) */
             if (dy >= 8u && dy < 15u) {
                 aud_row_draw_text(line, panel_w, 364u, dy - 8u, "AUDIO SCOPE", col_cyan);
+                if (meter->safety_dsp_mode == 1u) {
+                    aud_row_draw_text(line, panel_w, 522u, dy - 8u, "SAFE -12DB", col_cyan);
+                } else if (meter->safety_dsp_mode == 2u) {
+                    aud_row_draw_text(line, panel_w, 534u, dy - 8u, "LIM -3DB", col_gold);
+                } else if (meter->safety_dsp_mode == 3u) {
+                    aud_row_draw_text(line, panel_w, 534u, dy - 8u, "SAFE+LIM", col_cyan);
+                }
             } else if (dy >= 22u && dy < 29u) {
                 if (meter->clip_latch[0]) aud_row_fill(line, 360u, 456u, col_red);
                 aud_row_draw_text(line, panel_w, 364u, dy - 22u, lbl_l, col_white);

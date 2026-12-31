@@ -89,6 +89,7 @@ static const sfx_u32 SFX_ALIASES[13] = { 1034u, 1035u, 1525u, 1526u, 1527u, 1528
 static struct ux_toast_bus g_sfx_ux_bus;
 static u32 g_mock_roll = 0u;
 static u32 g_mock_cl   = 0u;
+static u32 g_mock_dsq_state = 0u;
 static u8 *g_clean_file_buf = NULL;
 static u32 g_clean_file_len = 0u;
 static u32 g_clean_file_seq = 0u;
@@ -102,6 +103,9 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 void sfx_host_get_active_stock(u32 *out_roll, u32 *out_cl) {
     *out_roll = g_mock_roll;
     *out_cl   = g_mock_cl;
+}
+u32 sfx_host_get_dsq_state(void) {
+    return g_mock_dsq_state;
 }
 int sfx_host_write_clean_file(u32 seq, const u8 *buf, u32 len) {
     g_clean_file_writes++;
@@ -2702,6 +2706,221 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     printf("      14. [Wave 40 #339] Ver. 2.01 /dev/mmcaa MBR-SDHC/SDXC probe + 0-NAND fail-closed: PASS!\n");
 }
 
+static u32 build_mock_exif_app1(u8 *dst, int le, u16 w, u16 h) {
+    /* Build valid [FFD8][FFE1 APP1 Exif\0\0][TIFF II/MM + IFD0 (0x0100,0x0101,0x8769) + ExifIFD (0xA002,0xA003)] */
+    u32 pos = 0u;
+    dst[pos++] = 0xFFu; dst[pos++] = 0xD8u;
+    dst[pos++] = 0xFFu; dst[pos++] = 0xE1u;
+    u32 tiff_sz = 8u + (2u + 3u * 12u + 4u) + (2u + 2u * 12u + 4u); /* 8 + 42 + 30 = 80 B */
+    u32 slen = 2u + 6u + tiff_sz;
+    dst[pos++] = (u8)(slen >> 8); dst[pos++] = (u8)(slen & 0xFFu);
+    memcpy(dst + pos, "Exif\0\0", 6); pos += 6u;
+    u8 *t = dst + pos;
+    memset(t, 0, tiff_sz);
+    if (le) { t[0]='I'; t[1]='I'; t[2]=0x2Au; t[3]=0u; t[4]=8u; } else { t[0]='M'; t[1]='M'; t[2]=0u; t[3]=0x2Au; t[7]=8u; }
+    #define W16(o,v) do { if (le) { t[o]=(u8)(v); t[(o)+1]=(u8)((v)>>8); } else { t[o]=(u8)((v)>>8); t[(o)+1]=(u8)(v); } } while(0)
+    #define W32(o,v) do { if (le) { t[o]=(u8)(v); t[(o)+1]=(u8)((v)>>8); t[(o)+2]=(u8)((v)>>16); t[(o)+3]=(u8)((v)>>24); } \
+                          else    { t[o]=(u8)((v)>>24); t[(o)+1]=(u8)((v)>>16); t[(o)+2]=(u8)((v)>>8); t[(o)+3]=(u8)(v); } } while(0)
+    /* IFD0 @ 8: 3 entries */
+    W16(8, 3u);
+    W16(10, 0x0100u); W16(12, 3u); W32(14, 1u); W16(18, w);
+    W16(22, 0x0101u); W16(24, 3u); W32(26, 1u); W16(30, h);
+    W16(34, 0x8769u); W16(36, 4u); W32(38, 1u); W32(42, 50u);
+    /* ExifIFD @ 50: 2 entries */
+    W16(50, 2u);
+    W16(52, 0xA002u); W16(54, 4u); W32(56, 1u); W32(60, w);
+    W16(64, 0xA003u); W16(66, 4u); W32(68, 1u); W32(72, h);
+    #undef W16
+    #undef W32
+    return pos + tiff_sz;
+}
+
+static void read_mock_exif_heights(const u8 *buf, int le, u16 *out_0101, u32 *out_a003) {
+    const u8 *t = buf + 12u;
+    if (le) {
+        *out_0101 = (u16)((u32)t[30] | ((u32)t[31] << 8));
+        *out_a003 = (u32)t[72] | ((u32)t[73] << 8) | ((u32)t[74] << 16) | ((u32)t[75] << 24);
+    } else {
+        *out_0101 = (u16)(((u32)t[30] << 8) | (u32)t[31]);
+        *out_a003 = ((u32)t[72] << 24) | ((u32)t[73] << 16) | ((u32)t[74] << 8) | (u32)t[75];
+    }
+}
+
+static void test_wave46_anamorphic_stills_desqueeze_all_ratios(struct sfx_workspace *ws) {
+    printf("[15/15] Testing Wave 46 Anamorphic Stills Instant De-Squeezed JPEG Export (1.33x..2.0x + Double Exp + Live Comp + EXIF)...\n");
+    /* 1. Exact 33 MP (7008x4672) 16-px MCU-aligned height verification across all 5 ratios */
+    static const u16 k_exp_33mp[5] = { 3504u, 3104u, 2912u, 2592u, 2336u };
+    for (u8 st = 1u; st <= 5u; st++) {
+        u16 gh = sfx_anam_desq_height(4672u, st);
+        CHECK(gh == k_exp_33mp[st - 1u] && (gh & 15u) == 0u,
+              "33MP dsq=%u got %u expected %u", (unsigned)st, (unsigned)gh, (unsigned)k_exp_33mp[st - 1u]);
+    }
+    CHECK(sfx_anam_desq_height(4672u, 0u) == 4672u && sfx_anam_desq_height(4672u, 6u) == 4672u,
+          "non-horizontal dsq must preserve height");
+
+    /* 2. Direct codec verification across ALL 5 squeeze ratios: exact cropped SOF0 dims, 1:1 circle, 0 matte bars, EXIF sync! */
+    const u16 W = 320u, H_IMG = 240u;
+    u8 *in_jpg  = (u8 *)malloc(1024 * 1024);
+    u8 *out_jpg = (u8 *)malloc(1024 * 1024);
+    struct { u8 st; u16 exp_h; int rx, ry; } cases[5] = {
+        { 1u, 176u, 36, 49 }, /* 1.33x: 240->176 (scale 0.7333), 49*0.7333=36 -> 1:1 circle */
+        { 2u, 160u, 36, 54 }, /* 1.5x : 240->160 (scale 0.6667), 54*0.6667=36 -> 1:1 circle */
+        { 3u, 144u, 36, 60 }, /* 1.6x : 240->144 (scale 0.6000), 60*0.6000=36 -> 1:1 circle */
+        { 4u, 128u, 36, 68 }, /* 1.8x : 240->128 (scale 0.5333), 68*0.5333=36 -> 1:1 circle */
+        { 5u, 112u, 36, 77 }, /* 2.0x : 240->112 (scale 0.4667), 77*0.4667=36 -> 1:1 circle */
+    };
+    for (int ci = 0; ci < 5; ci++) {
+        struct test_img src = img_alloc(W, H_IMG, 3u);
+        for (u32 y = 0; y < H_IMG; y++) {
+            for (u32 x = 0; x < W; x++) {
+                double nx = ((double)x - 160.0) / (double)cases[ci].rx;
+                double ny = ((double)y - 120.0) / (double)cases[ci].ry;
+                src.y[y * W + x] = (nx * nx + ny * ny <= 1.0) ? 220u : 90u;
+            }
+        }
+        u32 in_len = encode_test_jpeg(ws, &src, 2u, 1u, 2u, 0u, 0u, 0, in_jpg, 1024 * 1024);
+        /* Test EXIF patcher on both II (ci even) and MM (ci odd) APP1 segments */
+        u8 exif_buf[128];
+        u32 exif_len = build_mock_exif_app1(exif_buf, (ci & 1) == 0, W, H_IMG);
+        u8 *with_exif = (u8 *)malloc(in_len + exif_len);
+        memcpy(with_exif, exif_buf, exif_len);
+        memcpy(with_exif + exif_len, in_jpg + 2u, in_len - 2u);
+        u32 we_len = exif_len + in_len - 2u;
+
+        ws->dsq_state = cases[ci].st;
+        u16 ow = 0u, oh = 0u; u32 out_len = 0u;
+        CHECK(sfx_process_jpeg(ws, with_exif, we_len, NULL, 0u, out_jpg, 1024 * 1024, &out_len,
+                               SFX_MODE_OFF, 0u, &ow, &oh) == SFX_OK,
+              "dsq_state=%u failed", (unsigned)cases[ci].st);
+        CHECK(ow == W && oh == cases[ci].exp_h && (oh & 15u) == 0u,
+              "dsq_state=%u dims %ux%u != %ux%u", (unsigned)cases[ci].st, ow, oh, W, cases[ci].exp_h);
+        u16 e0101 = 0u; u32 ea003 = 0u;
+        read_mock_exif_heights(out_jpg, (ci & 1) == 0, &e0101, &ea003);
+        CHECK(e0101 == cases[ci].exp_h && ea003 == cases[ci].exp_h,
+              "dsq=%u EXIF height mismatch: 0x0101=%u 0xA003=%u exp=%u",
+              (unsigned)cases[ci].st, e0101, ea003, cases[ci].exp_h);
+        struct test_img dec = decode_verify_jpeg(out_jpg, out_len, 0u);
+        CHECK(dec.w == W && dec.h == cases[ci].exp_h, "decoded SOF0 mismatch");
+        /* Edge rows MUST contain real background (Y~90), NOT black letterbox bars! */
+        CHECK(dec.y[2u * W + 16u] >= 75u && dec.y[(dec.h - 3u) * W + 16u] >= 75u,
+              "unexpected black letterbox bar in true de-squeeze mode!");
+        u32 cy = dec.h / 2u;
+        int x_min = W, x_max = 0, y_min = dec.h, y_max = 0;
+        for (int x = 0; x < (int)W; x++) if (dec.y[cy * W + (u32)x] > 155u) { if (x < x_min) x_min = x; if (x > x_max) x_max = x; }
+        for (int y = 0; y < (int)dec.h; y++) if (dec.y[(u32)y * W + 160u] > 155u) { if (y < y_min) y_min = y; if (y > y_max) y_max = y; }
+        int dx = x_max - x_min + 1, dy = y_max - y_min + 1;
+        CHECK(abs(dx - dy) <= 4, "dsq=%u circle skew dx=%d dy=%d", (unsigned)cases[ci].st, dx, dy);
+        printf("      dsq=%u -> %ux%u (MCU16, 0 bars, EXIF synced, circle %dx%d): PASS\n",
+               (unsigned)cases[ci].st, dec.w, dec.h, dx, dy);
+        free(with_exif); img_free(&dec); img_free(&src);
+    }
+    ws->dsq_state = 0u;
+
+    /* 3. Hook-level BIONZ XR headerless + exif_src + Clean Copy + Anamorphic Double Exposure + Live Composite! */
+    struct sfx_data *d = (struct sfx_data *)calloc(1, 0x1000);
+    H.data = (u64)d; g_mock_sysmode = 2u; g_mock_rec_status = 0u; g_mock_roll = 0u; g_mock_cl = 0u;
+    g_mock_dsq_state = 3u; /* 1.6x horizontal anamorphic */
+    g_clean_file_writes = 0u; d->dual_save_clean = 1u;
+
+    u32 cap_m = 512u * 1024u, cap_s = 256u * 1024u, cap_t = 64u * 1024u, cap_e = 4096u;
+    g_dmm[0].handle = 0xE01u; g_dmm[0].buf = (u8 *)malloc(cap_m); g_dmm[0].cap = cap_m;
+    g_dmm[1].handle = 0xE02u; g_dmm[1].buf = (u8 *)malloc(cap_s); g_dmm[1].cap = cap_s;
+    g_dmm[2].handle = 0xE03u; g_dmm[2].buf = (u8 *)malloc(cap_t); g_dmm[2].cap = cap_t;
+    g_dmm[3].handle = 0xE04u; g_dmm[3].buf = (u8 *)malloc(cap_e); g_dmm[3].cap = cap_e;
+    /* 4 DMM slots armed */
+
+    /* 3a. Standalone Mode=Off + dsq=1.6x (headerless main_jpg + 0xa4 scn + thm + separate exif_src + Clean Copy) */
+    struct test_img f1 = img_alloc(W, H_IMG, 3u), f2 = img_alloc(W, H_IMG, 3u), f3 = img_alloc(W, H_IMG, 3u);
+    struct test_img s1 = img_alloc(160u, 120u, 3u), t1 = img_alloc(80u, 64u, 3u);
+    for (u32 y = 0; y < H_IMG; y++) for (u32 x = 0; x < W; x++) {
+        f1.y[y*W+x] = (x < 100u) ? 230u : 40u;
+        f2.y[y*W+x] = (x > 220u) ? 230u : 40u;
+        f3.y[y*W+x] = (x >= 130u && x <= 190u) ? 230u : 40u;
+    }
+    u32 raw_len = encode_test_jpeg(ws, &f1, 2u, 1u, 2u, 0u, 0u, 0, in_jpg, 1024 * 1024);
+    /* Strip SOI to simulate BIONZ XR headerless FFDB main_jpg + separate exif_src */
+    u32 ffdb_off = 2u;
+    while (ffdb_off + 2u < raw_len && !(in_jpg[ffdb_off] == 0xFFu && in_jpg[ffdb_off+1u] == 0xDBu)) ffdb_off++;
+    u32 main_sz = raw_len - ffdb_off;
+    memcpy(g_dmm[0].buf, in_jpg + ffdb_off, main_sz);
+    u32 scn_sz = encode_test_jpeg(ws, &s1, 2u, 1u, 2u, 0u, 0xa4u, 0, g_dmm[1].buf, cap_s);
+    u32 thm_sz = encode_test_jpeg(ws, &t1, 2u, 1u, 2u, 0u, 0u, 0, g_dmm[2].buf, cap_t);
+    u32 ex_sz  = build_mock_exif_app1(g_dmm[3].buf, 1, W, H_IMG);
+    struct sfx_jpg_info ji; memset(&ji, 0, sizeof(ji));
+    ji.exif_src.mem_handle = 0xE04u; ji.exif_src.valid_size = ex_sz;
+    ji.main_jpg.mem_handle = 0xE01u; ji.main_jpg.valid_size = main_sz;
+    ji.screen_nail.mem_handle = 0xE02u; ji.screen_nail.valid_size = scn_sz;
+    ji.thum_jpg.mem_handle = 0xE03u; ji.thum_jpg.valid_size = thm_sz;
+    struct sfx_record_still_in rin; memset(&rin, 0, sizeof(rin)); rin.jpg0 = &ji;
+    CHECK(sfx_hook_record_still(&rin, NULL) == 0u && d->last_err == (u32)SFX_OK, "standalone 1.6x hook failed");
+    CHECK(d->last_wh == (((u32)W << 16) | 144u), "standalone 1.6x last_wh mismatch: 0x%x", d->last_wh);
+    u16 e01 = 0u; u32 ea3 = 0u;
+    read_mock_exif_heights(g_dmm[3].buf, 1, &e01, &ea3);
+    CHECK(e01 == 144u && ea3 == 144u, "separate exif_src not synced to 144: %u/%u", e01, ea3);
+    CHECK(g_clean_file_writes == 1u && g_clean_file_len == ex_sz + main_sz, "clean copy missing");
+    u16 ce01 = 0u; u32 cea3 = 0u;
+    read_mock_exif_heights(g_clean_file_buf, 1, &ce01, &cea3);
+    CHECK(ce01 == H_IMG && cea3 == H_IMG, "clean copy EXIF must stay original 240!");
+    struct test_img d_scn = decode_verify_jpeg(g_dmm[1].buf, ji.screen_nail.valid_size, 0xa4u);
+    struct test_img d_thm = decode_verify_jpeg(g_dmm[2].buf, ji.thum_jpg.valid_size, 0u);
+    CHECK(d_scn.w == 160u && d_scn.h == 64u && d_thm.w == 80u && d_thm.h == 32u,
+          "scn/thm 1.6x dims wrong: %ux%u / %ux%u", d_scn.w, d_scn.h, d_thm.w, d_thm.h);
+    img_free(&d_scn); img_free(&d_thm);
+
+    /* 3b. Anamorphic 1.6x Double Exposure (Shot 1 de-squeezed SD + full-res armed -> Shot 2 single-pass blend+desq!) */
+    d->dual_save_clean = 0u;
+    CHECK(sfx_commit(1527u) == 1u && d->mode == (u32)SFX_MODE_DOUBLE_EXP, "select Double Exp failed");
+    ji.main_jpg.valid_size = encode_test_jpeg(ws, &f1, 2u, 1u, 2u, 0u, 0u, 0, g_dmm[0].buf, cap_m);
+    ji.screen_nail.valid_size = encode_test_jpeg(ws, &s1, 2u, 1u, 2u, 0u, 0xa4u, 0, g_dmm[1].buf, cap_s);
+    ji.thum_jpg.valid_size = encode_test_jpeg(ws, &t1, 2u, 1u, 2u, 0u, 0u, 0, g_dmm[2].buf, cap_t);
+    ji.exif_src.valid_size = build_mock_exif_app1(g_dmm[3].buf, 1, W, H_IMG);
+    CHECK(sfx_hook_record_still(&rin, NULL) == 0u && d->double_exp_armed == 1u && d->dexp_main_h == H_IMG,
+          "Anam Double Exp Shot 1 failed: armed=%u dexp_h=%u", d->double_exp_armed, d->dexp_main_h);
+    struct test_img de1 = decode_verify_jpeg(g_dmm[0].buf, ji.main_jpg.valid_size, 0u);
+    CHECK(de1.w == W && de1.h == 144u, "Anam Double Exp Shot 1 SD copy not 320x144: %ux%u", de1.w, de1.h);
+    img_free(&de1);
+    /* Shot 2 */
+    ji.main_jpg.valid_size = encode_test_jpeg(ws, &f2, 2u, 1u, 2u, 0u, 0u, 0, g_dmm[0].buf, cap_m);
+    ji.screen_nail.valid_size = encode_test_jpeg(ws, &s1, 2u, 1u, 2u, 0u, 0xa4u, 0, g_dmm[1].buf, cap_s);
+    ji.thum_jpg.valid_size = encode_test_jpeg(ws, &t1, 2u, 1u, 2u, 0u, 0u, 0, g_dmm[2].buf, cap_t);
+    ji.exif_src.valid_size = build_mock_exif_app1(g_dmm[3].buf, 1, W, H_IMG);
+    CHECK(sfx_hook_record_still(&rin, NULL) == 0u && d->last_err == (u32)SFX_OK && d->double_exp_armed == 0u,
+          "Anam Double Exp Shot 2 failed: err=%u armed=%u", d->last_err, d->double_exp_armed);
+    struct test_img de2 = decode_verify_jpeg(g_dmm[0].buf, ji.main_jpg.valid_size, 0u);
+    CHECK(de2.w == W && de2.h == 144u, "Anam Double Exp Shot 2 dims wrong: %ux%u", de2.w, de2.h);
+    /* Both left stripe (Frame 1) and right stripe (Frame 2) must be bright (>120) while center stays dark (<75)! */
+    CHECK(de2.y[72u * W + 40u] > 120u && de2.y[72u * W + 280u] > 120u && de2.y[72u * W + 160u] < 75u,
+          "Anam Double Exp blend wrong: L=%u C=%u R=%u",
+          de2.y[72u*W+40u], de2.y[72u*W+160u], de2.y[72u*W+280u]);
+    img_free(&de2);
+
+    /* 3c. Anamorphic 1.5x Live Composite (3 shots -> MAX-LUMA across all 3 de-squeezed 320x160 shots!) */
+    g_mock_dsq_state = 2u; /* 1.5x -> 320x160 */
+    CHECK(sfx_commit(997u) == 1u && d->mode == (u32)SFX_MODE_LIVE_COMP, "select Live Comp failed");
+    struct test_img *lc_frames[3] = { &f1, &f2, &f3 };
+    for (u32 sh = 0u; sh < 3u; sh++) {
+        ji.main_jpg.valid_size = encode_test_jpeg(ws, lc_frames[sh], 2u, 1u, 2u, 0u, 0u, 0, g_dmm[0].buf, cap_m);
+        ji.screen_nail.valid_size = encode_test_jpeg(ws, &s1, 2u, 1u, 2u, 0u, 0xa4u, 0, g_dmm[1].buf, cap_s);
+        ji.thum_jpg.valid_size = encode_test_jpeg(ws, &t1, 2u, 1u, 2u, 0u, 0u, 0, g_dmm[2].buf, cap_t);
+        CHECK(sfx_hook_record_still(&rin, NULL) == 0u && d->last_err == (u32)SFX_OK && d->double_exp_armed == sh + 1u,
+              "Anam Live Comp shot %u failed: err=%u armed=%u", sh + 1u, d->last_err, d->double_exp_armed);
+    }
+    struct test_img lc3 = decode_verify_jpeg(g_dmm[0].buf, ji.main_jpg.valid_size, 0u);
+    CHECK(lc3.w == W && lc3.h == 160u, "Anam Live Comp dims wrong: %ux%u", lc3.w, lc3.h);
+    CHECK(lc3.y[80u * W + 40u] > 200u && lc3.y[80u * W + 160u] > 200u && lc3.y[80u * W + 280u] > 200u,
+          "Anam Live Comp 3-shot MAX-LUMA wrong: L=%u C=%u R=%u",
+          lc3.y[80u*W+40u], lc3.y[80u*W+160u], lc3.y[80u*W+280u]);
+    img_free(&lc3);
+    CHECK(sfx_commit(1034u) == 1u && d->double_exp_armed == 0u && d->mmap_active == 0u, "disarm leak!");
+
+    g_mock_dsq_state = 0u;
+    free(g_dmm[0].buf); free(g_dmm[1].buf); free(g_dmm[2].buf); free(g_dmm[3].buf);
+    memset(g_dmm, 0, sizeof(g_dmm));
+    free(d); H.data = 0ULL; free(in_jpg); free(out_jpg);
+    img_free(&f1); img_free(&f2); img_free(&f3); img_free(&s1); img_free(&t1);
+    printf("      15. [Wave 46] Anamorphic Stills Instant De-Squeezed JPEG Export (1.33x..2.0x + Double Exp + Live Comp + EXIF): PASS!\n");
+}
+
 int main(int argc, char **argv) {
     const char *libmpr_path = (argc > 1) ? argv[1] : NULL;
     printf("=== stills_fx_c2_v1 Pure-C Host Verification Suite (Wave 25 [P2-03]) ===\n");
@@ -2727,12 +2946,13 @@ int main(int argc, char **argv) {
     test_wave25_p2_03_burst_retry_deferred_disarm_and_toasts(ws);
     test_wave33_2_optical_mist_hdf_and_color_chrome(ws);
     test_wave40_fsys_mmcaa_and_zero_nand();
+    test_wave46_anamorphic_stills_desqueeze_all_ratios(ws);
 
     free(ws);
     CHECK(g_live_mmaps == 0 && g_live_mmap_bytes == 0ULL && g_mt_live_threads == 0,
           "final leak check failed: live_mmaps=%d bytes=%llu live_threads=%d",
           g_live_mmaps, (unsigned long long)g_live_mmap_bytes, (int)g_mt_live_threads);
-    printf("=== ALL 14/14 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
+    printf("=== ALL 15/15 STILLS FX HOST TEST SUITES PASSED (peak transient mmap = %.2f MB, 0 leaks) ===\n",
            (double)g_peak_mmap_bytes / (1024.0 * 1024.0));
     return 0;
 }

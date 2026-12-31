@@ -44,7 +44,7 @@ Run `python3 -B tools/setup_workspace.py --help` to list the options for your ve
 - `A7CII_UPSTREAM_DIR` selects an existing upstream checkout.
 - `A7CII_UNPACKED_DIR` selects an existing local workspace for the matching update.
 
-With the pinned reference compiler (`ziglang 0.17.1`), all `406/406` compiled helpers match upstream `CUSTOM_PINS` bit-for-bit across Windows x64, macOS Apple silicon (`arm64`), and Linux x64 — so `--strict-pins` passes out of the box without `--allow-local-builds`.
+With the pinned reference compiler (`ziglang 0.17.1`), all `416/416` compiled helpers match upstream `CUSTOM_PINS` bit-for-bit across Windows x64, macOS Apple silicon (`arm64`), and Linux x64 — so `--strict-pins` passes out of the box without `--allow-local-builds`.
 
 Keep `.venv/`, `unpacked_201/`, `a7cii-open-gate-test/`, `.fwtool_a7iv/`, `.build_work/`, local pin files, generated helpers and the original update out of version control.
 

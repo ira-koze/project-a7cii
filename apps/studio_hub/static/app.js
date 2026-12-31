@@ -164,6 +164,7 @@
       instax_print: false,
       rs_gyro: false,
       usb_ssd: false,
+      split_lut: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -421,6 +422,7 @@
       instax_print: Boolean(state.config.instax_print),
       rs_gyro: Boolean(state.config.rs_gyro),
       usb_ssd: Boolean(state.config.usb_ssd),
+      split_lut: Boolean(state.config.split_lut),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: Boolean(state.config.unfilter_lens),
@@ -690,6 +692,7 @@
         instax_print: false,
         rs_gyro: false,
         usb_ssd: false,
+        split_lut: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -736,6 +739,7 @@
         instax_print: false,
         rs_gyro: false,
         usb_ssd: false,
+        split_lut: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -790,6 +794,7 @@
         instax_print: Boolean(c.instax_print),
         rs_gyro: Boolean(c.rs_gyro),
         usb_ssd: Boolean(c.usb_ssd),
+        split_lut: Boolean(c.split_lut),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -942,6 +947,7 @@
       state.config.instax_print = false;
       state.config.rs_gyro = false;
       state.config.usb_ssd = false;
+      state.config.split_lut = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -1057,6 +1063,7 @@
       instax_print: false,
       rs_gyro: false,
       usb_ssd: false,
+      split_lut: false,
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: false,
@@ -1496,6 +1503,8 @@
     $("opt-rs-gyro").checked = Boolean(state.config.rs_gyro);
     $("opt-usb-ssd").disabled = state.config.mode === "shutter-only";
     $("opt-usb-ssd").checked = Boolean(state.config.usb_ssd);
+    $("opt-split-lut").disabled = state.config.mode === "shutter-only";
+    $("opt-split-lut").checked = Boolean(state.config.split_lut);
 
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
@@ -2168,7 +2177,14 @@
       hints.push({
         badge: "USB-C SSD Rec",
         tone: "info",
-        text: "Connect exFAT USB-C SSD -> MENU -> Setup -> Setup Option -> USB-C SSD Rec (Probe -> Mount & Bench -> Movie Rec -> Safe Eject)",
+        text: "Connect exFAT USB-C SSD -> MENU -> Setup -> Setup Option -> USB-C SSD Rec (Host/VBUS Probe -> Mount & Bench -> Movie Rec -> Safe Eject)",
+      });
+    }
+    if (!isShutterOnly && cfg.split_lut) {
+      hints.push({
+        badge: "Split LUT Compare",
+        tone: "info",
+        text: "Toggle live 50/50 split-screen LUT compare in MENU -> Shooting -> Split LUT Compare (Tab 2 G06)",
       });
     }
     return hints;
@@ -2260,7 +2276,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 406);
+        const expected = Number(ws.helpers_expected || 416);
         if (!needsSetup && state.activeJobKind !== "workspace_setup_run") {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -2275,7 +2291,7 @@
           $("ws-status-badge").textContent = `${built} / ${expected} built`;
           $("ws-chk-upstream").textContent = `${ws.upstream_present && ws.runtime_patches_ok ? "✓" : "○"} Upstream USB transport (a7cii-open-gate-test)`;
           $("ws-chk-fw").textContent = `${ws.firmware_unpacked ? "✓" : "○"} Official Sony Ver. 2.01 firmware unpacked locally`;
-          const minFlagship = Number(ws.helpers_min_flagship || 246);
+          const minFlagship = Number(ws.helpers_min_flagship || 253);
           $("ws-chk-helpers").textContent = `${built >= minFlagship ? "✓" : "○"} Compiled local helper_c2/*.so modules (${built} / ${expected})`;
           $("ws-cli-snippet").textContent = `${ws.cli_install_deps}\n${ws.cli_bootstrap}`;
           if (ws.expected_bodydata_sha256) {
@@ -3402,6 +3418,7 @@
       ["opt-instax-print", "instax_print"],
       ["opt-rs-gyro", "rs_gyro"],
       ["opt-usb-ssd", "usb_ssd"],
+      ["opt-split-lut", "split_lut"],
     ]) {
       $(elId).addEventListener("change", (ev) => {
         state.config[cfgKey] = ev.target.checked;
