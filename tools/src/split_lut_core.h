@@ -32,12 +32,19 @@
 #define SPLIT_MODE_WIPE_SWEEP    3u /* Vertical wipe cycling 25% -> 50% -> 75% */
 #define SPLIT_MODE_COUNT         4u
 
-/* Wipe Sweep stops */
+/* Wipe Sweep stops & Read-Only Live Touch-Drag Wipe Bar Constants */
 #define SPLIT_WIPE_STEP_25       0u
 #define SPLIT_WIPE_STEP_50       1u
 #define SPLIT_WIPE_STEP_75       2u
 #define SPLIT_WIPE_STEP_COUNT    3u
 #define SPLIT_WIPE_AUTO_MS       3000u /* Auto-step sweep every 3.0 s in LiveView */
+
+#define SPLIT_TOUCH_Y_MIN        80    /* Middle LCD band top (avoids top status/touch icons) */
+#define SPLIT_TOUCH_Y_MAX        380   /* Middle LCD band bottom (avoids bottom exposure bar y>=432) */
+#define SPLIT_TOUCH_PCT_MIN      10u   /* Smooth live drag range: 10%..90% */
+#define SPLIT_TOUCH_PCT_MAX      90u
+#define SPLIT_TOUCH_DRAG_PX      10    /* Must drag >= 10 px so single-tap Touch AF is NEVER hijacked! */
+#define SPLIT_TOAST_MS           2500u /* Crisp 2.5 s UXMB toast on mode switch */
 
 /* Surface & Safe-Zone Constants */
 #define SPLIT_SURF_W             320u
@@ -156,6 +163,17 @@ struct split_adam_tok {
     u64 y_phys;
 };
 
+/* Lock-free read-only touch-drag wipe bar tracker (0 exclusive grab -> Touch AF preserved!) */
+struct split_touch_drag {
+    u32 tracking;   /* 1 while finger touched down inside middle band y=80..380 */
+    u32 dragging;   /* 1 once directional drag >= 10 px confirmed */
+    u32 ignored;    /* 1 while finger touched down outside middle band */
+    i32 start_x;
+    i32 start_y;
+    i32 last_x;
+    i32 last_y;
+};
+
 struct split_prc_desc {
     u64 y_phys;
     u32 valid_w;
@@ -250,6 +268,9 @@ struct split_lut_data {
     u32 lc_dup_streak;
     u32 offbmp_wh_seen;
     u32 offbmp_fmt_seen;
+    u32 custom_wipe_pct;    /* 0 = mode default/sweep; 10..90 = live touch-drag divider position */
+    u32 touch_drag_events;  /* telemetry: total live touch-drag divider updates */
+    struct split_touch_drag touch;
 
     u64 scratch_ptr;        /* volatile pointer to lazy struct split_lut_scratch (0 when unmapped!) */
     u64 last_wipe_ms;
@@ -298,9 +319,118 @@ static inline u32 split_next_wipe_step(u32 step) {
     return (step + 1u) % SPLIT_WIPE_STEP_COUNT;
 }
 
-static inline u32 split_effective_wipe_pct(u32 mode, u32 wipe_step) {
+static inline u32 split_effective_wipe_pct(u32 mode, u32 wipe_step, u32 custom_wipe_pct) {
+    if (custom_wipe_pct >= SPLIT_TOUCH_PCT_MIN && custom_wipe_pct <= SPLIT_TOUCH_PCT_MAX) {
+        return custom_wipe_pct;
+    }
     if (mode == SPLIT_MODE_WIPE_SWEEP) return split_wipe_pct_for_step(wipe_step);
     return 50u;
+}
+
+/* Bit-exact match to Ver. 2.01 appFw.so:0x01797438 vari-angle flip-screen transform */
+static inline void split_transform_panel_xy(i32 raw_w2, i32 raw_w3,
+                                            u32 orient, u32 flip,
+                                            i32 *out_x, i32 *out_y) {
+    u32 f = flip & 1u;
+    if (orient == 1u) {
+        if (f == 0u) { *out_x = 479 - raw_w3; *out_y = raw_w2; }
+        else         { *out_x = raw_w3;       *out_y = 639 - raw_w2; }
+    } else if (orient == 2u) {
+        if (f != 0u) { *out_x = 479 - raw_w3; *out_y = raw_w2; }
+        else         { *out_x = raw_w3;       *out_y = 639 - raw_w2; }
+    } else {
+        *out_x = raw_w2;
+        *out_y = raw_w3;
+    }
+}
+
+static inline void split_touch_drag_reset(struct split_touch_drag *td) {
+    if (!td) return;
+    td->tracking = 0u;
+    td->dragging = 0u;
+    td->ignored  = 0u;
+    td->start_x  = 0;
+    td->start_y  = 0;
+    td->last_x   = 0;
+    td->last_y   = 0;
+}
+
+/* Step read-only touch-drag wipe bar state machine (0 exclusive grab -> single-tap Touch AF intact!).
+ *   - Ignores touches starting outside middle LCD band y=80..380.
+ *   - Requires >= 10 px directional drag before moving divider (horizontal for Vert/Wipe, vertical for Horiz).
+ *   - Smoothly maps live finger position to 10%..90%. Returns 1u iff *io_pct changed. */
+static inline u32 split_touch_drag_step(struct split_touch_drag *td,
+                                        u32 mode, u32 is_down,
+                                        i32 fb_x, i32 fb_y,
+                                        u32 active_y0, u32 active_y1,
+                                        u32 *io_pct) {
+    if (!td || !io_pct) return 0u;
+    if (mode == SPLIT_MODE_OFF || mode >= SPLIT_MODE_COUNT) {
+        split_touch_drag_reset(td);
+        return 0u;
+    }
+    if (!is_down) {
+        td->tracking = 0u;
+        td->dragging = 0u;
+        td->ignored  = 0u;
+        return 0u;
+    }
+    if (td->ignored) return 0u;
+
+    if (!td->tracking) {
+        if (fb_y < SPLIT_TOUCH_Y_MIN || fb_y > SPLIT_TOUCH_Y_MAX ||
+            fb_x < 0 || fb_x >= (i32)SPLIT_OUT_W) {
+            td->ignored = 1u;
+            return 0u;
+        }
+        td->tracking = 1u;
+        td->dragging = 0u;
+        td->start_x  = fb_x;
+        td->start_y  = fb_y;
+        td->last_x   = fb_x;
+        td->last_y   = fb_y;
+        return 0u;
+    }
+
+    i32 dx  = fb_x - td->start_x;
+    i32 dy  = fb_y - td->start_y;
+    i32 adx = (dx < 0) ? -dx : dx;
+    i32 ady = (dy < 0) ? -dy : dy;
+    td->last_x = fb_x;
+    td->last_y = fb_y;
+
+    if (!td->dragging) {
+        if (mode == SPLIT_MODE_HORIZ_50) {
+            if (ady < SPLIT_TOUCH_DRAG_PX || ady < adx) return 0u;
+        } else {
+            if (adx < SPLIT_TOUCH_DRAG_PX || adx < ady) return 0u;
+        }
+        td->dragging = 1u;
+    }
+
+    u32 pct = 50u;
+    if (mode == SPLIT_MODE_HORIZ_50) {
+        u32 y0 = (active_y0 < SPLIT_SAFE_Y_MIN) ? SPLIT_SAFE_Y_MIN : active_y0;
+        u32 y1 = (active_y1 > SPLIT_SAFE_Y_MAX) ? SPLIT_SAFE_Y_MAX : active_y1;
+        if (y1 <= y0) { y0 = SPLIT_SAFE_Y_MIN; y1 = SPLIT_SAFE_Y_MAX; }
+        i32 cy = fb_y;
+        if (cy < (i32)y0) cy = (i32)y0;
+        if (cy > (i32)y1) cy = (i32)y1;
+        u32 span = y1 - y0;
+        pct = (((u32)(cy - (i32)y0)) * 100u + (span >> 1u)) / span;
+    } else {
+        i32 cx = fb_x;
+        if (cx < 0) cx = 0;
+        if (cx >= (i32)SPLIT_OUT_W) cx = (i32)SPLIT_OUT_W - 1;
+        pct = (((u32)cx) * 100u + (SPLIT_OUT_W >> 1u)) / SPLIT_OUT_W;
+    }
+    if (pct < SPLIT_TOUCH_PCT_MIN) pct = SPLIT_TOUCH_PCT_MIN;
+    if (pct > SPLIT_TOUCH_PCT_MAX) pct = SPLIT_TOUCH_PCT_MAX;
+    if (pct != *io_pct) {
+        *io_pct = pct;
+        return 1u;
+    }
+    return 0u;
 }
 
 /* Safe-Zone bounds: strictly y = 42..431 on 480p LCD (0 px on y >= 432 bottom bar & y < 42 top bar!),
@@ -373,6 +503,12 @@ static inline u32 split_should_render_live(u32 sm, u32 top_sid, u32 mode) {
     if (mode == SPLIT_MODE_OFF || mode >= SPLIT_MODE_COUNT) return 0u;
     if (sm != 2u && sm != 3u) return 0u; /* Stills (2) & Movie (3) ONLY; 0 ms Playback preemption! */
     return split_is_liveview_sid(top_sid);
+}
+
+/* Strictly poll read-only touch ONLY in Live View (NOT Menu, NOT Playback, NOT REC!) */
+static inline u32 split_should_poll_touch(u32 sm, u32 top_sid, u32 mode, u32 rec_status) {
+    if (rec_status != 0u) return 0u;
+    return split_should_render_live(sm, top_sid, mode);
 }
 
 static inline u32 split_is_scope_fullfield_mode(u32 scope_mode) {

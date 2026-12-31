@@ -6,9 +6,9 @@
  * under AArch64 freestanding PIC (-mgeneral-regs-only) and Host x86_64 / QEMU AArch64 tests.
  *
  * Capabilities:
- *   1. Bespoke Cinema Lab Icon Mapper: 43 curated Ver. 2.01 70x60 UXC icon IDs covering
- *      Container cid=0x008 ("Cinema Lab"), all 16 G01 leaves, all 18 G02 leaves, and all 8
- *      Wave 33 G03 leaves (returning 0 for stock Sony leaves so stock menus stay 100% native).
+ *   1. Bespoke Cinema Lab Icon Mapper: 48 curated Ver. 2.01 70x60 UXC icon IDs covering
+ *      Container cid=0x008 ("Cinema Lab"), all 16 G01 leaves, all 18 G02 leaves, and all 13
+ *      Wave 33 + Wave 46-50 G03 Pro Lab leaves (returning 0 for stock Sony leaves so stock menus stay 100% native).
  *   2. Playback Custom Film-Roll ID Badge: resolves active Film Roll (film_rolls_c2_v1 ABI) +
  *      Creative Look into stock name (PORTRA 400, CLASSIC CHROME, CINESTILL 800T, etc.) and
  *      renders a sleek Leica/Fuji-style badge pill with a bespoke 14x14 RGBA4444/ABGR8888
@@ -168,7 +168,7 @@ typedef __UINTPTR_TYPE__   uxer_uintptr;
 #define UXER_EV_FUNC_DELETE_ON       0x021F0008u
 
 /* =========================================================================
- * 1. Curated 43-Entry Ver. 2.01 Cinema Lab Menu Icon Table (all 70x60 UXC!)
+ * 1. Curated 48-Entry Ver. 2.01 Cinema Lab Menu Icon Table (all 70x60 UXC!)
  *    Keyed strictly on Ver. 2.01 MenuDataMgr::getItemIconId `mid` (0x03DF5D38
  *    DIDX -> MID mapping; 0 collisions with any stock en9=1 Sony leaf!).
  * ========================================================================= */
@@ -178,7 +178,7 @@ typedef struct {
     uxer_u32 icon_id;
 } uxer_icon_entry_t;
 
-#define UXER_N_ICON_ENTRIES 43u
+#define UXER_N_ICON_ENTRIES 48u
 
 static const uxer_icon_entry_t k_uxer_cinema_icons[UXER_N_ICON_ENTRIES] = {
     /* Master Cinema Lab Popup Container */
@@ -228,6 +228,12 @@ static const uxer_icon_entry_t k_uxer_cinema_icons[UXER_N_ICON_ENTRIES] = {
     { 0x0172u, 0u, 0x02002546u }, /* didx=0x0175 Ultra HDR Gain Map      -> HLG Still Image */
     { 0x029Au, 0u, 0x02000DE7u }, /* didx=0x02A6 IBIS Stability Assist   -> SteadyShot */
     { 0x016Fu, 0u, 0x0200483Au }, /* didx=0x0172 Camera Arcade           -> Rating / Arcade Star */
+    /* Wave 46-50 Pro Lab additions in Tab 0 G03 (5 items) */
+    { 0x0163u, 0u, 0x0200194Eu }, /* didx=0x0164 Rolling Shutter Lab     -> Movie SteadyShot */
+    { 0x0451u, 0u, 0x020048BFu }, /* didx=0x045E USB-C SSD Recording     -> Rec. Media Settings */
+    { 0x0132u, 0u, 0x02003B43u }, /* didx=0x0133 Split LUT Compare       -> Select LUT */
+    { 0x00BFu, 0u, 0x020047BAu }, /* didx=0x00C0 Video Pre-Record        -> Pre-Capture */
+    { 0x00B0u, 0u, 0x02004AE8u }, /* didx=0x00B1 Step Crop Teleconv.     -> Step Crop Shooting */
 };
 
 static inline uxer_u32 uxer_lookup_menu_icon(uxer_u32 mid, uxer_u32 icons_enabled) {

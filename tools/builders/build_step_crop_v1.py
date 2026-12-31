@@ -137,6 +137,10 @@ LIBOBJ_DRAIN_WGT            = 0x00173D6C
 LIBOBJ_IS_DIRTY             = 0x00159C28
 LIBOBJ_PRESWAP              = 0x00159D80
 LIBOBJ_GPERM_FINISH         = 0x001074C8
+LIBOBJ_INFRA_GETINST        = 0x000CD77C
+LIBOBJ_INFRA_FINDIDX        = 0x000CE77C
+LIBOBJ_INFRA_GETCACHE       = 0x000CE7D0
+LIBOBJ_INFRA_INST_PTR       = 0x002EB6F8
 
 FORBIDDEN_NVRAM_U32 = (
     0x036830A8, 0x01C032CC, 0x02CF195C, 0x02CF01FC,
@@ -323,6 +327,10 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, label_slots
         f"#define LIBOBJ_IS_DIRTY             0x{LIBOBJ_IS_DIRTY:x}UL",
         f"#define LIBOBJ_PRESWAP              0x{LIBOBJ_PRESWAP:x}UL",
         f"#define LIBOBJ_GPERM_FINISH         0x{LIBOBJ_GPERM_FINISH:x}UL",
+        f"#define LIBOBJ_INFRA_GETINST        0x{LIBOBJ_INFRA_GETINST:x}UL",
+        f"#define LIBOBJ_INFRA_FINDIDX        0x{LIBOBJ_INFRA_FINDIDX:x}UL",
+        f"#define LIBOBJ_INFRA_GETCACHE       0x{LIBOBJ_INFRA_GETCACHE:x}UL",
+        f"#define LIBOBJ_INFRA_INST_PTR       0x{LIBOBJ_INFRA_INST_PTR:x}UL",
         f"static const u32 SCRP_ALIASES[{len(ALIASES)}] = {{ " + ", ".join(f"{a}u" for a in ALIASES) + " };",
         f"static const u32 G_DLSYM[4]             = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
         f"static const u32 G_SYSMODE[5]           = {{ {fmt_u32(appfw.words(APPFW_SYSTEM_MODE, 5))} }};",
@@ -338,6 +346,9 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, label_slots
         f"static const u32 G_GPERM[4]             = {{ {fmt_u32(libobj.words(LIBOBJ_GPERM_FINISH, 4))} }};",
         f"static const u32 G_GFXENG_INST[4]       = {{ {fmt_u32(libobj.words(LIBOBJ_GFXENG_INST, 4))} }};",
         f"static const u32 G_DRAIN_WGT[8]         = {{ {fmt_u32(libobj.words(LIBOBJ_DRAIN_WGT, 8))} }};",
+        f"static const u32 G_INFRA_GETINST[8]     = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_GETINST, 8))} }};",
+        f"static const u32 G_INFRA_FINDIDX[8]     = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_FINDIDX, 8))} }};",
+        f"static const u32 G_INFRA_GETCACHE[8]    = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_GETCACHE, 8))} }};",
         "static const struct scrp_label_slot SCRP_LABELS[SCRP_NLABELS] = {",
     ]
     for va_a, va_b, ea, eb, txt in label_slots:
@@ -931,7 +942,7 @@ def main():
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
         "wave": "50C",
-        "title": "Wave 50C: RX1R III / Leica Q3 Digital Teleconverter (1.0x / 1.4x / 2.0x Lossless MCU Crop + Live Frameline)",
+        "title": "Wave 51D: RX1R III / Leica Q3 Digital Teleconverter (Clean Optical In-Frame Tag + C2 Hold Live Cycle)",
         "generated_by": "tools/builders/build_step_crop_v1.py",
         "library": "appFw.so",
         "magic": hex(MAGIC),

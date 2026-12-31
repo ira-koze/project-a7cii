@@ -36,7 +36,7 @@ TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 422  # Wave 50 unified pin set (422 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 422  # Wave 51 unified pin set (422 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 253
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -694,9 +694,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="4-Group 'Cinema Lab' Top-Level Hub (60 Tools)",
+        label="4-Group 'Cinema Lab' Top-Level Hub (66 Tools)",
         short_label="Cinema Lab Hub",
-        description="Overflow-safe Tab 0 Cinema Lab hub split into 4 groups (every group <= 18): G01 Video (17 incl. REC Focus Mag), G02 Tools (18), G03 Pro Lab (8), and auto-hiding G04 Frontier (up to 17 opt-ins incl. Timecode Jam-Sync, FreeD VP & USB-C MIDI FIZ).",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into 4 groups (every group <= 18): G01 Video (17 incl. REC Focus Mag), G02 Tools (18), G03 Pro Lab (13 incl. Rolling Shutter Lab, USB-C SSD, Split LUT, Video Pre-Record & Step Crop), and auto-hiding G04 Frontier (up to 18 opt-ins incl. Timecode Jam-Sync, FreeD VP & USB-C MIDI FIZ).",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~29 KB",
         step_weight=2,
@@ -1173,11 +1173,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="menu_icons_ux",
         cli_flag="--no-menu-icons",
         category="ergonomics",
-        label="Wave 42 6-Tile Cinema Command Deck (2× C2) + NATV Controls + 43 Icons",
+        label="6-Tile Cinema Command Deck (2× C2) + NATV Controls + 48 Icons",
         short_label="Command Deck & UX",
         description=(
-            "Wave 42 Native 6-Tile LiveView Cinema Command Deck (2x C2/Trash on Main UI Thread cycling Scopes, Guides, De-Squeeze, all 9 Film Recipes LIVE, Digital Slate & Clean Glass), "
-            "plus NATV interactive controls across 19+ modules, 43 Cinema Lab icons, Playback Roll ID, Dual-DISP & 2xISO (menu_icons_ux_c2_v1, 0 NVRAM)."
+            "Native 6-Tile LiveView Cinema Command Deck (2x C2/Trash on Main UI Thread cycling Scopes, Guides, De-Squeeze, all 9 Film Recipes LIVE, Digital Slate & Clean Glass), "
+            "plus NATV interactive controls across 19+ modules, 48 native 70x60 Sony UXC icons (incl. all 5 G03 Pro Lab additions), Playback Roll ID, Dual-DISP & 2xISO (menu_icons_ux_c2_v1, 0 NVRAM)."
         ),
         hw_tag="AP / L37",
         ram_impact="+1 step · ~27 KB",
@@ -2382,9 +2382,9 @@ def _append_cinema_lab_tail(
     if "swipe_clean_ui" not in d:
         raw.append((19, "swipe_clean_ui_c2_v1", "AP", "ergonomics", "2-Stage Horizontal Touch-Swipe Clean UI + CP Widget Hide (1,220 B cave, 0 NVRAM)"))
     if cfg.af_spot:
-        raw.append((16, "af_spot_custom_cp_c2_v1", "CP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks"))
-        raw.append((19, "af_spot_custom_reticle_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Reticle AP RX Cave"))
-        raw.append((37, "af_spot_custom_c2_v1", "AP", "monitoring_optics", "Opt-In Custom Spot AF Box XS/XL & Cinema Bars Menu (Slot #20)"))
+        raw.append((16, "af_spot_custom_cp_c2_v1", "CP", "monitoring_optics", "Opt-In Wave 51 Custom Spot AF zero-crash sp-relative CP Hooks"))
+        raw.append((19, "af_spot_custom_reticle_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 51 Custom Spot AF Reticle AP RX Cave (NULL-safe 640x480 rescale)"))
+        raw.append((37, "af_spot_custom_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 51 Custom Spot AF Menu — zero-NVRAM auto-Spot Focus Area switch & live reticle resize (Slot #20)"))
     if "cinema_textures" not in d:
         raw.append((37, "cinema_textures_c2_v1", "ISP", "color_stills", "ARRI-Style Optical Cinema Textures (Decoupled YKNR/CAMNRS/YAP, Slot #21)"))
     if "astro_macro_lab" not in d:
@@ -2424,7 +2424,7 @@ def _append_cinema_lab_tail(
     if cfg.bt_mic:
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub Static Menu Tables (G01=17 Video + G02=18 Tools + G03=8 Pro Lab + G04=17 Frontier = 60)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Wave 51 4-Group 'Cinema Lab' Hub Static Menu Tables (G01=17 Video + G02=18 Tools + G03=13 Pro Lab + G04=18 Frontier = 66)"))
     if "ddx_badpixel" not in d:
         raw.append((37, "ddx_badpixel_c2_v1", "CP+AP", "sensor_video", "Wave 33.0 Bad-Pixel DDX Defective-Pixel Remapper (G03 #1, 0x02A3, 0 B cave)"))
     if "auto_recog" not in d:
@@ -2436,7 +2436,7 @@ def _append_cinema_lab_tail(
     if "ibis_assist" not in d:
         raw.append((37, "ibis_assist_c2_v1", "CP+AP", "monitoring_optics", "Wave 33.0 IBIS Stability Box (<=1/15s) & Zoom Focal Pill (G03 #5, 0x02A6, 0 B cave)"))
     if "menu_icons_ux" not in d:
-        raw.append((37, "menu_icons_ux_c2_v1", "AP", "ergonomics", "Wave 42 Native 6-Tile Cinema Command Deck (2x C2) + Unified NATV Engine + 43 Cinema Lab Icons (G03 #6, 384 B cave)"))
+        raw.append((37, "menu_icons_ux_c2_v1", "AP", "ergonomics", "Wave 51 Native 6-Tile Cinema Command Deck (2x C2) + Unified NATV Engine + 48 Native 70x60 Sony UXC Icons (G03 #6, 384 B cave)"))
     if "rec_mag" not in d:
         raw.append((37, "rec_mag_c2_v1", "AP", "ergonomics", "Wave 43 Live Focus Magnifier During Movie REC (G01 #17, avail_697 200 B cave, S&Q hard-refused)"))
     if cfg.unfilter_lens:
@@ -2478,15 +2478,15 @@ def _append_cinema_lab_tail(
     if cfg.instax_print:
         raw.append((37, "instax_print_c2_v1", "AP", "color_stills", "Opt-In Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide, libbsa.so BLE GATT, G04 #18)"))
     if cfg.ff60_engine == "lowrs" or cfg.rs_gyro:
-        raw.append((37, "rs_lab_menu_c2_v1", "AP", "sensor_video", "Opt-In Wave 46/49 7-Row Rolling Shutter Lab & HW Horizon Lock (+-10/15°) Menu (Tab 2 G10, didx=0x0164)"))
+        raw.append((37, "rs_lab_menu_c2_v1", "AP", "sensor_video", "Opt-In Wave 46/49/51 Rolling Shutter Lab & HW Horizon Lock (+-10/15°) + zero-NVRAM auto-Active Movie SteadyShot & auto-restore (Cinema Lab G03 #9 & Tab 2 G10)"))
     if cfg.usb_ssd:
-        raw.append((37, "usb_ssd_rec_c2_v1", "AP", "sensor_video", "Opt-In Wave 47/48 Direct USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS + Bench + Eject (Tab 7 G13, didx=0x045E)"))
+        raw.append((37, "usb_ssd_rec_c2_v1", "AP", "sensor_video", "Opt-In Wave 47/48/51 Direct USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS + Bench + Eject (Cinema Lab G03 #10 & Tab 7 G13)"))
     if cfg.split_lut:
-        raw.append((37, "split_lut_c2_v1", "NEON", "monitoring_optics", "Opt-In Wave 49 Live 50/50 Split-Screen LUT / Film Look Compare (Tab 2 G06, didx=0x0133, NATV_SRC=63)"))
+        raw.append((37, "split_lut_c2_v1", "NEON", "monitoring_optics", "Opt-In Wave 49/51 Live Touch-Drag Split-Screen LUT Compare — 10%..90% capacitive LCD wipe & frameless divider ticks (Cinema Lab G03 #11 & Tab 2 G06)"))
     if cfg.cache_rec:
-        raw.append((37, "cache_rec_c2_v1", "NEON", "sensor_video", "Opt-In Wave 50 Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV (Tab 2 Media G01, didx=0x00C0, NATV_SRC=62)"))
+        raw.append((37, "cache_rec_c2_v1", "NEON", "sensor_video", "Opt-In Wave 50/51 Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV + Cinema Line PRE indicator (Cinema Lab G03 #12 & Tab 2 G01)"))
     if cfg.step_crop:
-        raw.append((37, "step_crop_c2_v1", "AP", "color_stills", "Opt-In Wave 50 Digital Teleconverter / Step Crop Shooting 1.0x/1.4x (16.8MP)/2.0x (8.3MP) Lossless MCU JPEG (Tab 2 G00, didx=0x00B1, NATV_SRC=64)"))
+        raw.append((37, "step_crop_c2_v1", "AP", "color_stills", "Opt-In Wave 50/51 Digital Teleconverter / Step Crop 1.0x/1.4x (16.8MP)/2.0x (8.3MP) — Leica/RX1R optical framelines & C2/Delete hold cycle (Cinema Lab G03 #13 & Tab 2 G00)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:

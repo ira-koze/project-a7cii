@@ -11,7 +11,8 @@
  *   2. Vectorized ARM64 NEON BT.709 UYVY -> RGB8 row conversion (`vld4_u8`, `vrshrq_n_s16`, `vqmovun_s16`)
  *   3. Vectorized ARM64 NEON 3-channel simultaneous 20^3 trilinear lookup (`vmla_u16`, `vrshr_n_u16`)
  *   4. Vectorized ARM64 NEON 8-pixel Porter-Duff HUD-underlay compositor (`dst_hud OVER src_split`)
- *   5. Crisp 2 px gold/cyan divider + 5x7 safe-zone `ORIG | LUT` pill (strictly y in [42..431], 0 px on y >= 432!)
+ *   5. Razor-sharp 2 px gold/cyan wipe divider + native end ticks & frameless `ORIG | LUT` labels
+ *      anchored directly on the divider line (strictly y in [42..431], 0 px on y >= 432!)
  */
 #include "split_lut_core.h"
 
@@ -326,11 +327,14 @@ void split_render_frame_rgba4444(
     u32 hy1 = y1_480 >> 1u;
     if (hy1 >= SPLIT_SURF_H) hy1 = SPLIT_SURF_H - 1u;
 
-    /* Split boundary in half-res coordinates */
+    /* Split boundary in half-res coordinates (wipe_pct 10%..90% drives BOTH Vert/Wipe and Horiz!) */
     u32 split_hx = (SPLIT_SURF_W * wipe_pct) / 100u;
     if (split_hx < 16u) split_hx = 16u;
     if (split_hx > SPLIT_SURF_W - 16u) split_hx = SPLIT_SURF_W - 16u;
-    u32 split_hy = (hy0 + hy1 + 1u) >> 1u;
+    u32 hy_span = (hy1 > hy0) ? (hy1 - hy0) : 1u;
+    u32 split_hy = hy0 + (hy_span * wipe_pct + 50u) / 100u;
+    if (split_hy < hy0 + 6u) split_hy = hy0 + 6u;
+    if (split_hy + 6u > hy1) split_hy = (hy1 > 6u) ? (hy1 - 6u) : hy0;
 
     /* Map source PRC rows uniformly across active full-frame band [vy0..vy1] */
     u32 full_y0 = (active_y0_480 == SPLIT_SAFE_Y_MIN && active_y1_480 == SPLIT_SAFE_Y_MAX) ? 0u : active_y0_480;
@@ -622,73 +626,44 @@ void split_blit_surface_and_chrome_under_hud(
     if (dy_hi > safe_y1) dy_hi = safe_y1;
     if (dy_lo > dy_hi) return;
 
-    /* Step 1: Blit crisp 2 px divider + safe-zone `ORIG | LUT` pill FIRST (opaque alpha 0xF/0xD),
-     * so Step 2's HUD-underlay video pass naturally leaves both Sony HUD AND our divider/pill
-     * razor-sharp ON TOP with ZERO inner-loop branch cost! */
+    /* Step 1: Blit razor-sharp 2 px wipe divider + tiny native end ticks + frameless drop-shadowed
+     * `ORIG` / `<LUT>` ticks anchored directly on the divider line FIRST (0 bulky pill cards!),
+     * so Step 2's HUD-underlay video pass naturally leaves both Sony HUD AND our divider crisp ON TOP! */
     u32 sc = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
     u32 split_x = (bmp_w * wipe_pct) / 100u;
     if (split_x < 16u * sc) split_x = 16u * sc;
     if (split_x > bmp_w - 16u * sc) split_x = bmp_w - 16u * sc;
-    u32 split_y = (dy_lo + dy_hi + 1u) >> 1u;
+    u32 dy_span = (dy_hi > dy_lo) ? (dy_hi - dy_lo) : 1u;
+    u32 split_y = dy_lo + (dy_span * wipe_pct + 50u) / 100u;
+    if (split_y < dy_lo + 12u * sc) split_y = dy_lo + 12u * sc;
+    if (split_y + 12u * sc > dy_hi) split_y = (dy_hi > 12u * sc) ? (dy_hi - 12u * sc) : dy_lo;
 
     /* Gold core (#F5A623 -> RGBA4444 0xFA2F), Cyan accent for Wipe Sweep (#38BDF8 -> 0x3BFF), Dark edge (0x111E) */
     u16 c_div  = (mode == SPLIT_MODE_WIPE_SWEEP) ? 0x3BFFu : 0xFA2Fu;
     u16 c_edge = 0x111Eu;
-    u16 c_bg   = 0x112Du;
     u16 c_wht  = 0xFFFFu;
     u16 c_acc  = c_div;
 
-    /* Pill label: "ORIG | LUT" / "ORIG | 2383" / "ORIG / LUT" / "ORIG | 25%" */
-    char pill_l[8] = "ORIG";
-    char pill_sep[2];
-    pill_sep[0] = (mode == SPLIT_MODE_HORIZ_50) ? '/' : '|';
-    pill_sep[1] = '\0';
-    char pill_r[8];
+    char tag_l[8] = "ORIG";
+    char tag_r[8];
     if (mode == SPLIT_MODE_WIPE_SWEEP) {
-        pill_r[0] = (char)('0' + (wipe_pct / 10u));
-        pill_r[1] = (char)('0' + (wipe_pct % 10u));
-        pill_r[2] = '%';
-        pill_r[3] = '\0';
+        tag_r[0] = (char)('0' + ((wipe_pct / 10u) % 10u));
+        tag_r[1] = (char)('0' + (wipe_pct % 10u));
+        tag_r[2] = '%';
+        tag_r[3] = '\0';
     } else if (lut_tag && lut_tag[0] != '\0') {
         u32 k = 0u;
-        while (k < 5u && lut_tag[k] != '\0') { pill_r[k] = lut_tag[k]; k++; }
-        pill_r[k] = '\0';
+        while (k < 5u && lut_tag[k] != '\0') { tag_r[k] = lut_tag[k]; k++; }
+        tag_r[k] = '\0';
     } else {
-        pill_r[0] = 'L'; pill_r[1] = 'U'; pill_r[2] = 'T'; pill_r[3] = '\0';
+        tag_r[0] = 'L'; tag_r[1] = 'U'; tag_r[2] = 'T'; tag_r[3] = '\0';
     }
     u32 r_len = 0u;
-    while (pill_r[r_len] != '\0') r_len++;
+    while (tag_r[r_len] != '\0') r_len++;
 
-    /* Pill geometry: strictly inside [safe_y0 + 4 .. safe_y0 + 19] (y=46..61 on 480p LCD!) */
-    u32 n_chars = 4u + 3u + r_len; /* "ORIG" + " | " + pill_r */
-    u32 pill_w  = (n_chars * 6u + 10u) * sc;
-    u32 pill_h  = 15u * sc;
-    u32 pill_y  = safe_y0 + 4u * sc;
-    if (pill_y + pill_h - 1u > safe_y1) pill_y = safe_y0;
-    u32 cx = (mode == SPLIT_MODE_HORIZ_50) ? (bmp_w >> 1u) : split_x;
-    u32 pill_x = (cx > (pill_w >> 1u)) ? (cx - (pill_w >> 1u)) : (8u * sc);
-    if (pill_x < 8u * sc) pill_x = 8u * sc;
-    if (pill_x + pill_w + 8u * sc > bmp_w) pill_x = (bmp_w > pill_w + 8u * sc) ? (bmp_w - pill_w - 8u * sc) : 0u;
-
-    /* Draw safe-zone pill background + 1 px top/bottom accent border + text */
-    for (u32 py = 0u; py < pill_h; py++) {
-        u32 y = pill_y + py;
-        for (u32 px = 0u; px < pill_w; px++) {
-            u32 x = pill_x + px;
-            int is_border = (py == 0u || py + 1u == pill_h || px == 0u || px + 1u == pill_w);
-            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, y, safe_y0, safe_y1,
-                                 is_border ? c_acc : c_bg);
-        }
-    }
-    u32 tx = pill_x + 5u * sc;
-    u32 ty = pill_y + 4u * sc;
-    split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, ty, sc, safe_y0, safe_y1, pill_l, c_wht);
-    tx += 5u * 6u * sc;
-    split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, ty, sc, safe_y0, safe_y1, pill_sep, c_acc);
-    tx += 2u * 6u * sc;
-    split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, ty, sc, safe_y0, safe_y1, pill_r, c_acc);
-
-    /* Draw crisp 2 px divider line (plus 1 px dark edge each side) strictly inside [dy_lo..dy_hi] */
+    /* Draw razor-sharp 2 px divider + subtle end ticks + frameless drop-shadowed `ORIG` / `<LUT>` ticks
+     * strictly inside [dy_lo..dy_hi] (0 px outside safe zone [42..431]!) */
+    u32 tick_half = 5u * sc;
     if (mode == SPLIT_MODE_HORIZ_50) {
         for (u32 x = 0u; x < bmp_w; x++) {
             if (split_y >= 2u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, split_y - 2u, safe_y0, safe_y1, c_edge);
@@ -696,12 +671,61 @@ void split_blit_surface_and_chrome_under_hud(
             split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, split_y,      safe_y0, safe_y1, c_div);
             split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, split_y + 1u, safe_y0, safe_y1, c_edge);
         }
+        /* Crisp vertical end-ticks at left & right edges of horizontal divider */
+        for (u32 dt = 0u; dt <= tick_half * 2u; dt++) {
+            u32 ty = (split_y + dt >= tick_half) ? (split_y + dt - tick_half) : safe_y0;
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, 2u * sc,             ty, safe_y0, safe_y1, c_div);
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, bmp_w - 1u - 2u * sc, ty, safe_y0, safe_y1, c_div);
+        }
+        /* Tiny frameless `ORIG` (above) and `<LUT>` (below) ticks anchored on divider left end */
+        u32 tx = 8u * sc;
+        u32 ty_top = (split_y >= 10u * sc + safe_y0) ? (split_y - 10u * sc) : safe_y0;
+        u32 ty_bot = split_y + 4u * sc;
+        if (ty_bot + 7u * sc <= safe_y1) {
+            split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx,      ty_top,      sc, safe_y0, safe_y1, tag_l, c_wht);
+            split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx + sc, ty_top + sc, sc, safe_y0, safe_y1, tag_l, c_edge);
+            split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx,      ty_bot,      sc, safe_y0, safe_y1, tag_r, c_acc);
+            split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx + sc, ty_bot + sc, sc, safe_y0, safe_y1, tag_r, c_edge);
+        }
     } else {
         for (u32 y = dy_lo; y <= dy_hi; y++) {
             if (split_x >= 2u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 2u, y, safe_y0, safe_y1, c_edge);
             if (split_x >= 1u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 1u, y, safe_y0, safe_y1, c_div);
             split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x,      y, safe_y0, safe_y1, c_div);
             split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x + 1u, y, safe_y0, safe_y1, c_edge);
+        }
+        /* Crisp horizontal end-ticks at top & bottom ends of vertical divider */
+        for (u32 dt = 0u; dt <= tick_half * 2u; dt++) {
+            u32 tx = (split_x + dt >= tick_half) ? (split_x + dt - tick_half) : 0u;
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, dy_lo, safe_y0, safe_y1, c_div);
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, dy_hi, safe_y0, safe_y1, c_div);
+        }
+        /* Subtle 3-tick center drag handle directly on the divider midpoint */
+        u32 mid_y = (dy_lo + dy_hi) >> 1u;
+        for (int ky = -4; ky <= 4; ky += 4) {
+            u32 gy = (u32)((i32)mid_y + ky * (i32)sc);
+            for (u32 gx = 0u; gx < 3u * sc; gx++) {
+                if (split_x >= 3u * sc + gx) {
+                    split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 3u * sc - gx, gy, safe_y0, safe_y1, c_wht);
+                }
+                split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x + 2u * sc + gx, gy, safe_y0, safe_y1, c_wht);
+            }
+        }
+        /* Tiny frameless `ORIG` (left) and `<LUT>`/`<XX>%` (right) ticks anchored on divider top end */
+        u32 ty = dy_lo + 4u * sc;
+        u32 lw = 4u * 6u * sc;
+        u32 rw = r_len * 6u * sc;
+        if (ty + 8u * sc <= safe_y1) {
+            if (split_x >= lw + 6u * sc) {
+                u32 lx = split_x - lw - 5u * sc;
+                split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, lx,      ty,      sc, safe_y0, safe_y1, tag_l, c_wht);
+                split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, lx + sc, ty + sc, sc, safe_y0, safe_y1, tag_l, c_edge);
+            }
+            if (split_x + 6u * sc + rw < bmp_w) {
+                u32 rx = split_x + 5u * sc;
+                split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, rx,      ty,      sc, safe_y0, safe_y1, tag_r, c_acc);
+                split_draw_str_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, rx + sc, ty + sc, sc, safe_y0, safe_y1, tag_r, c_edge);
+            }
         }
     }
 

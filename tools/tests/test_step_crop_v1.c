@@ -88,13 +88,14 @@ static sc_u32 g_h_prev_dirty_calls   = 0u;
 static sc_u32 g_h_prev_preswap_calls = 0u;
 static sc_u32 g_h_partial_flag       = 0u;
 static sc_u32 g_h_full_clear_flag    = 1u;
-static sc_u32 g_h_natv_bus_present   = 1u;
+static sc_u64 g_h_now_ms      = 1000ULL;
+static sc_u32 g_h_c2_held     = 0u;
+static sc_u32 g_h_natv_card   = 0u;
 static sc_u32 g_h_toast_cnt   = 0u;
 static sc_u32 g_h_toast_acc   = 0u;
+static sc_u32 g_h_toast_ms    = 0u;
 static char   g_h_last_toast[64];
-static sc_u32 g_h_pill_active = 0u;
-static sc_u32 g_h_pill_acc    = 0u;
-static char   g_h_last_pill[32];
+static sc_u32 g_h_pill_clears = 0u;
 
 static sc_u16 g_h_fb4444[640u * 480u];
 static sc_u32 g_h_fb8888[1024u * 768u];
@@ -111,7 +112,10 @@ sc_u32 host_scrp_rec_status(void) { return g_h_rec_status; }
 sc_u32 host_scrp_still_stat(void) { return g_h_still_stat; }
 sc_u32 host_scrp_focal_x10(void)  { return g_h_focal_x10; }
 sc_u32 host_scrp_xpan_active(void){ return g_h_xpan_active; }
-void   host_scrp_sleep_ms(sc_u32 ms) { (void)ms; g_h_sleeps++; }
+void   host_scrp_sleep_ms(sc_u32 ms) { g_h_now_ms += ms; g_h_sleeps++; }
+sc_u64 host_scrp_mono_ms(void)       { return g_h_now_ms; }
+sc_u32 host_scrp_c2_held(void)       { return g_h_c2_held; }
+sc_u32 host_scrp_natv_card_open(void){ return g_h_natv_card; }
 sc_u32 host_scrp_label_make(void) { g_host_scrp_data.label_id = 0x01000201u; return 1u; }
 void   host_scrp_request_redraw(void) { g_h_redraws++; }
 int    host_scrp_spawn_worker(void *(*fn)(void *)) {
@@ -123,22 +127,15 @@ int    host_scrp_spawn_worker(void *(*fn)(void *)) {
 }
 void  *host_scrp_alloc_scratch(void) { return calloc(1u, sizeof(struct scrp_scratch)); }
 void   host_scrp_free_scratch(void *p) { free(p); }
-void   host_scrp_emit_toast(sc_u32 prio, sc_u32 accent, const char *msg) {
+void   host_scrp_emit_toast(sc_u32 prio, sc_u32 accent, sc_u32 dur_ms, const char *msg) {
     (void)prio;
     g_h_toast_cnt++;
     g_h_toast_acc = accent;
+    g_h_toast_ms  = dur_ms;
     sc_copy_cstr(g_h_last_toast, (sc_u32)sizeof(g_h_last_toast), msg ? msg : "");
 }
-int host_scrp_set_pill(const char *txt, sc_u32 accent) {
-    if (!g_h_natv_bus_present) return 0;
-    g_h_pill_active = 1u;
-    g_h_pill_acc    = accent;
-    sc_copy_cstr(g_h_last_pill, (sc_u32)sizeof(g_h_last_pill), txt ? txt : "");
-    return 1;
-}
 void host_scrp_clear_pill(void) {
-    g_h_pill_active = 0u;
-    g_h_last_pill[0] = '\0';
+    g_h_pill_clears++;
 }
 int host_scrp_ops_attach(volatile struct scrp_data *d) {
     g_h_ops_attached = 1u;
@@ -708,7 +705,17 @@ static void test_math_and_strings(void) {
     CHKEQ(scrp_calc_equiv_focal_mm(28u, SCRP_MODE_14X), 40u);
     CHKEQ(scrp_calc_equiv_focal_mm(0u,  SCRP_MODE_14X), 0u);
 
-    /* NATV pill & UXMB toast formatting */
+    /* Concise in-frame optical focal tag ("49MM"/"70MM"/"1.4X"/"2.0X") + toast formatting */
+    char ftag[12];
+    CHK(scrp_format_frame_tag(ftag, SCRP_MODE_14X, 35u) > 0u);
+    CHK(strcmp(ftag, "49MM") == 0);
+    CHK(scrp_format_frame_tag(ftag, SCRP_MODE_20X, 35u) > 0u);
+    CHK(strcmp(ftag, "70MM") == 0);
+    CHK(scrp_format_frame_tag(ftag, SCRP_MODE_14X, 0u) > 0u);
+    CHK(strcmp(ftag, "1.4X") == 0);
+    CHK(scrp_format_frame_tag(ftag, SCRP_MODE_20X, 0u) > 0u);
+    CHK(strcmp(ftag, "2.0X") == 0);
+
     char pill[20], toast[48];
     CHK(scrp_format_pill_text(pill, SCRP_MODE_14X, 35u) > 0u);
     CHK(strcmp(pill, "1.4X * 49MM") == 0);
@@ -937,6 +944,16 @@ static void test_frameline_and_safe_zone(void) {
     /* Precision frameline: gold L-bracket at corner (161, 120), white line at midpoint (320, 120)! */
     CHKEQ(g_h_fb4444[120u * 640u + 161u], 0xFA2Fu);
     CHKEQ(g_h_fb4444[120u * 640u + 320u], 0xFFFEu);
+    /* Verify ZERO bulky top-left pill box outside crop rect (pure matte 0x0007 above fr.ry0!) */
+    CHKEQ(g_h_fb4444[110u * 640u + 165u], 0x0007u);
+    /* Verify subtle focal tag ("70MM") is rendered neatly INSIDE top-right corner of crop box [445..475, 124..134]! */
+    sc_u32 tag_lit = 0u;
+    for (sc_u32 y = 124u; y <= 134u; y++) {
+        for (sc_u32 x = 445u; x <= 475u; x++) {
+            if (g_h_fb4444[y * 640u + x] == 0xFFFEu) tag_lit++;
+        }
+    }
+    CHK(tag_lit >= 20u);
 
     /* 1024x768 EVF ABGR8888 (fmt=2) safe-zone check (y=68..689) */
     memset(g_h_fb8888, 0, sizeof(g_h_fb8888));
@@ -959,7 +976,8 @@ static void test_runtime_state_machine(void) {
     memset(&g_host_scrp_data, 0, sizeof(g_host_scrp_data));
     g_h_sysmode = 2u; g_h_top_sid = 0u; g_h_rec_status = 0u; g_h_still_stat = 0u;
     g_h_focal_x10 = 350u; g_h_xpan_active = 0u; g_h_ops_attached = 0u;
-    g_h_natv_bus_present = 1u; g_h_pill_active = 0u; g_h_toast_cnt = 0u;
+    g_h_now_ms = 1000ULL; g_h_c2_held = 0u; g_h_natv_card = 0u;
+    g_h_pill_clears = 0u; g_h_toast_cnt = 0u; g_h_toast_ms = 0u;
     g_h_fb_ptr = g_h_fb4444; g_h_fb_w = 640u; g_h_fb_h = 480u; g_h_fb_rowpx = 640u; g_h_fb_fmt = 1u;
 
     /* 1. Initial Off state: avail=0 in Stills, 1 in Movie/Playback; mmap_live==0; ops_hooked==0 */
@@ -984,8 +1002,8 @@ static void test_runtime_state_machine(void) {
     CHKEQ(g_host_scrp_data.mode, 1u);
     CHKEQ(g_host_scrp_data.ops_hooked, 1u);
     CHKEQ(g_h_ops_attached, 1u);
-    CHKEQ(g_h_pill_active, 1u);
-    CHK(strcmp(g_h_last_pill, "1.4X * 49MM") == 0);
+    CHK(g_h_pill_clears >= 1u); /* Zero permanent bulky NATV corner pill! */
+    CHKEQ(g_h_toast_ms, SCRP_TOAST_MS); /* Crisp 2.5 s UXMB toast */
     CHK(strcmp(g_h_last_toast, "STEP CROP 1.4X * 16.8MP (49MM EQ)") == 0);
 
     /* 3. Exercise dynamic is_dirty + preswap hooks in LiveView */
@@ -1013,23 +1031,68 @@ static void test_runtime_state_machine(void) {
     CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
     CHKEQ(g_host_scrp_data.focal_mm, 50u);
     CHKEQ(g_host_scrp_data.equiv_focal_mm, 71u);
-    CHK(strcmp(g_h_last_pill, "1.4X * 71MM") == 0);
     CHKEQ(g_host_scrp_data.cropped_cnt, 1u);
     CHKEQ(g_host_scrp_data.mmap_live, 0u);
     CHKEQ(g_host_scrp_data.open_fds, 0u);
     CHK(g_host_scrp_data.peak_open_fds <= SCRP_MAX_OPEN_FDS);
 
-    /* 7. Commit 2.0x (alias 638) -> "2.0X * 100MM" */
+    /* 6B. Physical C2/Delete 600 ms hold live cycle (zero overlap with menu_icons_ux 350 ms double-tap!) */
+    {
+        /* Quick double-tap (100 ms down -> 100 ms up -> 100 ms down -> up) MUST NOT trigger! */
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 100 ms */
+        g_h_c2_held = 0u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 100 ms */
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 100 ms */
+        g_h_c2_held = 0u;
+        CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        CHKEQ(g_host_scrp_data.mode, (sc_u32)SCRP_MODE_14X);
+        CHKEQ(g_host_scrp_data.key_cycles, 0u);
+
+        /* Continuous 600 ms hold in Stills LiveView -> cycles ONCE: 1.4x -> 2.0x! */
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 16; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 800 ms */
+        CHKEQ(g_host_scrp_data.mode, (sc_u32)SCRP_MODE_20X);
+        CHKEQ(g_host_scrp_data.key_cycles, 1u);
+        CHKEQ(g_host_scrp_data.equiv_focal_mm, 100u);
+        CHKEQ(g_h_toast_ms, SCRP_TOAST_MS);
+        CHK(strcmp(g_h_last_toast, "STEP CROP 2.0X * 8.3MP (100MM EQ)") == 0);
+
+        /* Release & hold another 650 ms -> cycles cleanly 2.0x -> 1.4x! */
+        g_h_c2_held = 0u;
+        CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 14; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 700 ms */
+        CHKEQ(g_host_scrp_data.mode, (sc_u32)SCRP_MODE_14X);
+        CHKEQ(g_host_scrp_data.key_cycles, 2u);
+        g_h_c2_held = 0u;
+        CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+
+        /* Suppressed cleanly during Menu, Playback, xpan_stills, or open NATV modal card! */
+        g_h_c2_held = 1u; g_h_top_sid = 0x2e1u;
+        for (int k = 0; k < 15; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        CHKEQ(g_host_scrp_data.key_cycles, 2u);
+        g_h_top_sid = 0u; g_h_natv_card = 1u;
+        for (int k = 0; k < 15; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        CHKEQ(g_host_scrp_data.key_cycles, 2u);
+        g_h_natv_card = 0u; g_h_xpan_active = 1u;
+        for (int k = 0; k < 15; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        CHKEQ(g_host_scrp_data.key_cycles, 2u);
+        g_h_xpan_active = 0u; g_h_c2_held = 0u;
+        CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+    }
+
+    /* 7. Commit 2.0x (alias 638) -> "STEP CROP 2.0X * 8.3MP (100MM EQ)" */
     step_crop_set(2u);
     CHKEQ(step_crop_commit(638u), 1u);
     CHKEQ(step_crop_get(), 2u);
-    CHK(strcmp(g_h_last_pill, "2.0X * 100MM") == 0);
+    CHK(strcmp(g_h_last_toast, "STEP CROP 2.0X * 8.3MP (100MM EQ)") == 0);
 
     /* 8. Return to Off (alias 636) -> clears pill, triggers 2-FB clean wipe, stops worker */
     step_crop_set(0u);
     CHKEQ(step_crop_commit(636u), 1u);
     CHKEQ(step_crop_get(), 0u);
-    CHKEQ(g_h_pill_active, 0u);
     CHKEQ(g_host_scrp_data.clear_ticks, 2u);
     /* Run 2 preswap wipe ticks */
     CHKEQ(step_crop_hook_is_dirty(), 1u); step_crop_hook_preswap();
@@ -1047,7 +1110,7 @@ static void test_runtime_state_machine(void) {
     CHKEQ(g_h_ops_attached, 0u);
     CHKEQ(g_host_scrp_data.mmap_live, 0u);
     CHKEQ(g_host_scrp_data.open_fds, 0u);
-    CHKEQ(g_h_pill_active, 0u);
+    CHK(g_h_pill_clears >= 3u);
 
     /* 10. FD cap hard enforcement (blocks 4th simultaneous handle!) */
     CHKEQ(scrp_fd_acquire(&g_host_scrp_data), 1);

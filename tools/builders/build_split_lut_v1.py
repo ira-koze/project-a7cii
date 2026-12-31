@@ -26,6 +26,7 @@ Exclusive Ver. 2.01 Resource Allocation (0 Collisions Across All Peer Headers, 0
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -127,6 +128,14 @@ APPFW_SCRMGR_TOPID     = 0x01E4BD4C
 APPFW_DRAW_STATE_B_FN  = 0x01E4C4DC
 APPFW_DRAW_STATE_B_GOT = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF = 0x05C1EFE0
+APPFW_TOUCH_TBL_GOT    = 0x05B860C8
+APPFW_TOUCH_TBL_OFF    = 0x05F64738
+APPFW_TOUCH_MOVE_FN    = 0x017977F4
+APPFW_TOUCH_REL_FN     = 0x01797908
+APPFW_GETTER_TOUCH_ORIENT = 0x0289DB00
+APPFW_TOUCH_ORIENT_OFF    = 0x07F612C8
+APPFW_GETTER_MON_FLIP     = 0x02861C74
+APPFW_MON_FLIP_OFF        = 0x07E670D8
 
 LIBOBJ_INST            = 0x00174F78
 LIBOBJ_MKTEXT          = 0x0012459C
@@ -293,7 +302,36 @@ def audit_donor_tree(appfw: Elf64Img, libsc: Elf64Img):
         if ak in ALIASES:
             grp_map[ak] = gk
     assert grp_map == {a: RBTREE_OLD_GRP for a in ALIASES}, f"Bad RB-tree grp map: {grp_map}"
-    print("  [DONOR TREE] Container 0x05A6BE08 (Tab 2 G06 [1]) -> Leaf 0x05A44108 (didx=0x0133, sid=0x05DC) + 4 dead rows (2474..2477, RB 593->306): PASS!")
+    # Verify read-only Ver. 2.01 capacitive touchscreen slot table GOT & vari-angle orient/flip getters
+    assert appfw.relative.get(APPFW_TOUCH_TBL_GOT) == APPFW_TOUCH_TBL_OFF, (
+        f"Touch slot GOT 0x{APPFW_TOUCH_TBL_GOT:x} mismatch: {hex(appfw.relative.get(APPFW_TOUCH_TBL_GOT, 0))}"
+    )
+    md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_ARM)
+    for nm, fva, exp_ram in (
+        ("TOUCH_ORIENT", APPFW_GETTER_TOUCH_ORIENT, APPFW_TOUCH_ORIENT_OFF),
+        ("MON_FLIP",     APPFW_GETTER_MON_FLIP,     APPFW_MON_FLIP_OFF),
+    ):
+        ins = list(md.disasm(appfw.at(fva, 20), fva))
+        assert len(ins) == 5 and ins[0].mnemonic == "adrp" and ins[4].mnemonic == "ret", f"Bad getter {nm}"
+        regs = {"x0": 0, "x1": 0}
+        for it in ins[:4]:
+            mn, ops = it.mnemonic, it.op_str
+            if mn == "adrp":
+                m = re.match(r"^(x\d+),\s*#(0x[0-9a-fA-F]+)$", ops); assert m
+                regs[m.group(1)] = int(m.group(2), 16)
+            elif mn == "mov":
+                m = re.match(r"^(x\d+),\s*#(0x[0-9a-fA-F]+|\d+)$", ops); assert m
+                regs[m.group(1)] = int(m.group(2), 0)
+            elif mn == "add":
+                m1 = re.match(r"^(x\d+),\s*(x\d+),\s*#(0x[0-9a-fA-F]+|\d+),\s*lsl\s*#(\d+)$", ops)
+                m2 = re.match(r"^(x\d+),\s*(x\d+),\s*#(0x[0-9a-fA-F]+|\d+)$", ops)
+                m3 = re.match(r"^(x\d+),\s*(x\d+),\s*(x\d+)$", ops)
+                if m1: regs[m1.group(1)] = regs[m1.group(2)] + (int(m1.group(3), 0) << int(m1.group(4)))
+                elif m2: regs[m2.group(1)] = regs[m2.group(2)] + int(m2.group(3), 0)
+                elif m3: regs[m3.group(1)] = regs[m3.group(2)] + regs[m3.group(3)]
+                else: raise AssertionError(f"Bad add {ops}")
+        assert regs["x0"] == exp_ram, f"Getter {nm} decoded 0x{regs['x0']:x} != 0x{exp_ram:x}"
+    print("  [DONOR TREE] Container 0x05A6BE08 (Tab 2 G06 [1]) -> Leaf 0x05A44108 (didx=0x0133, sid=0x05DC) + 4 dead rows + RO touch slot table: PASS!")
 
 
 def build_label_slots(appfw: Elf64Img):
@@ -325,9 +363,17 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"#define APPFW_SCRMGR_PTR       0x{APPFW_SCRMGR_PTR:x}UL",
         f"#define APPFW_SCRMGR_GETID     0x{APPFW_SCRMGR_GETID:x}UL",
         f"#define APPFW_SCRMGR_TOPID     0x{APPFW_SCRMGR_TOPID:x}UL",
-        f"#define APPFW_DRAW_STATE_B_FN  0x{APPFW_DRAW_STATE_B_FN:x}UL",
-        f"#define APPFW_DRAW_STATE_B_GOT 0x{APPFW_DRAW_STATE_B_GOT:x}UL",
-        f"#define APPFW_DRAW_STATE_B_OFF 0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_DRAW_STATE_B_FN     0x{APPFW_DRAW_STATE_B_FN:x}UL",
+        f"#define APPFW_DRAW_STATE_B_GOT    0x{APPFW_DRAW_STATE_B_GOT:x}UL",
+        f"#define APPFW_DRAW_STATE_B_OFF    0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_TOUCH_TBL_GOT       0x{APPFW_TOUCH_TBL_GOT:x}UL",
+        f"#define APPFW_TOUCH_TBL_OFF       0x{APPFW_TOUCH_TBL_OFF:x}UL",
+        f"#define APPFW_TOUCH_MOVE_FN       0x{APPFW_TOUCH_MOVE_FN:x}UL",
+        f"#define APPFW_TOUCH_REL_FN        0x{APPFW_TOUCH_REL_FN:x}UL",
+        f"#define APPFW_GETTER_TOUCH_ORIENT 0x{APPFW_GETTER_TOUCH_ORIENT:x}UL",
+        f"#define APPFW_TOUCH_ORIENT_OFF    0x{APPFW_TOUCH_ORIENT_OFF:x}UL",
+        f"#define APPFW_GETTER_MON_FLIP     0x{APPFW_GETTER_MON_FLIP:x}UL",
+        f"#define APPFW_MON_FLIP_OFF        0x{APPFW_MON_FLIP_OFF:x}UL",
         f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
@@ -350,6 +396,10 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"static const u32 G_SCRMGR[8]       = {{ {fmt_u32(appfw.words(APPFW_SCRMGR_GETID, 8))} }};",
         f"static const u32 G_SCRMGR_TOP[8]   = {{ {fmt_u32(appfw.words(APPFW_SCRMGR_TOPID, 8))} }};",
         f"static const u32 G_DRAW_STATE_B[7] = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 7))} }};",
+        f"static const u32 G_TOUCH_MOVE[6]   = {{ {fmt_u32(appfw.words(APPFW_TOUCH_MOVE_FN, 6))} }};",
+        f"static const u32 G_TOUCH_REL[6]    = {{ {fmt_u32(appfw.words(APPFW_TOUCH_REL_FN, 6))} }};",
+        f"static const u32 G_TOUCH_ORIENT[5] = {{ {fmt_u32(appfw.words(APPFW_GETTER_TOUCH_ORIENT, 5))} }};",
+        f"static const u32 G_MON_FLIP[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_MON_FLIP, 5))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_MKTEXT[8]       = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
         f"static const u32 G_GPERM[4]        = {{ {fmt_u32(libobj.words(LIBOBJ_GPERM_FINISH, 4))} }};",
@@ -513,6 +563,7 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
 
     # Step A: Host x86_64 C unit tests
     host_summary = "skipped"
+    gcc_summary  = "skipped"
     qemu_summary = "skipped"
     if not _paths.skip_host_tests():
         host_exe = _paths.host_exe(td / "test_split_lut_v1")
@@ -524,10 +575,21 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
         assert "ALL " in host_out and "SPLIT_LUT UNIT ASSERTIONS PASSED" in host_out
         host_summary = host_out.splitlines()[-1]
 
-        # Step B: WSL2 QEMU AArch64 Cortex-A53 NEON parity unit tests
+        # Step B: WSL2 GCC clean-room + WSL2 QEMU AArch64 Cortex-A53 NEON parity unit tests
         if not _paths.skip_qemu():
             sys.path.insert(0, str(BENCH_DIR))
             import layer1_qemu_harness as L1  # type: ignore
+
+            wsl_td = L1.win_to_wsl_path(td)
+            wsl_gcc_bin = f"{wsl_td}/test_split_lut_v1_gcc"
+            run(["wsl", "-d", "Ubuntu", "--", "gcc", "-O2", "-DHOST_TEST", "-Wall", "-Wextra", "-Werror", "-std=gnu11",
+                 "-I", wsl_td, f"{wsl_td}/test_split_lut_v1.c", f"{wsl_td}/split_lut_neon.c",
+                 f"{wsl_td}/split_scalar_ref.c", "-o", wsl_gcc_bin])
+            gcc_out = run(["wsl", "-d", "Ubuntu", "--", wsl_gcc_bin]).strip()
+            print(f"  [WSL2 GCC TEST] {gcc_out}")
+            assert "ALL " in gcc_out and "SPLIT_LUT UNIT ASSERTIONS PASSED" in gcc_out
+            gcc_summary = gcc_out.splitlines()[-1]
+
             qemu_bin, _ = L1.ensure_guest_binaries(PY)
             a64_bin = td / "test_split_lut_v1_a64"
             run([str(PY), "-B", "-m", "ziglang", "cc",
@@ -695,7 +757,7 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
         f"(int SIMD={sorted(neon_seen)}, 0 FP-arith!), 0 ADRP, 0 LSE, 0 NVRAM, Section 1B 0 ptrs, "
         f"rows_off=0x{rows_off:x}, total={len(code_bytes):,} B"
     )
-    return code_bytes, rows_off, syms, sorted(neon_seen), host_summary, qemu_summary
+    return code_bytes, rows_off, syms, sorted(neon_seen), host_summary, gcc_summary, qemu_summary
 
 
 def audit_built_so(so_path: Path, level: int, embedded_block: bytes):
@@ -837,7 +899,14 @@ def deploy_and_verify_parity(src_path: Path, dst_dirs: list[Path], label: str) -
 
 
 def main():
-    print(f"=== Building {DESIGN} (Wave 49E: Live Split-Screen 50/50 LUT / Film Look Compare) ===")
+    ap = argparse.ArgumentParser(description=f"Build, audit, test, and deploy {DESIGN}.")
+    ap.add_argument("--deploy", dest="deploy", action="store_true", default=True,
+                    help="Mirror built header, L36/37/38 .so, and design JSON into sibling kits (default).")
+    ap.add_argument("--no-deploy", dest="deploy", action="store_false",
+                    help="Stage strictly inside .build_work/build_split_lut_v1 without writing sibling kits.")
+    args = ap.parse_args()
+
+    print(f"=== Building {DESIGN} (Wave 51D: Touch-Drag Wipe Bar + Native Minimal HUD, deploy={args.deploy}) ===")
     appfw  = Elf64Img(APPFW_P, EXP_SHA_APPFW)
     libobj = Elf64Img(LIBOBJ_P, EXP_SHA_LIBOBJ)
     libsc  = Elf64Img(LIBSENCORE_P, EXP_SHA_LIBSC)
@@ -854,7 +923,7 @@ def main():
         td = Path(td_s)
         pool_h = td / "split_lut_pool.h"
         build_pool_header(pool_h, appfw, libobj, libsc, label_slots)
-        blk_img, rows_off, syms, neon_ops, host_summary, qemu_summary = compile_and_test(td, pool_h, block_rows)
+        blk_img, rows_off, syms, neon_ops, host_summary, gcc_summary, qemu_summary = compile_and_test(td, pool_h, block_rows)
 
     role_off = {
         "rows":   rows_off,
@@ -899,7 +968,9 @@ def main():
 
     hdr_path = STAGE_PP / f"expected_pb_{DESIGN}.h"
     hdr_path.write_text("\n".join(hdr_lines) + "\n", encoding="ascii", newline="\n")
-    hdr_sha = deploy_and_verify_parity(hdr_path, MIRROR_PP, "HEADER")
+    hdr_sha = hashlib.sha256(hdr_path.read_bytes()).hexdigest()
+    if args.deploy:
+        deploy_and_verify_parity(hdr_path, MIRROR_PP, "HEADER")
 
     loader_c = _paths.find_file("split_lut_loader.c")
     cc_so = [
@@ -919,7 +990,9 @@ def main():
         run(cc_so + [f"-I{STAGE_PP}", f"-DLEVEL={lv}", f'-DPB_H="{hdr_path.name}"'] + extra + [str(loader_c), "-o", str(out_so)])
         audit_built_so(out_so, lv, blk_img)
         raw = out_so.read_bytes()
-        sha = deploy_and_verify_parity(out_so, MIRROR_C2, f"L{lv} SO")
+        sha = hashlib.sha256(raw).hexdigest()
+        if args.deploy:
+            deploy_and_verify_parity(out_so, MIRROR_C2, f"L{lv} SO")
         print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {SO_SIZE_CAP - len(raw):5d} B) SHA256={sha}")
         pins[lv] = {"sha256": sha, "bytes": len(raw), "path": str(out_so)}
 
@@ -931,7 +1004,7 @@ def main():
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
         "wave": "49E",
-        "title": "Wave 49E: Live Split-Screen 50/50 LUT / Film Look Compare (NEON 20^3 Trilinear + Safe-Zone Divider & Pill)",
+        "title": "Wave 51D: Live Split-Screen LUT Compare (Touch-Drag Wipe Bar 10%-90% + Native Minimal Divider HUD)",
         "generated_by": "tools/builders/build_split_lut_v1.py",
         "library": "appFw.so",
         "magic": hex(MAGIC),
@@ -964,6 +1037,7 @@ def main():
         "neon_int_simd_ops": neon_ops,
         "peer_headers_audited": scanned,
         "host_unit_tests": host_summary,
+        "wsl2_gcc_unit_tests": gcc_summary,
         "qemu_neon_unit_tests": qemu_summary,
         "layer1_smoke_ok": rep.get("all_ok") if rep else None,
         "symbols": {k: hex(v) for k, v in sorted(syms.items())},
@@ -971,7 +1045,8 @@ def main():
     }
     des_path = STAGE_DES / f"{DESIGN}.json"
     des_path.write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
-    deploy_and_verify_parity(des_path, MIRROR_DES, "DESIGN JSON")
+    if args.deploy:
+        deploy_and_verify_parity(des_path, MIRROR_DES, "DESIGN JSON")
 
     print("\n=== SHA-256 PINS (split_lut_c2_v1 Wave 49E) ===")
     for lv, info in sorted(pins.items()):

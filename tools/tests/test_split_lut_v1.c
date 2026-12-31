@@ -44,10 +44,11 @@ static char m_mltr_tag[8] = "LUT1";
 static u8   m_mltr_ipsx[SPLIT_IPSX_SRAM_BYTES];
 static char m_last_toast[64];
 static u32  m_toast_cnt = 0u;
+static u32  m_last_toast_ms = 0u;
 static int  m_seen_load_lut_toast = 0;
-static char m_pill_txt[24];
-static int  m_pill_active = 0;
-static u32  m_pill_acc = 0u;
+static int  m_pill_clears = 0;
+static u32  m_touch_down = 0u;
+static i32  m_touch_x = 0, m_touch_y = 0;
 static int  m_scratch_allocs = 0, m_scratch_frees = 0;
 static int  m_dmm_held = 0;
 static u32  m_redraws = 0u;
@@ -79,17 +80,20 @@ int  host_probe_mltr_lut(const u8 **out_ipsx, u32 *out_kind, char out_tag[8]) {
     memcpy(out_tag, m_mltr_tag, 8);
     return 1;
 }
-void host_emit_toast(u32 prio, u32 accent, const char *msg) {
+void host_emit_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg) {
     (void)prio; (void)accent;
     m_toast_cnt++;
+    m_last_toast_ms = dur_ms;
     snprintf(m_last_toast, sizeof(m_last_toast), "%s", msg ? msg : "");
     if (msg && strstr(msg, "LOAD MONITOR LUT FIRST") != NULL) m_seen_load_lut_toast = 1;
 }
-void host_set_pill(const char *txt, u32 accent) {
-    m_pill_active = 1; m_pill_acc = accent;
-    snprintf(m_pill_txt, sizeof(m_pill_txt), "%s", txt ? txt : "");
+void host_clear_pill(void) { m_pill_clears++; }
+int  host_read_panel_touch(u32 *out_down, i32 *out_x, i32 *out_y) {
+    *out_down = m_touch_down;
+    *out_x = m_touch_x;
+    *out_y = m_touch_y;
+    return 1;
 }
-void host_clear_pill(void) { m_pill_active = 0; m_pill_txt[0] = '\0'; }
 int  host_ops_attach(volatile struct split_lut_data *d) { d->ops_hooked = 1u; return 1; }
 void host_ops_detach(volatile struct split_lut_data *d) { d->ops_hooked = 0u; }
 u32  host_prev_is_dirty(void) { return m_prev_dirty_ret; }
@@ -270,10 +274,10 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
     split_unpack_ipsx_20x20x20(m_mltr_ipsx, cube);
     split_build_knot_tables(ki, kf, 1u);
 
-    const u32 modes[5]  = { SPLIT_MODE_VERT_50, SPLIT_MODE_HORIZ_50, SPLIT_MODE_WIPE_SWEEP, SPLIT_MODE_WIPE_SWEEP, SPLIT_MODE_WIPE_SWEEP };
-    const u32 wipes[5]  = { 50u, 50u, 25u, 50u, 75u };
+    const u32 modes[7]  = { SPLIT_MODE_VERT_50, SPLIT_MODE_VERT_50, SPLIT_MODE_HORIZ_50, SPLIT_MODE_HORIZ_50, SPLIT_MODE_WIPE_SWEEP, SPLIT_MODE_WIPE_SWEEP, SPLIT_MODE_WIPE_SWEEP };
+    const u32 wipes[7]  = { 50u, 20u, 50u, 75u, 25u, 50u, 75u };
 
-    for (u32 tc = 0u; tc < 5u; tc++) {
+    for (u32 tc = 0u; tc < 7u; tc++) {
         /* 1. Render half-res split surface: bit-exact NEON vs Scalar! */
         split_render_frame_rgba4444(m_uyvy_src, 180u, 640u, cube, ki, kf, row_tmp,
                                     modes[tc], wipes[tc], 0u, 42u, 431u, fb_n);
@@ -287,8 +291,10 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
             CHECK(fb_n[120u * SPLIT_SURF_W + (sx - 10u)] == 0u);
             CHECK((fb_n[120u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
         } else {
-            CHECK(fb_n[60u  * SPLIT_SURF_W + 160u] == 0u);
-            CHECK((fb_n[170u * SPLIT_SURF_W + 160u] & 0x000Fu) == 0x000Fu);
+            u32 hy_span = (431u >> 1u) - (42u >> 1u);
+            u32 shy = (42u >> 1u) + (hy_span * wipes[tc] + 50u) / 100u;
+            CHECK(fb_n[(shy - 10u) * SPLIT_SURF_W + 160u] == 0u);
+            CHECK((fb_n[(shy + 10u) * SPLIT_SURF_W + 160u] & 0x000Fu) == 0x000Fu);
         }
 
         /* 2. Seed OffBitmap with opaque Sony HUD glyphs + anti-aliased HUD edges + sentinel top/bottom bars */
@@ -332,11 +338,13 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
         }
         CHECK(hud_ok == 1);
 
-        /* Verify crisp 2 px divider line exists at expected coordinates! */
+        /* Verify crisp 2 px divider line exists at expected coordinates (incl. dragged Horiz!) */
         if (modes[tc] == SPLIT_MODE_HORIZ_50) {
-            u32 sy = (42u + 431u + 1u) >> 1u;
+            u32 sy = 42u + ((431u - 42u) * wipes[tc] + 50u) / 100u;
             CHECK(ob_n[sy * 640u + 100u] == 0xFA2Fu);
             CHECK(ob_n[(sy - 1u) * 640u + 100u] == 0xFA2Fu);
+            /* Verify zero bulky top-bar corner pill box above y=65 in Horizontal 50%/75% */
+            CHECK(ob_n[48u * 640u + 320u] == 0u);
         } else {
             u32 sx = (640u * wipes[tc]) / 100u;
             u16 exp_div = (modes[tc] == SPLIT_MODE_WIPE_SWEEP) ? 0x3BFFu : 0xFA2Fu;
@@ -370,8 +378,9 @@ static void test_suite4_control_block_lifecycle(void) {
     memset(&g_host_split_data, 0, sizeof(g_host_split_data));
     m_sm = 3u; m_sid = 0u; m_rec = 0u; m_log = 1u; m_disp_lut = MLUT_DISP_LUT_OFF;
     m_scope = 0u; m_og = 0u; m_ff60 = 0u; m_now_ms = 5000ULL;
-    m_mltr_present = 0; m_seen_load_lut_toast = 0; m_toast_cnt = 0u;
-    m_pill_active = 0; m_scratch_allocs = 0; m_scratch_frees = 0;
+    m_mltr_present = 0; m_seen_load_lut_toast = 0; m_toast_cnt = 0u; m_last_toast_ms = 0u;
+    m_pill_clears = 0; m_touch_down = 0u; m_touch_x = 0; m_touch_y = 0;
+    m_scratch_allocs = 0; m_scratch_frees = 0;
 
     CHECK(split_avail() == 0u);
     CHECK(split_cond() == 1u);
@@ -385,7 +394,8 @@ static void test_suite4_control_block_lifecycle(void) {
     CHECK(split_commit(SPLIT_ALIASES[SPLIT_MODE_VERT_50]) == 1u);
     CHECK(g_host_split_data.mode == SPLIT_MODE_VERT_50);
     CHECK(g_host_split_data.ops_hooked == 1u);
-    CHECK(m_pill_active == 1 && strcmp(m_pill_txt, "SPLIT 50/50") == 0);
+    CHECK(m_pill_clears >= 1); /* No permanent bulky NATV corner pill! */
+    CHECK(m_last_toast_ms == SPLIT_TOAST_MS); /* Crisp 2.5 s UXMB toast */
 
     struct split_lut_scratch *sc = alloc_scratch_anon(&g_host_split_data);
     CHECK(sc != NULL && g_host_split_data.mmap_live == 1u);
@@ -427,18 +437,88 @@ static void test_suite4_control_block_lifecycle(void) {
     CHECK(g_host_split_data.lut_src_kind == SPLIT_LUT_SRC_HW_DISP_ON);
     m_disp_lut = MLUT_DISP_LUT_OFF;
 
+    /* Touch-Drag Wipe Bar tests (0 exclusive grab -> single-tap Touch AF & out-of-band ignored!) */
+    {
+        /* Vari-angle flip transform parity check (Ver. 2.01 0x01797438) */
+        i32 tx = 0, ty = 0;
+        split_transform_panel_xy(100, 200, 0u, 0u, &tx, &ty); CHECK(tx == 100 && ty == 200);
+        split_transform_panel_xy(100, 200, 1u, 0u, &tx, &ty); CHECK(tx == 279 && ty == 100);
+        split_transform_panel_xy(100, 200, 1u, 1u, &tx, &ty); CHECK(tx == 200 && ty == 539);
+        split_transform_panel_xy(100, 200, 2u, 0u, &tx, &ty); CHECK(tx == 200 && ty == 539);
+        split_transform_panel_xy(100, 200, 2u, 1u, &tx, &ty); CHECK(tx == 279 && ty == 100);
+
+        /* Gating: touch polling strictly disabled during REC (rst != 0), Playback, and Menu! */
+        CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 0u) == 1u);
+        CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 2u) == 0u); /* Active REC! */
+        CHECK(split_should_poll_touch(1u, 0u, SPLIT_MODE_VERT_50, 0u) == 0u); /* Playback! */
+        CHECK(split_should_poll_touch(3u, 0x2e1u, SPLIT_MODE_VERT_50, 0u) == 0u); /* Menu! */
+
+        /* 1. Single tap in middle band (dx=0) does NOT move divider (preserves Touch AF!) */
+        m_touch_down = 1u; m_touch_x = 128; m_touch_y = 200;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == 0u);
+        m_touch_down = 0u;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == 0u);
+
+        /* 2. Drag outside middle band (y=40 top bar / y=420 bottom band) is strictly ignored! */
+        m_touch_down = 1u; m_touch_x = 100; m_touch_y = 40;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        m_touch_x = 500; m_touch_y = 200;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == 0u);
+        m_touch_down = 0u;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+
+        /* 3. Horizontal drag in middle band y=200 slides vertical divider smoothly (10%..90%)! */
+        m_touch_down = 1u; m_touch_x = 320; m_touch_y = 200;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        m_touch_x = 480; m_touch_y = 205; /* +160 px -> 75% */
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == 75u);
+        CHECK(g_host_split_data.touch_drag_events >= 1u);
+        m_touch_x = 10; m_touch_y = 205; /* clamped to 10% */
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == 10u);
+        m_touch_x = 630; m_touch_y = 205; /* clamped to 90% */
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == 90u);
+        m_touch_down = 0u;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+
+        /* 4. Vertical drag in Horizontal mode slides horizontal split smoothly (10%..90%)! */
+        CHECK(split_commit(SPLIT_ALIASES[SPLIT_MODE_HORIZ_50]) == 1u);
+        CHECK(g_host_split_data.custom_wipe_pct == 0u);
+        m_touch_down = 1u; m_touch_x = 320; m_touch_y = 236;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        m_touch_x = 322; m_touch_y = 334; /* +98 px down -> ~75% */
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct >= 74u && g_host_split_data.custom_wipe_pct <= 76u);
+        m_touch_down = 0u;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+
+        /* 5. Active REC (rst == 2) suppresses touch drag completely! */
+        u32 before_pct = g_host_split_data.custom_wipe_pct;
+        m_rec = 2u;
+        m_touch_down = 1u; m_touch_x = 320; m_touch_y = 200;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        m_touch_y = 100;
+        CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
+        CHECK(g_host_split_data.custom_wipe_pct == before_pct);
+        m_rec = 0u; m_touch_down = 0u;
+    }
+
     /* Wipe Sweep 25% -> 50% -> 75% on re-commit AND auto-step after 3000 ms */
     CHECK(split_commit(SPLIT_ALIASES[SPLIT_MODE_WIPE_SWEEP]) == 1u);
     CHECK(g_host_split_data.wipe_step == SPLIT_WIPE_STEP_25);
-    CHECK(strcmp(m_pill_txt, "SPLIT WIPE 25%") == 0);
+    CHECK(g_host_split_data.custom_wipe_pct == 0u);
+    CHECK(m_last_toast_ms == SPLIT_TOAST_MS);
     CHECK(split_commit(SPLIT_ALIASES[SPLIT_MODE_WIPE_SWEEP]) == 1u);
     CHECK(g_host_split_data.wipe_step == SPLIT_WIPE_STEP_50);
-    CHECK(strcmp(m_pill_txt, "SPLIT WIPE 50%") == 0);
     m_now_ms += SPLIT_WIPE_AUTO_MS + 10u;
     populate_mock_adam_and_uyvy(13u);
     CHECK(split_worker_step(&g_host_split_data, &io, sc) == 1);
     CHECK(g_host_split_data.wipe_step == SPLIT_WIPE_STEP_75);
-    CHECK(strcmp(m_pill_txt, "SPLIT WIPE 75%") == 0);
 
     /* 0 ms Playback & Menu preemption! */
     m_sm = 1u; /* Playback */
@@ -469,7 +549,7 @@ static void test_suite4_control_block_lifecycle(void) {
     split_lut_putback();
     CHECK(g_host_split_data.mmap_live == 0u);
     CHECK(g_host_split_data.ops_hooked == 0u);
-    CHECK(m_pill_active == 0);
+    CHECK(g_host_split_data.custom_wipe_pct == 0u);
     CHECK(m_scratch_allocs == m_scratch_frees);
 }
 

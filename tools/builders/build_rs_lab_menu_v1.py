@@ -166,12 +166,25 @@ APPFW_DLSYM            = 0x0165E810
 APPFW_DLSYM_GOT        = 0x05BC1C10
 APPFW_SYSTEM_MODE      = 0x0285F040
 APPFW_REC_STAT_FN      = 0x0285C1E0
-APPFW_MOVIE_STEADYSHOT = 0x0286860C  # Ver. 2.01 PRM_setting_movie_steadyshot (1=DynActive, 2=Active, 3=Std, 4=Off)
-APPFW_PROP_NOTIFY1     = 0x02506FF0
+APPFW_MOVIE_STEADYSHOT = 0x0286860C  # Ver. 2.01 PRM_setting_movie_steadyshot getter -> 0x07E6F5C0
+APPFW_MSTEADY_VAL_OFF  = 0x07E6F5C0  # Volatile RAM u32 Movie SteadyShot (1=DynActive, 2=Active, 3=Std, 4=Off)
+APPFW_MSTEADY_META_FN  = 0x02868620  # Returns 0x07E6F5C8 (+0x08 shadow ptr, +0x14 leaf inh, +0x17..+0x19 row inh)
+APPFW_MSTEADY_META_OFF = 0x07E6F5C8
+APPFW_MSTEADY_SID      = 0x0603      # Native Movie SteadyShot property SID (NEVER pass to PROP_NOTIFY1!)
+APPFW_SCRMGR_PTR       = 0x075B1BB0  # Booted im.elf Cetus IPC runtime ready guard (non-NULL on live camera)
+APPFW_IPC_SEQ_FN       = 0x0352D794  # Monotonic Cetus IPC sequence ID allocator
+APPFW_PID_400C         = 0x034CD648  # Synchronous Cetus IPC PID 0x400c (SteadyShot On/Off -> cpapp [0x0165a720+0xb34])
+APPFW_PID_400D         = 0x034CD688  # Synchronous Cetus IPC PID 0x400d (Movie Active EIS -> cpapp [0x0165a720+0xb38])
+APPFW_PROP_NOTIFY1     = 0x02506FF0  # Used ONLY for our own RS_LEAF_SID (0x050C), NEVER for 0x0603!
+APPFW_PROP_NOTIFY2     = 0x02506218  # PROP_NOTIFY2(0x0603) -> SOLE observer 0x0247da74 -> event 0x00DA (0 NVRAM!)
 APPFW_PROP_OBSMAP      = 0x05BA9ED0
 APPFW_PROP_READY1      = 0x07E4E608
 APPFW_PROP_READY2      = 0x07E4E5E8
 APPFW_PROP_BUCKETS     = 0x07E4E688
+APPFW_UI_DIRTY1_FN     = 0x024CB104  # Anchor verifying UI dirty bitmask 1 (0x07E4DC70, GraphicsEngine 0x01e4bbf8)
+APPFW_UI_DIRTY1_OFF    = 0x07E4DC70
+APPFW_UI_DIRTY2_FN     = 0x024CAFF4  # Anchor verifying UI dirty bitmask 2 (0x07E4D308, 0x024cb02c)
+APPFW_UI_DIRTY2_OFF    = 0x07E4D308
 APPFW_DRAW_STATE_B_FN  = 0x01E4C4DC
 APPFW_DRAW_STATE_B_GOT = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF = 0x05C1EFE0
@@ -202,6 +215,10 @@ NVRAM_BLACKLIST = {
     0x02CF3400, 0x02CF34B0, 0x02CF3840, 0x02CF3A60,
     0x02CF4760, 0x02CF49F0, 0x02CF6718, 0x02CF6F00,
     0x0165EA20, 0x0165EA30, 0x0165EA40,
+    # Wave 51C Movie SteadyShot NVRAM-coupled setters & Backup dirty/enqueue paths (STRICTLY FORBIDDEN!):
+    0x01BFB494, 0x01C250AC, 0x0256ABA0, 0x0256AAE0,
+    0x02490E18, 0x02F3B170, 0x02F3A11C, 0x02E90554,
+    0x02FF0AE8, 0x02FF0A30, 0x088540D0,
 }
 FORBIDDEN_OBJ_RELOC_TYPES = {
     257: "R_AARCH64_ABS64", 258: "R_AARCH64_ABS32", 259: "R_AARCH64_ABS16",
@@ -310,6 +327,43 @@ def verify_libsencore_exports(libsc: Elf64Img):
         got = libsc.dynsyms.get(sym)
         assert got == exp_va, f"libsencore.so {sym}: got {got}, expected 0x{exp_va:x}"
     print(f"  [LIBSENCORE ABI] Verified 4/4 Ver. 2.01 CP DMA exports (dmm_alloc/free, sen_control_cache_cp, sen_dma_transfer)!")
+
+
+def verify_movie_steadyshot_ipc_abi(appfw: Elf64Img):
+    """Verify Ver. 2.01 zero-NVRAM Movie SteadyShot RAM/IPC/UI-dirty ABI directly in appFw.so."""
+    md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
+
+    # 1. Verify 0x0286860C -> 0x07E6F5C0 and 0x02868620 -> 0x07E6F5C8
+    ins_val = list(md.disasm(appfw.at(APPFW_MOVIE_STEADYSHOT, 20), APPFW_MOVIE_STEADYSHOT))
+    assert [i.mnemonic for i in ins_val[:5]] == ["adrp", "add", "add", "add", "ret"]
+    assert "#0xe8" in ins_val[3].op_str, f"Unexpected 0x0286860C offset: {ins_val[3].op_str}"
+
+    ins_meta = list(md.disasm(appfw.at(APPFW_MSTEADY_META_FN, 20), APPFW_MSTEADY_META_FN))
+    assert [i.mnemonic for i in ins_meta[:5]] == ["adrp", "add", "add", "add", "ret"]
+    assert "#0xf0" in ins_meta[3].op_str, f"Unexpected 0x02868620 offset: {ins_meta[3].op_str}"
+
+    # 2. Verify PID 0x400c (0x034CD648 -> 0x03541944) and PID 0x400d (0x034CD688 -> 0x035418BC)
+    ins_c = list(md.disasm(appfw.at(APPFW_PID_400C, 64), APPFW_PID_400C))
+    ins_d = list(md.disasm(appfw.at(APPFW_PID_400D, 64), APPFW_PID_400D))
+    assert any(i.mnemonic == "bl" and i.op_str == "#0x3541944" for i in ins_c), "PID 0x400c wrapper mismatch"
+    assert any(i.mnemonic == "bl" and i.op_str == "#0x35418bc" for i in ins_d), "PID 0x400d wrapper mismatch"
+    ins_c_in = list(md.disasm(appfw.at(0x03541944, 0x88), 0x03541944))
+    ins_d_in = list(md.disasm(appfw.at(0x035418BC, 0x88), 0x035418BC))
+    assert any(i.mnemonic == "mov" and i.op_str == "w2, #0x400c" for i in ins_c_in)
+    assert any(i.mnemonic == "mov" and i.op_str == "w2, #0x400d" for i in ins_d_in)
+
+    # 3. Verify PROP_NOTIFY2 (0x02506218: mov w1, #1; b #0x2506054)
+    ins_n2 = list(md.disasm(appfw.at(APPFW_PROP_NOTIFY2, 8), APPFW_PROP_NOTIFY2))
+    assert ins_n2[0].mnemonic == "mov" and ins_n2[0].op_str == "w1, #1"
+    assert ins_n2[1].mnemonic == "b" and ins_n2[1].op_str == "#0x2506054"
+
+    # 4. Verify UI dirty bitmask anchors 0x024CB104 (0x07E4DC70) & 0x024CAFF4 (0x07E4D308)
+    ins_u1 = list(md.disasm(appfw.at(APPFW_UI_DIRTY1_FN, 16), APPFW_UI_DIRTY1_FN))
+    ins_u2 = list(md.disasm(appfw.at(APPFW_UI_DIRTY2_FN, 16), APPFW_UI_DIRTY2_FN))
+    assert ins_u1[0].mnemonic == "adrp" and "#0x7e4d000" in ins_u1[0].op_str and "#0xc70" in ins_u1[2].op_str
+    assert ins_u2[0].mnemonic == "adrp" and "#0x7e4d000" in ins_u2[0].op_str and "#0x308" in ins_u2[2].op_str
+
+    print("  [STEADYSHOT IPC] Verified Ver. 2.01 zero-NVRAM Movie SteadyShot RAM (0x07E6F5C0) + PID 0x400c/0x400d + PROP_NOTIFY2 + UI dirty bitmasks!")
 
 
 def audit_dead_donor_leaf(appfw: Elf64Img):
@@ -446,11 +500,24 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"#define APPFW_SYSTEM_MODE       0x{APPFW_SYSTEM_MODE:x}UL",
         f"#define APPFW_REC_STAT_FN       0x{APPFW_REC_STAT_FN:x}UL",
         f"#define APPFW_MOVIE_STEADYSHOT  0x{APPFW_MOVIE_STEADYSHOT:x}UL",
+        f"#define APPFW_MSTEADY_VAL_OFF   0x{APPFW_MSTEADY_VAL_OFF:x}UL",
+        f"#define APPFW_MSTEADY_META_FN   0x{APPFW_MSTEADY_META_FN:x}UL",
+        f"#define APPFW_MSTEADY_META_OFF  0x{APPFW_MSTEADY_META_OFF:x}UL",
+        f"#define APPFW_MSTEADY_SID       0x{APPFW_MSTEADY_SID:x}u",
+        f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_IPC_SEQ_FN        0x{APPFW_IPC_SEQ_FN:x}UL",
+        f"#define APPFW_PID_400C          0x{APPFW_PID_400C:x}UL",
+        f"#define APPFW_PID_400D          0x{APPFW_PID_400D:x}UL",
         f"#define APPFW_PROP_NOTIFY1      0x{APPFW_PROP_NOTIFY1:x}UL",
+        f"#define APPFW_PROP_NOTIFY2      0x{APPFW_PROP_NOTIFY2:x}UL",
         f"#define APPFW_PROP_OBSMAP       0x{APPFW_PROP_OBSMAP:x}UL",
         f"#define APPFW_PROP_READY1       0x{APPFW_PROP_READY1:x}UL",
         f"#define APPFW_PROP_READY2       0x{APPFW_PROP_READY2:x}UL",
         f"#define APPFW_PROP_BUCKETS      0x{APPFW_PROP_BUCKETS:x}UL",
+        f"#define APPFW_UI_DIRTY1_FN      0x{APPFW_UI_DIRTY1_FN:x}UL",
+        f"#define APPFW_UI_DIRTY1_OFF     0x{APPFW_UI_DIRTY1_OFF:x}UL",
+        f"#define APPFW_UI_DIRTY2_FN      0x{APPFW_UI_DIRTY2_FN:x}UL",
+        f"#define APPFW_UI_DIRTY2_OFF     0x{APPFW_UI_DIRTY2_OFF:x}UL",
         f"#define APPFW_DRAW_STATE_B_FN   0x{APPFW_DRAW_STATE_B_FN:x}UL",
         f"#define APPFW_DRAW_STATE_B_GOT  0x{APPFW_DRAW_STATE_B_GOT:x}UL",
         f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
@@ -466,7 +533,14 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"static const u32 G_SYSMODE[2]      = {{ {fmt_u32(appfw.words(APPFW_SYSTEM_MODE, 2))} }};",
         f"static const u32 G_RECSTAT[2]      = {{ {fmt_u32(appfw.words(APPFW_REC_STAT_FN, 2))} }};",
         f"static const u32 G_MSTEADY[4]      = {{ {fmt_u32(appfw.words(APPFW_MOVIE_STEADYSHOT, 4))} }};",
+        f"static const u32 G_MSTEADY_META[4] = {{ {fmt_u32(appfw.words(APPFW_MSTEADY_META_FN, 4))} }};",
+        f"static const u32 G_IPC_SEQ[6]      = {{ {fmt_u32(appfw.words(APPFW_IPC_SEQ_FN, 6))} }};",
+        f"static const u32 G_PID_400C[6]     = {{ {fmt_u32(appfw.words(APPFW_PID_400C, 6))} }};",
+        f"static const u32 G_PID_400D[6]     = {{ {fmt_u32(appfw.words(APPFW_PID_400D, 6))} }};",
         f"static const u32 G_PROP1[4]        = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
+        f"static const u32 G_PROP2[2]        = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY2, 2))} }};",
+        f"static const u32 G_UI_DIRTY1[4]    = {{ {fmt_u32(appfw.words(APPFW_UI_DIRTY1_FN, 4))} }};",
+        f"static const u32 G_UI_DIRTY2[4]    = {{ {fmt_u32(appfw.words(APPFW_UI_DIRTY2_FN, 4))} }};",
         f"static const u32 G_DRAW_STATE_B[4] = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_MKTEXT[8]       = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
@@ -931,12 +1005,13 @@ def main():
     ap.add_argument("--skip-qemu", action="store_true")
     args = ap.parse_args()
 
-    print(f"=== Building {DESIGN} (Wave 46/49: Rolling Shutter Lab + HW Horizon Lock +-10d/+-15d) ===")
+    print(f"=== Building {DESIGN} (Wave 46/49/51C: Rolling Shutter Lab + HW Horizon Lock + One-Click Movie SteadyShot) ===")
     appfw  = Elf64Img(APPFW_P, EXP_SHA_APPFW)
     libobj = Elf64Img(LIBOBJ_P, EXP_SHA_LIBOBJ)
     libsc  = Elf64Img(LIBSC_P, EXP_SHA_LIBSC)
 
     verify_libsencore_exports(libsc)
+    verify_movie_steadyshot_ipc_abi(appfw)
     audit_dead_donor_leaf(appfw)
     label_slots = build_label_slots(appfw)
     pb_s0, pb_ds, pb_ptr, pb_trees, block_rows = build_sites(appfw, label_slots)
@@ -1029,7 +1104,7 @@ def main():
         "design": DESIGN,
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
-        "title": "Wave 46/49: Unified Rolling Shutter Lab Native Radio-List Control (Low-RS 9.75ms + RS-Gyro 1.04x/1.06x + HW Horizon Lock +-10d/+-15d)",
+        "title": "Wave 46/49/51C: Unified Rolling Shutter Lab + HW Horizon Lock + Zero-NVRAM One-Click Movie SteadyShot Auto-Active/Restore",
         "generated_by": "tools/builders/build_rs_lab_menu_v1.py",
         "library": "appFw.so",
         "nvram_writes": 0,
@@ -1052,6 +1127,17 @@ def main():
             "rows_va": hex(ROW_BASE_VA),
             "aliases": ALIASES,
             "rbtree_rebind": {"addr": "0x07602f70", "old": LEAF_RBTREE_OLD, "new": LEAF_GRP},
+        },
+        "movie_steadyshot_ipc": {
+            "sid": hex(APPFW_MSTEADY_SID),
+            "ram_va": hex(APPFW_MSTEADY_VAL_OFF),
+            "meta_va": hex(APPFW_MSTEADY_META_OFF),
+            "ipc_seq_fn": hex(APPFW_IPC_SEQ_FN),
+            "pid_400c_fn": hex(APPFW_PID_400C),
+            "pid_400d_fn": hex(APPFW_PID_400D),
+            "prop_notify2_fn": hex(APPFW_PROP_NOTIFY2),
+            "ui_dirty_bitmasks": [hex(APPFW_UI_DIRTY1_OFF), hex(APPFW_UI_DIRTY2_OFF)],
+            "nvram_writes": 0,
         },
         "mailboxes": {
             "low_rs": {

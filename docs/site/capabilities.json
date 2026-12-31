@@ -253,7 +253,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 48",
+      "wave": "Wave 51",
       "source_files": [
         "tools/src/af_spot_custom_block.c",
         "tools/src/af_spot_custom_cp.S",
@@ -262,7 +262,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
       "badge": "Software tested",
       "title": "Extra autofocus spots",
-      "summary": "Use a smaller spot for precise focus or a larger one to follow a moving subject."
+      "summary": "Use a smaller spot for precise focus or a larger bar to follow moving subjects, with automatic Spot Focus Area switching and live native reticle resizing."
     },
     {
       "id": "continuity-ghost-spot-ire",
@@ -1303,7 +1303,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 49",
+      "wave": "Wave 51",
       "source_files": [
         "tools/src/low_rs_cp_drv.c",
         "tools/src/rs_gyro_rtmd_drv.c",
@@ -1312,7 +1312,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
       "badge": "Software tested",
       "title": "Low rolling shutter & gyro skew control",
-      "summary": "Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and apply in-camera gyro skew correction or hardware horizon lock."
+      "summary": "Reduce full-frame 4K and HD rolling shutter skew, fix Open Gate vertical gyro metadata, and enable gyro skew correction or hardware horizon lock with automatic Active SteadyShot switching."
     },
     {
       "id": "direct-usb-c-ssd-recording",
@@ -1373,7 +1373,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 49",
+      "wave": "Wave 51",
       "source_files": [
         "tools/builders/build_split_lut_v1.py",
         "tools/src/split_lut_block.c",
@@ -1383,7 +1383,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
       "badge": "Software tested",
       "title": "Live 50/50 split-screen LUT compare",
-      "summary": "Compare your active 3D Monitor LUT or film look side-by-side against ungraded footage live in the viewfinder with an adjustable split wipe."
+      "summary": "Compare your active 3D Monitor LUT or film look side-by-side against ungraded footage live in the viewfinder with touch-drag LCD wipe control and clean divider ticks."
     },
     {
       "id": "cache-rec-video-prerecord",
@@ -1392,7 +1392,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 50",
+      "wave": "Wave 51",
       "source_files": [
         "tools/builders/build_cache_rec_v1.py",
         "tools/src/cache_rec_core.h",
@@ -1403,7 +1403,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
       "badge": "Software tested",
       "title": "Video pre-record (Cache Rec 3–10s)",
-      "summary": "Continuously buffers 3, 5 or 10 seconds of video, 48 kHz stereo audio and SMPTE timecode in RAM and saves a QuickTime .MOV pre-roll clip when you press REC."
+      "summary": "Continuously buffers 3, 5 or 10 seconds of video, 48 kHz stereo audio and SMPTE timecode in RAM with a minimal Cinema Line PRE indicator, saving a QuickTime .MOV pre-roll clip on REC."
     },
     {
       "id": "step-crop-digital-teleconverter",
@@ -1412,7 +1412,7 @@
       "verification": "emulator_verified",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
-      "wave": "Wave 50",
+      "wave": "Wave 51",
       "source_files": [
         "tools/builders/build_step_crop_v1.py",
         "tools/src/step_crop_core.h",
@@ -1422,7 +1422,7 @@
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
       "badge": "Software tested",
       "title": "Digital teleconverter (1.4× / 2.0× Step Crop)",
-      "summary": "Frames 1.4× (16.8 MP) and 2.0× (8.3 MP) center crops live in the viewfinder and exports lossless MCU-cropped JPEGs with updated 35mm-equivalent EXIF alongside your full 33 MP originals."
+      "summary": "Frames clean Leica/RX1R optical crop rectangles for 1.4× (16.8 MP) and 2.0× (8.3 MP) with C2/Delete hold toggling and lossless MCU-cropped JPEGs alongside your full 33 MP originals."
     }
   ],
   "wave32_parity_blueprints": [

@@ -12,7 +12,14 @@
 
 struct split_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
+#ifndef HOST_TEST
 #include "split_lut_pool.h"
+#else
+#ifndef SPLIT_NLABELS
+#define SPLIT_NLABELS 6u
+static const u32 SPLIT_ALIASES[SPLIT_NROWS] = { 2474u, 2475u, 2476u, 2477u };
+#endif
+#endif
 #include "ux_toast_bus.h"
 #include "natv_card_bus.h"
 #include "scope_dmm_yield.h"
@@ -108,9 +115,9 @@ extern int   host_spawn_worker(void *(*fn)(void *));
 extern void *host_alloc_scratch(void);
 extern void  host_free_scratch(void *p);
 extern int   host_probe_mltr_lut(const u8 **out_ipsx, u32 *out_kind, char out_tag[8]);
-extern void  host_emit_toast(u32 prio, u32 accent, const char *msg);
-extern void  host_set_pill(const char *txt, u32 accent);
+extern void  host_emit_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg);
 extern void  host_clear_pill(void);
+extern int   host_read_panel_touch(u32 *out_down, i32 *out_x, i32 *out_y);
 extern int   host_ops_attach(volatile struct split_lut_data *d);
 extern void  host_ops_detach(volatile struct split_lut_data *d);
 extern u32   host_prev_is_dirty(void);
@@ -223,13 +230,59 @@ static u32 read_top_sid(void) {
 #endif
 }
 
-static u32 is_rec_transition(void) {
+static u32 read_rec_status_raw(void) {
 #ifndef HOST_TEST
-    u32 rst = read_guarded_u32(APPFW_REC_STATUS_FN, G_REC_STATUS, APPFW_REC_STATUS_OFF, 0u);
+    return read_guarded_u32(APPFW_REC_STATUS_FN, G_REC_STATUS, APPFW_REC_STATUS_OFF, 0u);
 #else
-    u32 rst = host_rec_status();
+    return host_rec_status();
 #endif
+}
+
+static u32 is_rec_transition(void) {
+    u32 rst = read_rec_status_raw();
     return (rst == 1u || rst == 3u || rst == 4u) ? 1u : 0u;
+}
+
+/* Lock-free read-only Ver. 2.01 capacitive touchscreen slot poll:
+ *   - Reads Sony's own appFw RW touch slot array (0x05F64738, GOT-verified @ 0x05B860C8,
+ *     16 slots x 0x14 B: +0x04 raw_w2, +0x08 raw_w3, +0x10 is_down) and applies the exact
+ *     0x01797438 vari-angle orient/flip transform.
+ *   - 0 FDs, 0 RX caves, 0 exclusive grab -> Sony Touch AF & menus are NEVER hijacked! */
+static int read_panel_touch_ro(u32 *out_down, i32 *out_x, i32 *out_y) {
+    *out_down = 0u;
+    *out_x = 0;
+    *out_y = 0;
+#ifndef HOST_TEST
+    if (H.base < 0x10000ULL) return 0;
+    if (!split_prologue_ok(H.base, APPFW_TOUCH_MOVE_FN, G_TOUCH_MOVE, 6u) ||
+        !split_prologue_ok(H.base, APPFW_TOUCH_REL_FN,  G_TOUCH_REL,  6u)) {
+        return 0;
+    }
+    u64 got_tbl = *(const volatile u64 *)(H.base + APPFW_TOUCH_TBL_GOT);
+    u64 exp_tbl = H.base + APPFW_TOUCH_TBL_OFF;
+    if (got_tbl != exp_tbl) return 0;
+
+    u32 orient = read_guarded_u32(APPFW_GETTER_TOUCH_ORIENT, G_TOUCH_ORIENT, APPFW_TOUCH_ORIENT_OFF, 0u);
+    u32 mflip  = read_guarded_u32(APPFW_GETTER_MON_FLIP,     G_MON_FLIP,     APPFW_MON_FLIP_OFF,     0u);
+    u32 flip   = (mflip == 4u) ? 1u : 0u;
+
+    for (u32 s = 0u; s < 16u; s++) {
+        u64 slot = exp_tbl + (u64)s * 0x14ULL;
+        if (__atomic_load_n((const volatile u8 *)(slot + 0x10ULL), __ATOMIC_ACQUIRE) != 0u) {
+            i32 rw2 = (i32)__atomic_load_n((const volatile u32 *)(slot + 0x04ULL), __ATOMIC_RELAXED);
+            i32 rw3 = (i32)__atomic_load_n((const volatile u32 *)(slot + 0x08ULL), __ATOMIC_RELAXED);
+            if (__atomic_load_n((const volatile u8 *)(slot + 0x10ULL), __ATOMIC_ACQUIRE) == 0u) {
+                continue;
+            }
+            split_transform_panel_xy(rw2, rw3, orient, flip, out_x, out_y);
+            *out_down = 1u;
+            return 1;
+        }
+    }
+    return 1;
+#else
+    return host_read_panel_touch(out_down, out_x, out_y);
+#endif
 }
 
 static u32 read_log_shoot(void) {
@@ -409,41 +462,21 @@ static void request_appfw_redraw(void) {
 static void split_emit_toast(u32 prio, u32 accent, const char *msg) {
 #ifndef HOST_TEST
     (void)ux_post_toast(H.base, SPLIT_UX_SRC_ID, prio, accent,
-                        (prio == UX_PRIO_WARN) ? 2400u : 1500u,
+                        SPLIT_TOAST_MS,
                         UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
 #else
-    host_emit_toast(prio, accent, msg);
+    host_emit_toast(prio, accent, SPLIT_TOAST_MS, msg);
 #endif
 }
 
-static void split_update_natv_pill(u32 mode, u32 wipe_step) {
+/* Native minimal HUD: NEVER publish bulky floating NATV corner pills; clear slot for hygiene! */
+static void split_clear_natv_pill(void) {
 #ifndef HOST_TEST
     volatile struct natv_bus *bus = natv_discover_bus(H.base);
     if (!bus) return;
-    if (mode == SPLIT_MODE_OFF) {
-        (void)natv_clear_pill(bus, SPLIT_NATV_SRC_ID);
-        return;
-    }
-    static const char k_v[]  = "SPLIT 50/50";
-    static const char k_h[]  = "SPLIT HORIZ";
-    static const char k_w[3][16] = { "SPLIT WIPE 25%", "SPLIT WIPE 50%", "SPLIT WIPE 75%" };
-    const char *txt = k_v;
-    u32 acc = NATV_ACCENT_GOLD;
-    if (mode == SPLIT_MODE_HORIZ_50) {
-        txt = k_h;
-    } else if (mode == SPLIT_MODE_WIPE_SWEEP) {
-        txt = k_w[(wipe_step < 3u) ? wipe_step : 1u];
-        acc = NATV_ACCENT_CYAN;
-    }
-    (void)natv_publish_pill(bus, SPLIT_NATV_SRC_ID, acc, NATV_PF_SHOW_REC, 0u, 0u, txt);
+    (void)natv_clear_pill(bus, SPLIT_NATV_SRC_ID);
 #else
-    if (mode == SPLIT_MODE_OFF) { host_clear_pill(); return; }
-    static const char k_v[]  = "SPLIT 50/50";
-    static const char k_h[]  = "SPLIT HORIZ";
-    static const char k_w[3][16] = { "SPLIT WIPE 25%", "SPLIT WIPE 50%", "SPLIT WIPE 75%" };
-    const char *txt = (mode == SPLIT_MODE_HORIZ_50) ? k_h :
-                      (mode == SPLIT_MODE_WIPE_SWEEP ? k_w[(wipe_step < 3u) ? wipe_step : 1u] : k_v);
-    host_set_pill(txt, (mode == SPLIT_MODE_WIPE_SWEEP) ? NATV_ACCENT_CYAN : NATV_ACCENT_GOLD);
+    host_clear_pill();
 #endif
 }
 
@@ -855,6 +888,7 @@ static int split_worker_step(volatile struct split_lut_data *d,
 
     /* 0 ms Playback / Menu preemption */
     if (!split_should_render_live(sm, sid, mode)) {
+        split_touch_drag_reset((struct split_touch_drag *)&d->touch);
         split_dmm_release(io);
         if (__atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE) != 0u) {
             __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_RELEASE);
@@ -866,8 +900,10 @@ static int split_worker_step(volatile struct split_lut_data *d,
         return 1;
     }
 
+    u32 rst = read_rec_status_raw();
     /* REC start/stop transition pause */
-    if (is_rec_transition()) {
+    if (rst == 1u || rst == 3u || rst == 4u) {
+        split_touch_drag_reset((struct split_touch_drag *)&d->touch);
         split_dmm_release(io);
         d->rec_pauses++;
         sleep_ms(60u);
@@ -892,10 +928,35 @@ static int split_worker_step(volatile struct split_lut_data *d,
     /* Ensure dynamic libObj ops[+0x20]/[+0xC8] chain is active */
     (void)split_ops_attach(d);
 
-    /* Auto-step Wipe Sweep (25% -> 50% -> 75%) every 3.0s in LiveView! */
+    /* Auto-step Wipe Sweep (25% -> 50% -> 75%) every 3.0s unless user manually dragged wipe bar */
     u32 wipe_step = __atomic_load_n(&d->wipe_step, __ATOMIC_ACQUIRE) % SPLIT_WIPE_STEP_COUNT;
+    u32 custom_pct = __atomic_load_n(&d->custom_wipe_pct, __ATOMIC_ACQUIRE);
     u32 wipe_changed = 0u;
-    if (mode == SPLIT_MODE_WIPE_SWEEP) {
+
+    /* Read-only Live Touch-Drag Wipe Bar (strictly LiveView ONLY: NOT Menu, NOT Playback, NOT REC!) */
+    if (split_should_poll_touch(sm, sid, mode, rst)) {
+        u32 t_down = 0u;
+        i32 t_x = 0, t_y = 0;
+        if (read_panel_touch_ro(&t_down, &t_x, &t_y)) {
+            u32 cur_pct = split_effective_wipe_pct(mode, wipe_step, custom_pct);
+            u32 cur_ay0 = SPLIT_SAFE_Y_MIN, cur_ay1 = SPLIT_SAFE_Y_MAX;
+            if (d->prc_h >= 120u) {
+                split_compute_active_band(sm, d->prc_h, d->cp_og_mode, 0u, &cur_ay0, &cur_ay1);
+            }
+            if (split_touch_drag_step((struct split_touch_drag *)&d->touch, mode, t_down,
+                                      t_x, t_y, cur_ay0, cur_ay1, &cur_pct)) {
+                custom_pct = cur_pct;
+                __atomic_store_n(&d->custom_wipe_pct, custom_pct, __ATOMIC_RELEASE);
+                d->touch_drag_events++;
+                d->last_wipe_ms = monotonic_ms();
+                wipe_changed = 1u;
+            }
+        }
+    } else {
+        split_touch_drag_reset((struct split_touch_drag *)&d->touch);
+    }
+
+    if (mode == SPLIT_MODE_WIPE_SWEEP && custom_pct == 0u && !d->touch.dragging) {
         u64 now = monotonic_ms();
         if (d->last_wipe_ms == 0ULL) {
             d->last_wipe_ms = now;
@@ -904,10 +965,9 @@ static int split_worker_step(volatile struct split_lut_data *d,
             __atomic_store_n(&d->wipe_step, wipe_step, __ATOMIC_RELEASE);
             d->last_wipe_ms = now;
             wipe_changed = 1u;
-            split_update_natv_pill(mode, wipe_step);
         }
     }
-    u32 wipe_pct = split_effective_wipe_pct(mode, wipe_step);
+    u32 wipe_pct = split_effective_wipe_pct(mode, wipe_step, custom_pct);
 
     /* Synchronize active MLTR LUT / Display LUT state before DMA */
     u32 hw_disp_on = 0u, lut_src = 0u;
@@ -1380,7 +1440,9 @@ u32 split_hook_is_dirty(void) {
     u32 sm = read_sysmode(), sid = read_top_sid();
     u32 active = (!__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) && split_should_render_live(sm, sid, mode));
     u32 rseq   = __atomic_load_n(&d->ready_seq, __ATOMIC_ACQUIRE);
-    u32 wpct   = split_effective_wipe_pct(mode, __atomic_load_n(&d->wipe_step, __ATOMIC_ACQUIRE));
+    u32 wpct   = split_effective_wipe_pct(mode,
+                                          __atomic_load_n(&d->wipe_step, __ATOMIC_ACQUIRE),
+                                          __atomic_load_n(&d->custom_wipe_pct, __ATOMIC_ACQUIRE));
 
     if (d->was_drawn && (!active || rseq == 0u || mode != d->last_drawn_mode || wpct != d->last_drawn_wipe)) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
@@ -1481,7 +1543,9 @@ void split_lut_putback(void) {
     __atomic_store_n(&d->mode, SPLIT_MODE_OFF, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->shutdown, 1u, __ATOMIC_SEQ_CST);
-    split_update_natv_pill(SPLIT_MODE_OFF, 0u);
+    __atomic_store_n(&d->custom_wipe_pct, 0u, __ATOMIC_RELEASE);
+    split_touch_drag_reset((struct split_touch_drag *)&d->touch);
+    split_clear_natv_pill();
     if (d->was_drawn) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
         request_appfw_redraw();
@@ -1558,12 +1622,15 @@ u32 split_commit(u32 alias) {
     u32 prev_mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     d->last = idx;
 
+    __atomic_store_n(&d->custom_wipe_pct, 0u, __ATOMIC_RELEASE);
+    split_touch_drag_reset((struct split_touch_drag *)&d->touch);
+
     if (idx == SPLIT_MODE_OFF) {
         __atomic_store_n(&d->mode, SPLIT_MODE_OFF, __ATOMIC_SEQ_CST);
         __atomic_store_n(&d->ready_seq, 0u, __ATOMIC_SEQ_CST);
         d->mltr_missing_toasted = 0u;
         if (d->was_drawn && d->clear_ticks < 2u) d->clear_ticks = 2u;
-        split_update_natv_pill(SPLIT_MODE_OFF, 0u);
+        split_clear_natv_pill();
         split_emit_toast(UX_PRIO_INFO, UX_ACCENT_SLATE, k_toasts[0]);
         request_appfw_redraw();
         return 1u;
@@ -1584,7 +1651,7 @@ u32 split_commit(u32 alias) {
     __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
     (void)split_ops_attach(d);
     ensure_worker_started(d);
-    split_update_natv_pill(idx, ws);
+    split_clear_natv_pill();
 
     if (idx == SPLIT_MODE_WIPE_SWEEP) {
         split_emit_toast(UX_PRIO_ACTION, UX_ACCENT_CYAN, k_wipe_toasts[ws]);

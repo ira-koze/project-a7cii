@@ -122,6 +122,10 @@ typedef long long          crec_i64;
 #define CREC_PHY_KEY_REC_TRIG    0x000071A4u
 #define CREC_LCD_SID_MASK        0x00805A2Du
 #define CREC_EVF_SID_MASK        0x01002412u
+#define CREC_LIBOBJ_BMP_MAGIC    0x00ABCDEFu
+#define CREC_SAFE_Y_MIN          42u   /* 0 px on Sony top status bar y < 42 */
+#define CREC_SAFE_Y_MAX          431u  /* 0 px on Sony bottom exposure bar y >= 432! */
+#define CREC_TOAST_MS            2800u /* Crisp 2.8 s UXMB toast on arm & save */
 
 /* Ver. 2.01 DRAM physical bank IDs (matches screen_grab_c2_v1 & apple_live_photo_core.h) */
 #define CREC_BANK_INVALID        0u
@@ -1388,6 +1392,216 @@ static inline void crec_natv_clear(crec_u64 appfw_base) {
     volatile struct natv_bus *bus = natv_discover_bus((natv_u64)appfw_base);
     if (!bus) return;
     (void)natv_clear_pill(bus, CREC_NATV_SRC_ID);
+}
+
+/* =========================================================================
+ * 9. Sleek Cinema Line Minimal Top-Bar `PRE` Indicator (0 Bulky Corner Cards!)
+ *    - Strictly inside safe zone y=[42..431] on 480p LCD (EVF scaled [68..689])
+ *    - 0 px overlap on Sony bottom bar y >= 432!
+ *    - Porter-Duff UNDER Sony HUD (opaque Sony icons stay 100% verbatim!)
+ *    - Compact status: "PRE 3S" / "PRE 5S" / "PRE 10S" + flashing amber dot while saving!
+ * ========================================================================= */
+static inline void crec_compute_safe_zone(crec_u32 bmp_h, crec_u32 *out_y0, crec_u32 *out_y1) {
+    crec_u32 y0, y1;
+    if (bmp_h == 480u) {
+        y0 = CREC_SAFE_Y_MIN;
+        y1 = CREC_SAFE_Y_MAX;
+    } else if (bmp_h > 48u) {
+        y0 = (bmp_h * CREC_SAFE_Y_MIN + 479u) / 480u;
+        y1 = (bmp_h * CREC_SAFE_Y_MAX) / 480u;
+        if (y1 >= bmp_h) y1 = bmp_h - 1u;
+        if (y0 >= y1) { y0 = 0u; y1 = bmp_h - 1u; }
+    } else {
+        y0 = 0u;
+        y1 = (bmp_h > 0u) ? (bmp_h - 1u) : 0u;
+    }
+    *out_y0 = y0;
+    *out_y1 = y1;
+}
+
+static inline crec_u16 crec_under_rgba4444(crec_u16 dst_hud, crec_u16 src_px) {
+    crec_u32 sa = (crec_u32)(src_px & 0xFu);
+    if (sa == 0u) return dst_hud;
+    crec_u32 da = (crec_u32)(dst_hud & 0xFu);
+    if (da == 0u) return src_px;
+    if (da == 15u) return dst_hud;
+    crec_u32 inv = 15u - da;
+    crec_u32 wd = da * 15u, ws = sa * inv, oa = wd + ws;
+    if (oa == 0u) return 0u;
+    crec_u32 h = oa >> 1u;
+    crec_u32 r = (((dst_hud >> 12u) & 0xFu) * wd + ((src_px >> 12u) & 0xFu) * ws + h) / oa;
+    crec_u32 g = (((dst_hud >>  8u) & 0xFu) * wd + ((src_px >>  8u) & 0xFu) * ws + h) / oa;
+    crec_u32 b = (((dst_hud >>  4u) & 0xFu) * wd + ((src_px >>  4u) & 0xFu) * ws + h) / oa;
+    crec_u32 a = (oa + 7u) / 15u;
+    if (r > 15u) r = 15u;
+    if (g > 15u) g = 15u;
+    if (b > 15u) b = 15u;
+    if (a > 15u) a = 15u;
+    return (crec_u16)((r << 12u) | (g << 8u) | (b << 4u) | a);
+}
+
+static inline crec_u32 crec_under_abgr8888(crec_u32 dst_hud, crec_u16 src_px) {
+    crec_u32 sa4 = (crec_u32)(src_px & 0xFu);
+    if (sa4 == 0u) return dst_hud;
+    crec_u32 da = (dst_hud >> 24u) & 0xFFu;
+    if (da == 255u) return dst_hud;
+    crec_u32 sr = ((crec_u32)((src_px >> 12u) & 0xFu)) * 17u;
+    crec_u32 sg = ((crec_u32)((src_px >>  8u) & 0xFu)) * 17u;
+    crec_u32 sb = ((crec_u32)((src_px >>  4u) & 0xFu)) * 17u;
+    crec_u32 sa = sa4 * 17u;
+    if (da == 0u) return (sa << 24u) | (sb << 16u) | (sg << 8u) | sr;
+    crec_u32 inv = 255u - da;
+    crec_u32 wd = da * 255u, ws = sa * inv, oa = wd + ws;
+    if (oa == 0u) return 0u;
+    crec_u32 h = oa >> 1u;
+    crec_u32 r = ((dst_hud & 0xFFu) * wd + sr * ws + h) / oa;
+    crec_u32 g = (((dst_hud >> 8u) & 0xFFu) * wd + sg * ws + h) / oa;
+    crec_u32 b = (((dst_hud >> 16u) & 0xFFu) * wd + sb * ws + h) / oa;
+    crec_u32 a = (oa + 127u) / 255u;
+    if (r > 255u) r = 255u;
+    if (g > 255u) g = 255u;
+    if (b > 255u) b = 255u;
+    if (a > 255u) a = 255u;
+    return (a << 24u) | (b << 16u) | (g << 8u) | r;
+}
+
+static inline void crec_plot_under(void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h,
+                                   crec_u32 rowpx, crec_u32 fmt,
+                                   crec_u32 x, crec_u32 y,
+                                   crec_u32 safe_y0, crec_u32 safe_y1, crec_u16 c16) {
+    if (x >= bmp_w || y >= bmp_h || y < safe_y0 || y > safe_y1) return;
+    if (fmt == 1u) {
+        crec_u16 *p = (crec_u16 *)dst_virt + y * rowpx + x;
+        *p = crec_under_rgba4444(*p, c16);
+    } else if (fmt == 2u) {
+        crec_u32 *p = (crec_u32 *)dst_virt + y * rowpx + x;
+        *p = crec_under_abgr8888(*p, c16);
+    }
+}
+
+/* Format sleek 1-word Cinema Line top-bar label: "PRE 3S" / "PRE 5S" / "PRE 10S" / "PRE" */
+static inline crec_u32 crec_format_pre_badge(char dst[8], crec_u32 mode, crec_u32 phase) {
+    dst[0] = '\0';
+    if (phase != CREC_PHASE_FLUSHING && phase != CREC_PHASE_REC_YIELD && !crec_mode_is_armed(mode)) {
+        return 0u;
+    }
+    dst[0] = 'P'; dst[1] = 'R'; dst[2] = 'E';
+    if (phase == CREC_PHASE_FLUSHING || phase == CREC_PHASE_REC_YIELD) {
+        dst[3] = '\0';
+        return 3u;
+    }
+    dst[3] = ' ';
+    if (mode == CREC_ROW_3S) {
+        dst[4] = '3'; dst[5] = 'S'; dst[6] = '\0'; return 6u;
+    }
+    if (mode == CREC_ROW_5S) {
+        dst[4] = '5'; dst[5] = 'S'; dst[6] = '\0'; return 6u;
+    }
+    dst[4] = '1'; dst[5] = '0'; dst[6] = 'S'; dst[7] = '\0';
+    return 7u;
+}
+
+/* Ultra-compact 8-glyph 5x7 font subset ("0135EPRS") for zero-bloat Cinema Line `PRE` indicator */
+static inline void crec_pre_glyph_5x7(char ch, crec_u8 rows[7]) {
+    for (crec_u32 i = 0u; i < 7u; i++) rows[i] = 0u;
+    static const char k_ch[8] = { '0','1','3','5','E','P','R','S' };
+    static const crec_u8 k_bm[8][7] = {
+        {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
+        {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* 1 */
+        {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}, /* 3 */
+        {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* 5 */
+        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, /* E */
+        {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, /* P */
+        {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11}, /* R */
+        {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, /* S */
+    };
+    for (crec_u32 i = 0u; i < 8u; i++) {
+        if (k_ch[i] == ch) {
+            for (crec_u32 r = 0u; r < 7u; r++) rows[r] = k_bm[i][r];
+            return;
+        }
+    }
+}
+
+/* Render minimal frameless Cinema Line `PRE` top-bar indicator strictly inside [safe_y0..safe_y1] */
+static inline crec_u32 crec_draw_pre_indicator_offbitmap(
+    void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h, crec_u32 rowpx, crec_u32 fmt,
+    crec_u32 mode, crec_u32 phase, crec_u32 ring_count, crec_u32 ring_target, crec_u32 flash_on)
+{
+    if (!dst_virt || (fmt != 1u && fmt != 2u) || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) {
+        return 0u;
+    }
+    char lbl[8];
+    crec_u32 nch = crec_format_pre_badge(lbl, mode, phase);
+    if (nch == 0u) return 0u;
+
+    crec_u32 sy0 = 0u, sy1 = 0u;
+    crec_compute_safe_zone(bmp_h, &sy0, &sy1);
+    crec_u32 sc = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
+
+    /* Compact top-left safe-zone placement: y=45..54 on 480p LCD (0 px outside [42..431]!) */
+    crec_u32 x0 = 12u * sc;
+    crec_u32 y0 = sy0 + 3u * sc;
+    if (y0 + 8u * sc > sy1) return 0u;
+
+    const crec_u16 c_shd  = 0x111Du; /* Subtle 1 px dark optical drop shadow */
+    const crec_u16 c_wht  = 0xFFFEu; /* Crisp Cinema Line white text */
+    const crec_u16 c_amb  = 0xFA2Fu; /* Flashing Cinema amber (#F5A623) while saving */
+    const crec_u16 c_dim  = 0x420Fu; /* Dim amber off-phase during save flash */
+    const crec_u16 c_teal = 0x3EDFu; /* Ready rolling teal dot */
+    const crec_u16 c_cyan = 0x3BFFu; /* Held during REC yield */
+    const crec_u16 c_fill = 0x89AFu; /* Filling ring indicator dot */
+
+    crec_u16 dot_col = c_fill;
+    crec_u16 txt_col = c_wht;
+    if (phase == CREC_PHASE_FLUSHING) {
+        dot_col = flash_on ? c_amb : c_dim;
+        txt_col = c_amb;
+    } else if (phase == CREC_PHASE_REC_YIELD) {
+        dot_col = c_cyan;
+    } else if (ring_target > 0u && ring_count >= ring_target) {
+        dot_col = c_teal;
+    }
+
+    /* Two-pass Porter-Duff UNDER: pass 0 draws foreground (dot + crisp text),
+     * pass 1 draws 1 px dark drop shadow strictly behind non-foreground transparent pixels! */
+    for (crec_u32 pass = 0u; pass < 2u; pass++) {
+        crec_u32 off = (pass == 0u) ? 0u : sc;
+        crec_u16 dc  = (pass == 0u) ? dot_col : c_shd;
+        crec_u16 tc  = (pass == 0u) ? txt_col : c_shd;
+        for (crec_u32 dy = 0u; dy < 5u; dy++) {
+            for (crec_u32 dx = 0u; dx < 5u; dx++) {
+                if ((dx == 0u || dx == 4u) && (dy == 0u || dy == 4u)) continue;
+                for (crec_u32 ky = 0u; ky < sc; ky++) {
+                    for (crec_u32 kx = 0u; kx < sc; kx++) {
+                        crec_plot_under(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                        x0 + dx * sc + kx + off,
+                                        y0 + (dy + 1u) * sc + ky + off, sy0, sy1, dc);
+                    }
+                }
+            }
+        }
+        crec_u32 tx = x0 + 8u * sc;
+        for (crec_u32 i = 0u; i < nch; i++) {
+            crec_u8 g[7];
+            crec_pre_glyph_5x7(lbl[i], g);
+            for (crec_u32 r = 0u; r < 7u; r++) {
+                for (crec_u32 c = 0u; c < 5u; c++) {
+                    if ((g[r] >> (4u - c)) & 1u) {
+                        for (crec_u32 ky = 0u; ky < sc; ky++) {
+                            for (crec_u32 kx = 0u; kx < sc; kx++) {
+                                crec_plot_under(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                                tx + c * sc + kx + off,
+                                                y0 + r * sc + ky + off, sy0, sy1, tc);
+                            }
+                        }
+                    }
+                }
+            }
+            tx += (lbl[i] == ' ') ? (4u * sc) : (6u * sc);
+        }
+    }
+    return 1u;
 }
 
 #endif /* WAVE50_CACHE_REC_CORE_H */

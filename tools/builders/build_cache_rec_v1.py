@@ -147,6 +147,14 @@ APPFW_DRAW_STATE_B_OFF  = 0x05C1EFE0
 LIBOBJ_INST             = 0x00174F78
 LIBOBJ_MKTEXT           = 0x0012459C
 LIBOBJ_IMPL             = 0x002EC9B8
+LIBOBJ_OPS_PTR          = 0x002EC900
+LIBOBJ_FBRM_PTR         = 0x002EBDE0
+LIBOBJ_GFXENG_PTR       = 0x002EC998
+LIBOBJ_GFXENG_INST      = 0x00173A50
+LIBOBJ_DRAIN_WGT        = 0x00173D6C
+LIBOBJ_IS_DIRTY         = 0x00159C28
+LIBOBJ_PRESWAP          = 0x00159D80
+LIBOBJ_GPERM_FINISH     = 0x001074C8
 LIBOBJ_INFRA_GETINST    = 0x000CD77C
 LIBOBJ_INFRA_FINDIDX    = 0x000CE77C
 LIBOBJ_INFRA_GETCACHE   = 0x000CE7D0
@@ -418,6 +426,14 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
+        f"#define LIBOBJ_OPS_PTR          0x{LIBOBJ_OPS_PTR:x}UL",
+        f"#define LIBOBJ_FBRM_PTR         0x{LIBOBJ_FBRM_PTR:x}UL",
+        f"#define LIBOBJ_GFXENG_PTR       0x{LIBOBJ_GFXENG_PTR:x}UL",
+        f"#define LIBOBJ_GFXENG_INST      0x{LIBOBJ_GFXENG_INST:x}UL",
+        f"#define LIBOBJ_DRAIN_WGT        0x{LIBOBJ_DRAIN_WGT:x}UL",
+        f"#define LIBOBJ_IS_DIRTY         0x{LIBOBJ_IS_DIRTY:x}UL",
+        f"#define LIBOBJ_PRESWAP          0x{LIBOBJ_PRESWAP:x}UL",
+        f"#define LIBOBJ_GPERM_FINISH     0x{LIBOBJ_GPERM_FINISH:x}UL",
         f"#define LIBOBJ_INFRA_GETINST    0x{LIBOBJ_INFRA_GETINST:x}UL",
         f"#define LIBOBJ_INFRA_FINDIDX    0x{LIBOBJ_INFRA_FINDIDX:x}UL",
         f"#define LIBOBJ_INFRA_GETCACHE   0x{LIBOBJ_INFRA_GETCACHE:x}UL",
@@ -437,6 +453,9 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, libsc: Elf6
         f"static const u32 G_DRAW_STATE_B[7]   = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 7))} }};",
         f"static const u32 G_OBJ_INST[7]       = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_OBJ_MKTEXT[8]     = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
+        f"static const u32 G_GPERM[4]          = {{ {fmt_u32(libobj.words(LIBOBJ_GPERM_FINISH, 4))} }};",
+        f"static const u32 G_GFXENG_INST[4]    = {{ {fmt_u32(libobj.words(LIBOBJ_GFXENG_INST, 4))} }};",
+        f"static const u32 G_DRAIN_WGT[8]      = {{ {fmt_u32(libobj.words(LIBOBJ_DRAIN_WGT, 8))} }};",
         f"static const u32 G_INFRA_GETINST[8]  = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_GETINST, 8))} }};",
         f"static const u32 G_INFRA_FINDIDX[8]  = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_FINDIDX, 8))} }};",
         f"static const u32 G_INFRA_GETCACHE[8] = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_GETCACHE, 8))} }};",
@@ -683,7 +702,7 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
         + common_flags + ["-c", str(td / "cache_rec_block.c"), "-o", str(blk_obj)])
 
     run([str(PY), "-B", "-m", "ziglang", "cc",
-         "-mcpu=cortex_a53", "-O2",
+         "-mcpu=cortex_a53", "-Os",
          "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize"]
         + common_flags + ["-c", str(td / "cache_rec_neon.c"), "-o", str(neon_obj)])
 
@@ -694,6 +713,7 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
          f"-Wl,-T,{td / 'link.ld'}", "-Wl,--build-id=none", "-Wl,--gc-sections",
          "-Wl,-u,crec_avail", "-Wl,-u,crec_cond", "-Wl,-u,crec_get", "-Wl,-u,crec_set",
          "-Wl,-u,crec_commit", "-Wl,-u,crec_worker_main", "-Wl,-u,crec_putback",
+         "-Wl,-u,crec_hook_is_dirty", "-Wl,-u,crec_hook_preswap",
          str(blk_obj), str(neon_obj), "-o", str(elf)])
     run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf), str(raw)])
 
@@ -703,7 +723,8 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
     shstr_off, = struct.unpack_from("<Q", eb, e_shoff + e_shstr * e_shent + 24)
     want = {
         "crec_avail", "crec_cond", "crec_get", "crec_set", "crec_commit",
-        "crec_worker_main", "crec_putback", "__neon_text_start", "__rodata_start",
+        "crec_worker_main", "crec_putback", "crec_hook_is_dirty", "crec_hook_preswap",
+        "__neon_text_start", "__rodata_start",
     }
     syms, sym_sizes = {}, {}
     for i in range(e_shnum):
@@ -1046,7 +1067,7 @@ def main():
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
         "wave": "50A",
-        "title": "Wave 50A: In-Camera Video Pre-Record (Cache Rec 3s / 5s / 10s Rolling MJPEG + 48 kHz Stereo PCM + SMPTE TC .MOV)",
+        "title": "Wave 51D: In-Camera Video Pre-Record (Cinema Line Top-Bar PRE Indicator + Auto-REC 3s/5s/10s Rolling .MOV)",
         "generated_by": "tools/builders/build_cache_rec_v1.py",
         "library": "appFw.so",
         "magic": hex(MAGIC),

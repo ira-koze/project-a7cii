@@ -190,6 +190,7 @@ static inline void crec_loeffler_pass2_4(int32x4_t v[8]) {
 }
 #endif
 
+__attribute__((noinline))
 void crec_fdct_8x8_loeffler(crec_i32 data[64]) {
 #if CREC_USE_NEON
     /* Load 8x8 matrix as four 4x4 quadrants: TL, TR, BL, BR */
@@ -475,6 +476,7 @@ static void crec_emit_dht(crec_bitwriter_t *bw, crec_u8 tc_th,
     for (crec_u32 i = 0u; i < nvals; i++) crec_bw_byte(bw, vals[i]);
 }
 
+__attribute__((noinline))
 static void crec_encode_block(crec_bitwriter_t *bw, crec_i32 blk[64], const crec_u8 qt_zz[64],
                               crec_i32 *io_prev_dc,
                               const crec_huff_lut_t *dc_lut,

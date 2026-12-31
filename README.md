@@ -39,7 +39,7 @@ Keep your lens’s full field of view at **4K 50p or 60p**, capture a taller **3
 <details>
 <summary>Has every mode been tested on a camera?</summary>
 
-No. Check the [test label for each feature](docs/FEATURES.md). For example, full-frame 4K 60p was tested on camera in 16:9, while newer v48–v50 features are marked Software tested until confirmed on camera. Confirmed firmware/silicon no-gos are documented openly ([16-bit HDMI RAW](docs/HDMI_RAW_SILICON_AUDIT.md) · [Native Cache Rec](docs/CACHE_REC_SILICON_AUDIT.md) · [Focus Ring Rotate](docs/FOCUS_RING_REV_AUDIT.md)).
+No. Check the [test label for each feature](docs/FEATURES.md). For example, full-frame 4K 60p was tested on camera in 16:9, while newer v48–v51 features are marked Software tested until confirmed on camera. Confirmed firmware/silicon no-gos are documented openly ([16-bit HDMI RAW](docs/HDMI_RAW_SILICON_AUDIT.md) · [Native Cache Rec](docs/CACHE_REC_SILICON_AUDIT.md) · [Focus Ring Rotate](docs/FOCUS_RING_REV_AUDIT.md)).
 
 </details>
 

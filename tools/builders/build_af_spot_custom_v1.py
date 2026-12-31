@@ -103,6 +103,48 @@ APPFW_DRAW_STATE_B_FN  = 0x1E4C4DC
 APPFW_DRAW_STATE_B_GOT = 0x5B884E0
 APPFW_DRAW_STATE_B_OFF = 0x5C1EFE0
 
+# Verified Ver. 2.01 pure-RAM 0-NVRAM Focus Area vertical integration (PID 0x4022 + volatile PRM sync)
+APPFW_SCRMGR_PTR        = 0x075B1BB0
+APPFW_PID_4022          = 0x034CDAC8  # mutex-wrapped PID_SET_AF_AREA (0x4022) -> 0x03540FA4 -> 0x03529A4C (0 NVRAM)
+APPFW_CETUS_SUB_ID      = 0x0352D794  # mutex-guarded monotonic Cetus req_id
+APPFW_PRM_LOCK          = 0x02E06CC0  # volatile model PRM lock (0 NVRAM)
+APPFW_PRM_UNLOCK        = 0x02E068CC  # volatile model PRM unlock (0 NVRAM)
+APPFW_PRM_NOTIFY        = 0x02506218  # pure-RAM PRM observer notify -> 0x02506054 (0 Exclusion / 0 Backup!)
+APPFW_UIDIRTY_A_FN      = 0x024CAFF4  # anchor for UI dirty bitmask A (0x07E4D308, 0x126 u64 words)
+APPFW_UIDIRTY_A_OFF     = 0x07E4D308
+APPFW_UIDIRTY_B_FN      = 0x024CB104  # anchor for UI dirty bitmask B (0x07E4DC70, 0x126 u64 words)
+APPFW_UIDIRTY_B_OFF     = 0x07E4DC70
+APPFW_GETTER_SYSMODE    = 0x0285F040
+APPFW_SYSMODE_OFF       = 0x07E5D428
+APPFW_GETTER_REC_MASTER = 0x0285C1B8
+APPFW_REC_MASTER_OFF    = 0x07E54C20
+APPFW_GETTER_REC_PROCAM = 0x0285C1E0
+APPFW_REC_PROCAM_OFF    = 0x07E54C38
+APPFW_GETTER_FA_VAL     = 0x02869994  # PRM 0x0680 Focus Area value
+APPFW_FA_VAL_OFF        = 0x07E708A8
+APPFW_FA_SHADOW_OFF     = 0x07E708B0  # verified via 0x0277630C (PRM 0x0680 set1)
+APPFW_GETTER_SS_VAL     = 0x0286E440  # PRM 0x08B4 Spot Size value
+APPFW_SS_VAL_OFF        = 0x07E755B8
+APPFW_SS_SHADOW_OFF     = 0x07E755C0  # verified via 0x0277C558 (PRM 0x08B4 set1)
+APPFW_GETTER_TRK_VAL    = 0x0286E490
+APPFW_TRK_VAL_OFF       = 0x07E75600
+APPFW_GETTER_ORIENT_VAL = 0x0285D680
+APPFW_ORIENT_VAL_OFF    = 0x07E59CC8
+APPFW_GETTER_ZONE_VAL   = 0x0285D770
+APPFW_ZONE_VAL_OFF      = 0x07E5B418
+APPFW_GETTER_SPOTX_VAL  = 0x0285D838
+APPFW_SPOTX_VAL_OFF     = 0x07E5B4D0
+APPFW_GETTER_SPOTY_VAL  = 0x0285D85C
+APPFW_SPOTY_VAL_OFF     = 0x07E5B4F0
+APPFW_GETTER_ASPECT_A   = 0x02879804
+APPFW_ASPECT_A_OFF      = 0x07E81AF0
+APPFW_GETTER_ASPECT_B   = 0x02868C24
+APPFW_ASPECT_B_OFF      = 0x07E6FB60
+APPFW_GETTER_OSDW_VAL   = 0x0288FCC4  # PRM 0x2246 AF Frame OSD W (single-slot u32; 0x07EF3998 is meta struct!)
+APPFW_OSDW_VAL_OFF      = 0x07EF3990
+APPFW_GETTER_OSDH_VAL   = 0x0288FCEC  # PRM 0x2247 AF Frame OSD H (single-slot u32; 0x07EF39B8 is meta struct!)
+APPFW_OSDH_VAL_OFF      = 0x07EF39B0
+
 LIBOBJ_INST            = 0x0174F78
 LIBOBJ_MKTEXT          = 0x012459C
 LIBOBJ_IMPL            = 0x02EC9B8
@@ -116,6 +158,9 @@ NVRAM_BLACKLIST = {
     0x36830A8, 0x250BB00, 0x26191E4, 0x2619264, 0x2619404,
     0x26199C8, 0x2619A3C, 0x2619AB0, 0x2619370, 0x1C00A04, 0x25704FC,
     0x165EB40, 0x165F290, 0x165F610, 0x35AA890, 0x35AA8A8,
+    # Indirect Backup/Exclusion NVRAM flush chain (0x02506FF0 -> ExclusionManager/0x02490E18 -> Backup_write!)
+    0x2506FF0, 0x2490E18, 0x2F3B170, 0x2F3A11C, 0x2E90554, 0x88540D0,
+    0x26C4658, 0x25C7A78, 0x25C61D8, 0x25CEF1C,
 }
 LSE_PREFIXES = (
     "cas", "casp", "swp",
@@ -408,41 +453,95 @@ def verify_cp_arm7r_oracle(ram_words, syms):
         reg_bytes = struct.pack("<IHHHHHH", mag, bw, bh, sw, sh, 7, 1) + b"\x00" * 48
         sim.write_bytes_raw(CP_AF_BOX_REG, reg_bytes)
 
-        # ---- Test 1: Hook 1 (tramp_roi @ 0x003a26f6) ----
-        planes_va = 0x01B7D000
-        sim.write_bytes_raw(planes_va, b"\x00" * 0x200)
-        # Seed stock Spot M values (40x32 primary, 20x16 satellite)
-        for k in range(6):
-            pva = planes_va + k * 0x40
-            w0, h0 = (40, 32) if k == 0 else (20, 16)
-            sim.write_u32(pva + 0x00, w0); sim.write_u32(pva + 0x04, h0)
-            sim.write_u32(pva + 0x10, w0); sim.write_u32(pva + 0x14, h0)
-        sim.write_u32(planes_va + 0x180, 40); sim.write_u32(planes_va + 0x184, 32)
+        # ---- Test 1: Hook 1 (tramp_roi @ 0x003a26f6) — ADVERSARIAL r5 POISON REGRESSION ----
+        # Proves real-silicon P0 crash fix: tramp_roi computes &plane[0] strictly from sp (`sp_caller + 0x9c`),
+        # preserves incoming r5 untouched, and performs ZERO memory accesses near r5 on BOTH:
+        #   - Path A pixel-int poison: r5 = 0x00000010 (exact real-silicon Data Abort trigger @ 0x003a22c4!)
+        #   - Path B/C/D unmapped poison: r5 = 0xDEADBEEF (AF C++ object corruption guard!)
+        sp_caller = 0x01B7D000
+        planes_va = sp_caller + 0x9C  # Real Ver. 2.01 stack layout: sl=sp+0x18, sb=sl+0x84=sp+0x9c
         r6_va = 0x01ABB658
         sim.write_bytes_raw(r6_va + 0x7E, bytes([0x33]))
-        sim.regs = [0] * 16
-        sim.regs[5] = planes_va
-        sim.regs[6] = r6_va
-        sim.regs[13] = 0x01B7E000
-        sim.regs[14] = 0xDEAD0001
-        sim.regs[15] = syms["tramp_roi"]
-        sim.thumb = True
-        for _ in range(200):
-            if (sim.regs[15] & ~1) == 0xDEAD0000: break
-            sim.step()
-        assert sim.regs[0] == 0x33, f"{pname} Hook 1 lost orig ldrb r0=[r6,#0x7e]"
-        ew, eh = (bw, bh) if mag else (40, 32)
-        esw, esh = (sw, sh) if mag else (20, 16)
-        assert (sim.read_u32(planes_va + 0x00), sim.read_u32(planes_va + 0x04),
-                sim.read_u32(planes_va + 0x10), sim.read_u32(planes_va + 0x14),
-                sim.read_u32(planes_va + 0x180), sim.read_u32(planes_va + 0x184)) == (ew, eh, ew, eh, ew, eh), \
-            f"{pname} Hook 1 Plane 0/6 mismatch!"
-        for k in range(1, 6):
-            pva = planes_va + k * 0x40
-            assert (sim.read_u32(pva + 0x00), sim.read_u32(pva + 0x04),
-                    sim.read_u32(pva + 0x10), sim.read_u32(pva + 0x14)) == (esw, esh, esw, esh), \
-                f"{pname} Hook 1 Satellite plane {k} mismatch!"
-        checks += 1
+
+        orig_mem_r = sim.mem_r
+        orig_mem_w = sim.mem_w
+        def _allowed_hook1_addr(addr: int, size: int) -> bool:
+            end = addr + size
+            if (sp_caller - 0x40) <= addr and end <= (sp_caller + 0x260): return True
+            if CP_AF_BOX_REG <= addr and end <= (CP_AF_BOX_REG + 0x40): return True
+            if (r6_va + 0x7E) <= addr and end <= (r6_va + 0x80): return True
+            if 0x00C2F3F8 <= addr and end <= 0x00C2F400: return True  # Slice A literal pool
+            return False
+        def _guarded_r(pc, insn_str, addr, size, align_req=None):
+            a = addr & 0xFFFFFFFF
+            assert _allowed_hook1_addr(a, size), (
+                f"ADVERSARIAL TRAP {pname}: FORBIDDEN LDR @ PC=0x{pc:08x} '{insn_str}' addr=0x{a:08x} sz={size}!"
+            )
+            return orig_mem_r(pc, insn_str, addr, size, align_req)
+        def _guarded_w(pc, insn_str, addr, size, val, align_req=None):
+            a = addr & 0xFFFFFFFF
+            assert _allowed_hook1_addr(a, size), (
+                f"ADVERSARIAL TRAP {pname}: FORBIDDEN STR @ PC=0x{pc:08x} '{insn_str}' addr=0x{a:08x} sz={size}!"
+            )
+            return orig_mem_w(pc, insn_str, addr, size, val, align_req)
+
+        sim.mem_r = _guarded_r
+        sim.mem_w = _guarded_w
+        try:
+            for poison_tag, poison_r5 in (("PathA_int_0x10", 0x00000010), ("PathBCD_0xDEADBEEF", 0xDEADBEEF)):
+                sim.write_bytes_raw(sp_caller, b"\x00" * 0x260)
+                # Seed stock Spot M values (40x32 primary, 20x16 satellite) + (X, Y) sentinels at +0x08/0x0c/0x18/0x1c
+                for k in range(6):
+                    pva = planes_va + k * 0x40
+                    w0, h0 = (40, 32) if k == 0 else (20, 16)
+                    sim.write_u32(pva + 0x00, w0); sim.write_u32(pva + 0x04, h0)
+                    sim.write_u32(pva + 0x08, 0xCAFE0008 | (k << 8))
+                    sim.write_u32(pva + 0x0C, 0xCAFE000C | (k << 8))
+                    sim.write_u32(pva + 0x10, w0); sim.write_u32(pva + 0x14, h0)
+                    sim.write_u32(pva + 0x18, 0xCAFE0018 | (k << 8))
+                    sim.write_u32(pva + 0x1C, 0xCAFE001C | (k << 8))
+                sim.write_u32(planes_va + 0x180, 40); sim.write_u32(planes_va + 0x184, 32)
+                sim.regs = [0] * 16
+                sim.regs[1] = 0x11112222
+                sim.regs[2] = 0x33334444
+                sim.regs[3] = 0x55556666
+                sim.regs[5] = poison_r5
+                sim.regs[6] = r6_va
+                sim.regs[13] = sp_caller
+                sim.regs[14] = 0xDEAD0001
+                sim.regs[15] = syms["tramp_roi"]
+                sim.thumb = True
+                for _ in range(200):
+                    if (sim.regs[15] & ~1) == 0xDEAD0000: break
+                    sim.step()
+                assert (sim.regs[15] & ~1) == 0xDEAD0000, f"{pname}/{poison_tag} Hook 1 did not return!"
+                assert sim.regs[0] == 0x33, f"{pname}/{poison_tag} Hook 1 lost orig ldrb r0=[r6,#0x7e]"
+                assert sim.regs[1] == 0x11112222 and sim.regs[2] == 0x33334444 and sim.regs[3] == 0x55556666, \
+                    f"{pname}/{poison_tag} Hook 1 clobbered r1/r2/r3!"
+                assert sim.regs[5] == poison_r5, f"{pname}/{poison_tag} Hook 1 clobbered r5 (got 0x{sim.regs[5]:08x})!"
+                assert sim.regs[13] == sp_caller, f"{pname}/{poison_tag} Hook 1 unbalanced sp!"
+                ew, eh = (bw, bh) if mag else (40, 32)
+                esw, esh = (sw, sh) if mag else (20, 16)
+                assert (sim.read_u32(planes_va + 0x00), sim.read_u32(planes_va + 0x04),
+                        sim.read_u32(planes_va + 0x10), sim.read_u32(planes_va + 0x14),
+                        sim.read_u32(planes_va + 0x180), sim.read_u32(planes_va + 0x184)) == (ew, eh, ew, eh, ew, eh), \
+                    f"{pname}/{poison_tag} Hook 1 Plane 0/6 mismatch!"
+                for k in range(6):
+                    pva = planes_va + k * 0x40
+                    if k >= 1:
+                        assert (sim.read_u32(pva + 0x00), sim.read_u32(pva + 0x04),
+                                sim.read_u32(pva + 0x10), sim.read_u32(pva + 0x14)) == (esw, esh, esw, esh), \
+                            f"{pname}/{poison_tag} Hook 1 Satellite plane {k} mismatch!"
+                    # Verify (X, Y) coordinates at +0x08/0x0c/0x18/0x1c are 100% UNTOUCHED!
+                    assert (sim.read_u32(pva + 0x08), sim.read_u32(pva + 0x0C),
+                            sim.read_u32(pva + 0x18), sim.read_u32(pva + 0x1C)) == (
+                        0xCAFE0008 | (k << 8), 0xCAFE000C | (k << 8),
+                        0xCAFE0018 | (k << 8), 0xCAFE001C | (k << 8),
+                    ), f"{pname}/{poison_tag} Hook 1 clobbered (X,Y) coords in plane {k}!"
+                checks += 1
+        finally:
+            sim.mem_r = orig_mem_r
+            sim.mem_w = orig_mem_w
 
         # ---- Test 2: Hook 2a & 2b (tramp_clamp_w @ 0x009a72ee + tramp_clamp_h @ 0x009a7330) ----
         # Stock 0x0165cf50+0x30 (L_W=56), +0x32 (L_H=48)
@@ -520,7 +619,7 @@ def verify_cp_arm7r_oracle(ram_words, syms):
         assert sim.so_accesses > 0, "Expected verified Strongly-Ordered BOOT RAM accesses!"
 
     assert bytes(base_ram[0x0165CF50 - CP_BASE : 0x0165CF90 - CP_BASE]) == stock_cf50, "0x0165cf50 modified!"
-    print(f"  ARMv7-R CP Oracle PASSED ({checks}/{len(presets)*4} concrete sims across ALL 5 hooks & ALL 6 presets, 0 AlignFault, 0 ROFault, 0x0165cf50 UNTOUCHED!)")
+    print(f"  ARMv7-R CP Oracle PASSED ({checks}/{len(presets)*5} concrete sims incl. 12/12 adversarial r5=0x10/0xDEADBEEF traps across ALL 5 hooks & ALL 6 presets, 0 AlignFault, 0 ROFault, 0x0165cf50 UNTOUCHED!)")
 
 
 def build_reticle_cave():
@@ -541,7 +640,7 @@ SECTIONS {{
              f"-Wl,-T,{ld_p}", "-Wl,--build-id=none", str(obj_p), "-o", str(elf_p)])
         run([str(PY), "-B", "-m", "ziglang", "objcopy", "-O", "binary", str(elf_p), str(bin_p)])
         cave = bin_p.read_bytes()
-        assert len(cave) <= RET_CAVE_MAX, f"Reticle cave {len(cave)} B > {RET_CAVE_MAX} B!"
+        assert len(cave) == 116 and len(cave) <= RET_CAVE_MAX, f"Reticle cave {len(cave)} B (expected 116 B <= {RET_CAVE_MAX} B)!"
         audit_a64(cave, RET_CAVE_VA, "af_reticle_cave.S", forbid_adrp=True, lit_tail_bytes=8)
         print(f"  AP Reticle cave PASSED: 0x{RET_CAVE_VA:x}..0x{RET_CAVE_VA+len(cave):x} ({len(cave)} B <= {RET_CAVE_MAX} B), 0 ADRP, 0 LSE")
         return cave
@@ -589,25 +688,84 @@ def build_pool_header(path: Path, label_slots):
         f"#define AFSPOT_NLABELS         {len(label_slots)}u",
         f"#define APPFW_DLSYM            0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT        0x{APPFW_DLSYM_GOT:x}UL",
-        f"#define APPFW_PROP_NOTIFY1     0x{APPFW_PROP_NOTIFY1:x}UL",
         f"#define APPFW_PROP_OBSMAP      0x{APPFW_PROP_OBSMAP:x}UL",
         f"#define APPFW_PROP_READY1      0x{APPFW_PROP_READY1:x}UL",
         f"#define APPFW_PROP_READY2      0x{APPFW_PROP_READY2:x}UL",
         f"#define APPFW_PROP_BUCKETS     0x{APPFW_PROP_BUCKETS:x}UL",
-        f"#define APPFW_DRAW_STATE_B_FN  0x{APPFW_DRAW_STATE_B_FN:x}UL",
-        f"#define APPFW_DRAW_STATE_B_GOT 0x{APPFW_DRAW_STATE_B_GOT:x}UL",
-        f"#define APPFW_DRAW_STATE_B_OFF 0x{APPFW_DRAW_STATE_B_OFF:x}UL",
-        f"#define LIBOBJ_INST            0x{LIBOBJ_INST:x}UL",
-        f"#define LIBOBJ_MKTEXT          0x{LIBOBJ_MKTEXT:x}UL",
-        f"#define LIBOBJ_IMPL            0x{LIBOBJ_IMPL:x}UL",
-        f"#define LIBSC_ALLOC            0x{LIBSC_ALLOC:x}UL",
-        f"#define LIBSC_FREE             0x{LIBSC_FREE:x}UL",
-        f"#define LIBSC_CCACHE           0x{LIBSC_CCACHE:x}UL",
-        f"#define LIBSC_XFER             0x{LIBSC_XFER:x}UL",
+        f"#define APPFW_DRAW_STATE_B_FN   0x{APPFW_DRAW_STATE_B_FN:x}UL",
+        f"#define APPFW_DRAW_STATE_B_GOT  0x{APPFW_DRAW_STATE_B_GOT:x}UL",
+        f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
+        f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_PID_4022          0x{APPFW_PID_4022:x}UL",
+        f"#define APPFW_CETUS_SUB_ID      0x{APPFW_CETUS_SUB_ID:x}UL",
+        f"#define APPFW_PRM_LOCK          0x{APPFW_PRM_LOCK:x}UL",
+        f"#define APPFW_PRM_UNLOCK        0x{APPFW_PRM_UNLOCK:x}UL",
+        f"#define APPFW_UIDIRTY_A_FN      0x{APPFW_UIDIRTY_A_FN:x}UL",
+        f"#define APPFW_UIDIRTY_A_OFF     0x{APPFW_UIDIRTY_A_OFF:x}UL",
+        f"#define APPFW_UIDIRTY_B_FN      0x{APPFW_UIDIRTY_B_FN:x}UL",
+        f"#define APPFW_UIDIRTY_B_OFF     0x{APPFW_UIDIRTY_B_OFF:x}UL",
+        f"#define APPFW_PRM_NOTIFY        0x{APPFW_PRM_NOTIFY:x}UL",
+        f"#define APPFW_GETTER_SYSMODE    0x{APPFW_GETTER_SYSMODE:x}UL",
+        f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
+        f"#define APPFW_GETTER_REC_MASTER 0x{APPFW_GETTER_REC_MASTER:x}UL",
+        f"#define APPFW_REC_MASTER_OFF    0x{APPFW_REC_MASTER_OFF:x}UL",
+        f"#define APPFW_GETTER_REC_PROCAM 0x{APPFW_GETTER_REC_PROCAM:x}UL",
+        f"#define APPFW_REC_PROCAM_OFF    0x{APPFW_REC_PROCAM_OFF:x}UL",
+        f"#define APPFW_GETTER_FA_VAL     0x{APPFW_GETTER_FA_VAL:x}UL",
+        f"#define APPFW_FA_VAL_OFF        0x{APPFW_FA_VAL_OFF:x}UL",
+        f"#define APPFW_FA_SHADOW_OFF     0x{APPFW_FA_SHADOW_OFF:x}UL",
+        f"#define APPFW_GETTER_SS_VAL     0x{APPFW_GETTER_SS_VAL:x}UL",
+        f"#define APPFW_SS_VAL_OFF        0x{APPFW_SS_VAL_OFF:x}UL",
+        f"#define APPFW_SS_SHADOW_OFF     0x{APPFW_SS_SHADOW_OFF:x}UL",
+        f"#define APPFW_GETTER_TRK_VAL    0x{APPFW_GETTER_TRK_VAL:x}UL",
+        f"#define APPFW_TRK_VAL_OFF       0x{APPFW_TRK_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_ORIENT_VAL 0x{APPFW_GETTER_ORIENT_VAL:x}UL",
+        f"#define APPFW_ORIENT_VAL_OFF    0x{APPFW_ORIENT_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_ZONE_VAL   0x{APPFW_GETTER_ZONE_VAL:x}UL",
+        f"#define APPFW_ZONE_VAL_OFF      0x{APPFW_ZONE_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_SPOTX_VAL  0x{APPFW_GETTER_SPOTX_VAL:x}UL",
+        f"#define APPFW_SPOTX_VAL_OFF     0x{APPFW_SPOTX_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_SPOTY_VAL  0x{APPFW_GETTER_SPOTY_VAL:x}UL",
+        f"#define APPFW_SPOTY_VAL_OFF     0x{APPFW_SPOTY_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_ASPECT_A   0x{APPFW_GETTER_ASPECT_A:x}UL",
+        f"#define APPFW_ASPECT_A_OFF      0x{APPFW_ASPECT_A_OFF:x}UL",
+        f"#define APPFW_GETTER_ASPECT_B   0x{APPFW_GETTER_ASPECT_B:x}UL",
+        f"#define APPFW_ASPECT_B_OFF      0x{APPFW_ASPECT_B_OFF:x}UL",
+        f"#define APPFW_GETTER_OSDW_VAL   0x{APPFW_GETTER_OSDW_VAL:x}UL",
+        f"#define APPFW_OSDW_VAL_OFF      0x{APPFW_OSDW_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_OSDH_VAL   0x{APPFW_GETTER_OSDH_VAL:x}UL",
+        f"#define APPFW_OSDH_VAL_OFF      0x{APPFW_OSDH_VAL_OFF:x}UL",
+        f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
+        f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
+        f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
+        f"#define LIBSC_ALLOC             0x{LIBSC_ALLOC:x}UL",
+        f"#define LIBSC_FREE              0x{LIBSC_FREE:x}UL",
+        f"#define LIBSC_CCACHE            0x{LIBSC_CCACHE:x}UL",
+        f"#define LIBSC_XFER              0x{LIBSC_XFER:x}UL",
         f"static const u32 AFSPOT_ALIASES[6] = {{ {', '.join(f'{a}u' for a in ALIASES)} }};",
         f"static const u32 G_DLSYM[4]        = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
-        f"static const u32 G_PROP1[4]        = {{ {fmt_u32(appfw.words(APPFW_PROP_NOTIFY1, 4))} }};",
         f"static const u32 G_DRAW_STATE_B[4] = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 4))} }};",
+        f"static const u32 G_PID_4022[6]     = {{ {fmt_u32(appfw.words(APPFW_PID_4022, 6))} }};",
+        f"static const u32 G_CETUS_SUB_ID[6] = {{ {fmt_u32(appfw.words(APPFW_CETUS_SUB_ID, 6))} }};",
+        f"static const u32 G_PRM_LOCK[6]     = {{ {fmt_u32(appfw.words(APPFW_PRM_LOCK, 6))} }};",
+        f"static const u32 G_PRM_UNLOCK[6]   = {{ {fmt_u32(appfw.words(APPFW_PRM_UNLOCK, 6))} }};",
+        f"static const u32 G_UIDIRTY_A[5]    = {{ {fmt_u32(appfw.words(APPFW_UIDIRTY_A_FN, 5))} }};",
+        f"static const u32 G_UIDIRTY_B[5]    = {{ {fmt_u32(appfw.words(APPFW_UIDIRTY_B_FN, 5))} }};",
+        f"static const u32 G_PRM_NOTIFY[2]   = {{ {fmt_u32(appfw.words(APPFW_PRM_NOTIFY, 2))} }};",
+        f"static const u32 G_SYSMODE[5]      = {{ {fmt_u32(appfw.words(APPFW_GETTER_SYSMODE, 5))} }};",
+        f"static const u32 G_REC_MASTER[5]   = {{ {fmt_u32(appfw.words(APPFW_GETTER_REC_MASTER, 5))} }};",
+        f"static const u32 G_REC_PROCAM[5]   = {{ {fmt_u32(appfw.words(APPFW_GETTER_REC_PROCAM, 5))} }};",
+        f"static const u32 G_FA_VAL[5]       = {{ {fmt_u32(appfw.words(APPFW_GETTER_FA_VAL, 5))} }};",
+        f"static const u32 G_SS_VAL[5]       = {{ {fmt_u32(appfw.words(APPFW_GETTER_SS_VAL, 5))} }};",
+        f"static const u32 G_TRK_VAL[5]      = {{ {fmt_u32(appfw.words(APPFW_GETTER_TRK_VAL, 5))} }};",
+        f"static const u32 G_ORIENT_VAL[5]   = {{ {fmt_u32(appfw.words(APPFW_GETTER_ORIENT_VAL, 5))} }};",
+        f"static const u32 G_ZONE_VAL[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_ZONE_VAL, 5))} }};",
+        f"static const u32 G_SPOTX_VAL[5]    = {{ {fmt_u32(appfw.words(APPFW_GETTER_SPOTX_VAL, 5))} }};",
+        f"static const u32 G_SPOTY_VAL[5]    = {{ {fmt_u32(appfw.words(APPFW_GETTER_SPOTY_VAL, 5))} }};",
+        f"static const u32 G_ASPECT_A[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_ASPECT_A, 5))} }};",
+        f"static const u32 G_ASPECT_B[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_ASPECT_B, 5))} }};",
+        f"static const u32 G_OSDW_VAL[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_OSDW_VAL, 5))} }};",
+        f"static const u32 G_OSDH_VAL[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_OSDH_VAL, 5))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_MKTEXT[8]       = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
         f"static const u32 G_SC_ALLOC[4]     = {{ {fmt_u32(libsc.words(LIBSC_ALLOC, 4))} }};",
@@ -1034,7 +1192,19 @@ def main():
         "cp_boot_reg": {"addr": hex(CP_AF_BOX_REG), "len": 64, "magic": hex(MAGIC)},
         "cp_slices": {nm: {"va": hex(v), "bytes": len(b)} for nm, (v, b) in slice_blobs.items()},
         "cp_hooks": {nm: hex(va) for nm, va, _ in CP_HOOKS},
-        "ap_reticle_cave": {"va": hex(RET_CAVE_VA), "bytes": len(ret_cave), "hook": hex(RET_HOOK_VA)},
+        "cp_tramp_roi_sp_relative": True,
+        "ap_reticle_cave": {"va": hex(RET_CAVE_VA), "bytes": len(ret_cave), "hook": hex(RET_HOOK_VA), "null_out_hh_guard": True},
+        "focus_area_vertical_integration": {
+            "pid_set_af_area": "0x4022",
+            "wrapper_va": hex(APPFW_PID_4022),
+            "cetus_sub_id_va": hex(APPFW_CETUS_SUB_ID),
+            "prm_focus_area": "0x0680",
+            "prm_spot_size": "0x08b4",
+            "prm_osd_w": "0x2246",
+            "prm_osd_h": "0x2247",
+            "osd_coord_scale": "640x480 native Sony (0x048c1088)",
+            "nvram_writes": 0,
+        },
         "menu": {
             "leaf_va": hex(LEAF_VA), "didx": hex(LEAF_MID), "group": LEAF_GRP, "sid": hex(LEAF_SID),
             "pb_ptrs": len(pb_ptr),
@@ -1045,6 +1215,25 @@ def main():
         "block": {"magic": hex(MAGIC), "bytes": len(block), "code_bytes": code_bytes, "sha256": blk_sha},
     }
     (STAGE_DIR / f"{DESIGN_PB}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
+    cp_doc = {
+        "design": DESIGN_CP,
+        "build": "a7c2_201",
+        "camera": "ILCE-7CM2 (a7C II Ver. 2.01)",
+        "title": "Wave 24/51A Opt-In Custom Spot AF Box XS/XL & Cinema Bars CP Hooks (sp-relative tramp_roi, 5 Guard-Free RX Slices, 0x00115840)",
+        "kind": "ram_words",
+        "artifact": "cpapp-b.bin, RAM only (0 NVRAM writes)",
+        "generated_by": "build_af_spot_custom_v1.py",
+        "mode_register": {
+            "va": f"0x{CP_AF_BOX_REG:08x}",
+            "cold_boot_value": "0x00000000",
+            "cache_line": f"0x{CP_AF_BOX_REG:08x}..0x{CP_AF_BOX_REG + 0x3f:08x}",
+        },
+        "sites": [
+            {"ram_address": hex(wa), "old": sw.hex(), "new": nw.hex()}
+            for wa, sw, nw in ram_words
+        ],
+    }
+    (STAGE_DIR / f"{DESIGN_CP}.json").write_text(json.dumps(cp_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
 
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc",

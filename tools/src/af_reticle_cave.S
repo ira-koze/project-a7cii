@@ -1,7 +1,7 @@
 /*
  * af_reticle_cave.S — Wave 24 G1: Live AP AF Reticle & Touch-Bounds Hook
  *                     (`af_spot_custom_reticle_c2_v1`, Levels 18/19/20)
- * Placed strictly inside appFw.so free dead .rela.dyn cave 0x01655f00..0x01655f7f (108 B <= 128 B).
+ * Placed strictly inside appFw.so free dead .rela.dyn cave 0x01655f00..0x01655f7f (116 B <= 128 B).
  * Strictly disjoint from evf_auto_debounce (0x01655e00..0x01655e93) and ALL 122+ existing headers!
  *
  * Hook @ 0x251c754 (`model::get_focus_area_frame_offset_osd` epilogue):
@@ -41,6 +41,7 @@ tramp_af_reticle:
     b.hi    .Ldone
     ldr     x17, [x29, #0x78]       /* int *out_halfW */
     cbz     x17, .Ldone
+    cbz     x1, .Ldone              /* guard NULL out_halfH* before any store! */
     ldr     w15, [x16, #0x1c]       /* osd_half_w */
     str     w15, [x17]
     ldr     w15, [x16, #0x20]       /* osd_half_h */

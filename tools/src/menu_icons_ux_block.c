@@ -768,7 +768,7 @@ static int  deck_read_clean(u32 *m) { return host_deck_read_clean(m); }
 static int  deck_set_clean(u32 m, u32 ct) { return host_deck_set_clean(m, ct); }
 #endif
 
-/* Activate 43-icon Cinema Lab catalog by default (Row 2) on first open/lookup,
+/* Activate 48-icon Cinema Lab catalog by default (Row 2) on first open/lookup,
  * while strictly respecting an explicit Row 0 "Off" commit! */
 static void uxer_ensure_natv_magic(volatile struct uxer_data *d) {
     if (__atomic_load_n(&d->natv.magic, __ATOMIC_ACQUIRE) == 0u) {
@@ -1401,7 +1401,7 @@ void uxer_set(u32 raw) {
  * 8 Clean Deterministic Daily Ergonomics Profiles (Row 0 strictly plain "Off"):
  *   0: Off                 -> 0 features, zero runtime hook overhead
  *   1: All UX Pro          -> Icons + Playback Film Badge + 2x ISO Auto-ISO + Dual Hist+Level (Auto Pair)
- *   2: Cinema Menu Icons   -> Curated 70x60 Sony UXC icons across all 42 Cinema Lab items
+ *   2: Cinema Menu Icons   -> Curated 70x60 Sony UXC icons across all 47 Cinema Lab items
  *   3: Playback Film Badge -> Active Film Roll stock badge + 14x12 35mm canister icon in Playback
  *   4: 2x ISO -> Auto-ISO  -> 350 ms double-tap ISO button volatile Auto-ISO <-> Manual toggle
  *   5: Dual Hist + Level   -> Auto-Pair 2-Axis Level on DISP=Hist & 128-bin HW Hist on DISP=Level
@@ -1439,7 +1439,7 @@ u32 uxer_commit(u32 alias) {
         m   = UXER_F_ICONS;
         dm  = UXER_DUAL_OFF;
         acc = UX_ACCENT_TEAL;
-        msg = "CINEMA MENU ICONS * 43 ON";
+        msg = "CINEMA MENU ICONS * 48 ON";
     } else if (row == 3u) {
         m   = UXER_F_PB_BADGE;
         dm  = UXER_DUAL_OFF;

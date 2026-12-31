@@ -93,9 +93,16 @@
       [
         "lm",
         10,
+        "0x1655f70",
+        4,
+        "7261b61b46477c51ae82897222fc2c9ff7a6da98b16661834dea7c634bc38ae2"
+      ],
+      [
+        "lm",
+        11,
         "0x251c754",
         4,
-        "476e9832a809d27e777e430205bb11e38a3456459753b5d53952150e3e285f55"
+        "828aefa3d9553d3b9730b3dccc9513e26d836a0a1f125cda62c4e58ad413bdc9"
       ]
     ],
     "section_counts": {
@@ -105,7 +112,7 @@
       },
       "libmpr": {
         "guards": 3,
-        "sites": 8
+        "sites": 9
       },
       "data_segment": null
     }
@@ -7606,6 +7613,26 @@
       [
         "0x51e0240",
         "d9e1bb90bf0445931aef53df9c52bccf7572ffe045db7e45b2cb451b4803d559"
+      ],
+      [
+        "0x51e0258",
+        "6980e570bd8b5bbc4aaccb4cfef136f629ef68556ec5a30d569750d35b2bb976"
+      ],
+      [
+        "0x51e0270",
+        "19b04ec0ba1be30fe5b0b254cdc64f503c7d4c85a44acf7492d81d314f8a0688"
+      ],
+      [
+        "0x51e0288",
+        "8170e981b96e01e9108d226a4e8eb7e5a79af70475f9cdcb750874436f38bfa6"
+      ],
+      [
+        "0x51e02a0",
+        "36df92ba3cfc3d51736b7c556664f67ca681b1baa8a8a7b96af196bd92d797c5"
+      ],
+      [
+        "0x51e02b8",
+        "3345cb2fddcd99340ae325bcd0f9192d6eb1a2a4ec595eeb6e00f9f17fbfbf7e"
       ],
       [
         "0x51e0478",

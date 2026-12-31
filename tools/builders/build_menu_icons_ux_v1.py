@@ -174,7 +174,7 @@ LIBOBJ_INFRA_INST_PTR    = 0x002EB6F8
 LIBOBJ_INFRA_FINDIDX     = 0x000CE77C
 LIBOBJ_INFRA_GETCACHE    = 0x000CE7D0
 
-# All 43 Curated Ver. 2.01 70x60 UXC Icons: (didx, exact Ver. 2.01 MID from 0x03DF5D38, icon_id, name)
+# All 48 Curated Ver. 2.01 70x60 UXC Icons: (didx, exact Ver. 2.01 MID from 0x03DF5D38, icon_id, name)
 # Matches k_uxer_cinema_icons in menu_icons_ux_core.h 1-to-1 (verified at build time!)
 CURATED_ICONS = [
     (0x008, 0x008, 0x0200275A, "Cinema Lab Container"),
@@ -220,6 +220,11 @@ CURATED_ICONS = [
     (0x175, 0x172, 0x02002546, "Ultra HDR Gain Map"),
     (0x2A6, 0x29A, 0x02000DE7, "IBIS Stability Assist"),
     (0x172, 0x16F, 0x0200483A, "Camera Arcade"),
+    (0x164, 0x163, 0x0200194E, "Rolling Shutter Lab"),
+    (0x45E, 0x451, 0x020048BF, "USB-C SSD Recording"),
+    (0x133, 0x132, 0x02003B43, "Split LUT Compare"),
+    (0x0C0, 0x0BF, 0x020047BA, "Video Pre-Record"),
+    (0x0B1, 0x0B0, 0x02004AE8, "Step Crop Teleconv."),
 ]
 
 # Reserved sibling Wave 31/32/33 leaves (strictly disjoint!)
@@ -665,7 +670,7 @@ static int pb_make_block(void) {
         puts_("  !! mmap code_mem failed\n");
         return 0;
     }
-    /* Default-ON: activate 43-icon Cinema Lab catalog immediately upon L37 apply (Row 2)! */
+    /* Default-ON: activate 48-icon Cinema Lab catalog immediately upon L37 apply (Row 2)! */
     *(volatile u32 *)((u8 *)data_p + 0x0CULL) = 2u; /* last = Row 2 (Cinema Menu Icons) */
     *(volatile u32 *)((u8 *)data_p + 0x20ULL) = 1u; /* feature_mask = UXER_F_ICONS */
     *(volatile u32 *)((u8 *)data_p + 0x64ULL)  = 1u;          /* defaults_applied = 1 */
@@ -1114,7 +1119,7 @@ def audit_clean_and_zero_nvram(txt: str, label: str):
 
 
 def verify_uxc_icons_and_tab0_g03():
-    # 1. Verify all 43 curated Cinema Lab icons exist in Ver. 2.01 UXC catalogs at exact 70x60 flg=0xC0000000
+    # 1. Verify all 48 curated Cinema Lab icons exist in Ver. 2.01 UXC catalogs at exact 70x60 flg=0xC0000000
     img_ids = {}
     for fn in ("image_00_32_IPSX.uxc", "image_01_32_IPSX.uxc", "image_02_32_IPSX.uxc"):
         b = (UXC_DIR / fn).read_bytes()
@@ -1161,7 +1166,8 @@ def verify_uxc_icons_and_tab0_g03():
     assert tbl_m, "Could not parse k_uxer_cinema_icons in menu_icons_ux_core.h"
     core_pairs = [(int(a, 16), int(b, 16)) for a, b in re.findall(r"\{\s*(0x[0-9a-fA-F]+)u,\s*0u,\s*(0x[0-9a-fA-F]+)u\s*\}", tbl_m.group(1))]
     assert core_pairs == [(m, ic) for _, m, ic, _ in CURATED_ICONS], "k_uxer_cinema_icons out of sync with CURATED_ICONS!"
-    print(f"  UXC Icon Catalog + Ver. 2.01 MID Proof PASSED: {len(CURATED_ICONS)}/43 verified 70x60 flg=0xC0000000 & 0x03DF5D38 MIDs (0 stock en9=1 collisions, out of {len(img_ids):,} UXC assets)!")
+    assert len({ic for _, _, ic, _ in CURATED_ICONS}) == len(CURATED_ICONS), "Duplicate icon_id in CURATED_ICONS!"
+    print(f"  UXC Icon Catalog + Ver. 2.01 MID Proof PASSED: {len(CURATED_ICONS)}/48 distinct verified 70x60 flg=0xC0000000 & 0x03DF5D38 MIDs (0 stock en9=1 collisions, out of {len(img_ids):,} UXC assets)!")
 
     # 2. Verify Tab 0 G03 @ 0x051E0180 (for integrator-v33): all-zero, in PT_GNU_RELRO, 0 .rela.dyn, gid=66 unused!
     assert appfw.u32(TAB0_NGROUPS_VA) == 1, "Stock Tab 0 ngroups != 1"

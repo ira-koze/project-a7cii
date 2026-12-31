@@ -73,6 +73,15 @@ typedef int64_t            sc_i64;
 #define SCRP_SAFE_Y_MIN           42u  /* 0 px on Sony top status bar y < 42 */
 #define SCRP_SAFE_Y_MAX           431u /* 0 px on Sony bottom exposure bar y >= 432! */
 
+/* Zero-Conflict Read-Only Physical C2/Delete Long-Hold Live Cycle Constants
+ *   - 600 ms continuous hold in Stills LiveView ONLY -> 0 overlap with menu_icons_ux 350 ms double-tap,
+ *     0 overlap with Playback Delete (sm==4), 0 overlap with xpan_stills / stills_fx! */
+#define SCRP_PHY_KEY_DELETE       0x000001F8u /* Physical C2 / Delete button on a7C II */
+#define SCRP_PHY_KEY_CUSTOM2      0x000070E7u /* Logical Custom 2 alias */
+#define SCRP_KEY_HOLD_MS          600u
+#define SCRP_KEY_COOLDOWN_MS      350u
+#define SCRP_TOAST_MS             2500u       /* Crisp 2.5 s UXMB toast on switch/save */
+
 /* Linux AArch64 openat O_DIRECTORY constant (NEVER x86_64 0x10000 = O_DIRECT!) */
 #define SCRP_AARCH64_O_DIRECTORY  0x4000u
 
@@ -151,6 +160,14 @@ typedef struct {
     sc_u64 last_jpg_sz;
 } scrp_size_barrier_t;
 
+/* Non-intrusive 1-press C2/Delete long-hold live cycle FSM (1.4x <-> 2.0x in Stills LiveView) */
+typedef struct {
+    sc_u32 held;
+    sc_u32 fired;
+    sc_u64 press_ms;
+    sc_u64 last_fire_ms;
+} scrp_key_cycle_fsm_t;
+
 /* 8 KB anonymous RW volatile control page (H.data)
  * First 20 u32 words (0x00..0x4f) are printed by Level 36 diagnostics! */
 struct scrp_data {
@@ -200,6 +217,9 @@ struct scrp_data {
     sc_u32 active_is_fsys;
     sc_u32 fsys_drive_ch;
     sc_u32 natv_present;
+    sc_u32 key_cycles;        /* telemetry: live physical C2-hold 1.4x <-> 2.0x cycles */
+    sc_u32 sd_poll_div;       /* throttles SD Fsys scan to every 3rd 50 ms tick (~150 ms) */
+    scrp_key_cycle_fsm_t key_fsm;
 
     sc_u64 libobj_base;
     sc_u64 ops_ptr;
@@ -419,6 +439,78 @@ static inline int scrp_calc_crop_dims(sc_u32 src_w, sc_u32 src_h, sc_u32 mode,
     if (out_mcu_x0) *out_mcu_x0 = mx0;
     if (out_mcu_y0) *out_mcu_y0 = my0;
     return 1;
+}
+
+/* Format concise Leica Q3 / RX1R III in-frame top-right optical tag: "49MM" / "70MM" / "1.4X" / "2.0X" */
+static inline sc_u32 scrp_format_frame_tag(char dst[12], sc_u32 mode, sc_u32 focal_mm) {
+    dst[0] = '\0';
+    if (mode != (sc_u32)SCRP_MODE_14X && mode != (sc_u32)SCRP_MODE_20X) return 0u;
+    sc_u32 p = 0u;
+    if (focal_mm >= 4u && focal_mm <= 2000u) {
+        sc_u32 eq = scrp_calc_equiv_focal_mm(focal_mm, mode);
+        p = sc_append_u32(dst, p, 12u, eq);
+        p = sc_append_str(dst, p, 12u, "MM");
+    } else {
+        p = sc_append_str(dst, p, 12u, (mode == (sc_u32)SCRP_MODE_14X) ? "1.4X" : "2.0X");
+    }
+    return p;
+}
+
+/* Toggle between armed crop steps (1.4x <-> 2.0x) */
+static inline sc_u32 scrp_cycle_next_mode(sc_u32 mode) {
+    return (mode == (sc_u32)SCRP_MODE_14X) ? (sc_u32)SCRP_MODE_20X : (sc_u32)SCRP_MODE_14X;
+}
+
+static inline void scrp_key_cycle_reset(scrp_key_cycle_fsm_t *f) {
+    if (!f) return;
+    f->held  = 0u;
+    f->fired = 0u;
+    f->press_ms = 0ULL;
+}
+
+/* Read-only InfraInput binary-search key probe (0 writes, 0 exclusive grab) */
+static inline int scrp_infra_key_held_ro(sc_u64 cfg_tbl, sc_u32 n_keys, sc_u64 cache_tbl, sc_u32 key_code) {
+    if (cfg_tbl < 0x10000ULL || cache_tbl < 0x10000ULL || n_keys == 0u || n_keys > 2048u) return 0;
+    sc_i32 lo = 0, hi = (sc_i32)n_keys - 1;
+    while (lo <= hi) {
+        sc_i32 mid = lo + ((hi - lo) >> 1);
+        sc_u32 kc = *(const volatile sc_u32 *)(cfg_tbl + (sc_u64)(sc_u32)mid * 0x30ULL + 0x08ULL);
+        if (kc == key_code) {
+            sc_u32 st = *(const volatile sc_u32 *)(cache_tbl + (sc_u64)(sc_u32)mid * 0x2CULL + 0x08ULL);
+            return (((st + 0x80000004u) > 3u) && st == 1u) ? 1 : 0;
+        }
+        if (kc < key_code) lo = mid + 1;
+        else               hi = mid - 1;
+    }
+    return 0;
+}
+
+/* Step 600 ms continuous-hold live cycle FSM:
+ *   - 0 overlap with menu_icons_ux 350 ms double-tap (requires 2 edges, never holds 600 ms)
+ *   - One-shot per hold (must release before cycling again)
+ *   - Strictly resets whenever eligible == 0 (Playback, Menu, REC, xpan_stills, NATV modal card) */
+static inline sc_u32 scrp_key_cycle_step(scrp_key_cycle_fsm_t *f, sc_u32 eligible,
+                                         sc_u32 key_down, sc_u64 now_ms) {
+    if (!f) return 0u;
+    if (!eligible || !key_down) {
+        f->held  = 0u;
+        f->fired = 0u;
+        return 0u;
+    }
+    if (!f->held) {
+        f->held     = 1u;
+        f->fired    = 0u;
+        f->press_ms = now_ms;
+        return 0u;
+    }
+    if (f->fired) return 0u;
+    if (now_ms >= f->press_ms + (sc_u64)SCRP_KEY_HOLD_MS &&
+        (f->last_fire_ms == 0ULL || now_ms >= f->last_fire_ms + (sc_u64)SCRP_KEY_COOLDOWN_MS)) {
+        f->fired        = 1u;
+        f->last_fire_ms = now_ms;
+        return 1u;
+    }
+    return 0u;
 }
 
 /* Format NATV corner pill text (<= 19 chars): e.g. "1.4X * 49MM" / "2.0X * 70MM" / "1.4X CROP" */
@@ -844,43 +936,43 @@ static inline sc_u32 scrp_draw_frameline_offbitmap(void *dst_virt, sc_u32 bmp_w,
         }
     }
 
-    if (draw_corner_tag && fr.ry0 >= fr.safe_y0 + 14u) {
-        char tag[20];
-        sc_u32 nch = scrp_format_pill_text(tag, mode, focal_mm);
+    /* Leica Q3 / RX1R III minimal optical tag (`49MM` / `70MM` / `1.4X` / `2.0X`)
+     * nestled neatly INSIDE the top-right corner of the crop rectangle itself (0 bulky pills!). */
+    if (draw_corner_tag) {
+        char tag[12];
+        sc_u32 nch = scrp_format_frame_tag(tag, mode, focal_mm);
         if (nch > 0u) {
             sc_u32 sc = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
-            sc_u32 pw = (nch * 6u + 6u) * sc;
-            sc_u32 ph = 11u * sc;
-            sc_u32 px0 = fr.rx0;
-            sc_u32 py0 = (fr.ry0 >= ph + 3u) ? (fr.ry0 - ph - 3u) : fr.safe_y0;
-            if (py0 < fr.safe_y0) py0 = fr.safe_y0;
-            if (py0 + ph - 1u <= fr.safe_y1 && px0 + pw <= bmp_w) {
-                for (sc_u32 py = 0u; py < ph; py++) {
-                    for (sc_u32 px = 0u; px < pw; px++) {
-                        int bd = (py == 0u || py + 1u == ph || px == 0u || px + 1u == pw);
-                        scrp_plot_px_under(dst_virt, bmp_w, bmp_h, rowpx, fmt,
-                                           px0 + px, py0 + py, fr.safe_y0, fr.safe_y1,
-                                           bd ? c_gold : 0x112Du);
-                    }
-                }
-                sc_u32 tx = px0 + 3u * sc, ty = py0 + 2u * sc;
-                for (sc_u32 i = 0u; i < nch; i++) {
-                    sc_u8 g[7];
-                    scrp_glyph_5x7(tag[i], g);
-                    for (sc_u32 r = 0u; r < 7u; r++) {
-                        for (sc_u32 c = 0u; c < 5u; c++) {
-                            if ((g[r] >> (4u - c)) & 1u) {
-                                for (sc_u32 sy = 0u; sy < sc; sy++) {
-                                    for (sc_u32 sx = 0u; sx < sc; sx++) {
-                                        scrp_plot_px_under(dst_virt, bmp_w, bmp_h, rowpx, fmt,
-                                                           tx + c * sc + sx, ty + r * sc + sy,
-                                                           fr.safe_y0, fr.safe_y1, c_frame);
+            sc_u32 tw = (nch * 6u - 1u) * sc;
+            sc_u32 th = 7u * sc;
+            sc_u32 pad = 5u * sc;
+            if (fr.box_w > tw + pad * 2u + 4u && fr.box_h > th + pad * 2u + 4u) {
+                sc_u32 tx = fr.rx1 - tw - pad;
+                sc_u32 ty = fr.ry0 + pad;
+                if (tx > fr.rx0 + 2u && ty > fr.ry0 && ty + th + sc < fr.ry1) {
+                    for (sc_u32 pass = 0u; pass < 2u; pass++) {
+                        sc_u32 off = (pass == 0u) ? 0u : sc;
+                        sc_u16 col = (pass == 0u) ? c_frame : c_edge;
+                        sc_u32 gx = tx;
+                        for (sc_u32 i = 0u; i < nch; i++) {
+                            sc_u8 g[7];
+                            scrp_glyph_5x7(tag[i], g);
+                            for (sc_u32 r = 0u; r < 7u; r++) {
+                                for (sc_u32 c = 0u; c < 5u; c++) {
+                                    if ((g[r] >> (4u - c)) & 1u) {
+                                        for (sc_u32 sy = 0u; sy < sc; sy++) {
+                                            for (sc_u32 sx = 0u; sx < sc; sx++) {
+                                                scrp_plot_px_under(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                                                   gx + c * sc + sx + off, ty + r * sc + sy + off,
+                                                                   fr.safe_y0, fr.safe_y1, col);
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            gx += 6u * sc;
                         }
                     }
-                    tx += 6u * sc;
                 }
             }
         }

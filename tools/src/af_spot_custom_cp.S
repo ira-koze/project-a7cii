@@ -54,20 +54,26 @@ tramp_clamp_h:
 .balign 2
 .global tramp_roi
 .thumb_func
-/* Hook 1 @ 0x003a26f6 (replaces `ldrb.w r0, [r6, #0x7e]`): updates all 6 ROI planes + Plane 6 copy */
+/* Hook 1 @ 0x003a26f6 (replaces `ldrb.w r0, [r6, #0x7e]`): updates all 6 ROI planes + Plane 6 copy.
+ * P0 real-silicon crash fix (Wave 51A): compute &plane[0] strictly from sp (`sp_caller + 0x9c`) and
+ * preserve caller r5 untouched! On live Spot/Tracking Path A (0x003a22c4: `ldrsh.w r5, [fp, #0x12]`),
+ * incoming r5 is a small 16-bit pixel integer (~16..48), NOT a pointer; dereferencing r5 caused an
+ * instant ARMv7-R Data Abort. `sp` is invariant across all 6 paths into 0x003a26f6 (`sl = sp + 0x18`,
+ * `sb = sl + 0x84 = sp + 0x9c = &plane[0]`). Net size = 52 B exact (0 B growth inside Slice B!). */
 tramp_roi:
-    push    {r1, r2, r3, lr}
+    push    {r1, r2, r3, r5, lr} /* sp_caller = sp + 0x14 (5 regs = 20 B) */
     bl      afbx_chk
     bne     .Lroi_done
+    add     r5, sp, #0xb0       /* 2 B Thumb-1: sp + 0x14 + 0x9c = sp_caller + 0x9c = &plane[0] */
     ldrh    r1, [r2, #4]        /* box_w */
     ldrh    r3, [r2, #6]        /* box_h */
     str     r1, [r5, #0]        /* Plane 0 primary W */
     str     r3, [r5, #4]        /* Plane 0 primary H */
     str     r1, [r5, #0x10]     /* Plane 0 copy W */
     str     r3, [r5, #0x14]     /* Plane 0 copy H */
-    add.w   r0, r5, #0x140      /* r0 = &plane[5] */
-    str     r1, [r0, #0x40]     /* Plane 6 copy W (r5 + 0x180 = sp + 0x21c) */
-    str     r3, [r0, #0x44]     /* Plane 6 copy H (r5 + 0x184 = sp + 0x220) */
+    add     r0, sp, #0x1f0      /* 2 B Thumb-1: sp + 0x14 + 0x1dc = &plane[5] (&plane[0] + 0x140) */
+    str     r1, [r0, #0x40]     /* Plane 6 copy W (sp_caller + 0x21c) */
+    str     r3, [r0, #0x44]     /* Plane 6 copy H (sp_caller + 0x220) */
     ldrh    r1, [r2, #8]        /* sat_w */
     ldrh    r3, [r2, #10]       /* sat_h */
 .Lroi_lp:
@@ -80,7 +86,7 @@ tramp_roi:
     bne     .Lroi_lp
 .Lroi_done:
     ldrb.w  r0, [r6, #0x7e]     /* stock 0x003a26f6 */
-    pop     {r1, r2, r3, pc}    /* 16-bit Thumb pop+return! */
+    pop     {r1, r2, r3, r5, pc} /* 16-bit Thumb pop+return; restores caller r5 untouched! */
 
 .global tramp_track_wh
 .thumb_func

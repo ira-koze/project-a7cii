@@ -359,6 +359,11 @@ static int run_real_aarch64_cave_exec_test(void) {
     CHECK(fn_icon((void *)0x1234, 0x0415u) != 0x02000F8Du);
     CHECK(fn_icon((void *)0x1234, 0x016Eu) == 0x02002607u); /* Menu Icons & UX (mid=0x016E) */
     CHECK(fn_icon((void *)0x1234, 0x016Fu) == 0x0200483Au); /* Camera Arcade (mid=0x016F) */
+    CHECK(fn_icon((void *)0x1234, 0x0163u) == 0x0200194Eu); /* Rolling Shutter Lab (mid=0x0163) */
+    CHECK(fn_icon((void *)0x1234, 0x0451u) == 0x020048BFu); /* USB-C SSD Recording (mid=0x0451) */
+    CHECK(fn_icon((void *)0x1234, 0x0132u) == 0x02003B43u); /* Split LUT Compare (mid=0x0132) */
+    CHECK(fn_icon((void *)0x1234, 0x00BFu) == 0x020047BAu); /* Video Pre-Record (mid=0x00BF) */
+    CHECK(fn_icon((void *)0x1234, 0x00B0u) == 0x02004AE8u); /* Step Crop Teleconv. (mid=0x00B0) */
     /* 1b. Explicit Row 0 Off -> real cave falls straight through to stock stub (0x570C0001) */
     uxer_commit(UXER_ALIASES[0]); /* Off */
     CHECK(fn_icon((void *)0x1234, 0x009Au) == 0x570C0001u);
@@ -477,12 +482,17 @@ int main(void) {
     CHECK(uxer_get() == 1u);
     CHECK(g_mock_toasts == 1u && g_mock_toast_prio == UX_PRIO_ACTION && g_mock_redraws == 1u);
 
-    /* 2. Bespoke Cinema Lab Icon Mapper (all 43 curated 70x60 icons keyed by exact Ver. 2.01 MID!) */
-    CHECK(UXER_N_ICON_ENTRIES == 43u);
+    /* 2. Bespoke Cinema Lab Icon Mapper (all 48 curated 70x60 icons keyed by exact Ver. 2.01 MID!) */
+    CHECK(UXER_N_ICON_ENTRIES == 48u);
     CHECK(uxer_hook_get_item_icon(0x0415u) == 0x020023A3u); /* Cinema Scopes (didx=0x0422 -> mid=0x0415: Scope Curve) */
     CHECK(uxer_hook_get_item_icon(0x0415u) != 0x02000F8Du); /* Never Zebra 3-diagonal-lines box! */
     CHECK(uxer_hook_get_item_icon(0x0297u) == 0x02002F80u); /* Bad-Pixel DDX (didx=0x02A3 -> mid=0x0297) */
     CHECK(uxer_hook_get_item_icon(0x016Fu) == 0x0200483Au); /* Camera Arcade (didx=0x0172 -> mid=0x016F) */
+    CHECK(uxer_hook_get_item_icon(0x0163u) == 0x0200194Eu); /* Rolling Shutter Lab (didx=0x0164 -> mid=0x0163) */
+    CHECK(uxer_hook_get_item_icon(0x0451u) == 0x020048BFu); /* USB-C SSD Recording (didx=0x045E -> mid=0x0451) */
+    CHECK(uxer_hook_get_item_icon(0x0132u) == 0x02003B43u); /* Split LUT Compare (didx=0x0133 -> mid=0x0132) */
+    CHECK(uxer_hook_get_item_icon(0x00BFu) == 0x020047BAu); /* Video Pre-Record (didx=0x00C0 -> mid=0x00BF) */
+    CHECK(uxer_hook_get_item_icon(0x00B0u) == 0x02004AE8u); /* Step Crop Teleconv. (didx=0x00B1 -> mid=0x00B0) */
     for (u32 i = 0u; i < UXER_N_ICON_ENTRIES; i++) {
         u32 m = k_uxer_cinema_icons[i].mid;
         u32 exp = k_uxer_cinema_icons[i].icon_id;

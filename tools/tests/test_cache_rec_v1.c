@@ -596,7 +596,63 @@ static void test_platform_and_callbacks(void) {
     crec_format_natv_pill(pill, CREC_ROW_10S, CREC_PHASE_ROLLING, CREC_FRAMES_10S);
     CHK(strcmp(pill, "PRE-REC 10.0S") == 0 && strlen(pill) <= 19u, "NATV pill 10.0S format");
 
-    /* Menu Callbacks + NATV_SRC=62 + UXMB Toast + L38 Put-Back (mmap_live == 0!) */
+    /* Cinema Line Minimal Top-Bar `PRE` Indicator (safe zone y=42..431, Porter-Duff UNDER, flashing amber save dot!) */
+    {
+        char badge[8];
+        CHK(crec_format_pre_badge(badge, CREC_ROW_3S,  CREC_PHASE_ROLLING)   == 6u && strcmp(badge, "PRE 3S")  == 0, "PRE 3S badge");
+        CHK(crec_format_pre_badge(badge, CREC_ROW_5S,  CREC_PHASE_ROLLING)   == 6u && strcmp(badge, "PRE 5S")  == 0, "PRE 5S badge");
+        CHK(crec_format_pre_badge(badge, CREC_ROW_10S, CREC_PHASE_ROLLING)   == 7u && strcmp(badge, "PRE 10S") == 0, "PRE 10S badge");
+        CHK(crec_format_pre_badge(badge, CREC_ROW_5S,  CREC_PHASE_FLUSHING)  == 3u && strcmp(badge, "PRE")     == 0, "PRE flushing badge");
+        CHK(crec_format_pre_badge(badge, CREC_ROW_5S,  CREC_PHASE_REC_YIELD) == 3u && strcmp(badge, "PRE")     == 0, "PRE rec-yield badge");
+        CHK(crec_format_pre_badge(badge, CREC_ROW_OFF, CREC_PHASE_IDLE)      == 0u, "PRE off badge empty");
+
+        static crec_u16 fb16[640u * 480u];
+        static crec_u32 fb32[1024u * 768u];
+        memset(fb16, 0, sizeof(fb16));
+        /* Opaque Sony HUD sentinel inside indicator area & bottom-bar sentinels */
+        fb16[47u * 640u + 20u]  = 0xF00Fu;
+        fb16[432u * 640u + 50u] = 0x123Fu;
+        fb16[470u * 640u + 50u] = 0x456Fu;
+        CHK(crec_draw_pre_indicator_offbitmap(fb16, 640u, 480u, 640u, 1u,
+                                              CREC_ROW_5S, CREC_PHASE_ROLLING,
+                                              CREC_FRAMES_5S, CREC_FRAMES_5S, 1u) == 1u, "draw PRE 5S RGBA4444");
+        /* 0 px touched outside safe zone y=[42..431]! */
+        crec_u32 bad_out = 0u;
+        for (crec_u32 y = 0u; y < 42u; y++)
+            for (crec_u32 x = 0u; x < 640u; x++) if (fb16[y * 640u + x] != 0u) bad_out++;
+        for (crec_u32 y = 432u; y < 480u; y++)
+            for (crec_u32 x = 0u; x < 640u; x++) {
+                crec_u16 exp = (y == 432u && x == 50u) ? 0x123Fu : ((y == 470u && x == 50u) ? 0x456Fu : 0u);
+                if (fb16[y * 640u + x] != exp) bad_out++;
+            }
+        CHK(bad_out == 0u, "PRE indicator 0 px overlap on top bar y<42 & bottom bar y>=432");
+        CHK(fb16[47u * 640u + 20u] == 0xF00Fu, "PRE indicator Porter-Duff UNDER preserves opaque Sony HUD");
+        CHK(fb16[48u * 640u + 14u] == 0x3EDFu, "PRE 5S ready dot is Cinema teal");
+
+        /* Verify flashing amber dot while saving (CREC_PHASE_FLUSHING flash_on=1 vs flash_on=0) */
+        memset(fb16, 0, sizeof(fb16));
+        CHK(crec_draw_pre_indicator_offbitmap(fb16, 640u, 480u, 640u, 1u,
+                                              CREC_ROW_5S, CREC_PHASE_FLUSHING, 120u, 120u, 1u) == 1u, "draw PRE saving flash=1");
+        crec_u16 dot_on = fb16[48u * 640u + 14u];
+        memset(fb16, 0, sizeof(fb16));
+        CHK(crec_draw_pre_indicator_offbitmap(fb16, 640u, 480u, 640u, 1u,
+                                              CREC_ROW_5S, CREC_PHASE_FLUSHING, 120u, 120u, 0u) == 1u, "draw PRE saving flash=0");
+        crec_u16 dot_off = fb16[48u * 640u + 14u];
+        CHK(dot_on == 0xFA2Fu && dot_off == 0x420Fu && dot_on != dot_off, "PRE saving flashing amber dot toggles cleanly");
+
+        /* Verify EVF 1024x768 ABGR8888 (fmt == 2) stays strictly inside scaled safe zone [68..689] */
+        memset(fb32, 0, sizeof(fb32));
+        CHK(crec_draw_pre_indicator_offbitmap(fb32, 1024u, 768u, 1024u, 2u,
+                                              CREC_ROW_10S, CREC_PHASE_ROLLING, 240u, 240u, 1u) == 1u, "draw PRE 10S EVF ABGR8888");
+        crec_u32 evf_bad = 0u;
+        for (crec_u32 y = 0u; y < 68u; y++)
+            for (crec_u32 x = 0u; x < 1024u; x++) if (fb32[y * 1024u + x] != 0u) evf_bad++;
+        for (crec_u32 y = 690u; y < 768u; y++)
+            for (crec_u32 x = 0u; x < 1024u; x++) if (fb32[y * 1024u + x] != 0u) evf_bad++;
+        CHK(evf_bad == 0u, "PRE EVF indicator 0 px outside safe zone");
+    }
+
+    /* Menu Callbacks + Zero Bulky NATV Pill + 2.8s UXMB Toast + Dynamic Ops + L38 Put-Back (mmap_live == 0!) */
     memset(&g_crec_host_data, 0, sizeof(g_crec_host_data));
     memset(&g_crec_host_natv_bus, 0, sizeof(g_crec_host_natv_bus));
     memset(&g_crec_host_ux_bus, 0, sizeof(g_crec_host_ux_bus));
@@ -607,24 +663,27 @@ static void test_platform_and_callbacks(void) {
     CHK(crec_set(CREC_ROW_5S) == 1u && crec_get() == CREC_ROW_5S, "crec_set() stages row 2");
     CHK(crec_commit(CREC_ALIASES[CREC_ROW_5S]) == 1u, "crec_commit(5s) succeeds");
     CHK(g_crec_host_data.mode == CREC_ROW_5S && g_crec_host_data.peer.ring_target == CREC_FRAMES_5S, "5s armed");
-    CHK(g_crec_host_natv_bus.pills[0].seq > 0u &&
-        g_crec_host_natv_bus.pills[0].src_id == CREC_NATV_SRC_ID, "NATV_SRC=62 pill published");
+    CHK(g_crec_host_data.ops_hooked == 1u, "dynamic libObj ops hooked for native PRE indicator");
+    CHK(g_crec_host_natv_bus.pills[0].seq == 0u, "NO bulky floating NATV corner pill published!");
     CHK(g_crec_host_ux_bus.write_seq > 0u &&
-        strcmp(g_crec_host_ux_bus.slots[0].text, "PRE-REC ARMED * 5S ROLLING") == 0, "UXMB 5s armed toast");
+        g_crec_host_ux_bus.slots[0].dur_ms == CREC_TOAST_MS &&
+        strcmp(g_crec_host_ux_bus.slots[0].text, "PRE-REC ARMED * 5S ROLLING") == 0, "UXMB 2.8s 5s armed toast");
 
-    /* Row 4 Save Now & Row 5 Self-Test flags */
+    /* Row 4 Save Now & Row 5 Self-Test flags stay 100% intact! */
     CHK(crec_commit(CREC_ALIASES[CREC_ROW_SAVE_NOW]) == 1u && g_crec_host_data.save_now_req == 1u, "Row 4 Save Now");
     CHK(crec_commit(CREC_ALIASES[CREC_ROW_SELFTEST]) == 1u && g_crec_host_data.selftest_req == 1u, "Row 5 Self-Test");
+    CHK(g_crec_host_natv_bus.pills[0].seq == 0u, "Row 5 Self-Test publishes NO bulky NATV corner pill");
 
-    /* Simulate live scratch then invoke L38 crec_putback() -> verify mmap_live == 0 & NATV cleared! */
+    /* Simulate live scratch then invoke L38 crec_putback() -> verify mmap_live == 0 & ops detached! */
     g_crec_host_data.mmap_live = 1u;
     g_crec_host_data.peer.mmap_live = 1u;
     g_crec_host_data.worker_state = CREC_WORKER_STOPPED;
     CHK(crec_putback() == 0u, "crec_putback() returns 0");
     CHK(g_crec_host_data.mode == CREC_ROW_OFF && g_crec_host_data.shutdown == 1u &&
-        g_crec_host_data.mmap_live == 0u && g_crec_host_data.peer.mmap_live == 0u,
-        "crec_putback() drains & clears mmap_live == 0");
-    CHK(g_crec_host_natv_bus.pills[0].seq == 0u, "crec_putback() clears NATV pill");
+        g_crec_host_data.mmap_live == 0u && g_crec_host_data.peer.mmap_live == 0u &&
+        g_crec_host_data.ops_hooked == 0u,
+        "crec_putback() drains, detaches ops & clears mmap_live == 0");
+    CHK(g_crec_host_natv_bus.pills[0].seq == 0u, "crec_putback() keeps NATV cleared");
 }
 
 int main(int argc, char **argv) {

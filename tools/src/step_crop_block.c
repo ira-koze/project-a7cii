@@ -86,6 +86,7 @@ typedef int   (*fsys_remove_t)(const char *path);
 #define SC_NR_PWRITE64    68L
 #define SC_NR_FSYNC       82L
 #define SC_NR_NANOSLEEP   101L
+#define SC_NR_CLOCK_GETTIME 113L
 #define SC_NR_SETSCHED    119L
 #define SC_NR_MUNMAP      215L
 #define SC_NR_MMAP        222L
@@ -135,6 +136,13 @@ static void scrp_sleep_ms(u32 ms) {
     ts.nsec = (i64)((ms % 1000u) * 1000000u);
     (void)sc_sys(SC_NR_NANOSLEEP, (i64)&ts, 0, 0, 0, 0, 0);
 }
+
+static u64 scrp_mono_ms(void) {
+    struct { i64 sec; i64 nsec; } ts;
+    ts.sec = 0; ts.nsec = 0;
+    if (sc_sys(SC_NR_CLOCK_GETTIME, 1 /* CLOCK_MONOTONIC */, (i64)&ts, 0, 0, 0, 0) != 0) return 0ULL;
+    return (u64)ts.sec * 1000ULL + (u64)(ts.nsec / 1000000L);
+}
 #else
 extern struct scrp_data g_host_scrp_data;
 #define DATA()    (&g_host_scrp_data)
@@ -147,13 +155,15 @@ extern u32   host_scrp_still_stat(void);
 extern u32   host_scrp_focal_x10(void);
 extern u32   host_scrp_xpan_active(void);
 extern void  host_scrp_sleep_ms(u32 ms);
+extern u64   host_scrp_mono_ms(void);
+extern u32   host_scrp_c2_held(void);
+extern u32   host_scrp_natv_card_open(void);
 extern u32   host_scrp_label_make(void);
 extern void  host_scrp_request_redraw(void);
 extern int   host_scrp_spawn_worker(void *(*fn)(void *));
 extern void *host_scrp_alloc_scratch(void);
 extern void  host_scrp_free_scratch(void *p);
-extern void  host_scrp_emit_toast(u32 prio, u32 accent, const char *msg);
-extern int   host_scrp_set_pill(const char *txt, u32 accent);
+extern void  host_scrp_emit_toast(u32 prio, u32 accent, u32 dur_ms, const char *msg);
 extern void  host_scrp_clear_pill(void);
 extern int   host_scrp_ops_attach(volatile struct scrp_data *d);
 extern void  host_scrp_ops_detach(volatile struct scrp_data *d);
@@ -166,6 +176,7 @@ extern int   host_scrp_get_offbitmap(void **virt, u32 *w, u32 *h, u32 *rowpx, u3
 extern int   host_scrp_poll_and_crop(volatile struct scrp_data *d, u32 mode);
 
 static void scrp_sleep_ms(u32 ms) { host_scrp_sleep_ms(ms); }
+static u64  scrp_mono_ms(void)    { return host_scrp_mono_ms(); }
 #endif
 
 /* =========================================================================
@@ -355,41 +366,56 @@ static void scrp_emit_toast(u32 prio, u32 accent, const char *msg) {
 #ifndef HOST_TEST
     if (H.base >= 0x10000ULL) {
         (void)ux_post_toast(H.base, SCRP_UX_SRC_ID, prio, accent,
-                            (prio == UX_PRIO_WARN) ? 2400u : 1800u,
+                            SCRP_TOAST_MS,
                             UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg);
     }
 #else
-    host_scrp_emit_toast(prio, accent, msg);
+    host_scrp_emit_toast(prio, accent, SCRP_TOAST_MS, msg);
 #endif
 }
 
-static void scrp_update_natv_pill(volatile struct scrp_data *d, u32 mode, u32 focal_mm) {
+/* Native Leica/RX1R minimal HUD: NEVER publish bulky permanent NATV corner pills; clear slot for hygiene! */
+static void scrp_clear_natv_pill(volatile struct scrp_data *d) {
+    d->natv_present = 0u;
 #ifndef HOST_TEST
     volatile struct natv_bus *bus = natv_discover_bus(H.base);
-    if (!bus) {
-        d->natv_present = 0u;
-        return;
-    }
-    d->natv_present = 1u;
-    if (mode == (u32)SCRP_MODE_OFF) {
-        (void)natv_clear_pill(bus, SCRP_NATV_SRC_ID);
-        return;
-    }
-    char txt[20];
-    if (scrp_format_pill_text(txt, mode, focal_mm) > 0u) {
-        u32 acc = (mode == (u32)SCRP_MODE_20X) ? NATV_ACCENT_CYAN : NATV_ACCENT_GOLD;
-        (void)natv_publish_pill(bus, SCRP_NATV_SRC_ID, acc, 0u, 0u, 0u, txt);
-    }
+    if (!bus) return;
+    (void)natv_clear_pill(bus, SCRP_NATV_SRC_ID);
 #else
-    if (mode == (u32)SCRP_MODE_OFF) {
-        host_scrp_clear_pill();
-        return;
+    host_scrp_clear_pill();
+#endif
+}
+
+static u32 scrp_natv_card_open(void) {
+#ifndef HOST_TEST
+    volatile struct natv_bus *bus = natv_discover_bus(H.base);
+    if (!bus) return 0u;
+    return (__atomic_load_n(&bus->card.seq, __ATOMIC_ACQUIRE) != 0u) ? 1u : 0u;
+#else
+    return host_scrp_natv_card_open();
+#endif
+}
+
+/* Read-only lock-free InfraInput C2/Delete poll (0 writes, 0 exclusive grab) */
+static u32 scrp_read_c2_held(volatile struct scrp_data *d) {
+#ifndef HOST_TEST
+    u64 lb = resolve_libobj_base(d);
+    if (lb < 0x10000ULL) return 0u;
+    if (!scrp_prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) ||
+        !scrp_prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) ||
+        !scrp_prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
+        return 0u;
     }
-    char txt[20];
-    if (scrp_format_pill_text(txt, mode, focal_mm) > 0u) {
-        u32 acc = (mode == (u32)SCRP_MODE_20X) ? NATV_ACCENT_CYAN : NATV_ACCENT_GOLD;
-        d->natv_present = (u32)host_scrp_set_pill(txt, acc);
-    }
+    u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
+    if (inst < 0x10000ULL) return 0u;
+    u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20ULL);
+    u32 n_keys    = *(const volatile u32 *)(inst + 0x2CULL);
+    u64 cache_tbl = *(const volatile u64 *)(inst + 0x38ULL);
+    return (scrp_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, SCRP_PHY_KEY_DELETE) ||
+            scrp_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, SCRP_PHY_KEY_CUSTOM2)) ? 1u : 0u;
+#else
+    (void)d;
+    return host_scrp_c2_held();
 #endif
 }
 
@@ -1137,13 +1163,12 @@ static int scrp_worker_step(volatile struct scrp_data *d) {
     u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     if (mode != (u32)SCRP_MODE_14X && mode != (u32)SCRP_MODE_20X) return 0;
 
-    /* Keep live focal length & NATV corner pill synced while zooming */
+    /* Keep live focal length & in-frame top-right optical tag synced while zooming */
     u32 fl = read_live_focal_mm();
     if (fl != d->focal_mm || scrp_calc_equiv_focal_mm(fl, mode) != d->equiv_focal_mm) {
         d->focal_mm       = fl;
         d->equiv_focal_mm = scrp_calc_equiv_focal_mm(fl, mode);
-        scrp_update_natv_pill(d, mode, fl);
-        if (d->natv_present == 0u) request_appfw_redraw();
+        request_appfw_redraw();
     }
 
     u32 sm = read_sysmode();
@@ -1153,6 +1178,7 @@ static int scrp_worker_step(volatile struct scrp_data *d) {
 
     /* Instant 0 ms Playback preemption */
     if (sm == 4u) {
+        scrp_key_cycle_reset((scrp_key_cycle_fsm_t *)&d->key_fsm);
         __atomic_add_fetch(&d->playback_yields, 1u, __ATOMIC_RELAXED);
         if (d->was_drawn && d->clear_ticks < 2u) {
             d->clear_ticks = 2u;
@@ -1167,38 +1193,66 @@ static int scrp_worker_step(volatile struct scrp_data *d) {
         (void)scrp_ops_attach(d);
     }
 
-    if (read_rec_status() != 0u || read_still_stat() != 0u) {
+    u32 rec_st   = read_rec_status();
+    u32 still_st = read_still_stat();
+    if (rec_st != 0u || still_st != 0u) {
+        scrp_key_cycle_reset((scrp_key_cycle_fsm_t *)&d->key_fsm);
         (void)scrp_barrier_step((scrp_size_barrier_t *)&d->barrier, 1u, 0u, 0ULL);
-        scrp_sleep_ms(125u);
+        scrp_sleep_ms(60u);
         return 1;
     }
 
+    /* Non-intrusive 1-press C2/Delete 600 ms continuous hold in Stills LiveView ONLY:
+     * cycles 1.4x -> 2.0x -> 1.4x with 0 conflict vs menu_icons_ux double-tap, Playback, Menu, or xpan! */
+    u32 key_eligible = (sm == 2u && scrp_is_liveview_sid(sid) &&
+                        probe_peer_xpan_active() == 0u &&
+                        scrp_natv_card_open() == 0u) ? 1u : 0u;
+    u32 c2_down = key_eligible ? scrp_read_c2_held(d) : 0u;
+    if (scrp_key_cycle_step((scrp_key_cycle_fsm_t *)&d->key_fsm, key_eligible, c2_down, scrp_mono_ms())) {
+        u32 next_mode = scrp_cycle_next_mode(mode);
+        mode = next_mode;
+        __atomic_store_n(&d->mode, next_mode, __ATOMIC_SEQ_CST);
+        d->last           = next_mode;
+        d->equiv_focal_mm = scrp_calc_equiv_focal_mm(fl, next_mode);
+        d->key_cycles++;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+        char cmsg[48];
+        (void)scrp_format_mode_toast(cmsg, next_mode, fl);
+        scrp_emit_toast(UX_PRIO_ACTION, (next_mode == (u32)SCRP_MODE_20X) ? UX_ACCENT_CYAN : UX_ACCENT_GOLD, cmsg);
+        request_appfw_redraw();
+    }
+
+    /* Throttle SD Fsys scan to every 3rd 50 ms tick (~150 ms) while keeping key poll snappy at 50 ms! */
+    u32 do_sd_poll = ((d->sd_poll_div % 3u) == 0u) ? 1u : 0u;
+    d->sd_poll_div++;
+    if (do_sd_poll) {
 #ifndef HOST_TEST
-    u32 shot_hash = 0u;
-    int ready = 0;
-    if (scrp_ensure_fsys(d)) {
-        ready = scrp_poll_newest_jpg_fsys(d, &shot_hash);
-    } else {
-        ready = scrp_poll_newest_jpg_posix(d, &shot_hash);
-    }
-    if (ready) {
-        u32 rc = scrp_export_cropped_jpg(d, mode);
-        if (rc == (u32)SCRP_OK) {
-            d->last_shot_hash = shot_hash;
-            (void)scrp_barrier_step((scrp_size_barrier_t *)&d->barrier, 1u, 0u, 0ULL);
-            char msg[48];
-            (void)scrp_format_save_toast(msg, d->out_seq, mode);
-            scrp_emit_toast(UX_PRIO_ACTION, UX_ACCENT_TEAL, msg);
-            request_appfw_redraw();
-        } else if (rc != (u32)SCRP_ERR_PREEMPTED) {
-            d->err = rc;
-            d->last_shot_hash = shot_hash;
+        u32 shot_hash = 0u;
+        int ready = 0;
+        if (scrp_ensure_fsys(d)) {
+            ready = scrp_poll_newest_jpg_fsys(d, &shot_hash);
+        } else {
+            ready = scrp_poll_newest_jpg_posix(d, &shot_hash);
         }
-    }
+        if (ready) {
+            u32 rc = scrp_export_cropped_jpg(d, mode);
+            if (rc == (u32)SCRP_OK) {
+                d->last_shot_hash = shot_hash;
+                (void)scrp_barrier_step((scrp_size_barrier_t *)&d->barrier, 1u, 0u, 0ULL);
+                char msg[48];
+                (void)scrp_format_save_toast(msg, d->out_seq, mode);
+                scrp_emit_toast(UX_PRIO_ACTION, UX_ACCENT_TEAL, msg);
+                request_appfw_redraw();
+            } else if (rc != (u32)SCRP_ERR_PREEMPTED) {
+                d->err = rc;
+                d->last_shot_hash = shot_hash;
+            }
+        }
 #else
-    (void)host_scrp_poll_and_crop(d, mode);
+        (void)host_scrp_poll_and_crop(d, mode);
 #endif
-    scrp_sleep_ms(125u);
+    }
+    scrp_sleep_ms(50u);
     return 1;
 }
 
@@ -1321,8 +1375,7 @@ u32 step_crop_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, 
 
     u32 panel = scrp_liveview_panel_kind(sid);
     u32 fl = d->focal_mm;
-    int draw_tag = (d->natv_present == 0u) ? 1 : 0;
-    u32 drawn = scrp_draw_frameline_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, panel, mode, fl, draw_tag);
+    u32 drawn = scrp_draw_frameline_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, panel, mode, fl, 1);
     if (drawn) {
         d->was_drawn        = 1u;
         d->last_drawn_mode  = mode;
@@ -1412,8 +1465,7 @@ u32 step_crop_hook_is_dirty(void) {
     u32 active = (!__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) &&
                   scrp_should_render_live(sm, sid, mode, xpan_on));
 
-    if (d->was_drawn && (!active || mode != d->last_drawn_mode ||
-                         (d->natv_present == 0u && d->focal_mm != d->last_drawn_focal))) {
+    if (d->was_drawn && (!active || mode != d->last_drawn_mode || d->focal_mm != d->last_drawn_focal)) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
     if (d->clear_ticks > 0u) {
@@ -1508,7 +1560,8 @@ void step_crop_putback(void) {
     volatile struct scrp_data *d = DATA();
     __atomic_store_n(&d->mode, (u32)SCRP_MODE_OFF, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->shutdown, 1u, __ATOMIC_SEQ_CST);
-    scrp_update_natv_pill(d, (u32)SCRP_MODE_OFF, 0u);
+    scrp_key_cycle_reset((scrp_key_cycle_fsm_t *)&d->key_fsm);
+    scrp_clear_natv_pill(d);
     if (d->was_drawn) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
         request_appfw_redraw();
@@ -1591,11 +1644,12 @@ u32 step_crop_commit(u32 alias) {
     char tmsg[48];
     (void)scrp_format_mode_toast(tmsg, idx, fl);
 
+    scrp_key_cycle_reset((scrp_key_cycle_fsm_t *)&d->key_fsm);
     if (idx == (u32)SCRP_MODE_OFF) {
         __atomic_store_n(&d->mode, (u32)SCRP_MODE_OFF, __ATOMIC_SEQ_CST);
         d->baseline_seeded = 0u;
         if (d->was_drawn && d->clear_ticks < 2u) d->clear_ticks = 2u;
-        scrp_update_natv_pill(d, (u32)SCRP_MODE_OFF, 0u);
+        scrp_clear_natv_pill(d);
         scrp_emit_toast(UX_PRIO_INFO, UX_ACCENT_SLATE, tmsg);
         request_appfw_redraw();
         if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == SCRP_WORKER_STOPPED &&
@@ -1611,7 +1665,7 @@ u32 step_crop_commit(u32 alias) {
     __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
     (void)scrp_ops_attach(d);
     ensure_worker_started(d);
-    scrp_update_natv_pill(d, idx, fl);
+    scrp_clear_natv_pill(d);
     scrp_emit_toast(UX_PRIO_ACTION, (idx == (u32)SCRP_MODE_20X) ? UX_ACCENT_CYAN : UX_ACCENT_GOLD, tmsg);
     request_appfw_redraw();
     return 1u;

@@ -1661,7 +1661,7 @@
         badges.push(`<span class="mod-badge clean">G03 #5 · IBIS + Zoom Pill</span>`);
       }
       if (mod.key === "menu_icons_ux") {
-        badges.push(`<span class="mod-badge clean">G03 #6 · 43 Icons + UX</span>`);
+        badges.push(`<span class="mod-badge clean">G03 #6 · 48 Icons + UX</span>`);
       }
       if (mod.key === "proxy_autogate") {
         badges.push(`<span class="mod-badge clean">Auto-Gate · ExcMgr Guard</span>`);

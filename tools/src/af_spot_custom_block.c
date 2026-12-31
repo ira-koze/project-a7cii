@@ -1,14 +1,18 @@
 /*
- * af_spot_custom_block.c — Wave 24 G1: Real CP PDAF/CDAF Spot XS/XL & Custom Cinema Bars
+ * af_spot_custom_block.c — Wave 24 G1 + Wave 51A: Real CP PDAF/CDAF Spot XS/XL & Custom Cinema Bars
+ *                          with Pure-RAM 0-NVRAM Native Sony Focus Area Vertical Integration
  *                          (`af_spot_custom_c2_v1`, Levels 36/37/38 — 0 NVRAM, 0 ADRP, 0 LSE)
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01)
  *
  * Donor leaf: 0x05AC06D8 (didx=0x43f, grp=1074, sid=0x07fe, 6 iconless rows 3319..3324 @ 0x05a852c0).
- * Drives BOTH:
+ * Drives ALL THREE layers cleanly with ZERO NVRAM writes:
  *   1. CP BOOT RAM W23_AF_BOX_REG @ 0x00115840 (64 B via sen_dma_transfer + sen_control_cache_cp + verify)
- *      consumed by af_spot_custom_cp_c2_v1's 4 CP chokepoints (leaving 0x0165cf50 100% untouched!).
- *   2. Live AP Reticle H.data->osd_active/osd_half_w/osd_half_h (+0x18/+0x1c/+0x20)
- *      consumed by af_spot_custom_reticle_c2_v1 @ 0x01655f00 (hook @ 0x251c754).
+ *      consumed by af_spot_custom_cp_c2_v1's 5 CP hooks (leaving 0x0165cf50 100% untouched!).
+ *   2. Live AP Reticle H.data->osd_active/osd_half_w/osd_half_h (+0x18/+0x1c/+0x20, 640x480 Sony OSD scale)
+ *      consumed by af_spot_custom_reticle_c2_v1 @ 0x01655f00 (hook @ 0x251c754) + volatile PRM 0x2246/0x2247.
+ *   3. Pure-RAM Sony Focus Area vertical integration via Cetus IPC PID_SET_AF_AREA (0x4022 @ 0x034CDAC8)
+ *      + volatile PRM 0x0680/0x08B4 sync (auto-switches Focus Area -> Spot: M when selecting presets 1..5,
+ *      restores prior Focus Area + OSD reticle size cleanly on Off or Level 38 Put-Back; 0 Backup_write!).
  */
 
 #ifndef HOST_TEST
@@ -27,6 +31,10 @@ typedef u32   (*xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
 typedef int   (*ccache_t)(int dir, u64 addr, u32 size);
 typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 typedef void  (*prop_notify_t)(u32 prop_id);
+typedef u32   (*cetus_sub_id_t)(void);
+typedef void  (*prm_lock_t)(void *guard);
+typedef void  (*prm_mirror_t)(u32 prm_id);
+typedef void  (*prm_notify_t)(u32 prm_id);
 
 struct af_label_slot {
     u32  va_a;
@@ -55,6 +63,34 @@ struct af_label_slot {
 #define AF_DMM_RETRIES      8u
 #define AF_DMM_RETRY_NS     15000000L
 
+/* Ver. 2.01 Focus Area (PRM 0x0680 @ 0x07E708A8) & Spot Size (PRM 0x08B4 @ 0x07E755B8) enums */
+#define AF_FA_WIDE          0u
+#define AF_FA_ZONE          1u
+#define AF_FA_CENTER        2u
+#define AF_FA_SPOT          3u
+#define AF_FA_EXPAND        4u
+#define AF_FA_CUSTOM        5u /* Forbidden in PID 0x4022 encoder 0x03529A4C (asserts!) */
+#define AF_FA_TRACKING      6u
+
+#define AF_SS_S             0u
+#define AF_SS_M             1u
+#define AF_SS_L             2u
+
+#define AF_PRM_FOCUS_AREA   0x0680u
+#define AF_PRM_SPOT_SIZE    0x08B4u
+#define AF_PRM_OSD_W        0x2246u
+#define AF_PRM_OSD_H        0x2247u
+
+/* Focus Area vertical-integration outcomes */
+#define AF_FA_RES_UNCHANGED 0u /* Already in Spot S/M/L (or Off with nothing to restore) */
+#define AF_FA_RES_SWITCHED  1u /* Auto-switched Focus Area -> Spot: M via pure-RAM PID 0x4022 */
+#define AF_FA_RES_RESTORED  2u /* Restored prior Focus Area on Off or Level 38 Put-Back */
+#define AF_FA_RES_DEFERRED  3u /* In Playback/REC or runtime unready while not in Spot */
+#define AF_FA_RES_IPC_FAIL  4u /* PID 0x4022 returned non-zero error */
+
+#define AF_TOAST_MS_OK      3200u
+#define AF_TOAST_MS_WARN    3500u
+
 struct af_preset {
     u16 active;
     u16 box_w, box_h;
@@ -62,14 +98,20 @@ struct af_preset {
     u16 osd_half_w, osd_half_h;
 };
 
-/* 6 verified presets: CP box (in 512x340 AF coord space) + AP reticle half-size (in OSD px) */
+/*
+ * 6 verified presets:
+ *   - CP box (512x340 AF coord space)
+ *   - AP reticle half-size in exact Sony 640x480 OSD coordinate scale (matching appFw 0x048c1088:
+ *     Spot S = 19x19 -> 38x38, Spot M = 34x30 -> 68x60, Spot L = 49x41 -> 98x82,
+ *     native sz3 XS = 14x16 -> 28x32, native sz4 XL = 79x64 -> 158x128).
+ */
 static const struct af_preset AF_PRESETS[AFSPOT_NCHOICES] = {
-    { 0u,  0u,  0u,  0u,  0u,   0u,   0u }, /* 0: Stock (Off) */
-    { 1u, 14u, 16u,  7u,  8u,  22u,  24u }, /* 1: Spot: XS (14x16) */
-    { 1u, 79u, 64u, 40u, 32u, 118u,  96u }, /* 2: Spot: XL (79x64) */
-    { 1u, 90u, 28u, 45u, 14u, 134u,  42u }, /* 3: Wide Bar (3:1) */
-    { 1u, 28u, 90u, 14u, 45u,  42u, 134u }, /* 4: Tall Bar (1:3) */
-    { 1u, 10u, 10u,  6u,  6u,  16u,  16u }, /* 5: Micro Spot */
+    { 0u,  0u,  0u,  0u,  0u,  0u,  0u }, /* 0: Stock (Off) */
+    { 1u, 14u, 16u,  7u,  8u, 14u, 16u }, /* 1: Spot: XS (14x16) -> 28x32 OSD px */
+    { 1u, 79u, 64u, 40u, 32u, 79u, 64u }, /* 2: Spot: XL (79x64) -> 158x128 OSD px */
+    { 1u, 90u, 28u, 45u, 14u, 90u, 28u }, /* 3: Wide Bar (3:1)   -> 180x56 OSD px */
+    { 1u, 28u, 90u, 14u, 45u, 28u, 90u }, /* 4: Tall Bar (1:3)   -> 56x180 OSD px */
+    { 1u, 10u, 10u,  6u,  6u, 10u, 10u }, /* 5: Micro Spot       -> 20x20 OSD px */
 };
 
 /* On-wire 64-byte CP BOOT RAM register layout @ 0x00115840 */
@@ -84,6 +126,28 @@ struct cp_af_box_reg {
     u32 pad[12];    /* +0x10..+0x3f */
 };
 _Static_assert(sizeof(struct cp_af_box_reg) == 64u, "cp_af_box_reg must be 64 B");
+
+/* Exact 100-byte (0x64 B) Ver. 2.01 Cetus PID_SET_AF_AREA (0x4022) input struct (0x034CDAC8 -> 0x03540FA4) */
+struct af_pid4022_in {
+    u32 sub_id;         /* +0x00: monotonic sub_id from 0x0352D794 */
+    u32 focus_area;     /* +0x04: 0=Wide,1=Zone,2=Center,3=Spot,4=Expand,6=Tracking (NEVER 5!) */
+    u32 spot_size;      /* +0x08: 0=S, 1=M, 2=L (clamped <= 2) */
+    u32 tracking_opt;   /* +0x0c: 0..5 or 8 (NEVER 6,7 -> asserts in 0x03529A4C!) */
+    u32 f10;            /* +0x10: 0 */
+    u32 f14;            /* +0x14: 0 */
+    u32 orientation;    /* +0x18: 0..2 (clamped <= 2) */
+    u32 f1c;            /* +0x1c: 0 (custom mode off) */
+    u32 custom_arr[4];  /* +0x20..+0x2f: 0 */
+    u32 zone_idx;       /* +0x30: 0..8 (clamped <= 8) */
+    u32 spot_x;         /* +0x34: live spot X (0x07E5B4D0) */
+    u32 spot_y;         /* +0x38: live spot Y (0x07E5B4F0) */
+    u32 pad[8];         /* +0x3c..+0x5b: 0 (keeps custom override flags +0x4c/+0x50 == 0!) */
+    u32 aspect_a;       /* +0x5c: live aspect_a (0x07E81AF0) */
+    u32 aspect_b;       /* +0x60: live aspect_b (0x07E6FB60) */
+};
+_Static_assert(sizeof(struct af_pid4022_in) == 0x64u, "af_pid4022_in must be 100 B");
+
+typedef void (*pid4022_t)(const struct af_pid4022_in *in, u32 *out_err);
 
 struct hdr {
     u32 magic, version;
@@ -120,6 +184,15 @@ struct data {
     volatile u32 toast_sent;    /* +0x38 dw[14] */
     volatile u32 putback_cnt;   /* +0x3c dw[15] */
     u64 libsencore_base;
+    /* Pure-RAM Focus Area vertical integration state (saved once on 0 -> custom, restored on Off / Put-Back) */
+    volatile u32 saved_fa_valid;
+    volatile u32 saved_fa;
+    volatile u32 saved_ss;
+    volatile u32 saved_osd_w;
+    volatile u32 saved_osd_h;
+    volatile u32 fa_switched_cnt;
+    volatile u32 fa_restored_cnt;
+    volatile u32 prm_sync_cnt;
     u64 rec_labels[2u * AFSPOT_NLABELS];
 };
 _Static_assert(__builtin_offsetof(struct data, osd_active) == 0x18u, "osd_active at +0x18");
@@ -127,7 +200,8 @@ _Static_assert(__builtin_offsetof(struct data, osd_half_w) == 0x1cu, "osd_half_w
 _Static_assert(__builtin_offsetof(struct data, osd_half_h) == 0x20u, "osd_half_h at +0x20");
 _Static_assert(sizeof(struct data) <= 4096u, "struct data must fit in 4KB page");
 
-/* Pure host+target helpers */
+/* ---------------- Pure Host + Target Helpers ---------------- */
+
 static u32 af_mode_from_alias(u32 alias) {
     for (u32 i = 0u; i < AFSPOT_NCHOICES; i++) {
         if (AFSPOT_ALIASES[i] == alias) return i;
@@ -149,25 +223,105 @@ static void af_build_cp_reg(u32 mode, struct cp_af_box_reg *out) {
     out->flags     = (u16)mode;
 }
 
-static const char *af_toast_text(u32 mode) {
-    static const char s0[] = "AF SPOT \xc2\xb7 STOCK";
-    static const char s1[] = "AF SPOT \xc2\xb7 XS (14x16)";
-    static const char s2[] = "AF SPOT \xc2\xb7 XL (79x64)";
-    static const char s3[] = "AF SPOT \xc2\xb7 WIDE BAR 3:1";
-    static const char s4[] = "AF SPOT \xc2\xb7 TALL BAR 1:3";
-    static const char s5[] = "AF SPOT \xc2\xb7 MICRO SPOT";
-    if (mode == 1u) return s1;
-    if (mode == 2u) return s2;
-    if (mode == 3u) return s3;
-    if (mode == 4u) return s4;
-    if (mode == 5u) return s5;
-    return s0;
+static int af_fa_can_send_pid4022(u32 fa) {
+    return (fa <= AF_FA_TRACKING && fa != AF_FA_CUSTOM) ? 1 : 0;
 }
 
-static u32 af_toast_accent(u32 mode) {
+static u32 af_sanitize_trk_opt(u32 trk) {
+    /* 0x03529A4C switch table: 0..5 & 8 valid; 6, 7, and >8 assert! */
+    return (trk <= 5u || trk == 8u) ? trk : 4u;
+}
+
+static int af_build_pid4022(struct af_pid4022_in *out,
+                            u32 sub_id, u32 fa, u32 ss,
+                            u32 trk, u32 orient, u32 zone,
+                            u32 spot_x, u32 spot_y,
+                            u32 aspect_a, u32 aspect_b) {
+    u8 *p = (u8 *)out;
+    for (u32 i = 0u; i < (u32)sizeof(*out); i++) p[i] = 0u;
+    if (!af_fa_can_send_pid4022(fa)) return 0;
+    out->sub_id       = sub_id;
+    out->focus_area   = fa;
+    out->spot_size    = (ss <= AF_SS_L) ? ss : AF_SS_M;
+    out->tracking_opt = af_sanitize_trk_opt(trk);
+    out->orientation  = (orient <= 2u) ? orient : 0u;
+    out->f1c          = 0u;
+    out->zone_idx     = (zone <= 8u) ? zone : 0u;
+    out->spot_x       = spot_x;
+    out->spot_y       = spot_y;
+    out->aspect_a     = aspect_a;
+    out->aspect_b     = aspect_b;
+    return 1;
+}
+
+/* Volatile 0-NVRAM PRM write helper: shadow_slot is NULL for PRM 0x2246/0x2247 (single-slot)! */
+static void af_prm_write_pair_u32(volatile u32 *val_slot, volatile u32 *shadow_slot, u32 val) {
+    if (val_slot)    *val_slot    = val;
+    if (shadow_slot) *shadow_slot = val;
+}
+
+/* Stock Sony Spot S/M/L full OSD dimensions (2 * table 0x048c1088) for fallback restore */
+static void af_stock_spot_osd_wh(u32 ss, u32 *out_w, u32 *out_h) {
+    if (ss == AF_SS_S)      { *out_w = 38u; *out_h = 38u; }
+    else if (ss == AF_SS_L) { *out_w = 98u; *out_h = 82u; }
+    else                    { *out_w = 68u; *out_h = 60u; }
+}
+
+/* Fixed-stride char table (0 pointers -> 0 .data.rel.ro / 0 R_AARCH64_ABS64 relocs!) */
+static const char AF_TOAST_STR[17][44] = {
+    "AF SPOT \xc2\xb7 STOCK",                             /*  0: plain Off */
+    "AF SPOT \xc2\xb7 STOCK \xc2\xb7 FOCUS AREA RESTORED", /*  1: restored Off */
+    "AF SPOT \xc2\xb7 XS (14x16) \xc2\xb7 SPOT:M",         /*  2: switched 1 */
+    "AF SPOT \xc2\xb7 XL (79x64) \xc2\xb7 SPOT:M",         /*  3: switched 2 */
+    "AF SPOT \xc2\xb7 WIDE 3:1 \xc2\xb7 SPOT:M",           /*  4: switched 3 */
+    "AF SPOT \xc2\xb7 TALL 1:3 \xc2\xb7 SPOT:M",           /*  5: switched 4 */
+    "AF SPOT \xc2\xb7 MICRO 10x10 \xc2\xb7 SPOT:M",        /*  6: switched 5 */
+    "AF SPOT \xc2\xb7 XS (14x16) \xc2\xb7 ACTIVE",         /*  7: active 1 */
+    "AF SPOT \xc2\xb7 XL (79x64) \xc2\xb7 ACTIVE",         /*  8: active 2 */
+    "AF SPOT \xc2\xb7 WIDE 3:1 \xc2\xb7 ACTIVE",           /*  9: active 3 */
+    "AF SPOT \xc2\xb7 TALL 1:3 \xc2\xb7 ACTIVE",           /* 10: active 4 */
+    "AF SPOT \xc2\xb7 MICRO 10x10 \xc2\xb7 ACTIVE",        /* 11: active 5 */
+    "AF SPOT \xc2\xb7 XS \xc2\xb7 SET FOCUS AREA: SPOT",   /* 12: warn 1 */
+    "AF SPOT \xc2\xb7 XL \xc2\xb7 SET FOCUS AREA: SPOT",   /* 13: warn 2 */
+    "AF SPOT \xc2\xb7 WIDE \xc2\xb7 SET FOCUS AREA: SPOT", /* 14: warn 3 */
+    "AF SPOT \xc2\xb7 TALL \xc2\xb7 SET FOCUS AREA: SPOT", /* 15: warn 4 */
+    "AF SPOT \xc2\xb7 MICRO \xc2\xb7 SET FOCUS AREA: SPOT" /* 16: warn 5 */
+};
+
+static const char *af_toast_text_ex(u32 mode, u32 fa_res) {
+    if (mode == 0u) return AF_TOAST_STR[(fa_res == AF_FA_RES_RESTORED) ? 1u : 0u];
+    if (mode >= AFSPOT_NCHOICES) return AF_TOAST_STR[0];
+    if (fa_res == AF_FA_RES_DEFERRED || fa_res == AF_FA_RES_IPC_FAIL) {
+        return AF_TOAST_STR[11u + mode];
+    }
+    if (fa_res == AF_FA_RES_SWITCHED) {
+        return AF_TOAST_STR[1u + mode];
+    }
+    return AF_TOAST_STR[6u + mode];
+}
+
+__attribute__((unused)) static const char *af_toast_text(u32 mode) {
+    return af_toast_text_ex(mode, AF_FA_RES_UNCHANGED);
+}
+
+static u32 af_toast_accent_ex(u32 mode, u32 fa_res) {
+    if (mode != 0u && (fa_res == AF_FA_RES_DEFERRED || fa_res == AF_FA_RES_IPC_FAIL)) {
+        return UX_ACCENT_WARN;
+    }
     if (mode == 0u) return UX_ACCENT_SLATE;
     if (mode == 5u) return UX_ACCENT_GOLD;
     return UX_ACCENT_CYAN;
+}
+
+__attribute__((unused)) static u32 af_toast_accent(u32 mode) {
+    return af_toast_accent_ex(mode, AF_FA_RES_UNCHANGED);
+}
+
+static u32 af_toast_dur_ms(u32 mode, u32 fa_res) {
+    if (mode != 0u && (fa_res == AF_FA_RES_DEFERRED || fa_res == AF_FA_RES_IPC_FAIL)) {
+        return AF_TOAST_MS_WARN;
+    }
+    return AF_TOAST_MS_OK;
 }
 
 struct af_dma_ops {
@@ -190,6 +344,84 @@ static u32 af_apply_tx(volatile struct data *d, u32 mode, const struct af_dma_op
     __atomic_store_n(&d->cur_mode,   mode,                __ATOMIC_RELEASE);
     d->ok_cnt++;
     return AF_ERR_OK;
+}
+
+struct af_fa_state_snap {
+    u32 ready;      /* 1 when runtime ready && !Playback && !Movie REC */
+    u32 cur_fa;     /* live PRM 0x0680 */
+    u32 cur_ss;     /* live PRM 0x08B4 */
+    u32 cur_osd_w;  /* live PRM 0x2246 */
+    u32 cur_osd_h;  /* live PRM 0x2247 */
+};
+
+struct af_fa_ops {
+    void (*read_snap)(void *ctx, struct af_fa_state_snap *out);
+    int  (*set_fa_spot)(void *ctx, u32 fa, u32 ss);
+    void (*sync_osd_wh)(void *ctx, u32 osd_w, u32 osd_h);
+};
+
+static u32 af_fa_on_restore(volatile struct data *d, const struct af_fa_ops *ops, void *ctx) {
+    if (!d->saved_fa_valid) return AF_FA_RES_UNCHANGED;
+    struct af_fa_state_snap sn;
+    ops->read_snap(ctx, &sn);
+    u32 orig_fa = d->saved_fa;
+    u32 orig_ss = d->saved_ss;
+    u32 orig_w  = d->saved_osd_w;
+    u32 orig_h  = d->saved_osd_h;
+    d->saved_fa_valid = 0u;
+    if (!sn.ready) return AF_FA_RES_UNCHANGED;
+
+    if (orig_w >= 10u && orig_w <= 640u && orig_h >= 10u && orig_h <= 480u) {
+        ops->sync_osd_wh(ctx, orig_w, orig_h);
+    } else if (orig_fa == AF_FA_SPOT || sn.cur_fa == AF_FA_SPOT) {
+        u32 fw = 68u, fh = 60u;
+        af_stock_spot_osd_wh(orig_ss, &fw, &fh);
+        ops->sync_osd_wh(ctx, fw, fh);
+    }
+
+    if (orig_fa != AF_FA_SPOT && af_fa_can_send_pid4022(orig_fa)) {
+        u32 rs = (orig_ss <= AF_SS_L) ? orig_ss : AF_SS_M;
+        if (ops->set_fa_spot(ctx, orig_fa, rs)) {
+            d->fa_restored_cnt++;
+            return AF_FA_RES_RESTORED;
+        }
+        return AF_FA_RES_IPC_FAIL;
+    }
+    return AF_FA_RES_UNCHANGED;
+}
+
+static u32 af_fa_on_select(volatile struct data *d, u32 mode, const struct af_fa_ops *ops, void *ctx) {
+    if (mode == 0u) return af_fa_on_restore(d, ops, ctx);
+    if (mode >= AFSPOT_NCHOICES) return AF_FA_RES_UNCHANGED;
+
+    struct af_fa_state_snap sn;
+    ops->read_snap(ctx, &sn);
+    if (!sn.ready) {
+        return (sn.cur_fa == AF_FA_SPOT) ? AF_FA_RES_UNCHANGED : AF_FA_RES_DEFERRED;
+    }
+
+    /* Capture user's original Focus Area + OSD reticle size once on 0 -> custom */
+    if (!d->saved_fa_valid) {
+        d->saved_fa       = sn.cur_fa;
+        d->saved_ss       = sn.cur_ss;
+        d->saved_osd_w    = sn.cur_osd_w;
+        d->saved_osd_h    = sn.cur_osd_h;
+        d->saved_fa_valid = 1u;
+    }
+
+    u32 res = AF_FA_RES_UNCHANGED;
+    if (sn.cur_fa != AF_FA_SPOT) {
+        if (ops->set_fa_spot(ctx, AF_FA_SPOT, AF_SS_M)) {
+            d->fa_switched_cnt++;
+            res = AF_FA_RES_SWITCHED;
+        } else {
+            return AF_FA_RES_IPC_FAIL;
+        }
+    }
+
+    const struct af_preset *pr = &AF_PRESETS[mode];
+    ops->sync_osd_wh(ctx, (u32)pr->osd_half_w * 2u, (u32)pr->osd_half_h * 2u);
+    return res;
 }
 
 #ifndef HOST_TEST
@@ -230,10 +462,29 @@ static inline long sc6(long n, long a, long b, long c, long d, long e, long f) {
 }
 
 static int prologue_ok(u64 base, u64 off, const u32 *want, u32 n) {
+    if (base < 0x10000UL) return 0;
     const volatile u32 *p = (const volatile u32 *)(base + off);
     for (u32 k = 0u; k < n; k++) {
         if (p[k] != want[k]) return 0;
     }
+    return 1;
+}
+
+static int camera_runtime_ready(void) {
+    if (H.base < 0x10000UL) return 0;
+    if (!prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000UL) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR) < 0x10000UL) return 0;
+    return 1;
+}
+
+static int prop_bus_ready(void) {
+    if (H.base < 0x10000UL) return 0;
+    u64 obs_map = *(const volatile u64 *)(H.base + APPFW_PROP_OBSMAP);
+    if (obs_map < 0x10000UL || *(const volatile u64 *)(obs_map + 8UL) == 0UL) return 0;
+    if (*(const volatile u8 *)(H.base + APPFW_PROP_READY1) == 0u ||
+        *(const volatile u8 *)(H.base + APPFW_PROP_READY2) == 0u ||
+        *(const volatile u64 *)(H.base + APPFW_PROP_BUCKETS) == 0UL) return 0;
     return 1;
 }
 
@@ -416,25 +667,147 @@ static u32 af_apply_hw(u32 mode) {
     return err;
 }
 
+/* Strict 0-NVRAM Volatile appFw PRM sync:
+ *   1. Writes RAM val (+ shadow for 0x0680/0x08B4; NULL shadow for single-slot 0x2246/0x2247) under PRM lock.
+ *   2. Calls ONLY APPFW_PRM_NOTIFY (0x02506218 -> 0x02506054(prm_id, 1)) — NEVER 0x02506FF0 (which enqueues
+ *      ExclusionManager/0x02490E18 -> Backup dirty bitmask 0x088540D0 -> NVRAM Backup_write!).
+ *   3. Sets bit `prm_id` via ARMv8.0 LL/SC in UI dirty bitmasks 0x07E4D308 & 0x07E4DC70 (`0x126` u64 words)
+ *      so Sony's native LiveView HUD icon & AF reticle refresh instantaneously with 0 NVRAM writes! */
+__attribute__((noinline))
+static void hw_sync_prm_volatile(volatile struct data *d, u32 prm_id, u64 val_off, u64 shadow_off, u32 val) {
+    if (!camera_runtime_ready()) return;
+    if (!prologue_ok(H.base, APPFW_PRM_LOCK,   G_PRM_LOCK,   6u)) return;
+    if (!prologue_ok(H.base, APPFW_PRM_UNLOCK, G_PRM_UNLOCK, 6u)) return;
+
+    u64 lock_guard[4];
+    volatile u64 *lg = (volatile u64 *)lock_guard;
+    for (u32 i = 0u; i < 4u; i++) lg[i] = 0UL;
+
+    FN(prm_lock_t, APPFW_PRM_LOCK)(lock_guard);
+    af_prm_write_pair_u32(
+        (volatile u32 *)(H.base + val_off),
+        shadow_off ? (volatile u32 *)(H.base + shadow_off) : (volatile u32 *)0,
+        val);
+    FN(prm_lock_t, APPFW_PRM_UNLOCK)(lock_guard);
+
+    if (prop_bus_ready() && prologue_ok(H.base, APPFW_PRM_NOTIFY, G_PRM_NOTIFY, 2u)) {
+        FN(prm_notify_t, APPFW_PRM_NOTIFY)(prm_id);
+    }
+
+    u32 word_idx = prm_id >> 6u;
+    if (word_idx < 0x126u) {
+        u64 bit = 1UL << (prm_id & 63u);
+        if (prologue_ok(H.base, APPFW_UIDIRTY_A_FN, G_UIDIRTY_A, 5u)) {
+            volatile u64 *m_a = (volatile u64 *)(H.base + APPFW_UIDIRTY_A_OFF) + word_idx;
+            (void)__atomic_fetch_or(m_a, bit, __ATOMIC_ACQ_REL);
+        }
+        if (prologue_ok(H.base, APPFW_UIDIRTY_B_FN, G_UIDIRTY_B, 5u)) {
+            volatile u64 *m_b = (volatile u64 *)(H.base + APPFW_UIDIRTY_B_OFF) + word_idx;
+            (void)__atomic_fetch_or(m_b, bit, __ATOMIC_ACQ_REL);
+        }
+    }
+    d->prm_sync_cnt++;
+}
+
+static u32 hw_read_u32_guarded(u64 getter_off, const u32 *g_words, u64 ram_off, u32 fallback) {
+    if (!prologue_ok(H.base, getter_off, g_words, 5u)) return fallback;
+    return *(const volatile u32 *)(H.base + ram_off);
+}
+
+__attribute__((noinline))
+static void hw_fa_read_snap(void *ctx, struct af_fa_state_snap *out) {
+    (void)ctx;
+    out->ready     = 0u;
+    out->cur_fa    = AF_FA_WIDE;
+    out->cur_ss    = AF_SS_M;
+    out->cur_osd_w = 0u;
+    out->cur_osd_h = 0u;
+
+    if (!camera_runtime_ready()) return;
+    if (!prologue_ok(H.base, APPFW_GETTER_FA_VAL, G_FA_VAL, 5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_SS_VAL, G_SS_VAL, 5u)) {
+        return;
+    }
+
+    out->cur_fa    = *(const volatile u32 *)(H.base + APPFW_FA_VAL_OFF);
+    out->cur_ss    = *(const volatile u32 *)(H.base + APPFW_SS_VAL_OFF);
+    out->cur_osd_w = hw_read_u32_guarded(APPFW_GETTER_OSDW_VAL, G_OSDW_VAL, APPFW_OSDW_VAL_OFF, 0u);
+    out->cur_osd_h = hw_read_u32_guarded(APPFW_GETTER_OSDH_VAL, G_OSDH_VAL, APPFW_OSDH_VAL_OFF, 0u);
+
+    u32 sysmode = hw_read_u32_guarded(APPFW_GETTER_SYSMODE, G_SYSMODE, APPFW_SYSMODE_OFF, 2u);
+    if (sysmode == 4u) return; /* Playback mode: never send Cetus AF IPC */
+
+    u32 rec_m = hw_read_u32_guarded(APPFW_GETTER_REC_MASTER, G_REC_MASTER, APPFW_REC_MASTER_OFF, 0u);
+    u32 rec_p = hw_read_u32_guarded(APPFW_GETTER_REC_PROCAM, G_REC_PROCAM, APPFW_REC_PROCAM_OFF, 0u);
+    if ((rec_m >= 1u && rec_m <= 3u) || (rec_p >= 1u && rec_p <= 3u)) return; /* Active Movie REC */
+
+    out->ready = 1u;
+}
+
+__attribute__((noinline))
+static int hw_fa_set_spot(void *ctx, u32 fa, u32 ss) {
+    (void)ctx;
+    volatile struct data *d = DATA();
+    if (!camera_runtime_ready()) return 0;
+    if (!prologue_ok(H.base, APPFW_PID_4022,     G_PID_4022,     6u)) return 0;
+    if (!prologue_ok(H.base, APPFW_CETUS_SUB_ID, G_CETUS_SUB_ID, 6u)) return 0;
+
+    u32 trk      = hw_read_u32_guarded(APPFW_GETTER_TRK_VAL,    G_TRK_VAL,    APPFW_TRK_VAL_OFF,    4u);
+    u32 orient   = hw_read_u32_guarded(APPFW_GETTER_ORIENT_VAL, G_ORIENT_VAL, APPFW_ORIENT_VAL_OFF, 0u);
+    u32 zone     = hw_read_u32_guarded(APPFW_GETTER_ZONE_VAL,   G_ZONE_VAL,   APPFW_ZONE_VAL_OFF,   0u);
+    u32 spot_x   = hw_read_u32_guarded(APPFW_GETTER_SPOTX_VAL,  G_SPOTX_VAL,  APPFW_SPOTX_VAL_OFF,  0u);
+    u32 spot_y   = hw_read_u32_guarded(APPFW_GETTER_SPOTY_VAL,  G_SPOTY_VAL,  APPFW_SPOTY_VAL_OFF,  0u);
+    u32 aspect_a = hw_read_u32_guarded(APPFW_GETTER_ASPECT_A,   G_ASPECT_A,   APPFW_ASPECT_A_OFF,   0u);
+    u32 aspect_b = hw_read_u32_guarded(APPFW_GETTER_ASPECT_B,   G_ASPECT_B,   APPFW_ASPECT_B_OFF,   0u);
+
+    u32 sub_id = FN(cetus_sub_id_t, APPFW_CETUS_SUB_ID)();
+    struct af_pid4022_in in;
+    if (!af_build_pid4022(&in, sub_id, fa, ss, trk, orient, zone, spot_x, spot_y, aspect_a, aspect_b)) {
+        return 0;
+    }
+
+    u32 out_err = 0xFFFFFFFFu;
+    FN(pid4022_t, APPFW_PID_4022)(&in, &out_err);
+    if (out_err != 0u) return 0;
+
+    hw_sync_prm_volatile(d, AF_PRM_FOCUS_AREA, APPFW_FA_VAL_OFF, APPFW_FA_SHADOW_OFF, fa);
+    hw_sync_prm_volatile(d, AF_PRM_SPOT_SIZE,  APPFW_SS_VAL_OFF, APPFW_SS_SHADOW_OFF, in.spot_size);
+    return 1;
+}
+
+__attribute__((noinline))
+static void hw_fa_sync_osd_wh(void *ctx, u32 osd_w, u32 osd_h) {
+    (void)ctx;
+    volatile struct data *d = DATA();
+    if (!prologue_ok(H.base, APPFW_GETTER_OSDW_VAL, G_OSDW_VAL, 5u) ||
+        !prologue_ok(H.base, APPFW_GETTER_OSDH_VAL, G_OSDH_VAL, 5u)) {
+        return;
+    }
+    /* PRM 0x2246 & 0x2247 are single-slot u32s (0x07EF3998/0x07EF39B8 are 24 B meta structs -> shadow=0!) */
+    hw_sync_prm_volatile(d, AF_PRM_OSD_W, APPFW_OSDW_VAL_OFF, 0UL, osd_w);
+    hw_sync_prm_volatile(d, AF_PRM_OSD_H, APPFW_OSDH_VAL_OFF, 0UL, osd_h);
+}
+
 static void trigger_osd_redraw(void) {
     if (H.base < 0x10000UL) return;
     if (prologue_ok(H.base, APPFW_DRAW_STATE_B_FN, G_DRAW_STATE_B, 4u)) {
         u64 dsb_va = *(const volatile u64 *)(H.base + APPFW_DRAW_STATE_B_GOT);
         if (dsb_va == H.base + APPFW_DRAW_STATE_B_OFF) {
-            *(volatile u32 *)dsb_va = 1u;
+            volatile u32 *dsb = (volatile u32 *)dsb_va;
+            u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
+            while (cur > 0u && cur <= 3u) {
+                if (__atomic_compare_exchange_n(dsb, &cur, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    return;
+                }
+            }
         }
     }
 }
 
 static void notify_leaf_sid(void) {
-    if (H.base < 0x10000UL) return;
-    u64 obs_map = *(const volatile u64 *)(H.base + APPFW_PROP_OBSMAP);
-    if (obs_map < 0x10000UL || *(const volatile u64 *)(obs_map + 8UL) == 0UL) return;
-    if (*(const volatile u8 *)(H.base + APPFW_PROP_READY1) == 0u ||
-        *(const volatile u8 *)(H.base + APPFW_PROP_READY2) == 0u ||
-        *(const volatile u64 *)(H.base + APPFW_PROP_BUCKETS) == 0UL) return;
-    if (prologue_ok(H.base, APPFW_PROP_NOTIFY1, G_PROP1, 4u)) {
-        FN(prop_notify_t, APPFW_PROP_NOTIFY1)(AFSPOT_LEAF_SID);
+    if (!prop_bus_ready()) return;
+    if (prologue_ok(H.base, APPFW_PRM_NOTIFY, G_PRM_NOTIFY, 2u)) {
+        FN(prm_notify_t, APPFW_PRM_NOTIFY)(AFSPOT_LEAF_SID);
     }
 }
 
@@ -537,20 +910,36 @@ u32 af_commit(u32 alias) {
     }
 
     u32 err = af_apply_hw(m);
-    __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
-    d->err = err;
     if (err != AF_ERR_OK) {
+        __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+        d->err = err;
         d->fail_cnt++;
         static const char s_err[] = "AF SPOT \xc2\xb7 CP DMA ERROR";
-        if (ux_post_toast(H.base, UX_SRC_AFSPOT, UX_PRIO_WARN, UX_ACCENT_WARN, 3000u, UX_TF_REPLACE_SRC, s_err)) {
+        if (ux_post_toast(H.base, UX_SRC_AFSPOT, UX_PRIO_WARN, UX_ACCENT_WARN, 3200u, UX_TF_REPLACE_SRC, s_err)) {
             d->toast_sent++;
             trigger_osd_redraw();
         }
         return 0u;
     }
 
-    if (ux_post_toast(H.base, UX_SRC_AFSPOT, UX_PRIO_ACTION, af_toast_accent(m),
-                      1500u, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, af_toast_text(m))) {
+    /* Native vertical integration: pure-RAM Focus Area auto-switch/restore + immediate OSD reticle snap! */
+    struct af_fa_ops fa_ops;
+    void (*p_read)(void *, struct af_fa_state_snap *) = hw_fa_read_snap;
+    int  (*p_set)(void *, u32, u32)                   = hw_fa_set_spot;
+    void (*p_osd)(void *, u32, u32)                   = hw_fa_sync_osd_wh;
+    __asm__ volatile("" : "+r"(p_read), "+r"(p_set), "+r"(p_osd));
+    fa_ops.read_snap   = p_read;
+    fa_ops.set_fa_spot = p_set;
+    fa_ops.sync_osd_wh = p_osd;
+    u32 fa_res = af_fa_on_select(d, m, &fa_ops, (void *)0);
+    __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+    d->err = AF_ERR_OK;
+
+    u32 prio = (m != 0u && (fa_res == AF_FA_RES_DEFERRED || fa_res == AF_FA_RES_IPC_FAIL))
+        ? UX_PRIO_WARN : UX_PRIO_ACTION;
+    if (ux_post_toast(H.base, UX_SRC_AFSPOT, prio, af_toast_accent_ex(m, fa_res),
+                      af_toast_dur_ms(m, fa_res), UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG,
+                      af_toast_text_ex(m, fa_res))) {
         d->toast_sent++;
     }
     trigger_osd_redraw();
@@ -569,9 +958,22 @@ void af_putback(void) {
     volatile struct data *d = DATA();
     d->putback_cnt++;
     __atomic_store_n(&d->osd_active, 0u, __ATOMIC_RELEASE);
-    if (d->cur_mode == 0u) return;
+    if (d->cur_mode == 0u && d->saved_fa_valid == 0u) return;
     if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
-    (void)af_apply_hw(0u);
+    if (d->cur_mode != 0u) {
+        (void)af_apply_hw(0u);
+    }
+    if (d->saved_fa_valid != 0u) {
+        struct af_fa_ops fa_ops;
+    void (*p_read)(void *, struct af_fa_state_snap *) = hw_fa_read_snap;
+    int  (*p_set)(void *, u32, u32)                   = hw_fa_set_spot;
+    void (*p_osd)(void *, u32, u32)                   = hw_fa_sync_osd_wh;
+    __asm__ volatile("" : "+r"(p_read), "+r"(p_set), "+r"(p_osd));
+    fa_ops.read_snap   = p_read;
+    fa_ops.set_fa_spot = p_set;
+    fa_ops.sync_osd_wh = p_osd;
+        (void)af_fa_on_restore(d, &fa_ops, (void *)0);
+    }
     __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
     trigger_osd_redraw();
 }

@@ -38,6 +38,10 @@ typedef int   (*mktext_t)(void *table, const char *text, void *record_ptr);
 typedef u64   (*alloc_t)(u32 size, u32 *handle);
 typedef u64   (*free_t)(u32 handle);
 typedef u32   (*xfer_t)(u32 dir, u64 src, u64 dst, u32 size);
+typedef int   (*gperm_finish_t)(void);
+typedef u32   (*is_dirty_t)(void);
+typedef void  (*preswap_t)(void);
+typedef void  (*drain_wgt_t)(void *gfxeng);
 typedef int   (*pt_attr_init_t)(void *attr);
 typedef int   (*pt_attr_setint_t)(void *attr, int val);
 typedef int   (*pt_attr_destroy_t)(void *attr);
@@ -186,6 +190,19 @@ struct crec_data {
     crec_peer_telem_t peer; /* +0x0200 exact! */
     char dcim_root_buf[32];
     char prec_dir_buf[48];
+
+    /* Dynamic RW libObj ops[+0x20]/[+0xC8] Cinema Line `PRE` indicator state (+0x290+) */
+    u32 ops_hooked;
+    u32 clear_ticks;
+    u32 was_drawn;
+    u32 last_drawn_mode;
+    u32 last_drawn_phase;
+    u32 last_drawn_full;
+    u32 last_drawn_flash;
+    u32 hud_blits;
+    u64 ops_ptr;
+    u64 prev_is_dirty;
+    u64 prev_preswap;
 };
 _Static_assert(__builtin_offsetof(struct crec_data, peer) == CREC_PEER_TELEM_OFF, "crec_data.peer @ +0x0200");
 _Static_assert(sizeof(struct crec_data) <= 4096u, "crec_data fits in 4 KB page");
@@ -212,6 +229,8 @@ struct crec_linux_dirent64 {
 #endif
 
 void *crec_worker_main(void *arg);
+u32   crec_hook_is_dirty(void);
+void  crec_hook_preswap(void);
 
 #ifndef HOST_TEST
 #if !defined(__APPLE__)
@@ -330,17 +349,28 @@ static int crec_should_preempt_save(volatile struct crec_data *d, int yield_on_r
     return 0;
 }
 
+static u64 crec_resolve_valid_gfxeng(volatile struct crec_data *d) {
+    u64 lb = __atomic_load_n(&d->libobj_base, __ATOMIC_ACQUIRE);
+    if (lb < 0x10000ULL) return 0ULL;
+    if (!crec_prologue_ok(lb, LIBOBJ_GFXENG_INST, G_GFXENG_INST, 4u)) return 0ULL;
+    if (!crec_prologue_ok(lb, LIBOBJ_DRAIN_WGT,   G_DRAIN_WGT,   8u)) return 0ULL;
+    u64 gx = *(const volatile u64 *)(lb + LIBOBJ_GFXENG_PTR);
+    return (gx >= 0x10000ULL) ? gx : 0ULL;
+}
+
 __attribute__((noinline))
 static void crec_request_appfw_redraw(volatile struct crec_data *d) {
     if (H.base < 0x10000ULL) return;
+    u64 gx = crec_resolve_valid_gfxeng(d);
+    if (gx) __atomic_store_n((volatile u8 *)(gx + 0x32aULL), 0u, __ATOMIC_RELEASE);
     if (!crec_prologue_ok(H.base, APPFW_DRAW_STATE_B_FN, G_DRAW_STATE_B, 7u)) return;
     u64 got_val = *(const volatile u64 *)(H.base + APPFW_DRAW_STATE_B_GOT);
     u64 dsb_va  = H.base + APPFW_DRAW_STATE_B_OFF;
     if (got_val != dsb_va) return;
     volatile u32 *dsb = (volatile u32 *)dsb_va;
     u32 cur = __atomic_load_n(dsb, __ATOMIC_ACQUIRE);
-    while (cur > 1u && cur <= 3u) {
-        if (__atomic_compare_exchange_n(dsb, &cur, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    while (cur > 0u && cur <= 3u) {
+        if (__atomic_compare_exchange_n(dsb, &cur, 0u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             d->redraw_calls++;
             return;
         }
@@ -430,6 +460,216 @@ static u64 crec_ensure_libsencore(volatile struct crec_data *d) {
     u64 b = crec_find_so_base(s_sc);
     if (b >= 0x10000ULL) d->libsencore_base = b;
     return b;
+}
+
+/* Dynamic RW libObj.so ops[+0x20]/[+0xC8] chaining ONLY while armed/saving (0 static libObj patches!) */
+__attribute__((noinline))
+static int crec_ops_attach(volatile struct crec_data *d) {
+    if (__atomic_load_n(&d->ops_hooked, __ATOMIC_ACQUIRE) != 0u) return 1;
+    u64 lb = crec_ensure_libobj(d);
+    if (lb < 0x10000ULL) return 0;
+    if (!crec_prologue_ok(lb, LIBOBJ_GPERM_FINISH, G_GPERM,       4u) ||
+        !crec_prologue_ok(lb, LIBOBJ_GFXENG_INST,  G_GFXENG_INST, 4u) ||
+        !crec_prologue_ok(lb, LIBOBJ_DRAIN_WGT,    G_DRAIN_WGT,   8u)) {
+        return 0;
+    }
+    u64 ops = *(const volatile u64 *)(lb + LIBOBJ_OPS_PTR);
+    if (ops < 0x10000ULL) return 0;
+
+    u64 our_dirty   = (u64)crec_hook_is_dirty;
+    u64 our_preswap = (u64)crec_hook_preswap;
+    volatile u64 *slot_dirty   = (volatile u64 *)(ops + 0x20ULL);
+    volatile u64 *slot_preswap = (volatile u64 *)(ops + 0xC8ULL);
+
+    u64 cur_d = __atomic_load_n(slot_dirty, __ATOMIC_ACQUIRE);
+    u64 cur_p = __atomic_load_n(slot_preswap, __ATOMIC_ACQUIRE);
+    if (cur_d < 0x10000ULL || cur_p < 0x10000ULL) return 0;
+
+    if (cur_d != our_dirty) {
+        __atomic_store_n(&d->prev_is_dirty, cur_d, __ATOMIC_RELEASE);
+        if (!__atomic_compare_exchange_n(slot_dirty, &cur_d, our_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            return 0;
+        }
+    }
+    if (cur_p != our_preswap) {
+        __atomic_store_n(&d->prev_preswap, cur_p, __ATOMIC_RELEASE);
+        if (!__atomic_compare_exchange_n(slot_preswap, &cur_p, our_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            u64 tmp = our_dirty;
+            (void)__atomic_compare_exchange_n(slot_dirty, &tmp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            return 0;
+        }
+    }
+    d->ops_ptr = ops;
+    __atomic_store_n(&d->ops_hooked, 1u, __ATOMIC_RELEASE);
+    return 1;
+}
+
+__attribute__((noinline))
+static void crec_ops_detach(volatile struct crec_data *d) {
+    if (__atomic_load_n(&d->ops_hooked, __ATOMIC_ACQUIRE) == 0u) return;
+    u64 ops = d->ops_ptr;
+    if (ops >= 0x10000ULL) {
+        u64 our_dirty   = (u64)crec_hook_is_dirty;
+        u64 our_preswap = (u64)crec_hook_preswap;
+        volatile u64 *slot_dirty   = (volatile u64 *)(ops + 0x20ULL);
+        volatile u64 *slot_preswap = (volatile u64 *)(ops + 0xC8ULL);
+        if (d->prev_preswap >= 0x10000ULL) {
+            u64 exp = our_preswap;
+            (void)__atomic_compare_exchange_n(slot_preswap, &exp, d->prev_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        }
+        if (d->prev_is_dirty >= 0x10000ULL) {
+            u64 exp = our_dirty;
+            (void)__atomic_compare_exchange_n(slot_dirty, &exp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        }
+    }
+    __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
+}
+
+static u32 crec_gfxeng_drain_partial(volatile struct crec_data *d, u32 prev_dirty) {
+    u64 gx = crec_resolve_valid_gfxeng(d);
+    if (!gx) return 0u;
+    u64 lb = d->libobj_base;
+    if (prev_dirty == 0u &&
+        (*(const volatile u8 *)(gx + 0x310ULL) == 0u ||
+         (*(const volatile u8 *)(gx + 0x2e0ULL) & 1u) != 0u)) {
+        ((drain_wgt_t)(lb + LIBOBJ_DRAIN_WGT))((void *)gx);
+    }
+    if (*(const volatile u8 *)(gx + 0x32aULL) != 0u) return 1u;
+    if ((*(const volatile u8 *)(gx + 0x2e0ULL) & 1u) != 0u) return 1u;
+    if (*(const volatile u8 *)(gx + 0x310ULL) == 0u) return 1u;
+    u32 nslots = (u32)(*(const volatile u8 *)(gx + 0xf9ULL));
+    u32 cur_i  = (u32)(*(const volatile u8 *)(gx + 0xfaULL));
+    if (nslots >= 1u && nslots <= 8u && cur_i < nslots) {
+        if (*(const volatile u8 *)(gx + 0xfcULL + (u64)cur_i * 0x44ULL) != 0u) return 1u;
+    }
+    return 0u;
+}
+
+static void crec_gfxeng_prepare_full(volatile struct crec_data *d, u32 prev_dirty) {
+    u64 gx = crec_resolve_valid_gfxeng(d);
+    if (!gx) return;
+    u64 lb = d->libobj_base;
+    if (prev_dirty == 0u &&
+        (*(const volatile u8 *)(gx + 0x310ULL) == 0u ||
+         (*(const volatile u8 *)(gx + 0x2e0ULL) & 1u) != 0u)) {
+        ((drain_wgt_t)(lb + LIBOBJ_DRAIN_WGT))((void *)gx);
+    }
+    *(volatile u8 *)(gx + 0x32aULL) = 0u;
+}
+
+static u32 crec_gfxeng_was_full_clear(volatile struct crec_data *d) {
+    u64 gx = crec_resolve_valid_gfxeng(d);
+    if (!gx) return 1u;
+    u32 nslots = (u32)(*(const volatile u8 *)(gx + 0xf9ULL));
+    if (nslots < 1u || nslots > 8u) return 1u;
+    for (u32 i = 0u; i < nslots; i++) {
+        if (*(const volatile u8 *)(gx + 0xfcULL + (u64)i * 0x44ULL + 2ULL) != 0u) return 1u;
+    }
+    return 0u;
+}
+
+static int crec_should_draw_pre_hud(volatile struct crec_data *d, u32 *out_mode, u32 *out_phase) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0;
+    u32 mode  = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    u32 phase = __atomic_load_n(&d->phase, __ATOMIC_ACQUIRE);
+    if (phase != CREC_PHASE_FLUSHING && phase != CREC_PHASE_REC_YIELD && !crec_mode_is_armed(mode)) {
+        return 0;
+    }
+    u32 sm = crec_read_sysmode();
+    u32 sid = crec_read_top_sid();
+    if (!crec_should_buffer_live(sm, sid)) return 0;
+    *out_mode = mode;
+    *out_phase = phase;
+    return 1;
+}
+
+CREC_SEC(".text.8hud")
+u32 crec_hook_is_dirty(void) {
+    volatile struct crec_data *d = DATA();
+    u64 prev_fn = __atomic_load_n(&d->prev_is_dirty, __ATOMIC_ACQUIRE);
+    if (prev_fn < 0x10000ULL && d->libobj_base >= 0x10000ULL) prev_fn = d->libobj_base + LIBOBJ_IS_DIRTY;
+    u32 prev = (prev_fn >= 0x10000ULL) ? ((is_dirty_t)prev_fn)() : 0u;
+
+    u32 mode = 0u, phase = 0u;
+    int active = crec_should_draw_pre_hud(d, &mode, &phase);
+    if (!active && !d->was_drawn && d->clear_ticks == 0u) return prev;
+
+    u32 tgt   = crec_target_frames_for_mode(mode);
+    u32 full  = (tgt > 0u && d->ring_count >= tgt) ? 1u : 0u;
+    u32 flash = (phase == CREC_PHASE_FLUSHING) ? (u32)((crec_mono_ms() >> 8u) & 1ULL) : 1u;
+
+    if (d->was_drawn && (!active || mode != d->last_drawn_mode || phase != d->last_drawn_phase ||
+                         full != d->last_drawn_full || flash != d->last_drawn_flash)) {
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    }
+    if (d->clear_ticks > 0u) {
+        crec_gfxeng_prepare_full(d, prev);
+        return 1u;
+    }
+    if (active) {
+        if (!d->was_drawn || prev != 0u || crec_gfxeng_drain_partial(d, prev) != 0u) {
+            crec_gfxeng_prepare_full(d, prev);
+            return 1u;
+        }
+    }
+    return prev;
+}
+
+CREC_SEC(".text.9hud")
+void crec_hook_preswap(void) {
+    volatile struct crec_data *d = DATA();
+    if (d->clear_ticks > 0u) d->clear_ticks--;
+
+    u32 mode = 0u, phase = 0u;
+    if (!crec_should_draw_pre_hud(d, &mode, &phase)) {
+        d->was_drawn = 0u;
+        goto chain_prev;
+    }
+    u64 lb = d->libobj_base;
+    if (lb < 0x10000ULL) goto chain_prev;
+    u64 fbrm  = *(const volatile u64 *)(lb + LIBOBJ_FBRM_PTR);
+    u64 fimpl = (fbrm  >= 0x10000ULL) ? *(const volatile u64 *)(fbrm  + 0x08ULL) : 0ULL;
+    u64 slot  = (fimpl >= 0x10000ULL) ? *(const volatile u64 *)(fimpl + 0x70ULL) : 0ULL;
+    u64 bmp   = (slot  >= 0x10000ULL) ? *(const volatile u64 *)(slot  + 0x00ULL) : 0ULL;
+    u64 desc  = (bmp   >= 0x10000ULL) ? *(const volatile u64 *)(bmp   + 0x08ULL) : 0ULL;
+    u64 virt  = (bmp   >= 0x10000ULL) ? *(const volatile u64 *)(bmp   + 0x10ULL) : 0ULL;
+    if (desc < 0x10000ULL || virt < 0x10000ULL) goto chain_prev;
+    if (*(const volatile u32 *)(desc + 0x00ULL) != CREC_LIBOBJ_BMP_MAGIC) goto chain_prev;
+    u32 bmp_w = *(const volatile u16 *)(desc + 0x08ULL);
+    u32 bmp_h = *(const volatile u16 *)(desc + 0x0aULL);
+    u32 rowpx = *(const volatile u16 *)(desc + 0x18ULL);
+    u32 fmt   = *(const volatile u32 *)(desc + 0x1cULL);
+    if (bmp_w < 320u || bmp_w > 1920u || bmp_h < 240u || bmp_h > 1280u ||
+        rowpx < bmp_w || rowpx > 2048u || (fmt != 1u && fmt != 2u)) goto chain_prev;
+
+    if (!crec_gfxeng_was_full_clear(d)) {
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+        crec_request_appfw_redraw(d);
+        goto chain_prev;
+    }
+
+    (void)((gperm_finish_t)(lb + LIBOBJ_GPERM_FINISH))();
+    u32 tgt   = crec_target_frames_for_mode(mode);
+    u32 rc    = d->ring_count;
+    u32 full  = (tgt > 0u && rc >= tgt) ? 1u : 0u;
+    u32 flash = (phase == CREC_PHASE_FLUSHING) ? (u32)((crec_mono_ms() >> 8u) & 1ULL) : 1u;
+    if (crec_draw_pre_indicator_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt,
+                                          mode, phase, rc, tgt, flash)) {
+        d->was_drawn        = 1u;
+        d->last_drawn_mode  = mode;
+        d->last_drawn_phase = phase;
+        d->last_drawn_full  = full;
+        d->last_drawn_flash = flash;
+        d->hud_blits++;
+        __asm__ volatile("dsb sy" ::: "memory");
+    }
+
+chain_prev:
+    {
+        u64 prev_fn = __atomic_load_n(&d->prev_preswap, __ATOMIC_ACQUIRE);
+        if (prev_fn < 0x10000ULL && d->libobj_base >= 0x10000ULL) prev_fn = d->libobj_base + LIBOBJ_PRESWAP;
+        if (prev_fn >= 0x10000ULL) ((preswap_t)prev_fn)();
+    }
 }
 
 /* Lazy bounded <= 24 MiB anon mmap scratch (~18.1 MiB; strictly freed to 0 on Off/L38!) */
@@ -926,8 +1166,8 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
     d->phase      = CREC_PHASE_FLUSHING;
     d->peer.phase = CREC_PHASE_FLUSHING;
     d->err        = CREC_OK;
-    u32 armed_mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
-    (void)crec_natv_publish_pill(H.base, armed_mode, CREC_PHASE_FLUSHING, 5u, 100u, sc->snap_count);
+    (void)crec_ops_attach(d);
+    crec_natv_clear(H.base);
     crec_request_appfw_redraw(d);
 
     const char *dcim = crec_find_dcim_root(d);
@@ -998,9 +1238,7 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
         u32 si = sc->snap_order[i];
         ok = crec_sd_write_exact(d, &wf, sc->video_ring[si], sc->meta[si].jpeg_len, yield_on_rec) &&
              crec_sd_write_exact(d, &wf, sc->audio_ring[si], audio_bytes, yield_on_rec);
-        if (ok && (i == 0u || ((i + 1u) & 7u) == 0u || (i + 1u) == n)) {
-            u32 pct = 10u + (((i + 1u) * 85u) / n);
-            (void)crec_natv_publish_pill(H.base, armed_mode, CREC_PHASE_FLUSHING, pct, 100u, n);
+        if (ok && (i == 0u || ((i + 1u) & 3u) == 0u || (i + 1u) == n)) {
             crec_request_appfw_redraw(d);
         }
     }
@@ -1032,7 +1270,7 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
 
     char toast[48];
     crec_format_saved_toast(toast, next_seq, n);
-    crec_emit_toast(d, toast, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2200u);
+    crec_emit_toast(d, toast, UX_PRIO_ACTION, UX_ACCENT_TEAL, CREC_TOAST_MS);
     return 1;
 }
 
@@ -1161,7 +1399,6 @@ void *crec_worker_main(void *arg) {
             }
             d->phase      = CREC_PHASE_ROLLING;
             d->peer.phase = CREC_PHASE_ROLLING;
-            (void)crec_natv_publish_pill(H.base, mode, CREC_PHASE_ROLLING, sc->ring_count, target_f, sc->ring_count);
             crec_request_appfw_redraw(d);
             continue;
         }
@@ -1195,8 +1432,6 @@ void *crec_worker_main(void *arg) {
                 d->peer.rec_triggers = d->rec_triggers;
                 d->phase      = CREC_PHASE_REC_YIELD;
                 d->peer.phase = CREC_PHASE_REC_YIELD;
-                (void)crec_natv_publish_pill(H.base, mode, CREC_PHASE_REC_YIELD,
-                                             sc->snap_count, target_f, sc->snap_count);
                 crec_request_appfw_redraw(d);
             }
         }
@@ -1223,7 +1458,6 @@ void *crec_worker_main(void *arg) {
             d->peer.ring_count = 0u;
             d->phase           = CREC_PHASE_ROLLING;
             d->peer.phase      = CREC_PHASE_ROLLING;
-            (void)crec_natv_publish_pill(H.base, mode, CREC_PHASE_ROLLING, 0u, target_f, 0u);
             crec_request_appfw_redraw(d);
             continue;
         }
@@ -1261,10 +1495,9 @@ void *crec_worker_main(void *arg) {
                 }
             }
 
+            (void)crec_ops_attach(d);
             pill_div++;
-            if ((pill_div & 5u) == 0u || sc->ring_count == target_f) {
-                u32 show_cur = (sc->ring_count > target_f) ? target_f : sc->ring_count;
-                (void)crec_natv_publish_pill(H.base, mode, CREC_PHASE_ROLLING, show_cur, target_f, sc->ring_count);
+            if (pill_div == 1u || sc->ring_count == target_f || (pill_div & 15u) == 0u) {
                 crec_request_appfw_redraw(d);
             }
         } else {
@@ -1285,6 +1518,15 @@ void *crec_worker_main(void *arg) {
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
         !crec_mode_is_armed(__atomic_load_n(&d->mode, __ATOMIC_ACQUIRE))) {
         crec_natv_clear(H.base);
+        if (d->was_drawn) {
+            if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+            crec_request_appfw_redraw(d);
+            for (u32 w = 0u; w < 25u; w++) {
+                if (__atomic_load_n(&d->clear_ticks, __ATOMIC_ACQUIRE) == 0u) break;
+                crec_sleep_ms(2u);
+            }
+        }
+        crec_ops_detach(d);
         crec_request_appfw_redraw(d);
     }
     d->worker_exits++;
@@ -1368,8 +1610,10 @@ static u32 crec_label_make(volatile struct crec_data *d) {
 
 static u64  crec_appfw_base(void) { return H.base; }
 static void crec_redraw_safe(volatile struct crec_data *d) { crec_request_appfw_redraw(d); }
+static int  crec_ops_attach_safe(volatile struct crec_data *d) { return crec_ops_attach(d); }
+static void crec_ops_detach_safe(volatile struct crec_data *d) { crec_ops_detach(d); }
 #else
-/* Host unit-test stubs for callback & NATV lifecycle verification */
+/* Host unit-test stubs for callback & native PRE HUD lifecycle verification */
 extern struct crec_data g_crec_host_data;
 #define DATA() ((volatile struct crec_data *)&g_crec_host_data)
 static u32  crec_label_make(volatile struct crec_data *d) { (void)d; return 1u; }
@@ -1387,6 +1631,8 @@ static void crec_free_scratch(volatile struct crec_data *d) {
 }
 static u64  crec_appfw_base(void) { return 0ULL; }
 static void crec_redraw_safe(volatile struct crec_data *d) { (void)d; }
+static int  crec_ops_attach_safe(volatile struct crec_data *d) { __atomic_store_n(&d->ops_hooked, 1u, __ATOMIC_RELEASE); return 1; }
+static void crec_ops_detach_safe(volatile struct crec_data *d) { __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE); }
 #endif /* !HOST_TEST */
 
 /* =========================================================================
@@ -1440,31 +1686,40 @@ u32 crec_commit(u32 alias) {
 
     if (idx == CREC_ROW_OFF) {
         __atomic_store_n(&d->mode, CREC_ROW_OFF, __ATOMIC_RELEASE);
-        d->peer.mode = CREC_ROW_OFF;
+        d->peer.mode  = CREC_ROW_OFF;
+        d->phase      = CREC_PHASE_IDLE;
+        d->peer.phase = CREC_PHASE_IDLE;
+        if (d->was_drawn && d->clear_ticks < 2u) d->clear_ticks = 2u;
         crec_natv_clear(crec_appfw_base());
         crec_redraw_safe(d);
+        if (__atomic_load_n(&d->worker_state, __ATOMIC_ACQUIRE) == CREC_WORKER_STOPPED && !d->was_drawn) {
+            crec_ops_detach_safe(d);
+        }
         static const char s_off[] = "PRE-REC * OFF";
-        crec_emit_toast(d, s_off, UX_PRIO_ACTION, UX_ACCENT_SLATE, 1500u);
+        crec_emit_toast(d, s_off, UX_PRIO_ACTION, UX_ACCENT_SLATE, 1800u);
     } else if (idx == CREC_ROW_SAVE_NOW) {
         __atomic_store_n(&d->save_now_req, 1u, __ATOMIC_RELEASE);
     } else if (idx == CREC_ROW_SELFTEST) {
         __atomic_store_n(&d->selftest_req, 1u, __ATOMIC_RELEASE);
-        (void)crec_natv_publish_pill(crec_appfw_base(),
-                                     __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE),
-                                     CREC_PHASE_FLUSHING, 5u, 100u, CREC_FRAMES_3S);
+        d->phase      = CREC_PHASE_FLUSHING;
+        d->peer.phase = CREC_PHASE_FLUSHING;
+        (void)crec_ops_attach_safe(d);
+        crec_natv_clear(crec_appfw_base());
         crec_redraw_safe(d);
     } else {
         __atomic_store_n(&d->mode, idx, __ATOMIC_RELEASE);
         d->peer.mode        = idx;
         d->peer.ring_target = crec_target_frames_for_mode(idx);
-        (void)crec_natv_publish_pill(crec_appfw_base(), idx, CREC_PHASE_ROLLING,
-                                     d->ring_count, d->peer.ring_target, d->ring_count);
+        d->phase            = CREC_PHASE_ROLLING;
+        d->peer.phase       = CREC_PHASE_ROLLING;
+        (void)crec_ops_attach_safe(d);
+        crec_natv_clear(crec_appfw_base());
         crec_redraw_safe(d);
         static const char s_arm_pool[] =
             "PRE-REC ARMED * 3S ROLLING\0"
             "PRE-REC ARMED * 5S ROLLING\0"
             "PRE-REC ARMED * 10S ROLLING\0";
-        crec_emit_toast(d, crec_zstr_nth(s_arm_pool, idx - 1u), UX_PRIO_ACTION, UX_ACCENT_TEAL, 1800u);
+        crec_emit_toast(d, crec_zstr_nth(s_arm_pool, idx - 1u), UX_PRIO_ACTION, UX_ACCENT_TEAL, CREC_TOAST_MS);
     }
 
     if (idx != CREC_ROW_OFF) {
@@ -1499,6 +1754,11 @@ u32 crec_putback(void) {
         crec_sleep_ms(10u);
     }
     crec_free_scratch(d);
+    if (d->was_drawn) {
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+        crec_redraw_safe(d);
+    }
+    crec_ops_detach_safe(d);
     crec_natv_clear(crec_appfw_base());
     crec_redraw_safe(d);
     return 0u;

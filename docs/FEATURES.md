@@ -10,6 +10,17 @@
 | **Software tested** | Code, firmware analysis or emulation. Camera performance still needs confirmation. |
 | **Experimental** | A research mode. Do not depend on it for a shoot. |
 
+## New in v51
+
+Native Sony vertical integration across Cinema Lab and Wave 46–50 modules (**Software tested** pending physical camera verification):
+
+- **Cinema Lab: Pro Lab (Tab 0 G03, 13/18)** · Mirrors all 5 opt-in Wave 46–50 labs (`Rolling Shutter Lab`, `USB-C SSD Recording`, `Split LUT Compare`, `Video Pre-Record`, `Step Crop Teleconv.`) directly into Pro Lab with 5 matching native 70×60 Sony UXC icons (`48/48` catalog).
+- **Spot AF Size (`--af-spot`)** · Real-silicon CP crash fixed (`sp`-relative plane addressing), Sony 640×480 reticle rescale, plus automatic zero-NVRAM Sony Focus Area → Spot switch & live native reticle resize.
+- **Rolling Shutter Lab / Horizon Lock (`--rs-gyro`)** · Automatic zero-NVRAM Sony Movie SteadyShot → Active switch & auto-restore on Off or Put-Back.
+- **Split LUT Compare (`--split-lut`)** · Capacitive LCD touch-drag wipe (10%–90%) and frameless divider ticks directly on the split line.
+- **Step Crop Teleconverter (`--step-crop`)** · Clean Leica/RX1R optical framelines and `C2/Delete` hold live `1.4× ↔ 2.0×` cycle.
+- **Video Pre-Record (`--cache-rec`)** · Minimal Cinema Line `PRE 3S/5S/10S` top-left safe-zone indicator.
+
 ## New in v50
 
 [Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) · [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter)
