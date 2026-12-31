@@ -620,6 +620,42 @@ PROFILES = {
             "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
         ],
     ),
+    # Wave 50 Opt-In Video Pre-Record / Cache Rec (--cache-rec) & Digital Teleconverter (--step-crop) stacked with Flagship, PAL, Low-RS+RS-Gyro+USB-SSD+Split-LUT, AF-Spot, & MAX Frontier
+    "multi-lab-ff60p-2f-rs-gyro-usb-ssd-split-lut-w50": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        ["og_menu_c2_v1", "cp_wake_heal_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1", "cache_rec_c2_v1", "step_crop_c2_v1"],
+    ),
+    "multi-rs-gyro-usb-ssd-split-lut-w50-af-spot": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "af_spot_custom_reticle_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_base_c2_v1", "rs_gyro_rtmd_cp_c2_v1", "af_spot_custom_cp_c2_v1"],
+        ["og_menu_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1", "cache_rec_c2_v1", "step_crop_c2_v1", "af_spot_custom_c2_v1"],
+    ),
+    "multi-pal-w50": og_profile(
+        ["og_multi_file_pal_w15_c2_v1"] + PLAY + ["hevc25_c2_v1"],
+        ["og_multi_cp_pal_w15_c2_v1", "ff60p_base_c2_v1"],
+        ["og_menu_pal_c2_v1", "cp_wake_heal_pal_c2_v1", "cache_rec_c2_v1", "step_crop_c2_v1"],
+    ),
+    "menus-only-lab-lowrs-rs-gyro-usb-ssd-split-lut-w50": (
+        COMMON_UI,
+        ["low_rs_cp_c2_v1", "rs_gyro_rtmd_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1", "cache_rec_c2_v1", "step_crop_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
+    "multi-all-frontier-v50": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        [
+            "og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "tc_jamsync_c2_v1", "freed_vp_c2_v1", "midi_fiz_c2_v1", "instax_print_c2_v1",
+            "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1",
+            "cache_rec_c2_v1", "step_crop_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
 }
 
 # Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).

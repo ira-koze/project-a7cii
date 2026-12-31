@@ -2,13 +2,19 @@
 
 # Feature guide
 
-**[Search all 75 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
+**[Search all 77 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
 
 | Label | What the project checked |
 | --- | --- |
 | **Camera tested** | A physical a7C II running 2.01, in the documented configuration. |
 | **Software tested** | Code, firmware analysis or emulation. Camera performance still needs confirmation. |
 | **Experimental** | A research mode. Do not depend on it for a shoot. |
+
+## New in v50
+
+[Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) · [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter)
+
+Both v50 opt-in modules (`--cache-rec`, `--step-crop`) are **Software tested** pending physical camera verification. Physical E-mount lens focus-ring reversal was audited as a hardware/protocol no-go ([silicon audit](FOCUS_RING_REV_AUDIT.md)); external MIDI/HID follow-focus wheels already support direction reversal via `midi_fiz_c2_v1` (`FOCUS_INVERT=1`).
 
 ## New in v48–v49
 
@@ -25,7 +31,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 ## Browse by task
 
 <details>
-<summary><strong>Recording and framing</strong> (16)</summary>
+<summary><strong>Recording and framing</strong> (17)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -45,6 +51,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Low rolling shutter & gyro skew control](https://ira-koze.github.io/project-a7cii/#feature-rolling-shutter-lab-lowrs-gyro) | Software tested |
 | [Direct USB-C SSD recording](https://ira-koze.github.io/project-a7cii/#feature-direct-usb-c-ssd-recording) | Software tested |
 | [Anamorphic video auto-desqueeze](https://ira-koze.github.io/project-a7cii/#feature-tkhd-dsq-video-auto-desqueeze) | Software tested |
+| [Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) | Software tested |
 
 </details>
 
@@ -101,7 +108,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 </details>
 
 <details>
-<summary><strong>Stills and RAW files</strong> (9)</summary>
+<summary><strong>Stills and RAW files</strong> (10)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -114,6 +121,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Automatic photo triggers](https://ira-koze.github.io/project-a7cii/#feature-field-auto-triggers) | Software tested |
 | [Apple Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Camera tested |
 | [Electronic shutter in AUTO mode](https://ira-koze.github.io/project-a7cii/#feature-auto-mode-electronic-shutter) | Camera tested |
+| [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter) | Software tested |
 
 </details>
 
@@ -159,6 +167,6 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 
 - **Full-frame 4K 50p/60p** · The on-camera result covers 16:9. Test a different crop independently before a shoot.
 - **Pixel Shift** · 4-shot native `.ARW` capture with visible IBIS sensor stepping is confirmed on camera for PC merging. Test 16-shot sequences independently before a shoot.
-- **Confirmed Ver. 2.01 hardware no-gos** · External 16-bit HDMI RAW ([silicon audit](HDMI_RAW_SILICON_AUDIT.md)) and FX6-style rolling video pre-record / Cache Rec ([silicon audit](CACHE_REC_SILICON_AUDIT.md)) are blocked in firmware/silicon on Ver. 2.01, so no fake stubs are shipped.
+- **Confirmed Ver. 2.01 hardware no-gos** · External 16-bit HDMI RAW ([silicon audit](HDMI_RAW_SILICON_AUDIT.md)) and physical E-mount focus-ring reversal ([silicon audit](FOCUS_RING_REV_AUDIT.md); external wheels use `midi_fiz_c2_v1` `FOCUS_INVERT=1`) are blocked in hardware/protocol on Ver. 2.01, so no fake stubs are shipped. Sony also stripped native `libmpr.so` Cache Rec ([silicon audit](CACHE_REC_SILICON_AUDIT.md)), which Wave 50 addresses with a custom 3–10s `.MOV` pre-record engine (`--cache-rec`).
 
 [Camera controls](FIELD_GUIDE.md) · [Technical reports](RESEARCH.md) · [Hardware limits](https://ira-koze.github.io/project-a7cii/#limits) · [Catalog data](site/capabilities.json)

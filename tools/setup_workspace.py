@@ -67,7 +67,7 @@ REQUIRED_FIRMWARE_FILES = (
     "firmware.tar_unpacked/0700_part_image/dev/nflasha3_unpacked/av-cam.bin",
 )
 
-# Authoritative 122-builder DAG covering all 171 unique CUSTOM_PINS designs (416/416 pins).
+# Authoritative 124-builder DAG covering all 173 unique CUSTOM_PINS designs (422/422 pins).
 # Stage 0: prereqs producing shared intermediate artifacts (cp_split880_stub.bin, ogfile*_proxy_c2_v5)
 # Stage 1: independent builders (parallelizable)
 # Stage 2: consumers of Stage 0/1 expected_*.h headers (big6_pro, og_menu, ogfile57_69_safe, og_multi_cp, og_allfps)
@@ -225,6 +225,9 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_tkhd_dsq_v1.py", ["tkhd_dsq_c2_v1"]),
     (1, "build_flagship_sleepers_v1.py", ["flagship_sleepers_c2_v1"]),
     (1, "build_split_lut_v1.py", ["split_lut_c2_v1"]),
+    # Wave 50 — Opt-In Video Pre-Record / Cache Rec 3s/5s/10s (cache_rec_c2_v1) & RX1R III / Leica Q3 Digital Teleconverter 1.0x/1.4x/2.0x (step_crop_c2_v1)
+    (1, "build_cache_rec_v1.py", ["cache_rec_c2_v1"]),
+    (1, "build_step_crop_v1.py", ["step_crop_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [

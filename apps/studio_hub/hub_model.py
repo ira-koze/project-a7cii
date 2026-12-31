@@ -36,7 +36,7 @@ TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 416  # Wave 48/49 unified pin set (416 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 422  # Wave 50 unified pin set (422 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 253
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -1251,6 +1251,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "rs_gyro": False,
             "usb_ssd": False,
             "split_lut": False,
+            "cache_rec": False,
+            "step_crop": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1298,6 +1300,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "rs_gyro": False,
             "usb_ssd": False,
             "split_lut": False,
+            "cache_rec": False,
+            "step_crop": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1345,6 +1349,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "rs_gyro": False,
             "usb_ssd": False,
             "split_lut": False,
+            "cache_rec": False,
+            "step_crop": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1473,6 +1479,8 @@ class SuiteConfig:
     rs_gyro: bool = False
     usb_ssd: bool = False
     split_lut: bool = False
+    cache_rec: bool = False
+    step_crop: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1698,6 +1706,10 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--usb-ssd is not valid with mode 'shutter-only'.")
     if cfg.split_lut and cfg.mode == "shutter-only":
         errors.append("--split-lut is not valid with mode 'shutter-only'.")
+    if cfg.cache_rec and cfg.mode == "shutter-only":
+        errors.append("--cache-rec is not valid with mode 'shutter-only'.")
+    if cfg.step_crop and cfg.mode == "shutter-only":
+        errors.append("--step-crop is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -2471,6 +2483,10 @@ def _append_cinema_lab_tail(
         raw.append((37, "usb_ssd_rec_c2_v1", "AP", "sensor_video", "Opt-In Wave 47/48 Direct USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS + Bench + Eject (Tab 7 G13, didx=0x045E)"))
     if cfg.split_lut:
         raw.append((37, "split_lut_c2_v1", "NEON", "monitoring_optics", "Opt-In Wave 49 Live 50/50 Split-Screen LUT / Film Look Compare (Tab 2 G06, didx=0x0133, NATV_SRC=63)"))
+    if cfg.cache_rec:
+        raw.append((37, "cache_rec_c2_v1", "NEON", "sensor_video", "Opt-In Wave 50 Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV (Tab 2 Media G01, didx=0x00C0, NATV_SRC=62)"))
+    if cfg.step_crop:
+        raw.append((37, "step_crop_c2_v1", "AP", "color_stills", "Opt-In Wave 50 Digital Teleconverter / Step Crop Shooting 1.0x/1.4x (16.8MP)/2.0x (8.3MP) Lossless MCU JPEG (Tab 2 G00, didx=0x00B1, NATV_SRC=64)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:
@@ -2575,6 +2591,10 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--usb-ssd")
         if cfg.split_lut:
             argv.append("--split-lut")
+        if cfg.cache_rec:
+            argv.append("--cache-rec")
+        if cfg.step_crop:
+            argv.append("--step-crop")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2691,6 +2711,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "rs_gyro",
         "usb_ssd",
         "split_lut",
+        "cache_rec",
+        "step_crop",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2750,6 +2772,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "rs_gyro": False,
         "usb_ssd": False,
         "split_lut": False,
+        "cache_rec": False,
+        "step_crop": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2814,6 +2838,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         rs_gyro=bool_vals["rs_gyro"],
         usb_ssd=bool_vals["usb_ssd"],
         split_lut=bool_vals["split_lut"],
+        cache_rec=bool_vals["cache_rec"],
+        step_crop=bool_vals["step_crop"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

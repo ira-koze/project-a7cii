@@ -1,4 +1,4 @@
-"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 48/49 (`v49.0`) "LIVE DIGITAL ND + USB-C VBUS HOST + FX5 AMBER & ANAMORPHIC EXPORT + SAFETY AUDIO + HW HORIZON LOCK + FLAGSHIP SLEEPERS + LIVE SPLIT-LUT + 416-PIN SUITE" Flagship Suite.
+"""All-in-one RAM-only launcher for Sony a7C II (ILCE-7CM2, Ver. 2.01) — Wave 50 (`v50.0`) "VIDEO PRE-RECORD (CACHE REC 3-10s) + DIGITAL TELECONVERTER (STEP CROP 1.4x/2.0x) + LIVE SPLIT-LUT + HW HORIZON LOCK + SAFETY AUDIO + 422-PIN SUITE" Flagship Suite.
 
 Applies in ONE single USB session (no unplugging between steps; default --mode multi, 72 steps; Flagship --mode multi --lab-ff60p-2f / --pal, 73 steps; Full Flagship + --imola-master --bt-mic, 76 steps; Unified All-FPS OG --mode menus-only --lab-allfps, 67 steps; 6K 30p CinemaScope --mode menus-only --lab-6k30p-scope, 68 steps; True 240p/200p S&Q --mode menus-only --lab-sq240p, 66 steps):
   1-5.  Wave 15.1 Unified 6-Mode Open Gate (--mode multi, default):
@@ -610,6 +610,14 @@ CUSTOM_PINS = {
     (36, "split_lut_c2_v1"):                "1a91f5a1679072d43e1f62d383907a86e4063ed76f83fd1a853830a0bf201e9b",
     (37, "split_lut_c2_v1"):                "d2e775459f6f46f1ab4db0d89470e2f846474590f56c7c446f619c5ad0b82ad8",
     (38, "split_lut_c2_v1"):                "4e7a3985c616c0608b65d09e7f50623ca4d4f0cb7af679978bb985ba7462bf4a",
+    # Wave 50: Opt-In In-Camera Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV (--cache-rec, Tab 2 Media G01 didx=0x00C0/0x05A8D7F8, NATV_SRC=62, 0 B RX cave, 0 NAND/NVRAM)
+    (36, "cache_rec_c2_v1"):                "00ab9093c740b3f68121aaab3c42b715ae31ebe74c3ccb1658954b0fb000a200",
+    (37, "cache_rec_c2_v1"):                "7d9526fc560501d9ca6722ae53cddc3fc33e34d3c04fb7b07ffabc370dee5c42",
+    (38, "cache_rec_c2_v1"):                "bff1702e3b6a38c5a595cbd42d5ca3a83b86b87ec6ad101e634bb1819d82b8ec",
+    # Wave 50: Opt-In RX1R III / Leica Q3 Lossless Digital Teleconverter 1.0x/1.4x (16.8MP)/2.0x (8.3MP) + Live Frameline (--step-crop, Tab 2 G00 didx=0x00B1/0x059F91D0, NATV_SRC=64, 0 B RX cave, 0 NAND/NVRAM)
+    (36, "step_crop_c2_v1"):                "0ab421b24245df2473190bb857e186a29809315e079b68c6d7cba1b3e751134e",
+    (37, "step_crop_c2_v1"):                "496f17945a2e9870d033a51004e0752151cac4e93b6b4b38ff6c911654b2f472",
+    (38, "step_crop_c2_v1"):                "ea9bc22167ad42f0c6960852b2a7b963b2ed33d8d1bba1c6126274b0f2ef2ce1",
 }
 
 
@@ -625,7 +633,7 @@ TELEMETRY_CHOICES = ("all",) + TELEMETRY_DESIGNS
 
 
 def build_telemetry_plan(family: str) -> list:
-    """Return all 59 Wave 49 read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
+    """Return all 61 Wave 50 read-only Level 36 telemetry check steps for `family` (NTSC or PAL)."""
     og_design = "og_menu_pal_c2_v1" if family == "PAL" else "og_menu_c2_v1"
     order = (
         (og_design,                  f"Read-only L36 telemetry: 6-Mode Open Gate Switcher + UVC 16:9 Safe Guard ({family})"),
@@ -685,6 +693,8 @@ def build_telemetry_plan(family: str) -> list:
         ("midi_fiz_c2_v1",           "Read-only L36 telemetry: Opt-In Wave 43.0 Zero-Motor USB-C MIDI/HID Cinema FIZ Deck (G04 #17, 0x0319)"),
         ("instax_print_c2_v1",       "Read-only L36 telemetry: Opt-In Wave 44.0 Direct Bluetooth Instax Link Instant Printer (G04 #18, 0x02A8, libbsa.so BLE GATT)"),
         ("split_lut_c2_v1",          "Read-only L36 telemetry: Opt-In Wave 49.0 Live 50/50 Split-Screen LUT / Film Look Compare (Tab 2 G06, 0x0133/0x05A44108, NATV_SRC=63)"),
+        ("cache_rec_c2_v1",          "Read-only L36 telemetry: Opt-In Wave 50.0 In-Camera Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV (Tab 2 Media G01, 0x00C0/0x05A8D7F8, NATV_SRC=62)"),
+        ("step_crop_c2_v1",          "Read-only L36 telemetry: Opt-In Wave 50.0 Digital Teleconverter / Step Crop Shooting 1.0x/1.4x (16.8MP)/2.0x (8.3MP) Lossless MCU JPEG (Tab 2 G00, 0x00B1/0x059F91D0, NATV_SRC=64)"),
         ("cinema_lab_label_c2_v1",   "Read-only L36 telemetry: Wave 44.0 4-Group Cinema Lab Hub (G01 Video 17 + G02 Tools 18 + G03 Pro Lab 8 + G04 Frontier 18 auto-hide, Cont008=18)"),
         ("film_recipes_c2_v1",       "Read-only L36 telemetry: Fuji/Leica/Kodak Film Recipes incl. CineStill 800T 3200K"),
     )
@@ -878,7 +888,7 @@ def validate_cli_args(args) -> None:
             "field_triggers", "vintage_lens", "wifi_gallery", "apple_live_photo",
             "face_af_burst", "melanin_lab", "af_pro", "usb_mic", "qr_labs",
             "srt_monitor", "anamorphic_ibis", "tc_jamsync", "freed_vp", "midi_fiz",
-            "instax_print", "rs_gyro", "usb_ssd", "split_lut", "unfilter_lens", "arcade", "af_spot",
+            "instax_print", "rs_gyro", "usb_ssd", "split_lut", "cache_rec", "step_crop", "unfilter_lens", "arcade", "af_spot",
             "lab_pal50_ff", "lab_ff60p", "lab_ff60p_2a", "lab_ff60p_dual",
             "lab_ff60p_2d", "lab_ff60p_2d_4336", "lab_ff60p_2e", "lab_ff60p_2f",
             "lab_ff60p_og32", "lab_ff60p_baseline", "lab_lowrs", "lab_wake_heal",
@@ -1127,6 +1137,10 @@ def validate_cli_args(args) -> None:
         raise SystemExit("--usb-ssd is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "split_lut", False) and args.mode == "shutter-only":
         raise SystemExit("--split-lut is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "cache_rec", False) and args.mode == "shutter-only":
+        raise SystemExit("--cache-rec is not valid with --mode shutter-only. Nothing was sent.")
+    if getattr(args, "step_crop", False) and args.mode == "shutter-only":
+        raise SystemExit("--step-crop is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "unfilter_lens", False) and args.mode == "shutter-only":
         raise SystemExit("--unfilter-lens is not valid with --mode shutter-only. Nothing was sent.")
     if getattr(args, "arcade", False) and args.mode == "shutter-only":
@@ -1536,6 +1550,8 @@ def _recommended_setup_profile(args) -> str:
         or getattr(args, "rs_gyro", False)
         or getattr(args, "usb_ssd", False)
         or getattr(args, "split_lut", False)
+        or getattr(args, "cache_rec", False)
+        or getattr(args, "step_crop", False)
         or getattr(args, "af_spot", False)
         or getattr(args, "pro_bitrate", False)
         or getattr(args, "precap", False)
@@ -1825,6 +1841,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--rs-gyro", action="store_true", help="Opt-in Wave 46/49 Always-ON Open Gate 3:2 RTMD Vertical Fix + 1.04x/1.06x Gyro RS-Skew + Hardware Gyro Horizon Lock +-10/15 deg (rs_gyro_rtmd_cp_c2_v1 L16 + 7-row rs_lab_menu_c2_v1 L37; valid on --mode multi & --mode menus-only incl. stacked with --lab-lowrs, 0 NAND, 0 NVRAM)")
     ap.add_argument("--usb-ssd", action="store_true", help="Opt-in Wave 47/48 Direct External USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS Activation + exFAT Benchmark + Safe Eject (usb_ssd_rec_c2_v1 L37, Tab 7 Setup Option G13 Item [8] 0x045E; movie-only M4ROOT RW .got.plt routing, stills/SD isolated, stackable with Flagship/PAL/--lab-lowrs/--rs-gyro/Wake-Heal, 0 B RX cave, 0 NAND, 0 NVRAM)")
     ap.add_argument("--split-lut", action="store_true", help="Opt-in Wave 49 Live 50/50 Split-Screen LUT / Film Look Compare (split_lut_c2_v1 L37, Tab 2 Shooting G06 Item [1] 0x0133/0x05A44108, NATV_SRC=63; live 20^3 IPSX NEON wipe vs Rec.709/S-Log3, 0 B RX cave, 0 NAND, 0 NVRAM)")
+    ap.add_argument("--cache-rec", action="store_true", help="Opt-in Wave 50 In-Camera Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz Stereo PCM + SMPTE TC .MOV (cache_rec_c2_v1 L37, Tab 2 Media G01 didx=0x00C0/0x05A8D7F8, NATV_SRC=62; atomic DCIM/103PREC/PREC_####.MOV via libInfraFsys.so, 0 B RX cave, 0 NAND, 0 NVRAM)")
+    ap.add_argument("--step-crop", action="store_true", help="Opt-in Wave 50 RX1R III / Leica Q3 Lossless Digital Teleconverter 1.0x / 1.4x (16.8MP) / 2.0x (8.3MP) + Live Viewfinder Frameline (step_crop_c2_v1 L37, Tab 2 Image Quality/Rec G00 didx=0x00B1/0x059F91D0, NATV_SRC=64; lossless MCU JPEG + EXIF 35mm-eq to DCIM/104CROP/, 0 B RX cave, 0 NAND, 0 NVRAM)")
     ap.add_argument("--no-wake-heal", action="store_true", help="Skip RAM-only CP Wake-Heal (Flagship cp_wake_heal[_pal]_c2_v1 OR Wave 30 Universal Lab cp_wake_heal_lab_c2_v1; required when combining --af-spot)")
     ap.add_argument("--lab-wake-heal", action="store_true", help="Explicit alias enabling Wave 30 Universal Lab Wake-Heal (cp_wake_heal_lab_c2_v1; default-ON on compatible --mode menus-only Lab modes unless --no-wake-heal is passed)")
     ap.add_argument("--af-spot", action="store_true", help="Opt-in Wave 24 Custom Spot AF Box XS/XL & Cinema Bars (af_spot_custom_{cp,reticle,menu}_c2_v1, Slot #20; pass --no-wake-heal on Flagship 2F/PAL or Lab modes)")
@@ -1862,7 +1880,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--strict-pins", action="store_true",
                     help="Require exact upstream reference SHA-256 hashes (CUSTOM_PINS) even when helper_c2/local_pins.json is present")
     ap.add_argument("--telemetry", choices=TELEMETRY_CHOICES, default=None,
-                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 59 Wave 49 L36 checks in ONE USB session (writes nothing to camera RAM). "
+                    help="Level 36 READ-ONLY check/telemetry of one applied Level 37 menu, or 'all' to run all 61 Wave 50 L36 checks in ONE USB session (writes nothing to camera RAM). "
                          "Combine with --selftest (simulated), nothing (dry run) or --go (live USB)")
     ap.add_argument("--putback", action="store_true", help="Best-effort reverse-order RAM put-back (L38 -> L20 -> L17 -> L14 -> L6) restoring stock bytes in ONE USB session (continues past non-hard mailbox/DMM refusals; hard-stops on undo_incomplete)")
     ap.add_argument("--force-mismatch", action="store_true", help="Allow live --putback --go even when explicit flags/pins differ from saved camera_private/last_applied_suite.json (recovery remains UNVERIFIED)")
@@ -2207,6 +2225,10 @@ def build_plan(args, OG) -> list:
                         "Opt-In Wave 47/48 Direct External USB-C SSD Movie Recording + Sony Beets 5V/900mA Host/VBUS Activation + exFAT Benchmark + Safe Eject (Tab 7 Setup Option G13 Item [8], didx=0x045E, PATCHED_SID=0x050D, 0 B RX cave, 0 NAND/NVRAM)")
     SPLIT_LUT_STEP = (37, "split_lut_c2_v1", CUSTOM_PINS[(37, "split_lut_c2_v1")], "level3638",
                       "Opt-In Wave 49 Live 50/50 Split-Screen LUT / Film Look Compare (Tab 2 Shooting G06 Item [1], didx=0x0133/0x05A44108, NATV_SRC=63, NEON 20^3 IPSX wipe, 0 B RX cave, 0 NAND/NVRAM)")
+    CACHE_REC_STEP = (37, "cache_rec_c2_v1", CUSTOM_PINS[(37, "cache_rec_c2_v1")], "level3638",
+                      "Opt-In Wave 50 In-Camera Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV (Tab 2 Media G01, didx=0x00C0/0x05A8D7F8, NATV_SRC=62, 0 B RX cave, 0 NAND/NVRAM)")
+    STEP_CROP_STEP = (37, "step_crop_c2_v1", CUSTOM_PINS[(37, "step_crop_c2_v1")], "level3638",
+                      "Opt-In Wave 50 RX1R III / Leica Q3 Lossless Digital Teleconverter 1.0x/1.4x (16.8MP)/2.0x (8.3MP) + Live Frameline (Tab 2 G00, didx=0x00B1/0x059F91D0, NATV_SRC=64, 0 B RX cave, 0 NAND/NVRAM)")
 
     def wave15_cinema_lab_tail():
         """Exact Wave 27 safe apply order (exact reverse on Put-Back):
@@ -2374,6 +2396,10 @@ def build_plan(args, OG) -> list:
             out.append(USB_SSD_REC_STEP)
         if getattr(args, "split_lut", False):
             out.append(SPLIT_LUT_STEP)
+        if getattr(args, "cache_rec", False):
+            out.append(CACHE_REC_STEP)
+        if getattr(args, "step_crop", False):
+            out.append(STEP_CROP_STEP)
         if not getattr(args, "no_cinema_lab", False):
             out.append(CINEMA_LAB_LABEL_STEP)
         if not getattr(args, "no_film_recipes", False):

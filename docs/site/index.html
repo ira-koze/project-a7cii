@@ -143,7 +143,7 @@
           <button type="button" class="scene-replay" id="replay-highlights" hidden>
             <svg class="icon" aria-hidden="true"><use href="#replay-scene"></use></svg> Replay<span> demos</span>
           </button>
-          <a class="text-link" href="#capabilities">All 75 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
+          <a class="text-link" href="#capabilities">All 77 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
         </div>
       </div>
       <div class="highlights">
@@ -223,7 +223,7 @@
       <div class="cap-controls">
         <div class="filter-line">
           <div class="segmented" id="cap-cat-group" role="group" aria-label="Filter by category">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (75)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (77)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Video</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="ergonomics">Focus &amp; controls</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; audio</button>
@@ -248,16 +248,16 @@
             </label>
           </div>
           <div class="segmented" role="group" aria-label="Filter by testing status" id="cap-ver-group">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (75)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (77)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (41)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (24)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (26)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="lab_rd"><span class="ver-dot ver-dot--lab"></span>Experimental (10)</button>
           </div>
           <a href="#faq-testing" class="test-link"><svg aria-hidden="true" class="icon icon--info"><use href="#info"></use></svg> Testing levels</a>
         </div>
       </div>
       <div class="result-line">
-        <span class="tabular" id="cap-count" role="status" aria-live="polite">75 of 75 capabilities</span>
+        <span class="tabular" id="cap-count" role="status" aria-live="polite">77 of 77 capabilities</span>
         <button type="button" class="text-link" id="cap-reset-btn" hidden>Reset filters <svg aria-hidden="true" class="icon icon--close"><use href="#close"></use></svg></button>
       </div>
       <div class="cap-empty" id="cap-empty" hidden>
@@ -1437,7 +1437,37 @@
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 49 Opt-In Module (<code>--split-lut</code>, <code>split_lut_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Surfaces on donor leaf <code>0x0133 / 0x05A44108</code> (<code>NATV_SRC_SPLIT_LUT = 63</code>) and composites a live NEON-accelerated 50/50 split-screen wipe comparing the active 3D LUT / Film Look against ungraded Rec.709 or S-Log3 in real time (<code>111/111</code> host C assertions PASS; included in 59-step telemetry and Studio Hub Custom Pick).</p>
+              <p><strong>Wave 49 Opt-In Module (<code>--split-lut</code>, <code>split_lut_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Surfaces on donor leaf <code>0x0133 / 0x05A44108</code> (<code>NATV_SRC_SPLIT_LUT = 63</code>) and composites a live NEON-accelerated 50/50 split-screen wipe comparing the active 3D LUT / Film Look against ungraded Rec.709 or S-Log3 in real time (<code>111/111</code> host C assertions PASS; included in 61-step telemetry and Studio Hub Custom Pick).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="video" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Video</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-cache-rec-video-prerecord" data-alias="Video Pre-Record Cache Rec Pre-Roll 3s 5s 10s MOV Audio Timecode cache_rec">Video pre-record (Cache Rec 3–10s)</h3>
+          <p class="cap-card__desc">Continuously buffers 3, 5 or 10 seconds of video, 48 kHz stereo audio and SMPTE timecode in RAM and saves a QuickTime .MOV pre-roll clip when you press REC.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 50 Opt-In Module (<code>--cache-rec</code>, <code>cache_rec_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Because Sony stripped native <code>libmpr.so</code> Cache Rec (<a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/CACHE_REC_SILICON_AUDIT.md" target="_blank" rel="noopener noreferrer">CACHE_REC_SILICON_AUDIT.md</a>), this custom Level 37 dual-TU NEON module mounts on donor leaf <code>0x00C0 / 0x05A8D7F8</code> (<code>MENU → Shooting → Media</code>, <code>NATV_SRC_CACHE_REC = 62</code>), captures 100% read-only LiveView DMA + 48 kHz PCM audio + Sony RAM SMPTE TC into a lazy bounded RAM ring (<code>mmap_live == 0</code> when Off), yields DMA during primary 4K REC, and atomically writes <code>DCIM/103PREC/PREC_####.MOV</code> via <code>libInfraFsys.so</code> (<code>366/366</code> host + <code>364/364</code> QEMU AArch64 NEON + <code>ffprobe/ffmpeg</code> PASS).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="stills" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Stills &amp; RAW</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-step-crop-digital-teleconverter" data-alias="Digital Teleconverter Step Crop Shooting 1.4x 2.0x RX1R Q3 16.8MP 8.3MP step_crop">Digital teleconverter (1.4× / 2.0× Step Crop)</h3>
+          <p class="cap-card__desc">Frames 1.4× (16.8 MP) and 2.0× (8.3 MP) center crops live in the viewfinder and exports lossless MCU-cropped JPEGs with updated 35mm-equivalent EXIF alongside your full 33 MP originals.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 50 Opt-In Module (<code>--step-crop</code>, <code>step_crop_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Reclaims stubbed donor leaf <code>0x00B1 / 0x059F91D0</code> (<code>MENU → Shooting → Image Quality/Rec</code>, 3 native rows, <code>0</code> RB-tree writes, <code>NATV_SRC_STEP_CROP = 64</code>). Draws a live safe-zone (<code>y=42..431</code>) frameline matte with live lens-focal equivalent pill (e.g. <code>1.4X · 49MM</code> / <code>2.0X · 70MM</code>) and performs streaming lossless 16-px MCU-aligned Baseline JPEG center cropping (<code>4992×3328</code> / <code>3504×2336</code>) with patched EXIF II/MM dimensions &amp; <code>FocalLengthIn35mmFilm</code> saved atomically to <code>DCIM/104CROP/CROP_xxxx.JPG</code> via <code>libInfraFsys.so</code> (<code>1,394/1,394</code> host + <code>1,390/1,390</code> QEMU AArch64 PASS).</p>
             </div>
           </details>
         </article>
@@ -2898,7 +2928,7 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
               </div>
               <h3 class="cpu-inspector__title" id="cpu-title">AP — Cortex-A53 Linux Application Processor</h3>
               <p class="cpu-inspector__summary" id="cpu-summary">
-                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–49 anonymous RWX mmap Level 37 PIC modules (416 SHA-256 pinned .so modules, 71 GCC -Werror C + Mach-O test suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.
+                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–50 anonymous RWX mmap Level 37 PIC modules (422 SHA-256 pinned .so modules, 73 GCC -Werror C + Mach-O test suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.
               </p>
               <ul class="cpu-inspector__bullets" id="cpu-bullets">
                 <li><strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01 Video 16 + G02 Tools 18 + G03 Pro Lab 8) plus Wave 40 <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>Cinema Lab: Frontier</code>) surfacing all 14 Frontier opt-ins on verified <code>scr=(0x02E1, 0x04B7)</code> dead-parent leaves — auto-hiding with <code>0</code> blank rows when uninstalled and <code>0/962</code> live-leaf leaks.</li>
@@ -3351,12 +3381,23 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
         </article>
 
         <article class="limit-card">
-          <h3 class="limit-card__title">Video pre-record (Cache Rec)</h3>
-          <p class="limit-card__desc">Rolling video pre-record is stripped from the camera’s media pipeline on firmware 2.01. Stills Pre-Capture is a separate feature.</p>
+          <h3 class="limit-card__title">Native Sony Cache Rec (4K XAVC)</h3>
+          <p class="limit-card__desc">Sony stripped native XAVC pre-record from firmware 2.01’s media pipeline. Wave 50’s custom <code>--cache-rec</code> module provides 3–10s MJPEG + audio + TC .MOV pre-record instead.</p>
           <details class="hood">
             <summary class="hood__summary"><span>Technical notes</span></summary>
             <div class="hood__body">
-              <p>Wave 49 (<a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/CACHE_REC_SILICON_AUDIT.md" target="_blank" rel="noopener noreferrer">CACHE_REC_SILICON_AUDIT.md</a>) audited <code>appFw.so</code>, <code>libmpr.so</code>, <code>av-cam.bin</code>, and <code>cpapp-b.bin</code>: while the EL1 encoder (<code>av-cam.bin</code>) retains <code>sfmc_enc_state_cacherec</code>, the AP media pipeline (<code>libmpr.so</code>) completely strips <code>mpr::PreRecStart</code> / <code>SetCacheRecParam</code> / <code>EncPreproc</code> (<code>msg 0x108</code>) and unconditionally zeros <code>cacheRecFlag</code> (<code>+0x88</code>) and <code>cacheRecBackTime</code> (<code>+0x57</code>). No fake stub is shipped.</p>
+              <p>Wave 49 (<a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/CACHE_REC_SILICON_AUDIT.md" target="_blank" rel="noopener noreferrer">CACHE_REC_SILICON_AUDIT.md</a>) proved <code>libmpr.so</code> strips <code>mpr::PreRecStart</code> / <code>SetCacheRecParam</code> / <code>EncPreproc</code> and unconditionally zeros <code>cacheRecFlag</code> / <code>cacheRecBackTime</code>. Rather than shipping a fake stub, Wave 50 implements a real custom opt-in pre-record engine (<code>cache_rec_c2_v1</code>, <code>--cache-rec</code>) buffering 3s/5s/10s LiveView MJPEG + 48 kHz stereo PCM + SMPTE timecode into RAM and writing <code>DCIM/103PREC/PREC_####.MOV</code>.</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="limit-card">
+          <h3 class="limit-card__title">Physical E-mount focus ring reversal</h3>
+          <p class="limit-card__desc">E-mount lenses run their physical focus ring closed-loop inside the lens MCU with no body command to reverse it. External MIDI/HID FIZ wheels support reversal.</p>
+          <details class="hood">
+            <summary class="hood__summary"><span>Technical notes</span></summary>
+            <div class="hood__body">
+              <p>Wave 50 (<a href="https://github.com/ira-koze/project-a7cii/blob/main/docs/FOCUS_RING_REV_AUDIT.md" target="_blank" rel="noopener noreferrer">FOCUS_RING_REV_AUDIT.md</a>) audited all 99 E-mount B2L opcodes and all L2B <code>0x07</code> telemetry callers in <code>cpapp-b.bin</code>: unlike <code>Zoom Ring Rotate</code> (<code>PID 0x40C7</code> → B2L <code>0x03</code> byte <code>0x0d</code> bit 7), <code>Focus Ring Rotate</code> (<code>didx=0x03bc</code> / <code>PID 0x40D7</code>) is fixed-lens body-ring boilerplate (RX100/RX10/ZV-1) with zero E-mount wire bits. For reversed external follow-focus wheels, <code>midi_fiz_c2_v1</code> already ships <code>FOCUS_INVERT=1</code> in <code>MIDI.CFG</code>.</p>
             </div>
           </details>
         </article>

@@ -112,8 +112,9 @@ These reports describe the software and test conditions at a particular point in
 </details>
 
 <details>
-<summary><strong>Architecture, testing and limits</strong> (16)</summary>
+<summary><strong>Architecture, testing and limits</strong> (17)</summary>
 
+- [Focus Ring Rotate E-mount & silicon audit](FOCUS_RING_REV_AUDIT.md) · Wave 50
 - [16-bit HDMI RAW 6-layer silicon audit](HDMI_RAW_SILICON_AUDIT.md) · Wave 49
 - [FX6-style video pre-record (Cache Rec) silicon audit](CACHE_REC_SILICON_AUDIT.md) · Wave 49
 - [Sensor and hardware constraints](WAVE42_SILICON_IMPOSSIBLES_FORENSICS.md) · Wave 42

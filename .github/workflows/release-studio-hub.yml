@@ -89,7 +89,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "studio-hub-win\dist\a7cii-studio-hub-windows-x64.exe"
           if (-not (Test-Path $exe)) { throw "Missing built exe: $exe" }
-          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '45.2'; assert len(M.MODULE_TOGGLES) >= 53; assert M.EXPECTED_HELPERS_TOTAL == 416; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
+          python -B -c "import sys; sys.path.insert(0, 'apps/studio_hub'); sys.path.insert(0, 'tools'); import hub_model as M, clean_media_organizer as C, sooc_recipe_studio as S; assert M.APP_VERSION == '45.2'; assert len(M.MODULE_TOGGLES) >= 53; assert M.EXPECTED_HELPERS_TOTAL == 422; assert len(S.BUILTIN_RECIPES) == 12 and hasattr(C, 'organize_sony_sd_card'); print('Module import OK:', M.APP_VERSION, 'toggles:', len(M.MODULE_TOGGLES), 'pins:', M.EXPECTED_HELPERS_TOTAL, 'sooc:', len(S.BUILTIN_RECIPES))"
           $helpProc = Start-Process -FilePath $exe -ArgumentList "--help" -PassThru -Wait
           if ($helpProc.ExitCode -ne 0) { throw "--help exited with $($helpProc.ExitCode)" }
           $env:A7CII_MOD_ROOT = (Get-Location).Path

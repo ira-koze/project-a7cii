@@ -1724,7 +1724,7 @@ def _dynamic_telemetry_total_steps(family: str) -> int:
                     return len(plan)
             except Exception:
                 break
-    return 59
+    return 61
 
 
 def _dynamic_setup_total_steps(profile: str) -> int:
@@ -1740,7 +1740,7 @@ def _dynamic_setup_total_steps(profile: str) -> int:
                     return len(prof_list)
             except Exception:
                 break
-    return {"shutter-only": 1, "menus-only": 64, "flagship": 74, "all": 122}.get(profile, 74)
+    return {"shutter-only": 1, "menus-only": 64, "flagship": 74, "all": 124}.get(profile, 74)
 
 
 def _sooc_recipe_swatches(SRS: Any, spec: Any) -> list[str]:

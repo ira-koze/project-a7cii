@@ -29,9 +29,9 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 75,
+    "total": 77,
     "camera_tested": 41,
-    "emulator_verified": 24,
+    "emulator_verified": 26,
     "lab_rd": 10
   },
   "capabilities": [
@@ -772,8 +772,7 @@
       "source_files": [
         "tools/src/sq240p_cp_drv.c",
         "tools/src/sq240p_file_resolver.c",
-        "tools/builders/build_sq240p_cp_v1.py",
-        "tools/builders/build_sq240p_file_v1.py"
+        "tools/builders/build_sq240p_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_SQ_AND_240P_SLOWMO.md",
       "badge": "Experimental",
@@ -1385,6 +1384,45 @@
       "badge": "Software tested",
       "title": "Live 50/50 split-screen LUT compare",
       "summary": "Compare your active 3D Monitor LUT or film look side-by-side against ungraded footage live in the viewfinder with an adjustable split wipe."
+    },
+    {
+      "id": "cache-rec-video-prerecord",
+      "name": "Video pre-record (Cache Rec 3–10s)",
+      "category": "video",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 50",
+      "source_files": [
+        "tools/builders/build_cache_rec_v1.py",
+        "tools/src/cache_rec_core.h",
+        "tools/src/cache_rec_neon.c",
+        "tools/src/cache_rec_block.c",
+        "tools/tests/test_cache_rec_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Video pre-record (Cache Rec 3–10s)",
+      "summary": "Continuously buffers 3, 5 or 10 seconds of video, 48 kHz stereo audio and SMPTE timecode in RAM and saves a QuickTime .MOV pre-roll clip when you press REC."
+    },
+    {
+      "id": "step-crop-digital-teleconverter",
+      "name": "Digital teleconverter (1.4× / 2.0× Step Crop)",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 50",
+      "source_files": [
+        "tools/builders/build_step_crop_v1.py",
+        "tools/src/step_crop_core.h",
+        "tools/src/step_crop_block.c",
+        "tools/tests/test_step_crop_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Digital teleconverter (1.4× / 2.0× Step Crop)",
+      "summary": "Frames 1.4× (16.8 MP) and 2.0× (8.3 MP) center crops live in the viewfinder and exports lossless MCU-cropped JPEGs with updated 35mm-equivalent EXIF alongside your full 33 MP originals."
     }
   ],
   "wave32_parity_blueprints": [

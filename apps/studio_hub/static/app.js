@@ -165,6 +165,8 @@
       rs_gyro: false,
       usb_ssd: false,
       split_lut: false,
+      cache_rec: false,
+      step_crop: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -795,6 +797,8 @@
         rs_gyro: Boolean(c.rs_gyro),
         usb_ssd: Boolean(c.usb_ssd),
         split_lut: Boolean(c.split_lut),
+        cache_rec: Boolean(c.cache_rec),
+        step_crop: Boolean(c.step_crop),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -948,6 +952,8 @@
       state.config.rs_gyro = false;
       state.config.usb_ssd = false;
       state.config.split_lut = false;
+      state.config.cache_rec = false;
+      state.config.step_crop = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -1064,6 +1070,8 @@
       rs_gyro: false,
       usb_ssd: false,
       split_lut: false,
+      cache_rec: false,
+      step_crop: false,
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: false,
@@ -1505,6 +1513,10 @@
     $("opt-usb-ssd").checked = Boolean(state.config.usb_ssd);
     $("opt-split-lut").disabled = state.config.mode === "shutter-only";
     $("opt-split-lut").checked = Boolean(state.config.split_lut);
+    $("opt-cache-rec").disabled = state.config.mode === "shutter-only";
+    $("opt-cache-rec").checked = Boolean(state.config.cache_rec);
+    $("opt-step-crop").disabled = state.config.mode === "shutter-only";
+    $("opt-step-crop").checked = Boolean(state.config.step_crop);
 
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
@@ -2187,6 +2199,20 @@
         text: "Toggle live 50/50 split-screen LUT compare in MENU -> Shooting -> Split LUT Compare (Tab 2 G06)",
       });
     }
+    if (!isShutterOnly && cfg.cache_rec) {
+      hints.push({
+        badge: "Video Pre-Record",
+        tone: "info",
+        text: "Enable 3s/5s/10s rolling pre-record in MENU -> Shooting -> Media -> Cache Rec (Pre-Rec); saves .MOV to DCIM/103PREC/",
+      });
+    }
+    if (!isShutterOnly && cfg.step_crop) {
+      hints.push({
+        badge: "Digital Teleconverter",
+        tone: "info",
+        text: "Choose 1.4x (16.8MP) or 2.0x (8.3MP) in MENU -> Shooting -> Image Quality/Rec -> Step Crop Shooting; exports to DCIM/104CROP/",
+      });
+    }
     return hints;
   }
 
@@ -2276,7 +2302,7 @@
       if (wsCard && ws) {
         const needsSetup = typeof ws.needs_setup === "boolean" ? ws.needs_setup : !ws.ready;
         const built = Number(ws.helpers_built || 0);
-        const expected = Number(ws.helpers_expected || 416);
+        const expected = Number(ws.helpers_expected || 422);
         if (!needsSetup && state.activeJobKind !== "workspace_setup_run") {
           wsCard.classList.add("hidden");
           if (wsReadyPill) {
@@ -3419,6 +3445,8 @@
       ["opt-rs-gyro", "rs_gyro"],
       ["opt-usb-ssd", "usb_ssd"],
       ["opt-split-lut", "split_lut"],
+      ["opt-cache-rec", "cache_rec"],
+      ["opt-step-crop", "step_crop"],
     ]) {
       $(elId).addEventListener("change", (ev) => {
         state.config[cfgKey] = ev.target.checked;

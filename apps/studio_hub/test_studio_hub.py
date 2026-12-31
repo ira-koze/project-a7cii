@@ -1164,7 +1164,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_tele, 202)
-        self.assertEqual(j_tele["total_steps"], 59)
+        self.assertEqual(j_tele["total_steps"], 61)
         self.block_gate.set()
         self.hold_job = False
         self._wait_job(j_tele["job_id"])
@@ -1188,7 +1188,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
             ):
                 self.assertIn(k, ws)
-            self.assertEqual(ws["helpers_expected"], 416)
+            self.assertEqual(ws["helpers_expected"], 422)
             self.assertEqual(
                 ws["expected_bodydata_sha256"],
                 "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
@@ -2450,6 +2450,35 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
 
         st_sl_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "split_lut": True}, headers=auth)
         self.assertEqual(st_sl_sh, 400)
+
+        # Wave 50: Opt-In --cache-rec & --step-crop (stacked with Flagship+RS-Gyro+USB-SSD+Split-LUT, refused on shutter-only)
+        st_w50, plan_w50 = self._json(
+            "POST",
+            "/api/plan",
+            {
+                "mode": "multi",
+                "pal": False,
+                "ff60_engine": "gate2g",
+                "wake_heal": True,
+                "rs_gyro": True,
+                "usb_ssd": True,
+                "split_lut": True,
+                "cache_rec": True,
+                "step_crop": True,
+            },
+            headers=auth,
+        )
+        self.assertEqual(st_w50, 200, msg=plan_w50)
+        self.assertEqual(plan_w50["total_steps"], 79)
+        w50_designs = [s["design"] for s in plan_w50["steps"]]
+        self.assertEqual(w50_designs.count("cache_rec_c2_v1"), 1)
+        self.assertEqual(w50_designs.count("step_crop_c2_v1"), 1)
+        self.assertIn("--cache-rec", plan_w50["command"]["argv"])
+        self.assertIn("--step-crop", plan_w50["command"]["argv"])
+        st_cr_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "cache_rec": True}, headers=auth)
+        self.assertEqual(st_cr_sh, 400)
+        st_sc_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", "step_crop": True}, headers=auth)
+        self.assertEqual(st_sc_sh, 400)
 
         # Ver. 2.01 5760x2400 12-bit PAL 50p silicon truth (zero pre-research 5760x3240 claims)
         for p in (HERE / "hub_model.py", HERE / "README.md", HERE / "static" / "index.html", HERE / "static" / "app.js"):
@@ -3935,11 +3964,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         # 5. Dynamic setup_workspace PROFILES total_steps denominators (not hardcoded 101/62)
         dummy_bd = Path(self._tmpdir.name) / "BODYDATA_DYN.DAT"
         dummy_bd.write_bytes(b"TEST")
-        expected_setup = {'all': 122, 'flagship': 74, 'menus-only': 64, 'shutter-only': 1}
+        expected_setup = {'all': 124, 'flagship': 74, 'menus-only': 64, 'shutter-only': 1}
         for prof, exp_n in expected_setup.items():
             self.assertEqual(S._dynamic_setup_total_steps(prof), exp_n, msg=prof)
-        self.assertEqual(S._dynamic_telemetry_total_steps("NTSC"), 59)
-        self.assertEqual(S._dynamic_telemetry_total_steps("PAL"), 59)
+        self.assertEqual(S._dynamic_telemetry_total_steps("NTSC"), 61)
+        self.assertEqual(S._dynamic_telemetry_total_steps("PAL"), 61)
 
     def _wait_job(self, job_id: str, timeout: float = 5.0) -> dict:
         deadline = time.time() + timeout
