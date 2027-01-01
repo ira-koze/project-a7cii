@@ -4,30 +4,44 @@
 
 **[Latest release](https://github.com/ira-koze/project-a7cii/releases/latest)** · [Feature status](docs/FEATURES.md) · [Research index](docs/RESEARCH.md) · [Offline roadmap](docs/roadmap.html)
 
-## Available in v43
+## Feature-complete milestone (v47.1)
 
-Four new tools are included in the source. Each has software tests and still needs confirmation on a physical camera.
+**Project a7C II `v47.1`** brings the suite to **`58 / 79` camera-tested features** (`431 / 431` bit-exact SHA-256 helper pins, `97 / 97` collision profiles passing, `0` NAND writes in default volatile RAM mode).
 
-| Tool | Purpose |
-| --- | --- |
-| [Recording magnifier](docs/WAVE43_REC_FOCUS_MAGNIFIER.md) | Check focus in the viewfinder while recording a movie. |
-| [Timecode jam sync](docs/WAVE43_TIMECODE_JAMSYNC.md) | Align the camera clock with an external timecode source. |
-| [FreeD tracking](docs/WAVE43_FREED_VP_AND_CAMDKIT.md) | Send camera data to a virtual production system. |
-| [USB MIDI lens controls](docs/WAVE43_MIDI_FIZ_AND_BONOBO_PROBE.md) | Map a controller to focus, iris and zoom on compatible lenses. |
+| Highlight | Status | Notes |
+| --- | :---: | --- |
+| **True `239.76p` / `200p` Slow Motion (`--lab-sq240p`)** | **Camera tested** | Continuous `1280×544 @ 239.76p` with 1:1 48 kHz audio sync (`2.968 ms` hardware sensor readout, `0` duplicate frames, `0x00F0` 240 fps TC) and dedicated Cinema Lab toggle. |
+| **Internal Bayer RAW Video (`--lab-raw-video`)** | **Camera tested** | Continuous 12-bit 2.3K Open Gate / 16:9 & 3.5K lossless LJ92 `.MLV` recording to SD (`/DCIM/107RAWV/`) + DaVinci Resolve CinemaDNG converter (`tools/mlv_to_cinemadng.py`). |
+| **Unified All-FPS Open Gate (`--lab-allfps`) & Uncropped FF 4K 60p** | **Camera tested** | Live Sony Frame Rate menu switching across 24p/30p/60p/120p Open Gate plus uncropped full-frame 4K 50p/60p with Smart Proxy Auto-Gate and Wake-Heal. |
+| **Split-Screen LUT, Video Pre-Record, Step Crop & AUTO E-Shutter** | **Camera tested** | Touch-drag 50/50 Bayer Split LUT compare, true 1.00× VFR Pre-Record (3–10 s + in-camera playback), 1.4×/2.0× Step Crop with Surround View, and Silent/E-Shutter in AUTO mode. |
+| **Stills & Color Craft (Live Photos, Melanin Lab, LCD D65, X-Half, Provenance)** | **Camera tested / Software tested** | Live Photos, Rear LCD D65 calibration, Melanin & Skin Lab (`MST 1–10`), PIN-gated 5 GHz Wi-Fi Gallery, plus new X-Half 2-in-1 Diptych & local Ed25519 capture provenance signing. |
+| **Zero-BKID Stability & Pure-RAM Super-Loader** | **Camera tested** | All 70+ steps apply in one `dlopen` via `/tmp_wbshd` with zero BKID mirror writes, two-pass verified Put-Back, and strict 5-partition Ver. 2.01 identity gating. |
 
-The [camera guide](docs/FIELD_GUIDE.md) covers the Command Deck, clean display and focus controls introduced in earlier versions. See [release notes](https://github.com/ira-koze/project-a7cii/releases) for packaged builds.
+The [camera guide](docs/FIELD_GUIDE.md) covers every on-camera shortcut and workflow. See [release notes](https://github.com/ira-koze/project-a7cii/releases) for packaged Studio Hub builds.
 
 ## What needs evidence
 
-- **Physical camera tests** · The [verification guide](docs/FEATURE_TEST_PIPELINE.md) lists the modes, expected results and outstanding checks.
-- **Pixel Shift** · The camera captures a sequence of RAW files. Confirming precise one-pixel sensor movement still needs optical bench evidence. [Why the distinction matters](docs/WAVE41_NATIVE_CONTROLS_AND_PIXELSHIFT_AUDIT.md)
-- **Research ideas** · Direct camera uploads, step printing and depth-assisted focus remain proposals. No release dates are committed.
+- **Remaining camera checks** · The [verification guide](docs/FEATURE_TEST_PIPELINE.md) lists the remaining Software tested and Experimental modes (mainly accessory/opt-in modules such as Bluetooth audio, USB-C mic/SSD, and specialized AF presets).
+- **Maintenance focus** · With `v47.1`, core cinema and stills features are complete (`58 / 79` camera-tested); ongoing work focuses on stability and user-reported bug fixes.
 
 [Known hardware limits](https://ira-koze.github.io/project-a7cii/#limits) · [What persists on the camera](SECURITY.md#what-changes-on-the-camera)
 
 ## Release history
 
 The project calls a group of changes a **wave**. Some releases combine several waves. Expand a topic for the engineering record as it was written at the time. Use the [current setup guide](docs/SETUP.md) for instructions.
+
+<details>
+<summary><strong>44–47 · 239.76p slow motion, internal RAW video, Super-Loader, Split LUT, Pre-Record &amp; 52/79 camera tested</strong></summary>
+
+| Release | Status | Key Highlights |
+| :---: | :---: | --- |
+| **`v47.1`** *(Wave 54.1)* | **58 / 79 Camera tested · `431/431` pins** | Promoted 6 additional hardware-verified modules to Camera tested: Four-point focus pulls (`cine_fiz_cue_c2_v1`), SD card speed checks (`292.9 Mbps` sustained `C4345.MP4`), HEVC texture controls (`C4343`–`C4345` `SAO=0`, flat 16×16 quant, `DBF=-6`), Autofocus presets (`37` live Sony IPC writes + clean restore), Anamorphic stabilization (`1.33×` live CP Pitch/Yaw gain ratio `6965/9263` + `15` DMA writes), and Manual lens presets (`50mm` IBIS enum `22` applied live); polished GitHub docs, live site download links, Atom feed, and Studio Hub counters. |
+| **`v47.0`** *(Wave 54)* | **52 / 79 Camera tested · `431/431` pins** | Fixed continuous `239.76p/200p` recording (`SetMainReadyParam @ 0x0cbff8` 1:1 audio/chunk sync, verified `6.006 s`, `1,440` unique frames, `2.968 ms` readout), promoted Internal Bayer RAW video & 240p Slow-Mo to Camera tested, added X-Half 2-in-1 Diptych, Ed25519 capture provenance signing, Surround View OVF masks, Instant Clip Flagging, Multi-Cam LAN Sync REC, 1-Click Magic LUT USB push, S-Log3 Highlight Clipping Blink, shared packed site-table loader headers, renamed `Live Photos`, and expanded `docs/FIELD_GUIDE.md`. |
+| **`v46.0`** *(Wave 52–53)* | **47 / 77 Camera tested · `422/422` pins** | Upgraded Split LUT Compare to 8-bit ABGR8888 + 4×4 Bayer dithering, Video Pre-Record to true `1.00×` VFR `.MOV` + in-camera playback, live `C2 + D-pad` AF Spot W×H resize, Rolling Shutter Lab (9.75 ms FF 4K + 1.04× gyro skew & Horizon Lock), Electronic Shutter in AUTO mode, and promoted 6 tools to Camera tested. |
+| **`v45.1–v45.2`** *(Wave 45)* | **32 / 69 Camera tested · `393/393` pins** | Enforced permanent Zero-BKID-Mirror stability across all CP modules (`--heal-bkid`), added the `/tmp_wbshd` pure-RAM Super-Loader (1 `dlopen`), unified 17 SD modules on `fsys_sd_common.h`, proved Rear LCD D65, Melanin & Skin Lab, Wi-Fi Gallery, Pre-Capture Time-Shift, and Auto Subject AI on real silicon, fixed Zig 0.17.1 macOS freestanding builds (Issue #19), and added zero-NAND `pilot-ap --rehearse-ram`. |
+| **`v44.0–v44.4`** *(Wave 44)* | **28 / 69 Camera tested · `388/388` pins** | Added Direct Bluetooth Instax Link printer (`--instax-print`), hardened 5-partition Ver. 2.01 identity gating & 69/69 two-pass SHA-256 Put-Back verification, fixed PAL `0x01a533b4` (Issue #18) and macOS FreeD race (Issue #16), added `--probe-build-diff` (Issue #15), and shipped redesigned Studio Hub & interactive website motion graphics. |
+
+</details>
 
 <details>
 <summary><strong>43 · Recording magnifier, timecode, FreeD and MIDI</strong></summary>

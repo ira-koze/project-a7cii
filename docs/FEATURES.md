@@ -10,9 +10,9 @@
 | **Software tested** | Code, firmware analysis or emulation. Camera performance still needs confirmation. |
 | **Experimental** | A research mode. Do not depend on it for a shoot. |
 
-## New in Wave 54 (Software tested)
+## New in v47.0–v47.1 (Wave 54)
 
-Two new opt-in modules (`--xhalf`, `--provenance`) plus viewfinder, workflow, Studio Hub, and RAM headroom upgrades, alongside five newly **Camera tested** Lab modes (`--lab-sq240p` true 239.76p slow-motion, `--lab-raw-video` continuous 12-bit & lossless LJ92 `.MLV` RAW video, `--lab-allfps`, `--lab-og30p-4k`, and `--lab-og1080-120p`) proven on physical ILCE-7CM2 Ver. 2.01 hardware (**52 Camera tested / 22 Software tested / 5 Experimental = 79 total**):
+Eleven features newly promoted to **Camera tested** on physical ILCE-7CM2 Ver. 2.01 hardware (`--lab-sq240p` true 239.76p slow-motion, `--lab-raw-video` continuous 12-bit & lossless LJ92 `.MLV` RAW video, `--lab-allfps`, `--lab-og30p-4k`, `--lab-og1080-120p`, **Four-point focus pulls**, **SD card speed checks**, **HEVC texture controls**, **Autofocus presets**, **Anamorphic stabilization**, and **Manual lens presets**), bringing the suite to **58 Camera tested / 16 Software tested / 5 Experimental = 79 total**, alongside two new opt-in modules (`--xhalf`, `--provenance`) plus viewfinder, workflow, Studio Hub, and RAM headroom upgrades:
 
 - **[X-Half 2-in-1 Diptych & Analog Film Roll](https://ira-koze.github.io/project-a7cii/#feature-xhalf-diptych-analog-film-roll)** (`--xhalf`, Cinema Lab Pro Lab G03 #14) · Stitches consecutive stills into 1920×1280 side-by-side white/matte-black diptychs (`DCIM/105DIPT/`) or tracks 24/36-exposure film rolls (`ROLL_###.TXT`).
 - **[Ed25519 Capture Provenance Signing](https://ira-koze.github.io/project-a7cii/#feature-ed25519-capture-provenance)** (`--provenance`, Cinema Lab Pro Lab G03 #15) · Independent clean-room RFC 8032 Ed25519 sidecar signing (`<media>.prov.json`) with offline Python & Studio Hub tamper verification (zero paid Sony licenses touched).
@@ -72,8 +72,8 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [10-bit 4K and USB webcam](https://ira-koze.github.io/project-a7cii/#feature-pro-4k-bitrates-hevc-webcam) | Camera tested |
 | [Automatic proxy control](https://ira-koze.github.io/project-a7cii/#feature-smart-proxy-autogate-and-resume-guard) | Camera tested |
 | [Internal RAW video](https://ira-koze.github.io/project-a7cii/#feature-continuous-24p-internal-raw-video-lab) | Camera tested |
-| [HEVC texture controls](https://ira-koze.github.io/project-a7cii/#feature-imola2-cinema-mastering) | Software tested |
-| [Anamorphic stabilization](https://ira-koze.github.io/project-a7cii/#feature-true-anamorphic-ibis-scaling) | Software tested |
+| [HEVC texture controls](https://ira-koze.github.io/project-a7cii/#feature-imola2-cinema-mastering) | Camera tested |
+| [Anamorphic stabilization](https://ira-koze.github.io/project-a7cii/#feature-true-anamorphic-ibis-scaling) | Camera tested |
 | [Low rolling shutter & gyro skew control](https://ira-koze.github.io/project-a7cii/#feature-rolling-shutter-lab-lowrs-gyro) | Software tested |
 | [Direct USB-C SSD recording](https://ira-koze.github.io/project-a7cii/#feature-direct-usb-c-ssd-recording) | Software tested |
 | [Anamorphic video auto-desqueeze](https://ira-koze.github.io/project-a7cii/#feature-tkhd-dsq-video-auto-desqueeze) | Software tested |
@@ -88,12 +88,12 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | --- | --- |
 | [Recording focus magnifier](https://ira-koze.github.io/project-a7cii/#feature-rec-focus-magnifier) | Camera tested |
 | [Focus pulls and limits](https://ira-koze.github.io/project-a7cii/#feature-focus-rack-hyperfocal-af-limiter-focusmap) | Camera tested |
-| [Four-point focus pulls](https://ira-koze.github.io/project-a7cii/#feature-cine-fiz-4-point-focus-sequencer) | Software tested |
+| [Four-point focus pulls](https://ira-koze.github.io/project-a7cii/#feature-cine-fiz-4-point-focus-sequencer) | Camera tested |
 | [Extra autofocus spots](https://ira-koze.github.io/project-a7cii/#feature-real-spot-xs-xl-custom-af) | Software tested |
-| [Autofocus presets](https://ira-koze.github.io/project-a7cii/#feature-af-pro-melanin-safe-ae) | Software tested |
+| [Autofocus presets](https://ira-koze.github.io/project-a7cii/#feature-af-pro-melanin-safe-ae) | Camera tested |
 | [Face tracking and burst buffer](https://ira-koze.github.io/project-a7cii/#feature-face-only-video-af-and-burst-throttle) | Software tested |
 | [Clean display and snap focus](https://ira-koze.github.io/project-a7cii/#feature-cinema-lab-pro-ai-uhdr-swipe) | Camera tested |
-| [Manual lens presets](https://ira-koze.github.io/project-a7cii/#feature-vintage-manual-lens-bank) | Software tested |
+| [Manual lens presets](https://ira-koze.github.io/project-a7cii/#feature-vintage-manual-lens-bank) | Camera tested |
 | [USB MIDI lens control](https://ira-koze.github.io/project-a7cii/#feature-midi-lens-control) | Software tested |
 
 </details>
@@ -180,7 +180,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Menu languages](https://ira-koze.github.io/project-a7cii/#feature-all-34-language-unlock-force-english) | Camera tested |
 | [Session recovery](https://ira-koze.github.io/project-a7cii/#feature-suspend-to-ram-wake-heal-auto-restore) | Camera tested |
 | [Studio Hub diagnostics](https://ira-koze.github.io/project-a7cii/#feature-forensics-doctor-fresh-setup-ci) | Camera tested |
-| [SD card speed checks](https://ira-koze.github.io/project-a7cii/#feature-sd-v60-v90-speed-unlock) | Software tested |
+| [SD card speed checks](https://ira-koze.github.io/project-a7cii/#feature-sd-v60-v90-speed-unlock) | Camera tested |
 | [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) | Camera tested |
 | [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) | Camera tested |
 | [Remote control and snapshots](https://ira-koze.github.io/project-a7cii/#feature-sd-session-snapshot-2s-slate-mobile-remote) | Camera tested |

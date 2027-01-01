@@ -1046,7 +1046,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "47.0"
+        const val APP_VERSION = "47.1"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

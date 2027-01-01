@@ -275,7 +275,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("47.0", SuitePlan.APP_VERSION)
+        assertEquals("47.1", SuitePlan.APP_VERSION)
         assertEquals(45, ModuleToggle.entries.size)
         assertEquals("--no-rec-mag", ModuleToggle.REC_MAG.cliFlag)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)

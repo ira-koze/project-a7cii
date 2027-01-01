@@ -20,7 +20,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "47.0"
+APP_VERSION = "47.1"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336,)
@@ -71,7 +71,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v47.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v47.1 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,

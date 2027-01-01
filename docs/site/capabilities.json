@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v47.0",
+  "generated_for_release": "v47.1",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -29,10 +29,10 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 79,
-    "camera_tested": 52,
-    "emulator_verified": 22,
-    "lab_rd": 5
+    "camera_tested": 58,
+    "emulator_verified": 16,
+    "lab_rd": 5,
+    "total": 79
   },
   "capabilities": [
     {
@@ -110,7 +110,7 @@
       "id": "sd-v60-v90-speed-unlock",
       "name": "SD card speed checks",
       "category": "video",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 24",
@@ -118,7 +118,7 @@
         "tools/src/sd_speed_unlock_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE24_PARITY_AND_RECLAIM.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "SD card speed checks",
       "summary": "Some recording modes can use V30 cards. Check sustained write speed before relying on one."
     },
@@ -146,7 +146,7 @@
       "id": "imola2-cinema-mastering",
       "name": "HEVC texture controls",
       "category": "video",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 27",
@@ -154,7 +154,7 @@
         "tools/src/readcheck_imola_master_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE27_IMOLA2_MASTERING.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "HEVC texture controls",
       "summary": "Adjust how the camera compresses fine detail to keep more grain in the image."
     },
@@ -711,7 +711,7 @@
       "id": "cine-fiz-4-point-focus-sequencer",
       "name": "Four-point focus pulls",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 31",
@@ -721,7 +721,7 @@
         "tools/src/cine_fiz_cue_loader.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE31_CINE_FIZ_SEQUENCER.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Four-point focus pulls",
       "summary": "Save up to four focus distances and set the travel and hold time for each mark."
     },
@@ -1008,7 +1008,7 @@
       "id": "vintage-manual-lens-bank",
       "name": "Manual lens presets",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1018,7 +1018,7 @@
         "tools/builders/build_vintage_lens_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE36_FIELD_TRIGGERS_AND_VINTAGE_LENS.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Manual lens presets",
       "summary": "Save the focal lengths of eight adapted lenses for stabilization and use a live sharpness meter to focus."
     },
@@ -1118,7 +1118,7 @@
       "id": "af-pro-melanin-safe-ae",
       "name": "Autofocus presets",
       "category": "ergonomics",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1130,7 +1130,7 @@
         "tools/af_bench/af_eval_harness.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE38_AF_SILICON_AND_ECOSYSTEM_RD.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Autofocus presets",
       "summary": "Tune autofocus response for sports, dim light or a smooth focus pull. Adjust face exposure separately."
     },
@@ -1196,7 +1196,7 @@
       "id": "true-anamorphic-ibis-scaling",
       "name": "Anamorphic stabilization",
       "category": "video",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -1207,7 +1207,7 @@
         "tools/tests/test_anamorphic_ibis_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Anamorphic stabilization",
       "summary": "Adjust horizontal and vertical stabilization separately for anamorphic lenses from 1.33× to 2×."
     },
@@ -1503,6 +1503,6 @@
       "shipped_in": "v35.0"
     }
   ],
-  "release": "v47.0",
+  "release": "v47.1",
   "updated": "2027-01-01"
 }

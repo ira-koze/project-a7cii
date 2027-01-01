@@ -6,13 +6,33 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2027-01-01T11:30:00Z</updated>
+  <updated>2027-01-01T21:45:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
 
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v47.1</id>
+    <title>Project a7C II v47.1 — Feature-Complete Milestone (58/79 Camera Tested), GitHub &amp; Live Site Polish</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v47.1" rel="alternate" type="text/html"/>
+    <updated>2027-01-01T21:45:00Z</updated>
+    <published>2027-01-01T21:45:00Z</published>
+    <category term="release"/>
+    <category term="wave-54"/>
+    <summary type="text">Feature-complete milestone release (v47.1, 431/431 bit-exact cross-OS SHA-256 pins, 97/97 collision profiles PASS, 58/79 Camera-tested capabilities, 0 NAND writes in volatile RAM tier): promotes 6 additional hardware-verified features to Camera tested — Four-point focus pulls (cine_fiz_cue_c2_v1), SD card speed checks (292.9 Mbps sustained HEVC on C4345.MP4), HEVC texture controls (imola_cinema_master_c2_v1 verified in C4343-C4345 bitstreams: scaling_list=0, SAO=0, slice_beta/tc_offset_div2=-6), Autofocus presets (af_pro_tune_c2_v1: 37 live Sony AF/Face-AE/DRO IPC writes + clean restore), Anamorphic stabilization (anamorphic_ibis_c2_v1: live 1.33x Pitch/Yaw CP gain scaling 6965/9263, 15 DMA writes, 0 crashes), and Manual lens presets (vintage_lens_c2_v1: live 50mm IBIS enum 22 + removable SD mount); and completes GitHub README, Roadmap, live website download links, Atom feed, and Studio Hub UI polish.</summary>
+  </entry>
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v47.0</id>
+    <title>Project a7C II v47.0 — Silicon-Proven 239.76p Slow-Motion &amp; Internal RAW Video, X-Half Diptych, Ed25519 Provenance &amp; 52/79 Camera Tested</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v47.0" rel="alternate" type="text/html"/>
+    <updated>2027-01-01T20:30:00Z</updated>
+    <published>2027-01-01T20:30:00Z</published>
+    <category term="release"/>
+    <category term="wave-54"/>
+    <summary type="text">Wave 54 feature-complete release (v47.0, 431/431 bit-exact cross-OS SHA-256 pins, 97/97 collision profiles PASS, 52/79 Camera-tested capabilities, 0 NAND writes in volatile RAM tier): fixes continuous 239.76p/200p slow-motion recording (sq240p_file_c2_v1 SetMainReadyParam hook + dedicated sq240p_menu_c2_v1 toggle, verified on hardware at 1280x544 @ 239.76p for 6.006 s / 1,440 unique frames, 0/39 duplicates, 2.968 ms readout, exact 1:1 48 kHz audio sync, 0x00F0 240fps TC); promotes Internal Bayer RAW video (--lab-raw-video) and Slow motion up to 240p (--lab-sq240p) to Camera tested; adds X-Half 2-in-1 Diptych &amp; Film Roll mode, local Ed25519 capture provenance signing, Surround View OVF masks, Instant Clip Flagging (OK/NG/KEEP -&gt; Post Bridge), Multi-Cam LAN Sync REC, 1-Click Magic LUT USB push, and S-Log3 Highlight Clipping Blink; cleans up loader bloat via pb_loader_packed_common.h and lazy session_snap threading; renames Live Photos consistently across camera, apps, docs, and site; and expands docs/FIELD_GUIDE.md.</summary>
+  </entry>
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v46.0</id>
     <title>Project a7C II v46.0 — Bayer Split LUT, True 1.00x VFR Pre-Record Review, Live C2+D-Pad AF Spot Resize &amp; 47/77 Camera-Tested Features</title>

@@ -7,7 +7,7 @@
   <a href="docs/README.md"><strong>Docs</strong></a>
 </p>
 
-Keep your lens’s full field of view at **4K 50p or 60p**, capture a taller **3:2 Open Gate** frame, or try film looks on photos and video. Project a7C II is free and open source.
+Keep your lens’s full field of view at **4K 50p or 60p**, shoot **3:2 Open Gate up to 6.9K**, record true **239.76p slow motion** and **internal Bayer RAW video** (`.MLV` → CinemaDNG), or try film looks, Pixel Shift, and live exposure scopes in camera. Project a7C II is free, open source, and loads into temporary RAM over USB-C by default.
 
 **For Sony a7C II (`ILCE-7CM2`) on firmware 2.01 only.** Studio Hub loads the tools into temporary memory over USB-C. You supply Sony’s original `BODYDATA.DAT` file.
 
@@ -39,7 +39,7 @@ Keep your lens’s full field of view at **4K 50p or 60p**, capture a taller **3
 <details>
 <summary>Has every mode been tested on a camera?</summary>
 
-No. Check the [test label for each feature](docs/FEATURES.md). For example, full-frame 4K 60p was tested on camera in 16:9, while newer v48–v51 features are marked Software tested until confirmed on camera. Confirmed firmware/silicon no-gos are documented openly ([16-bit HDMI RAW](docs/HDMI_RAW_SILICON_AUDIT.md) · [Native Cache Rec](docs/CACHE_REC_SILICON_AUDIT.md) · [Focus Ring Rotate](docs/FOCUS_RING_REV_AUDIT.md)).
+No — **58 of 79 features** are currently camera-tested on a Sony a7C II on firmware 2.01 (including uncropped 4K 60p, 3:2 Open Gate up to 6.9K, true 239.76p slow motion, internal Bayer RAW video, Pixel Shift, Live Photos, film looks, scopes, and Wi-Fi Gallery). Check the [test label for each feature](docs/FEATURES.md) before relying on a mode. Confirmed firmware/silicon no-gos are documented openly ([16-bit HDMI RAW](docs/HDMI_RAW_SILICON_AUDIT.md) · [Native Cache Rec](docs/CACHE_REC_SILICON_AUDIT.md) · [Focus Ring Rotate](docs/FOCUS_RING_REV_AUDIT.md)).
 
 </details>
 
