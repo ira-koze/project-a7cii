@@ -674,10 +674,11 @@ void crec_hook_preswap(void) {
         if (sp >= 0x10000ULL) {
             const crec_scratch_t *sc = (const crec_scratch_t *)sp;
             u32 fbi = __atomic_load_n(&sc->rev_fb_idx, __ATOMIC_ACQUIRE) & 1u;
-            drew = crec_draw_review_overlay_offbitmap(
+            drew = crec_draw_review_overlay_offbitmap_ex(
                 (void *)virt, bmp_w, bmp_h, rowpx, fmt,
                 sc->rev_fb[fbi], sc->rev_w, sc->rev_h,
-                sc->rev_seq, sc->rev_from_sd, sc->rev_frame, sc->rev_total, sc->rev_paused);
+                sc->rev_seq, sc->rev_from_sd, sc->rev_frame, sc->rev_total,
+                sc->rev_cur_ms, sc->rev_tot_ms, sc->rev_paused);
         }
     } else {
         drew = crec_draw_pre_indicator_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt,
@@ -1270,9 +1271,11 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
     u32 max_seq  = crec_scan_max_prec_seq(d, sc, (const char *)d->prec_dir_buf);
     u32 next_seq = (max_seq < 9999u) ? (max_seq + 1u) : 1u;
 
-    /* Compute exact interleaved [Video_i][Audio_i] + 4-byte tmcd mdat offsets */
+    /* Derive exact wall-clock per-frame durations so saved .MOV plays back at true 1.00x real time! */
     u32 n = sc->snap_count;
-    u32 audio_bytes = sc->snap_audio_spf * CREC_AUDIO_FRAME_BYTES;
+    u32 total_ms = 0u;
+    u32 is_vfr = crec_compute_frame_durs_ms(sc, sc->mov_v_durs_ms, &total_ms);
+    u32 base_audio_bytes = sc->snap_audio_spf * CREC_AUDIO_FRAME_BYTES;
     u32 cur_off = CREC_MOV_FTYP_SIZE + CREC_MOV_MDAT_HDR_SIZE;
     for (u32 i = 0u; i < n; i++) {
         u32 si = sc->snap_order[i];
@@ -1281,19 +1284,21 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
             d->err = CREC_ERR_EMPTY_RING;
             return 0;
         }
+        u32 ab = is_vfr ? (sc->mov_v_durs_ms[i] * 48u * CREC_AUDIO_FRAME_BYTES) : base_audio_bytes;
         sc->mov_v_offs[i]  = cur_off;
         sc->mov_v_sizes[i] = vl;
         cur_off += vl;
         sc->mov_a_offs[i]  = cur_off;
-        cur_off += audio_bytes;
+        cur_off += ab;
     }
     u32 tmcd_off = cur_off;
     u32 mdat_pay = (cur_off - (CREC_MOV_FTYP_SIZE + CREC_MOV_MDAT_HDR_SIZE)) + CREC_MOV_TMCD_SAMPLE_LEN;
 
-    u32 moov_len = crec_mov_build_moov(sc->moov_buf, CREC_MOOV_BUF_CAP,
-                                       sc->mov_v_sizes, sc->mov_v_offs, sc->mov_a_offs,
-                                       n, sc->snap_width, sc->snap_height,
-                                       sc->snap_ntsc_23976, tmcd_off);
+    u32 moov_len = crec_mov_build_moov_ex(sc->moov_buf, CREC_MOOV_BUF_CAP,
+                                          sc->mov_v_sizes, sc->mov_v_offs, sc->mov_a_offs,
+                                          is_vfr ? sc->mov_v_durs_ms : (const crec_u32 *)0,
+                                          n, sc->snap_width, sc->snap_height,
+                                          sc->snap_ntsc_23976, tmcd_off);
     if (moov_len == 0u) {
         d->err = CREC_ERR_MOOV;
         return 0;
@@ -1317,11 +1322,20 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
     crec_mov_write_ftyp_and_mdat_hdr(hdr28, mdat_pay);
     crec_put_be32(tmcd4, sc->snap_start_tc_frame);
 
+    if (is_vfr) crec_zero(sc->io_buf, CREC_IO_CHUNK_BYTES);
     int ok = crec_sd_write_exact(d, &wf, hdr28, 28u, yield_on_rec);
     for (u32 i = 0u; ok && i < n; i++) {
         u32 si = sc->snap_order[i];
+        u32 ab = is_vfr ? (sc->mov_v_durs_ms[i] * 48u * CREC_AUDIO_FRAME_BYTES) : base_audio_bytes;
+        u32 first_a = (ab < base_audio_bytes) ? ab : base_audio_bytes;
         ok = crec_sd_write_exact(d, &wf, sc->video_ring[si], sc->meta[si].jpeg_len, yield_on_rec) &&
-             crec_sd_write_exact(d, &wf, sc->audio_ring[si], audio_bytes, yield_on_rec);
+             crec_sd_write_exact(d, &wf, sc->audio_ring[si], first_a, yield_on_rec);
+        u32 pad_rem = (ab > first_a) ? (ab - first_a) : 0u;
+        while (ok && pad_rem > 0u) {
+            u32 ch = (pad_rem > CREC_IO_CHUNK_BYTES) ? CREC_IO_CHUNK_BYTES : pad_rem;
+            ok = crec_sd_write_exact(d, &wf, sc->io_buf, ch, yield_on_rec);
+            pad_rem -= ch;
+        }
         if (ok && (i == 0u || ((i + 1u) & 3u) == 0u || (i + 1u) == n)) {
             crec_request_appfw_redraw(d);
         }
@@ -1353,7 +1367,7 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
     d->peer.last_height = sc->snap_height;
 
     char toast[48];
-    crec_format_saved_toast(toast, next_seq, n);
+    crec_format_saved_toast_ms(toast, next_seq, total_ms);
     crec_emit_toast(d, toast, UX_PRIO_ACTION, UX_ACCENT_TEAL, CREC_TOAST_MS);
     return 1;
 }
@@ -1408,9 +1422,9 @@ static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t 
                     if (mdat_sz > 28u && crec_sd_seek_abs(d, &rf, moov_off)) {
                         u32 mlen = crec_sd_read_some(d, &rf, sc->moov_buf, CREC_MOOV_BUF_CAP);
                         u32 mw = 0u, mh = 0u;
-                        u32 nf = crec_mov_parse_video_index(sc->moov_buf, mlen,
-                                                            sc->rev_v_offs, sc->rev_v_sizes,
-                                                            CREC_RING_SLOTS, &mw, &mh);
+                        u32 nf = crec_mov_parse_video_index_ex(sc->moov_buf, mlen,
+                                                               sc->rev_v_offs, sc->rev_v_sizes,
+                                                               sc->rev_v_durs_ms, CREC_RING_SLOTS, &mw, &mh);
                         if (nf > 0u) { total = nf; from_sd = 1u; seq = max_seq; }
                     }
                 }
@@ -1423,7 +1437,11 @@ static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t 
     if (total == 0u && sc->ring_count > 0u) {
         crec_smpte_tc_t dummy_tc = { 1u, 0u, 0u, 0u };
         u32 sn = crec_ring_snapshot(sc, sc->ring_count, &dummy_tc, 0u);
-        if (sn > 0u) { total = sn; from_sd = 0u; seq = 0u; }
+        if (sn > 0u) {
+            u32 dummy_tot = 0u;
+            (void)crec_compute_frame_durs_ms(sc, sc->rev_v_durs_ms, &dummy_tot);
+            total = sn; from_sd = 0u; seq = 0u;
+        }
     }
     if (total == 0u) {
         static const char s_noclip[] = "PRE-REC * NO SAVED CLIP YET";
@@ -1443,12 +1461,21 @@ static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t 
         crec_sleep_ms(25u);
     }
 
+    u32 rev_tot_ms = 0u;
+    for (u32 i = 0u; i < total; i++) {
+        u32 dm = sc->rev_v_durs_ms[i];
+        if (dm < 20u) dm = 42u; else if (dm > 500u) dm = 500u;
+        sc->rev_v_durs_ms[i] = dm;
+        rev_tot_ms += dm;
+    }
     sc->rev_seq = seq; sc->rev_from_sd = from_sd; sc->rev_total = total;
+    sc->rev_tot_ms = rev_tot_ms; sc->rev_cur_ms = sc->rev_v_durs_ms[0];
     sc->rev_frame = 0u; sc->rev_paused = 0u;
     (void)crec_ops_attach(d);
     d->phase = CREC_PHASE_REVIEW; d->peer.phase = CREC_PHASE_REVIEW;
     d->review_clips_played++;
 
+    u32 step_f = (total > 24u) ? (total / 10u) : 1u;
     u32 fi = 0u, paused = 0u, need_dec = 1u;
     u32 prev_l = 0u, prev_r = 0u, prev_ok = 0u;
     u64 t_enter = crec_mono_ms();
@@ -1475,11 +1502,12 @@ static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t 
             u32 kr = (u32)crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_RIGHT);
             u32 ko = (u32)crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_ENTER);
             if (ko && !prev_ok) { paused ^= 1u; sc->rev_paused = paused; need_dec = 1u; }
-            if (kl && !prev_l) { fi = (fi >= 12u) ? (fi - 12u) : 0u; need_dec = 1u; }
-            if (kr && !prev_r) { fi = (fi + 12u < total) ? (fi + 12u) : (total - 1u); need_dec = 1u; }
+            if (kl && !prev_l) { fi = (fi >= step_f) ? (fi - step_f) : 0u; need_dec = 1u; }
+            if (kr && !prev_r) { fi = (fi + step_f < total) ? (fi + step_f) : (total - 1u); need_dec = 1u; }
             prev_l = kl; prev_r = kr; prev_ok = ko;
         }
 
+        u32 frame_dt = sc->rev_v_durs_ms[fi];
         if (need_dec) {
             const u8 *jptr = (const u8 *)0; u32 jlen = 0u;
             if (from_sd) {
@@ -1496,7 +1524,10 @@ static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t 
                 u32 back = (__atomic_load_n(&sc->rev_fb_idx, __ATOMIC_ACQUIRE) ^ 1u) & 1u;
                 u32 ow = 0u, oh = 0u;
                 if (crec_decode_mjpeg_to_rgba4444(jptr, jlen, sc->rev_fb[back], CREC_REV_FB_PX, &ow, &oh)) {
-                    sc->rev_w = ow; sc->rev_h = oh; sc->rev_frame = fi; sc->rev_paused = paused;
+                    u32 cms = 0u;
+                    for (u32 k = 0u; k <= fi; k++) cms += sc->rev_v_durs_ms[k];
+                    sc->rev_w = ow; sc->rev_h = oh; sc->rev_frame = fi;
+                    sc->rev_cur_ms = cms; sc->rev_paused = paused;
                     __atomic_store_n(&sc->rev_fb_idx, back, __ATOMIC_RELEASE);
                     __atomic_fetch_add(&d->review_frame_seq, 1u, __ATOMIC_ACQ_REL);
                     crec_request_appfw_redraw(d);
@@ -1509,8 +1540,9 @@ static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t 
             fi = (fi + 1u < total) ? (fi + 1u) : 0u;
             need_dec = 1u;
         }
+        u64 wait_ms = paused ? 32ULL : (u64)frame_dt;
         u64 el = crec_mono_ms() - t0;
-        crec_sleep_ms((el < 41ULL) ? (u32)(41ULL - el) : 4u);
+        crec_sleep_ms((el < wait_ms) ? (u32)(wait_ms - el) : 4u);
     }
 
     crec_sd_close(d, &rf);

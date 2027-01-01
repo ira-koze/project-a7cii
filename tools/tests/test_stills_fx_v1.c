@@ -54,6 +54,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
 
 #define HOST_TEST 1
 #define UXMB_HOST_HOOK 1
@@ -161,12 +164,35 @@ struct mock_dmm_unit {
 #define MAX_MOCK_DMM 16
 static struct mock_dmm_unit g_dmm[MAX_MOCK_DMM];
 
+static void *sfx_host_aligned_calloc(size_t align, size_t bytes) {
+    if (bytes == 0u) bytes = align;
+#ifdef _WIN32
+    void *p = _aligned_malloc(bytes, align);
+    if (p) memset(p, 0, bytes);
+    return p;
+#else
+    void *p = NULL;
+    if (posix_memalign(&p, align, bytes) != 0) return NULL;
+    if (p) memset(p, 0, bytes);
+    return p;
+#endif
+}
+
+static void sfx_host_aligned_free(void *p) {
+    if (!p) return;
+#ifdef _WIN32
+    _aligned_free(p);
+#else
+    free(p);
+#endif
+}
+
 void *sfx_host_anon_mmap(u64 bytes, u64 *out_aligned_cap) {
     u64 cap = (bytes + 0xFFFULL) & ~0xFFFULL;
     if (cap == 0ULL) cap = 0x1000ULL;
     for (int i = 0; i < MAX_MOCK_MMAPS; i++) {
         if (!g_mmaps[i].active) {
-            void *p = calloc(1, (size_t)cap);
+            void *p = sfx_host_aligned_calloc(4096u, (size_t)cap);
             if (!p) return NULL;
             g_mmaps[i].ptr = p;
             g_mmaps[i].cap = cap;
@@ -187,7 +213,7 @@ void sfx_host_anon_munmap(void *va, u64 cap) {
     if (!va) return;
     for (int i = 0; i < MAX_MOCK_MMAPS; i++) {
         if (g_mmaps[i].active && g_mmaps[i].ptr == va && g_mmaps[i].cap == cap) {
-            free(g_mmaps[i].ptr);
+            sfx_host_aligned_free(g_mmaps[i].ptr);
             g_mmaps[i].ptr = NULL;
             g_mmaps[i].active = 0;
             g_live_mmaps--;
@@ -670,7 +696,7 @@ static struct test_img decode_verify_jpeg(const u8 *jpg, u32 len, u32 expected_s
     CHECK(jpg[len - 2u] == 0xFFu && jpg[len - 1u] == 0xD9u, "missing EOI FFD9");
 
     /* Use a fresh workspace to decode strips via sfx_jpeg_dec + floating-point IDCT cross-check */
-    struct sfx_workspace *ws = (struct sfx_workspace *)calloc(1, sizeof(*ws));
+    struct sfx_workspace *ws = (struct sfx_workspace *)sfx_host_aligned_calloc(4096u, sizeof(*ws));
     CHECK(ws != NULL, "oom");
     /* Run a zero-grain identity decode by parsing and decoding strips */
     struct test_img out = img_alloc(w, h, 3u);
@@ -895,7 +921,7 @@ static struct test_img decode_verify_jpeg(const u8 *jpg, u32 len, u32 expected_s
         }
     }
     #undef NEXT_BIT
-    free(ws);
+    sfx_host_aligned_free(ws);
     return out;
 }
 
@@ -2929,7 +2955,7 @@ int main(int argc, char **argv) {
     printf("    sizeof(sfx_data)      = %zu B (<= 4096 B data page)\n",
            sizeof(struct sfx_data));
 
-    struct sfx_workspace *ws = (struct sfx_workspace *)calloc(1, sizeof(*ws));
+    struct sfx_workspace *ws = (struct sfx_workspace *)sfx_host_aligned_calloc(4096u, sizeof(*ws));
     CHECK(ws != NULL, "workspace alloc failed");
 
     test_codec_formats_and_prefixes(ws);
@@ -2948,7 +2974,7 @@ int main(int argc, char **argv) {
     test_wave40_fsys_mmcaa_and_zero_nand();
     test_wave46_anamorphic_stills_desqueeze_all_ratios(ws);
 
-    free(ws);
+    sfx_host_aligned_free(ws);
     CHECK(g_live_mmaps == 0 && g_live_mmap_bytes == 0ULL && g_mt_live_threads == 0,
           "final leak check failed: live_mmaps=%d bytes=%llu live_threads=%d",
           g_live_mmaps, (unsigned long long)g_live_mmap_bytes, (int)g_mt_live_threads);

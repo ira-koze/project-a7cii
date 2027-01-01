@@ -30,8 +30,8 @@
   },
   "verification_counts": {
     "total": 77,
-    "camera_tested": 41,
-    "emulator_verified": 26,
+    "camera_tested": 47,
+    "emulator_verified": 20,
     "lab_rd": 10
   },
   "capabilities": [
@@ -411,7 +411,7 @@
       "id": "camera-to-timeline-post-bridge",
       "name": "Post Bridge exports",
       "category": "monitoring",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 28",
@@ -420,7 +420,7 @@
         "apps/studio_hub/post_bridge_api.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE28_CINEMA_ECOSYSTEM.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Post Bridge exports",
       "summary": "Bring slate and clip metadata into Resolve, Avid or Gyroflow from your SD card."
     },
@@ -801,7 +801,7 @@
       "id": "still-to-lut-wratten-bw-vfx-bridge",
       "name": "Reference looks and VFX exports",
       "category": "monitoring",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 32",
@@ -812,7 +812,7 @@
         "tools/prep_storyboard_ref.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_STILL_TO_LUT_AND_VFX_BRIDGE.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Reference looks and VFX exports",
       "summary": "Create a LUT from a reference still, try black-and-white filters or export camera settings to Blender and Nuke."
     },
@@ -856,7 +856,7 @@
       "id": "clean-photos-videos-organizer",
       "name": "SD card organizer",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 33.2",
@@ -865,7 +865,7 @@
         "apps/studio_hub/server.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURE_TEST_PIPELINE.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "SD card organizer",
       "summary": "Copy media into Photos and Videos folders, keep metadata with each clip and verify the copies."
     },
@@ -1370,7 +1370,7 @@
       "id": "live-split-screen-lut-compare",
       "name": "Live 50/50 split-screen LUT compare",
       "category": "monitoring",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 51",
@@ -1381,7 +1381,7 @@
         "tools/tests/test_split_lut_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Live 50/50 split-screen LUT compare",
       "summary": "Compare your active 3D Monitor LUT or film look side-by-side against ungraded footage live in the viewfinder with touch-drag LCD wipe control and clean divider ticks."
     },
@@ -1389,7 +1389,7 @@
       "id": "cache-rec-video-prerecord",
       "name": "Video pre-record (Cache Rec 3–10s)",
       "category": "video",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 51",
@@ -1401,7 +1401,7 @@
         "tools/tests/test_cache_rec_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Video pre-record (Cache Rec 3–10s)",
       "summary": "Continuously buffers 3, 5 or 10 seconds of video, 48 kHz stereo audio and SMPTE timecode in RAM with a minimal Cinema Line PRE indicator, saving a QuickTime .MOV pre-roll clip on REC."
     },
@@ -1409,7 +1409,7 @@
       "id": "step-crop-digital-teleconverter",
       "name": "Digital teleconverter (1.4× / 2.0× Step Crop)",
       "category": "stills",
-      "verification": "emulator_verified",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 51",
@@ -1420,7 +1420,7 @@
         "tools/tests/test_step_crop_v1.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
-      "badge": "Software tested",
+      "badge": "Camera tested",
       "title": "Digital teleconverter (1.4× / 2.0× Step Crop)",
       "summary": "Frames clean Leica/RX1R optical crop rectangles for 1.4× (16.8 MP) and 2.0× (8.3 MP) with C2/Delete hold toggling and lossless MCU-cropped JPEGs alongside your full 33 MP originals."
     }

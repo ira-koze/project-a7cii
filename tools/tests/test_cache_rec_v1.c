@@ -522,18 +522,48 @@ static void test_ring_audio_and_mov(const char *dump_mov_path) {
         crec_u32 dw = 0u, dh = 0u;
         CHK(crec_decode_mjpeg_to_rgba4444(st_mov + rv_offs[0], rv_szs[0], sc->rev_fb[0], CREC_REV_FB_PX, &dw, &dh) == 1u,
             "MJPEG review decoder decodes frame 0");
-        CHK(dw == 320u && dh == 180u, "640x360 decodes 2:1 to 320x180 RGBA4444");
+        CHK(dw == 320u && dh == 180u, "640x360 decodes 2:1 to 320x180 8-bit ABGR8888");
         /* Bar 0 (x=20) = White (high RGB), Bar 5 (x=220) = Red (high R, low G/B), Bar 7 (x=300) = Black */
-        crec_u16 p_wht = sc->rev_fb[0][40u * 320u + 20u];
-        crec_u16 p_red = sc->rev_fb[0][40u * 320u + 220u];
-        crec_u16 p_blk = sc->rev_fb[0][40u * 320u + 300u];
-        CHK(((p_wht >> 12u) & 0xFu) >= 13u && ((p_wht >> 8u) & 0xFu) >= 13u && ((p_wht >> 4u) & 0xFu) >= 13u, "Decoded White bar");
-        CHK(((p_red >> 12u) & 0xFu) >= 12u && ((p_red >> 8u) & 0xFu) <= 3u, "Decoded Red bar");
-        CHK(((p_blk >> 12u) & 0xFu) <= 2u && ((p_blk >> 8u) & 0xFu) <= 2u, "Decoded Black bar");
+        crec_u32 p_wht = sc->rev_fb[0][40u * 320u + 20u];
+        crec_u32 p_red = sc->rev_fb[0][40u * 320u + 220u];
+        crec_u32 p_blk = sc->rev_fb[0][40u * 320u + 300u];
+        CHK((p_wht & 0xFFu) >= 210u && ((p_wht >> 8u) & 0xFFu) >= 210u && ((p_wht >> 16u) & 0xFFu) >= 210u, "Decoded White bar 8-bit");
+        CHK((p_red & 0xFFu) >= 200u && ((p_red >> 8u) & 0xFFu) <= 40u, "Decoded Red bar 8-bit");
+        CHK((p_blk & 0xFFu) <= 32u && ((p_blk >> 8u) & 0xFFu) <= 32u, "Decoded Black bar 8-bit");
         static crec_u16 rev_lcd[640u * 480u];
         CHK(crec_draw_review_overlay_offbitmap(rev_lcd, 640u, 480u, 640u, 1u,
                                                sc->rev_fb[0], dw, dh, 7u, 1u, 12u, rnf, 0u) == 1u,
-            "Review player overlay renders cleanly on 640x480 LCD");
+            "Review player overlay renders with 4x4 Bayer dithering on 640x480 LCD");
+
+        /* Wave 53 VFR real-time 1.00x MOV timing regression (8 fps -> 125 ms/frame exact stts + stsc A/V sync!) */
+        crec_ring_reset(sc);
+        for (crec_u32 fi = 0u; fi < 10u; fi++) {
+            crec_synth_smpte_bars_420(sc->lv_y, sc->lv_cb, sc->lv_cr, 320u, 184u, fi);
+            (void)crec_ring_push_frame(sc, sc->lv_y, sc->lv_cb, sc->lv_cr,
+                                       320u, 184u, CREC_JPEG_QUALITY_STD,
+                                       tone, CREC_AUDIO_SPF_24P, 1u, 1000ULL + (crec_u64)fi * 125ULL);
+        }
+        crec_smpte_tc_t vtc = { 1u, 0u, 5u, 0u };
+        CHK(crec_ring_snapshot(sc, CREC_FRAMES_3S, &vtc, 0u) == 10u, "VFR 10f snapshot");
+        crec_u32 v_tot_ms = 0u;
+        crec_u32 vfr_flag = crec_compute_frame_durs_ms(sc, sc->mov_v_durs_ms, &v_tot_ms);
+        CHK(vfr_flag == 1u && v_tot_ms == 1250u && sc->mov_v_durs_ms[0] == 125u, "VFR 8 fps -> exact 1250 ms");
+        crec_u32 voff = 28u;
+        for (crec_u32 i = 0u; i < 10u; i++) {
+            sc->mov_v_offs[i]  = voff;
+            sc->mov_v_sizes[i] = sc->meta[sc->snap_order[i]].jpeg_len;
+            voff += sc->mov_v_sizes[i];
+            sc->mov_a_offs[i]  = voff;
+            voff += sc->mov_v_durs_ms[i] * 48u * 4u;
+        }
+        crec_u32 vml = crec_mov_build_moov_ex(sc->moov_buf, CREC_MOOV_BUF_CAP,
+                                              sc->mov_v_sizes, sc->mov_v_offs, sc->mov_a_offs,
+                                              sc->mov_v_durs_ms, 10u, 320u, 184u, 0u, voff);
+        CHK(vml > 500u, "VFR moov builds cleanly");
+        crec_u32 po[CREC_RING_SLOTS], ps[CREC_RING_SLOTS], pd[CREC_RING_SLOTS], pw = 0u, ph2 = 0u;
+        crec_u32 pnf = crec_mov_parse_video_index_ex(sc->moov_buf, vml, po, ps, pd, CREC_RING_SLOTS, &pw, &ph2);
+        CHK(pnf == 10u && pw == 320u && ph2 == 184u && pd[0] == 125u && pd[9] == 125u,
+            "VFR moov stts round-trips exact 125 ms frame duration for 1.00x Review Player");
         if (dump_mov_path) {
             FILE *fp = fopen(dump_mov_path, "wb");
             CHK(fp != NULL, "open --dump-mov output path");

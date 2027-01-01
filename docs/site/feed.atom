@@ -6,13 +6,23 @@
   <link href="https://ira-koze.github.io/project-a7cii/feed.atom" rel="self" type="application/atom+xml"/>
   <link href="https://ira-koze.github.io/project-a7cii/" rel="alternate" type="text/html"/>
   <link href="https://github.com/ira-koze/project-a7cii/releases" rel="related" type="text/html"/>
-  <updated>2026-12-30T08:55:00Z</updated>
+  <updated>2027-01-01T11:30:00Z</updated>
   <author>
     <name>Project a7C II Contributors</name>
     <uri>https://github.com/ira-koze/project-a7cii</uri>
   </author>
   <rights>GPL-3.0-only License — 100% Free, Open Source, Zero Closed Blobs, Zero Paid Commercial License Bypasses</rights>
 
+  <entry>
+    <id>https://github.com/ira-koze/project-a7cii/releases/tag/v46.0</id>
+    <title>Project a7C II v46.0 — Bayer Split LUT, True 1.00x VFR Pre-Record Review, Live C2+D-Pad AF Spot Resize &amp; 47/77 Camera-Tested Features</title>
+    <link href="https://github.com/ira-koze/project-a7cii/releases/tag/v46.0" rel="alternate" type="text/html"/>
+    <updated>2027-01-01T11:30:00Z</updated>
+    <published>2027-01-01T11:30:00Z</published>
+    <category term="release"/>
+    <category term="wave-53"/>
+    <summary type="text">Wave 53 release (v46.0, 422/422 cross-OS SHA-256 pins, 47/77 Camera-tested capabilities, 0 NAND writes in volatile RAM tier): fixes GitHub Actions GCC 13 SIGSEGV in test_stills_fx_v1 via 4096-byte aligned workspace allocation and eliminates UBSan negative shifts in stills_fx_hot.c; upgrades Split LUT Compare (split_lut_c2_v1) to 8-bit ABGR8888 surface + native 640x480 bilinear upscale + 4x4 Ordered Bayer dithering; upgrades Video Pre-Record (cache_rec_c2_v1) to true 1.00x wall-clock VFR QuickTime .MOV (RLE stts/stsc), JPEG quality 86, and 8-bit Bayer Review Player with stts frame pacing; fixes AF Spot Custom (af_spot_custom_c2_v1) with guaranteed CP ROI reload via PID 0x4022 Spot M/S toggle, live C2/Delete + D-pad WxH resizing (10..120 x 10..110) with Gold highlight, and Level 38 Put-Back CP register zeroing; and promotes Post Bridge exports, SD card organizer, Reference looks and VFX exports, Live 50/50 split-screen LUT compare, Video pre-record (Cache Rec 3-10s), and Digital teleconverter (1.4x / 2.0x Step Crop) to Camera tested.</summary>
+  </entry>
   <entry>
     <id>https://github.com/ira-koze/project-a7cii/releases/tag/v45.2</id>
     <title>Project a7C II v45.2 — Silicon-Proven Rear LCD D65 Calibration, Melanin &amp; Skin Lab, Wi-Fi Gallery &amp; Zig 0.17.1 Freestanding Build Fix</title>

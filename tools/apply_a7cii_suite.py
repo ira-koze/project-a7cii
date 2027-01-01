@@ -369,9 +369,9 @@ CUSTOM_PINS = {
     (18, "af_spot_custom_reticle_c2_v1"): "96a48f68ca27e9c38c1a638b01bba2c14ed5c33392ebfd61fab9d86cc10901cf",
     (19, "af_spot_custom_reticle_c2_v1"): "a4271f848350040478d3bd1e78c0f8ad0b4875a4da0c03c692d2edc428b1d742",
     (20, "af_spot_custom_reticle_c2_v1"): "bf2ff984e6749345fe9dd42a7b5822f9e2d90de25c54544de442a2cb569edefd",
-    (36, "af_spot_custom_c2_v1"): "91d4b933a18ab85af05b6c0cd1ab1119bf9dcd22a3f19e0aeda03f33e6c6df63",
-    (37, "af_spot_custom_c2_v1"): "17dbd3c22761918294195168670fca64f31cb4dec5e5e431869e606f93e4bc5d",
-    (38, "af_spot_custom_c2_v1"): "2f8a0f4dfda10f1a795be237de32d50f1aaaaae69ec6506b3fe47bfa8e3ac145",
+    (36, "af_spot_custom_c2_v1"): "52e9aaf47ead88fb5368ff9fd87cad47b412fea76a0c0f8acd46a5abeb7888c5",
+    (37, "af_spot_custom_c2_v1"): "ed1b7b76e222438706d7097e2a9eed6ea0c90c08c439c4aee86c19ed79aa0762",
+    (38, "af_spot_custom_c2_v1"): "15fb8a71ff3b1e0a2e01cbb20e9d0205ad3c28f8ad3dc748c2ae943f92789b34",
     # Wave 29 Fixed Opt-In Silicon Modes (#589): 1080p 3:2 OG @ 50/59.94/100p PAL (Q16.16/orig_dp[0x0c]/evffill) & Gate 3 Mode B PAL 50p 28-Blk 12-bit 2.40:1
     (16, "og1080_hfr_cp_c2_v1"):         "d16541e21424018cf8797bdc1c184b1582f077bb3cf00b5011410316e737feec",
     (17, "og1080_hfr_cp_c2_v1"):         "045d7f42b53072ce47be1b7dbaaedcff4bc9e8064e76b90609ffe4226f0607ad",
@@ -607,13 +607,13 @@ CUSTOM_PINS = {
     (19, "flagship_sleepers_c2_v1"):        "440d1e823b5af9404dff3ab2e46e77c4152f0988ce9ce4344fb1c349afc6d768",
     (20, "flagship_sleepers_c2_v1"):        "bae6ebfddd02b406f774d3ae2bb98526f8aa49058e79b3540784b92b0129ce6e",
     # Wave 49/51: Opt-In Live Touch-Drag Split-Screen LUT / Film Look Compare (--split-lut, Cinema Lab G03 #11 & Tab 2 G06 didx=0x0133/0x05A44108, 10%..90% capacitive LCD wipe + frameless divider ticks, 0 B RX cave, 0 NAND/NVRAM)
-    (36, "split_lut_c2_v1"): "43c4a5ad54505e18825df4b9e1ab432e2e25e7f8dd24309f49c669a2e7e6778f",
-    (37, "split_lut_c2_v1"): "1d13ea0a9e0a49e6befb85a1531138f2690274c626bdfb855515d434acf1df9e",
-    (38, "split_lut_c2_v1"): "26c561f70652e2c8e3d51b12b6dc763dae73ab122669c630d56041874c141a7b",
+    (36, "split_lut_c2_v1"): "af692b51c9f263eba8072e1f8e49f8522e7a552b8e2cc01becf0e466911191f8",
+    (37, "split_lut_c2_v1"): "881249be49a8ac263397e108c1d78544996bc914aae2d72ecb3f4e4412600312",
+    (38, "split_lut_c2_v1"): "be4cc48f2b0a45d21527506281973857b7482a9702cf5afd0484c652efb934f9",
     # Wave 50/51: Opt-In In-Camera Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV (--cache-rec, Cinema Lab G03 #12 & Tab 2 Media G01 didx=0x00C0/0x05A8D7F8, Cinema Line PRE 3S/5S/10S safe-zone indicator, 0 B RX cave, 0 NAND/NVRAM)
-    (36, "cache_rec_c2_v1"): "f21b9ca7857a5b72a8f8e656821a790212f88aaf8b62f940984ae8d3fcc4eea9",
-    (37, "cache_rec_c2_v1"): "4211c3f299d361fb4460c0224c084b9da4f9942e2d1e913bfcbaee5916df6344",
-    (38, "cache_rec_c2_v1"): "14cc33510f621afeb3a15a6e5ced643c798ec3edf31b1218fd560d575fe1c9ab",
+    (36, "cache_rec_c2_v1"): "1339c92dcfcfe6c0dad5057088dfc5be47fe31fc57720b63523ad8a193c40e12",
+    (37, "cache_rec_c2_v1"): "6df736e2a7a41df69eabee4b1000f7d5932fb7ee3187f20795264a27cea50273",
+    (38, "cache_rec_c2_v1"): "8b32b8cdf33c17e7d1b31aef17cccdd6c5678b247d60b5c54c4a709c6c10439c",
     # Wave 50/51: Opt-In RX1R III / Leica Q3 Lossless Digital Teleconverter 1.0x/1.4x (16.8MP)/2.0x (8.3MP) (--step-crop, Cinema Lab G03 #13 & Tab 2 G00 didx=0x00B1/0x059F91D0, clean Leica/RX1R optical framelines + C2/Delete hold 1.4x<->2.0x cycle, 0 B RX cave, 0 NAND/NVRAM)
     (36, "step_crop_c2_v1"): "b5a4abb5a7d73717d2a7d515059df458669c82678673af4952882cdabff6757c",
     (37, "step_crop_c2_v1"): "da48a28eaf9438fd027fecf44340c249fb5f9676ffa6768957f8e3588e49cc0f",

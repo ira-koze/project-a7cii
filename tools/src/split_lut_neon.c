@@ -297,14 +297,39 @@ void split_trilinear_lookup_px(const u8 cube_rgb[SPLIT_CUBE_BYTES],
 #endif
 }
 
-static inline u16 split_pack_rgba4444_opaque(u8 r, u8 g, u8 b) {
-    u32 r4 = ((u32)r * 15u + 128u) >> 8u;
-    u32 g4 = ((u32)g * 15u + 128u) >> 8u;
-    u32 b4 = ((u32)b * 15u + 128u) >> 8u;
-    if (r4 > 15u) r4 = 15u;
-    if (g4 > 15u) g4 = 15u;
-    if (b4 > 15u) b4 = 15u;
+static inline u32 split_pack_abgr8888_opaque(u8 r, u8 g, u8 b) {
+    return 0xFF000000u | ((u32)b << 16u) | ((u32)g << 8u) | (u32)r;
+}
+
+/* 4x4 Ordered Bayer matrix (exact zero-divide /255 quantization: 0 speckle on exact 4-bit endpoints!) */
+static const u8 SPLIT_BAYER4[16] = {
+     0u,  8u,  2u, 10u,
+    12u,  4u, 14u,  6u,
+     3u, 11u,  1u,  9u,
+    15u,  7u, 13u,  5u,
+};
+
+static inline u32 split_bayer_q4(u32 c8, u32 bias) {
+    u32 t = c8 * 15u + bias;
+    u32 q = (t + 1u + (t >> 8u)) >> 8u;
+    return (q > 15u) ? 15u : q;
+}
+
+static inline u16 split_bayer_pack_rgba4444(u32 abgr, u32 x, u32 y) {
+    if ((abgr >> 24u) == 0u) return 0u;
+    u32 bias = (u32)SPLIT_BAYER4[((y & 3u) << 2u) | (x & 3u)] * 16u + 8u;
+    u32 r4 = split_bayer_q4((abgr >>  0u) & 0xFFu, bias);
+    u32 g4 = split_bayer_q4((abgr >>  8u) & 0xFFu, bias);
+    u32 b4 = split_bayer_q4((abgr >> 16u) & 0xFFu, bias);
     return (u16)((r4 << 12u) | (g4 << 8u) | (b4 << 4u) | 0x000Fu);
+}
+
+static inline u32 split_avg2_abgr_opaque(u32 a, u32 b) {
+    if ((b >> 24u) == 0u) return a;
+    u32 r  = (((a >>  0u) & 0xFFu) + ((b >>  0u) & 0xFFu) + 1u) >> 1u;
+    u32 g  = (((a >>  8u) & 0xFFu) + ((b >>  8u) & 0xFFu) + 1u) >> 1u;
+    u32 bl = (((a >> 16u) & 0xFFu) + ((b >> 16u) & 0xFFu) + 1u) >> 1u;
+    return 0xFF000000u | (bl << 16u) | (g << 8u) | r;
 }
 
 void split_render_frame_rgba4444(
@@ -314,7 +339,7 @@ void split_render_frame_rgba4444(
     u8 *row_rgb_tmp,
     u32 mode, u32 wipe_pct, u32 hw_disp_lut_on,
     u32 active_y0_480, u32 active_y1_480,
-    u16 fb_out[SPLIT_SURF_W * SPLIT_SURF_H])
+    u32 fb_out[SPLIT_SURF_W * SPLIT_SURF_H])
 {
     if (!uyvy_buf || !cube_rgb || !row_rgb_tmp || !fb_out || src_h == 0u || row_stride < SPLIT_SURF_W * 2u) {
         return;
@@ -344,7 +369,7 @@ void split_render_frame_rgba4444(
     if (full_h < 2u) full_h = 2u;
 
     for (u32 hy = 0u; hy < SPLIT_SURF_H; hy++) {
-        u16 *dst = fb_out + hy * SPLIT_SURF_W;
+        u32 *dst = fb_out + hy * SPLIT_SURF_W;
         if (hy < hy0 || hy > hy1) {
             for (u32 hx = 0u; hx < SPLIT_SURF_W; hx++) dst[hx] = 0u;
             continue;
@@ -387,7 +412,7 @@ void split_render_frame_rgba4444(
         if (hw_disp_lut_on) {
             for (u32 hx = x_start; hx < x_end; hx++) {
                 u32 o = hx * 3u;
-                dst[hx] = split_pack_rgba4444_opaque(row_rgb_tmp[o + 0u], row_rgb_tmp[o + 1u], row_rgb_tmp[o + 2u]);
+                dst[hx] = split_pack_abgr8888_opaque(row_rgb_tmp[o + 0u], row_rgb_tmp[o + 1u], row_rgb_tmp[o + 2u]);
             }
         } else {
             for (u32 hx = x_start; hx < x_end; hx++) {
@@ -396,7 +421,7 @@ void split_render_frame_rgba4444(
                 split_trilinear_lookup_px(cube_rgb, knot_idx, knot_frac,
                                           row_rgb_tmp[o + 0u], row_rgb_tmp[o + 1u], row_rgb_tmp[o + 2u],
                                           &lr, &lg, &lb);
-                dst[hx] = split_pack_rgba4444_opaque(lr, lg, lb);
+                dst[hx] = split_pack_abgr8888_opaque(lr, lg, lb);
             }
         }
         for (u32 hx = x_end; hx < SPLIT_SURF_W; hx++) dst[hx] = 0u;
@@ -609,7 +634,7 @@ static void split_draw_str_under_hud(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 r
 
 void split_blit_surface_and_chrome_under_hud(
     void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
-    const u16 fb[SPLIT_SURF_W * SPLIT_SURF_H],
+    const u32 fb[SPLIT_SURF_W * SPLIT_SURF_H],
     u32 mode, u32 wipe_pct, u32 active_y0_480, u32 active_y1_480,
     const char *lut_tag)
 {
@@ -739,63 +764,101 @@ void split_blit_surface_and_chrome_under_hud(
         }
     }
 
-    /* Step 2: Blit 320x240 half-res split surface UNDER Sony HUD + Divider + Pill (`dst OVER src`) */
+    /* Step 2: Blit 320x240 8-bit RGB surface with native bilinear upscale + 4x4 Ordered Bayer Dither
+     * UNDER Sony HUD + Divider + Labels (`dst OVER src`) — eliminates 4-bit stairstep noise completely! */
     if (bmp_w == SPLIT_SURF_W * 2u && bmp_h == SPLIT_SURF_H * 2u && fmt == 1u) {
-        /* Native 640x480 RGBA4444 2x2 NEON Fast Path! */
+        /* Native 640x480 RGBA4444 Bilinear + 4x4 Bayer Dither + NEON 8-px Underlay Fast Path! */
         u16 *dst16 = (u16 *)dst_virt;
         for (u32 y = dy_lo; y <= dy_hi; y++) {
-            u32 hy = y >> 1u;
-            const u16 *srow = fb + hy * SPLIT_SURF_W;
+            u32 hy0 = y >> 1u;
+            u32 hy1 = ((y & 1u) != 0u && hy0 + 1u < SPLIT_SURF_H) ? (hy0 + 1u) : hy0;
+            const u32 *srow0 = fb + hy0 * SPLIT_SURF_W;
+            const u32 *srow1 = fb + hy1 * SPLIT_SURF_W;
             u16 *drow = dst16 + y * rowpx;
             u32 sx = 0u;
 #if SPLIT_USE_NEON
             for (; sx + 4u <= SPLIT_SURF_W; sx += 4u) {
-                uint16x4_t v4 = vld1_u16(srow + sx);
-                uint16x4x2_t z = vzip_u16(v4, v4);
-                uint16x8_t v8 = vcombine_u16(z.val[0], z.val[1]);
-                split_blit_vec8_rgba4444_under_hud(drow, sx * 2u, v8);
+                u16 tmp8[8];
+                u32 any_nz = 0u;
+                for (u32 k = 0u; k < 4u; k++) {
+                    u32 ix = sx + k;
+                    u32 s00 = srow0[ix];
+                    if ((s00 >> 24u) == 0u) {
+                        tmp8[k * 2u + 0u] = 0u;
+                        tmp8[k * 2u + 1u] = 0u;
+                        continue;
+                    }
+                    any_nz = 1u;
+                    u32 s01 = (ix + 1u < SPLIT_SURF_W) ? srow0[ix + 1u] : s00;
+                    u32 c_l = (hy1 != hy0) ? split_avg2_abgr_opaque(s00, srow1[ix]) : s00;
+                    u32 c_r = split_avg2_abgr_opaque(s00, s01);
+                    if (hy1 != hy0) {
+                        u32 s10 = srow1[ix];
+                        u32 s11 = (ix + 1u < SPLIT_SURF_W) ? srow1[ix + 1u] : s10;
+                        u32 b_r = ((s10 >> 24u) != 0u) ? split_avg2_abgr_opaque(s10, s11) : 0u;
+                        c_r = split_avg2_abgr_opaque(c_r, b_r);
+                    }
+                    u32 dx = ix * 2u;
+                    tmp8[k * 2u + 0u] = split_bayer_pack_rgba4444(c_l, dx,      y);
+                    tmp8[k * 2u + 1u] = split_bayer_pack_rgba4444(c_r, dx + 1u, y);
+                }
+                if (any_nz) {
+                    split_blit_vec8_rgba4444_under_hud(drow, sx * 2u, vld1q_u16(tmp8));
+                }
             }
 #endif
             for (; sx < SPLIT_SURF_W; sx++) {
-                u16 p16 = srow[sx];
-                if ((p16 & 0x000Fu) != 0u) {
+                u32 s00 = srow0[sx];
+                if ((s00 >> 24u) != 0u) {
+                    u32 s01 = (sx + 1u < SPLIT_SURF_W) ? srow0[sx + 1u] : s00;
+                    u32 c_l = (hy1 != hy0) ? split_avg2_abgr_opaque(s00, srow1[sx]) : s00;
+                    u32 c_r = split_avg2_abgr_opaque(s00, s01);
+                    if (hy1 != hy0) {
+                        u32 s10 = srow1[sx];
+                        u32 s11 = (sx + 1u < SPLIT_SURF_W) ? srow1[sx + 1u] : s10;
+                        u32 b_r = ((s10 >> 24u) != 0u) ? split_avg2_abgr_opaque(s10, s11) : 0u;
+                        c_r = split_avg2_abgr_opaque(c_r, b_r);
+                    }
                     u32 dx = sx * 2u;
-                    drow[dx + 0u] = split_composite_under_hud_rgba4444(drow[dx + 0u], p16);
-                    drow[dx + 1u] = split_composite_under_hud_rgba4444(drow[dx + 1u], p16);
+                    u16 p0 = split_bayer_pack_rgba4444(c_l, dx,      y);
+                    u16 p1 = split_bayer_pack_rgba4444(c_r, dx + 1u, y);
+                    drow[dx + 0u] = split_composite_under_hud_rgba4444(drow[dx + 0u], p0);
+                    drow[dx + 1u] = split_composite_under_hud_rgba4444(drow[dx + 1u], p1);
                 }
             }
         }
     } else if (fmt == 1u) {
-        /* Generic scaled RGBA4444 path (EVF 1024x768, etc.) */
+        /* Generic scaled RGBA4444 path (EVF 1024x768, etc.) with native 4x4 Bayer Dither */
         u16 *dst16 = (u16 *)dst_virt;
         for (u32 y = dy_lo; y <= dy_hi; y++) {
             u32 hy = (y * SPLIT_SURF_H) / bmp_h;
             if (hy >= SPLIT_SURF_H) hy = SPLIT_SURF_H - 1u;
-            const u16 *srow = fb + hy * SPLIT_SURF_W;
+            const u32 *srow = fb + hy * SPLIT_SURF_W;
             u16 *drow = dst16 + y * rowpx;
             for (u32 x = 0u; x < bmp_w; x++) {
                 u32 hx = (x * SPLIT_SURF_W) / bmp_w;
                 if (hx >= SPLIT_SURF_W) hx = SPLIT_SURF_W - 1u;
-                u16 p16 = srow[hx];
-                if ((p16 & 0x000Fu) != 0u) {
+                u32 p32 = srow[hx];
+                if ((p32 >> 24u) != 0u) {
+                    u16 p16 = split_bayer_pack_rgba4444(p32, x, y);
                     drow[x] = split_composite_under_hud_rgba4444(drow[x], p16);
                 }
             }
         }
     } else {
-        /* ABGR8888 (fmt == 2) path */
+        /* Lossless 24-bit ABGR8888 (fmt == 2) path */
         u32 *dst32 = (u32 *)dst_virt;
         for (u32 y = dy_lo; y <= dy_hi; y++) {
             u32 hy = (y * SPLIT_SURF_H) / bmp_h;
             if (hy >= SPLIT_SURF_H) hy = SPLIT_SURF_H - 1u;
-            const u16 *srow = fb + hy * SPLIT_SURF_W;
+            const u32 *srow = fb + hy * SPLIT_SURF_W;
             u32 *drow = dst32 + y * rowpx;
             for (u32 x = 0u; x < bmp_w; x++) {
                 u32 hx = (x * SPLIT_SURF_W) / bmp_w;
                 if (hx >= SPLIT_SURF_W) hx = SPLIT_SURF_W - 1u;
-                u16 p16 = srow[hx];
-                if ((p16 & 0x000Fu) != 0u) {
-                    drow[x] = split_composite_under_hud_abgr8888(drow[x], split_unpack_abgr8888(p16));
+                u32 p32 = srow[hx];
+                if ((p32 >> 24u) != 0u) {
+                    drow[x] = split_composite_under_hud_abgr8888(drow[x], p32);
                 }
             }
         }

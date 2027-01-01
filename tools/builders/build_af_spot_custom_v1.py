@@ -160,6 +160,10 @@ LIBOBJ_DRAIN_WGT       = 0x0173D6C
 LIBOBJ_IS_DIRTY        = 0x0159C28
 LIBOBJ_PRESWAP         = 0x0159D80
 LIBOBJ_GPERM_FINISH    = 0x01074C8
+LIBOBJ_INFRA_GETINST   = 0x000CD77C
+LIBOBJ_INFRA_FINDIDX   = 0x000CE77C
+LIBOBJ_INFRA_GETCACHE  = 0x000CE7D0
+LIBOBJ_INFRA_INST_PTR  = 0x002EB6F8
 
 LIBSC_ALLOC            = 0x0000EDA0
 LIBSC_FREE             = 0x0000EFA4
@@ -762,6 +766,10 @@ def build_pool_header(path: Path, label_slots):
         f"#define LIBOBJ_IS_DIRTY         0x{LIBOBJ_IS_DIRTY:x}UL",
         f"#define LIBOBJ_PRESWAP          0x{LIBOBJ_PRESWAP:x}UL",
         f"#define LIBOBJ_GPERM_FINISH     0x{LIBOBJ_GPERM_FINISH:x}UL",
+        f"#define LIBOBJ_INFRA_GETINST    0x{LIBOBJ_INFRA_GETINST:x}UL",
+        f"#define LIBOBJ_INFRA_FINDIDX    0x{LIBOBJ_INFRA_FINDIDX:x}UL",
+        f"#define LIBOBJ_INFRA_GETCACHE   0x{LIBOBJ_INFRA_GETCACHE:x}UL",
+        f"#define LIBOBJ_INFRA_INST_PTR   0x{LIBOBJ_INFRA_INST_PTR:x}UL",
         f"#define LIBSC_ALLOC             0x{LIBSC_ALLOC:x}UL",
         f"#define LIBSC_FREE              0x{LIBSC_FREE:x}UL",
         f"#define LIBSC_CCACHE            0x{LIBSC_CCACHE:x}UL",
@@ -798,6 +806,9 @@ def build_pool_header(path: Path, label_slots):
         f"static const u32 G_GFXENG_INST[4]  = {{ {fmt_u32(libobj.words(LIBOBJ_GFXENG_INST, 4))} }};",
         f"static const u32 G_DRAIN_WGT[8]    = {{ {fmt_u32(libobj.words(LIBOBJ_DRAIN_WGT, 8))} }};",
         f"static const u32 G_GPERM[4]        = {{ {fmt_u32(libobj.words(LIBOBJ_GPERM_FINISH, 4))} }};",
+        f"static const u32 G_INFRA_GETINST[8]  = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_GETINST, 8))} }};",
+        f"static const u32 G_INFRA_FINDIDX[8]  = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_FINDIDX, 8))} }};",
+        f"static const u32 G_INFRA_GETCACHE[8] = {{ {fmt_u32(libobj.words(LIBOBJ_INFRA_GETCACHE, 8))} }};",
         f"static const u32 G_SC_ALLOC[4]     = {{ {fmt_u32(libsc.words(LIBSC_ALLOC, 4))} }};",
         f"static const u32 G_SC_FREE[4]      = {{ {fmt_u32(libsc.words(LIBSC_FREE, 4))} }};",
         f"static const u32 G_SC_CCACHE[4]    = {{ {fmt_u32(libsc.words(LIBSC_CCACHE, 4))} }};",

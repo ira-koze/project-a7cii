@@ -10,9 +10,13 @@
 | **Software tested** | Code, firmware analysis or emulation. Camera performance still needs confirmation. |
 | **Experimental** | A research mode. Do not depend on it for a shoot. |
 
+## New in v46.0 (Wave 53)
+
+Six features promoted to **Camera tested** (47 of 77 total): [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) · [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) · [Reference looks and VFX exports](https://ira-koze.github.io/project-a7cii/#feature-still-to-lut-wratten-bw-vfx-bridge) · [Live 50/50 split-screen LUT compare](https://ira-koze.github.io/project-a7cii/#feature-live-split-screen-lut-compare) · [Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) · [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter). Also upgrades Split LUT Compare to 8-bit bilinear + 4×4 Bayer dithering, Video Pre-Record to true 1.00× VFR `.MOV` + 8-bit Bayer Review Player, and AF Spot Custom with forced CP ROI reload on preset switch + live `C2/Delete` + D-pad `W×H` resizing.
+
 ## New in v51
 
-Native Sony vertical integration across Cinema Lab and Wave 46–50 modules (**Software tested** pending physical camera verification):
+Native Sony vertical integration across Cinema Lab and Wave 46–50 modules:
 
 - **Cinema Lab: Pro Lab (Tab 0 G03, 13/18)** · Mirrors all 5 opt-in Wave 46–50 labs (`Rolling Shutter Lab`, `USB-C SSD Recording`, `Split LUT Compare`, `Video Pre-Record`, `Step Crop Teleconv.`) directly into Pro Lab with 5 matching native 70×60 Sony UXC icons (`48/48` catalog).
 - **Spot AF Size (`--af-spot`)** · Real-silicon CP crash fixed (`sp`-relative plane addressing), Sony 640×480 reticle rescale, plus automatic zero-NVRAM Sony Focus Area → Spot switch & live native reticle resize.
@@ -25,7 +29,7 @@ Native Sony vertical integration across Cinema Lab and Wave 46–50 modules (**S
 
 [Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) · [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter)
 
-Both v50 opt-in modules (`--cache-rec`, `--step-crop`) are **Software tested** pending physical camera verification. Physical E-mount lens focus-ring reversal was audited as a hardware/protocol no-go ([silicon audit](FOCUS_RING_REV_AUDIT.md)); external MIDI/HID follow-focus wheels already support direction reversal via `midi_fiz_c2_v1` (`FOCUS_INVERT=1`).
+Both v50 opt-in modules (`--cache-rec`, `--step-crop`) are now **Camera tested** on Ver. 2.01 hardware. Physical E-mount lens focus-ring reversal was audited as a hardware/protocol no-go ([silicon audit](FOCUS_RING_REV_AUDIT.md)); external MIDI/HID follow-focus wheels already support direction reversal via `midi_fiz_c2_v1` (`FOCUS_INVERT=1`).
 
 ## New in v48–v49
 
@@ -62,7 +66,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Low rolling shutter & gyro skew control](https://ira-koze.github.io/project-a7cii/#feature-rolling-shutter-lab-lowrs-gyro) | Software tested |
 | [Direct USB-C SSD recording](https://ira-koze.github.io/project-a7cii/#feature-direct-usb-c-ssd-recording) | Software tested |
 | [Anamorphic video auto-desqueeze](https://ira-koze.github.io/project-a7cii/#feature-tkhd-dsq-video-auto-desqueeze) | Software tested |
-| [Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) | Software tested |
+| [Video pre-record (Cache Rec 3–10s)](https://ira-koze.github.io/project-a7cii/#feature-cache-rec-video-prerecord) | Camera tested |
 
 </details>
 
@@ -100,7 +104,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Vertical display](https://ira-koze.github.io/project-a7cii/#feature-vertical-display-and-ntsc-skip) | Camera tested |
 | [Director’s Monitor](https://ira-koze.github.io/project-a7cii/#feature-directors-monitor-visual-setup-auto-restore) | Software tested |
 | [Wireless video monitoring](https://ira-koze.github.io/project-a7cii/#feature-native-hw-srt-and-browser-monitor) | Camera tested |
-| [Live 50/50 split-screen LUT compare](https://ira-koze.github.io/project-a7cii/#feature-live-split-screen-lut-compare) | Software tested |
+| [Live 50/50 split-screen LUT compare](https://ira-koze.github.io/project-a7cii/#feature-live-split-screen-lut-compare) | Camera tested |
 
 </details>
 
@@ -114,7 +118,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Mist and color recipes](https://ira-koze.github.io/project-a7cii/#feature-beat-fuji-sooc-mist-chrome) | Camera tested |
 | [Image texture profiles](https://ira-koze.github.io/project-a7cii/#feature-optical-cinema-textures) | Camera tested |
 | [Monitor LUTs](https://ira-koze.github.io/project-a7cii/#feature-spectral-3d-mluts-16-slot-pool) | Camera tested |
-| [Reference looks and VFX exports](https://ira-koze.github.io/project-a7cii/#feature-still-to-lut-wratten-bw-vfx-bridge) | Software tested |
+| [Reference looks and VFX exports](https://ira-koze.github.io/project-a7cii/#feature-still-to-lut-wratten-bw-vfx-bridge) | Camera tested |
 
 </details>
 
@@ -132,7 +136,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Automatic photo triggers](https://ira-koze.github.io/project-a7cii/#feature-field-auto-triggers) | Software tested |
 | [Apple Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Camera tested |
 | [Electronic shutter in AUTO mode](https://ira-koze.github.io/project-a7cii/#feature-auto-mode-electronic-shutter) | Camera tested |
-| [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter) | Software tested |
+| [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter) | Camera tested |
 
 </details>
 
@@ -164,8 +168,8 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Session recovery](https://ira-koze.github.io/project-a7cii/#feature-suspend-to-ram-wake-heal-auto-restore) | Camera tested |
 | [Studio Hub diagnostics](https://ira-koze.github.io/project-a7cii/#feature-forensics-doctor-fresh-setup-ci) | Camera tested |
 | [SD card speed checks](https://ira-koze.github.io/project-a7cii/#feature-sd-v60-v90-speed-unlock) | Software tested |
-| [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) | Software tested |
-| [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) | Software tested |
+| [Post Bridge exports](https://ira-koze.github.io/project-a7cii/#feature-camera-to-timeline-post-bridge) | Camera tested |
+| [SD card organizer](https://ira-koze.github.io/project-a7cii/#feature-clean-photos-videos-organizer) | Camera tested |
 | [Remote control and snapshots](https://ira-koze.github.io/project-a7cii/#feature-sd-session-snapshot-2s-slate-mobile-remote) | Camera tested |
 | [Wi-Fi gallery](https://ira-koze.github.io/project-a7cii/#feature-wifi-browser-gallery-lut-uploader) | Camera tested |
 | [WebUSB loader](https://ira-koze.github.io/project-a7cii/#feature-webusb-browser-ram-loader) | Software tested |

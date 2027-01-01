@@ -102,6 +102,29 @@ struct af_label_slot {
 #define AF_SAFE_Y_MIN_480   42u
 #define AF_SAFE_Y_MAX_480   431u
 
+/* Verified Ver. 2.01 InfraInput key codes (read-only binary search, 0 writes) */
+#define AF_PHY_KEY_LEFT     0x00000015u
+#define AF_PHY_KEY_RIGHT    0x000001AFu
+#define AF_PHY_KEY_UP       0x00000003u
+#define AF_PHY_KEY_DOWN     0x00000030u
+#define AF_PHY_KEY_DELETE   0x000001F8u
+#define AF_PHY_KEY_C2       0x000070E7u
+
+#define AF_DIR_LEFT         (1u << 0u)
+#define AF_DIR_RIGHT        (1u << 1u)
+#define AF_DIR_UP           (1u << 2u)
+#define AF_DIR_DOWN         (1u << 3u)
+
+#define AF_RESIZE_W_MIN     10u
+#define AF_RESIZE_W_MAX     120u
+#define AF_RESIZE_H_MIN     10u
+#define AF_RESIZE_H_MAX     110u
+#define AF_RESIZE_STEP      6u
+
+#define AF_RSZ_NONE         0u
+#define AF_RSZ_CHANGED      1u
+#define AF_RSZ_COMMIT       2u
+
 struct af_preset {
     u16 active;
     u16 box_w, box_h;
@@ -215,6 +238,14 @@ struct data {
     u64 ops_ptr;
     u64 prev_is_dirty;
     u64 prev_preswap;
+    /* Wave 53 live interactive WxH resizing & guaranteed CP reload telemetry */
+    volatile u32 fa_reloaded_cnt;
+    volatile u32 custom_resized;
+    volatile u32 resize_dirty;
+    volatile u32 prev_c2;
+    volatile u32 prev_dir_mask;
+    volatile u32 resize_commits;
+    volatile u32 drawn_wh;
     u64 rec_labels[2u * AFSPOT_NLABELS];
 };
 _Static_assert(__builtin_offsetof(struct data, osd_active) == 0x18u, "osd_active at +0x18");
@@ -231,6 +262,31 @@ static u32 af_mode_from_alias(u32 alias) {
     return 99u;
 }
 
+static u32 af_clamp_u32(u32 v, u32 lo, u32 hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void af_build_cp_reg_wh(u32 active, u32 bw, u32 bh, u32 flags, struct cp_af_box_reg *out) {
+    u8 *p = (u8 *)out;
+    for (u32 i = 0u; i < 64u; i++) p[i] = 0u;
+    if (!active) return;
+    u32 cw = af_clamp_u32(bw, AF_RESIZE_W_MIN, AF_RESIZE_W_MAX);
+    u32 ch = af_clamp_u32(bh, AF_RESIZE_H_MIN, AF_RESIZE_H_MAX);
+    u32 sw = (cw + 1u) >> 1u;
+    u32 sh = (ch + 1u) >> 1u;
+    if (sw < 6u) sw = 6u;
+    if (sh < 6u) sh = 6u;
+    out->magic     = AFBX_MAGIC;
+    out->box_w     = (u16)cw;
+    out->box_h     = (u16)ch;
+    out->sat_w     = (u16)sw;
+    out->sat_h     = (u16)sh;
+    out->mode_mask = 0x0007u;
+    out->flags     = (u16)flags;
+}
+
 static void af_build_cp_reg(u32 mode, struct cp_af_box_reg *out) {
     u8 *p = (u8 *)out;
     for (u32 i = 0u; i < 64u; i++) p[i] = 0u;
@@ -243,6 +299,85 @@ static void af_build_cp_reg(u32 mode, struct cp_af_box_reg *out) {
     out->sat_h     = pr->sat_h;
     out->mode_mask = 0x0007u;
     out->flags     = (u16)mode;
+}
+
+static u32 af_append_u32_dec(char *dst, u32 pos, u32 max_len, u32 val) {
+    char tmp[12];
+    u32 n = 0u;
+    if (val == 0u) {
+        tmp[n++] = '0';
+    } else {
+        while (val > 0u && n < 10u) {
+            tmp[n++] = (char)('0' + (val % 10u));
+            val /= 10u;
+        }
+    }
+    while (n > 0u && pos + 1u < max_len) {
+        dst[pos++] = tmp[--n];
+    }
+    dst[pos] = '\0';
+    return pos;
+}
+
+static void af_fmt_wh_tag(char out[10], u32 w, u32 h) {
+    u32 p = af_append_u32_dec(out, 0u, 10u, w);
+    if (p + 1u < 10u) { out[p++] = 'X'; out[p] = '\0'; }
+    (void)af_append_u32_dec(out, p, 10u, h);
+}
+
+static void af_fmt_custom_toast(char out[44], u32 w, u32 h) {
+    static const char pfx[] = "AF SPOT \xc2\xb7 CUSTOM ";
+    u32 p = 0u;
+    while (pfx[p] != '\0' && p < 30u) { out[p] = pfx[p]; p++; }
+    p = af_append_u32_dec(out, p, 44u, w);
+    if (p + 1u < 44u) { out[p++] = 'x'; out[p] = '\0'; }
+    (void)af_append_u32_dec(out, p, 44u, h);
+}
+
+/* Pure host-testable live C2/Delete + D-pad WxH resize FSM */
+static u32 af_resize_step_keys(volatile struct data *d, u32 c2_held, u32 dir_mask) {
+    u32 mode = __atomic_load_n(&d->cur_mode, __ATOMIC_ACQUIRE);
+    if (mode == 0u || mode >= AFSPOT_NCHOICES) {
+        d->prev_c2 = 0u;
+        d->prev_dir_mask = 0u;
+        d->resize_dirty = 0u;
+        return AF_RSZ_NONE;
+    }
+    u32 prev_c2 = d->prev_c2;
+    u32 prev_dir = d->prev_dir_mask;
+    d->prev_c2 = c2_held ? 1u : 0u;
+    d->prev_dir_mask = c2_held ? (dir_mask & 0xFu) : 0u;
+
+    if (c2_held) {
+        u32 edge = (dir_mask & 0xFu) & (~prev_dir);
+        if (!edge) return (prev_c2 == 0u) ? AF_RSZ_CHANGED : AF_RSZ_NONE;
+        u32 w = __atomic_load_n(&d->osd_half_w, __ATOMIC_RELAXED);
+        u32 h = __atomic_load_n(&d->osd_half_h, __ATOMIC_RELAXED);
+        if (w < AF_RESIZE_W_MIN || w > AF_RESIZE_W_MAX) w = (u32)AF_PRESETS[mode].osd_half_w;
+        if (h < AF_RESIZE_H_MIN || h > AF_RESIZE_H_MAX) h = (u32)AF_PRESETS[mode].osd_half_h;
+        u32 nw = w, nh = h;
+        if (edge & AF_DIR_RIGHT) nw = (w + AF_RESIZE_STEP <= AF_RESIZE_W_MAX) ? (w + AF_RESIZE_STEP) : AF_RESIZE_W_MAX;
+        if (edge & AF_DIR_LEFT)  nw = (w >= AF_RESIZE_W_MIN + AF_RESIZE_STEP) ? (w - AF_RESIZE_STEP) : AF_RESIZE_W_MIN;
+        if (edge & AF_DIR_UP)    nh = (h + AF_RESIZE_STEP <= AF_RESIZE_H_MAX) ? (h + AF_RESIZE_STEP) : AF_RESIZE_H_MAX;
+        if (edge & AF_DIR_DOWN)  nh = (h >= AF_RESIZE_H_MIN + AF_RESIZE_STEP) ? (h - AF_RESIZE_STEP) : AF_RESIZE_H_MIN;
+        if (nw != w || nh != h) {
+            __atomic_store_n(&d->osd_half_w, nw, __ATOMIC_RELAXED);
+            __atomic_store_n(&d->osd_half_h, nh, __ATOMIC_RELAXED);
+            d->custom_resized = 1u;
+            d->resize_dirty = 1u;
+            return AF_RSZ_CHANGED;
+        }
+        return AF_RSZ_NONE;
+    }
+
+    if (prev_c2) {
+        if (d->resize_dirty) {
+            d->resize_dirty = 0u;
+            return AF_RSZ_COMMIT;
+        }
+        return AF_RSZ_CHANGED; /* clear Gold highlight if C2 held & released without arrow press */
+    }
+    return AF_RSZ_NONE;
 }
 
 static int af_fa_can_send_pid4022(u32 fa) {
@@ -376,12 +511,20 @@ static void af_fill_rect(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fm
     }
 }
 
-/* Compact 5x7 glyphs solely for preset tags: "XS", "XL", "3:1", "1:3", "MIC" */
+/* Compact 5x7 glyphs for preset & live WxH tags: "0..9", ":", "C,I,L,M,S,X" */
 static void af_tag_glyph_5x7(char ch, u8 rows[7]) {
-    static const char k_ch[10] = "13:CILMSX";
-    static const u8 k_bm[9][7] = {
+    static const char k_ch[18] = "0123456789:CILMSX";
+    static const u8 k_bm[17][7] = {
+        {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, /* 0 */
         {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* 1 */
+        {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}, /* 2 */
         {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}, /* 3 */
+        {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, /* 4 */
+        {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E}, /* 5 */
+        {0x0E,0x10,0x1E,0x11,0x11,0x11,0x0E}, /* 6 */
+        {0x1F,0x01,0x02,0x04,0x08,0x08,0x08}, /* 7 */
+        {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, /* 8 */
+        {0x0E,0x11,0x11,0x0F,0x01,0x01,0x0E}, /* 9 */
         {0x00,0x04,0x04,0x00,0x04,0x04,0x00}, /* : */
         {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, /* C */
         {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, /* I */
@@ -391,7 +534,7 @@ static void af_tag_glyph_5x7(char ch, u8 rows[7]) {
         {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, /* X */
     };
     for (u32 r = 0u; r < 7u; r++) rows[r] = 0u;
-    for (u32 i = 0u; i < 9u; i++) {
+    for (u32 i = 0u; i < 17u; i++) {
         if (k_ch[i] == ch) {
             for (u32 r = 0u; r < 7u; r++) rows[r] = k_bm[i][r];
             return;
@@ -403,7 +546,7 @@ static void af_draw_tag(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt
                         u32 x0, u32 y0, u32 sc, u32 sy0, u32 sy1,
                         const char *txt, u16 fg, u16 sh) {
     u32 x = x0;
-    for (u32 i = 0u; txt[i] != '\0' && i < 4u; i++) {
+    for (u32 i = 0u; txt[i] != '\0' && i < 8u; i++) {
         u8 rows[7];
         af_tag_glyph_5x7(txt[i], rows);
         for (u32 r = 0u; r < 7u; r++) {
@@ -425,9 +568,10 @@ static void af_draw_tag(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt
     }
 }
 
-/* Render unmistakable native-Sony-style custom AF Spot brackets + preset tag at live (spot_x, spot_y). */
-static void af_draw_bracket_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
-                                      u32 mode, u32 spot_x_640, u32 spot_y_480, u32 af_locked) {
+/* Render unmistakable native-Sony-style custom AF Spot brackets + live WxH / preset tag. */
+static void af_draw_bracket_offbitmap_ex(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+                                         u32 mode, u32 spot_x_640, u32 spot_y_480, u32 af_locked,
+                                         u32 hw_640, u32 hh_480, u32 is_custom, u32 resizing) {
     static const char k_tags[AFSPOT_NCHOICES][4] = { "", "XS", "XL", "3:1", "1:3", "MIC" };
     if (!dst_virt || mode == 0u || mode >= AFSPOT_NCHOICES) return;
     if (bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w || (fmt != 1u && fmt != 2u)) return;
@@ -439,13 +583,15 @@ static void af_draw_bracket_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 
 
     u32 sc = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
     const struct af_preset *pr = &AF_PRESETS[mode];
+    u32 rw = (hw_640 >= AF_RESIZE_W_MIN && hw_640 <= AF_RESIZE_W_MAX) ? hw_640 : (u32)pr->osd_half_w;
+    u32 rh = (hh_480 >= AF_RESIZE_H_MIN && hh_480 <= AF_RESIZE_H_MAX) ? hh_480 : (u32)pr->osd_half_h;
     u32 sx = af_clamp_spot_x(spot_x_640);
     u32 sy = af_clamp_spot_y(spot_y_480);
 
     u32 cx = (sx * bmp_w + 320u) / 640u;
     u32 cy = (sy * bmp_h + 240u) / 480u;
-    u32 hw = ((u32)pr->osd_half_w * bmp_w + 320u) / 640u;
-    u32 hh = ((u32)pr->osd_half_h * bmp_h + 240u) / 480u;
+    u32 hw = (rw * bmp_w + 320u) / 640u;
+    u32 hh = (rh * bmp_h + 240u) / 480u;
     if (hw < 6u * sc) hw = 6u * sc;
     if (hh < 6u * sc) hh = 6u * sc;
 
@@ -455,9 +601,9 @@ static void af_draw_bracket_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 
     u32 y1 = (cy + hh + sc <= sy1) ? (cy + hh) : (sy1 - sc);
     if (x1 <= x0 + 4u * sc || y1 <= y0 + 4u * sc) return;
 
-    /* Bright Sony AF Green (0x0E4F) when locked; crisp Cinema Cyan-White (0x4EFF) standby + dark shadow (0x111E) */
-    u16 fg = af_locked ? 0x0E4Fu : 0x4EFFu;
-    u16 hi = af_locked ? 0x8F8Fu : 0xFFFFu;
+    /* Cinema Gold (0xFA2F) while live-resizing; Sony AF Green (0x0E4F) when locked; Cyan-White (0x4EFF) standby */
+    u16 fg = resizing ? 0xFA2Fu : (af_locked ? 0x0E4Fu : 0x4EFFu);
+    u16 hi = resizing ? 0xFFE0u : (af_locked ? 0x8F8Fu : 0xFFFFu);
     u16 sh = 0x111Eu;
 
     /* 1. Subtle dark outer shadow outline around full custom ROI frame */
@@ -501,11 +647,25 @@ static void af_draw_bracket_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 
     af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx - pip, cy, cx + pip, cy + sc - 1u, sy0, sy1, fg);
     af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy - pip, cx + sc - 1u, cy + pip, sy0, sy1, fg);
 
-    /* 5. Crisp compact preset tag ("XS", "XL", "3:1", "1:3", "MIC") tucked on top-left or bottom-left corner */
+    /* 5. Crisp compact preset or live WxH tag tucked on top-left or bottom-left corner */
     u32 ty = (y0 >= sy0 + 10u * sc) ? (y0 - 9u * sc) : (y1 + 3u * sc);
     if (ty + 8u * sc <= sy1) {
-        af_draw_tag(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, ty, sc, sy0, sy1, k_tags[mode], fg, sh);
+        if (is_custom || resizing) {
+            char wh_tag[10];
+            af_fmt_wh_tag(wh_tag, rw, rh);
+            af_draw_tag(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, ty, sc, sy0, sy1, wh_tag, fg, sh);
+        } else {
+            af_draw_tag(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, ty, sc, sy0, sy1, k_tags[mode], fg, sh);
+        }
     }
+}
+
+__attribute__((unused)) static void af_draw_bracket_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+                                      u32 mode, u32 spot_x_640, u32 spot_y_480, u32 af_locked) {
+    if (mode == 0u || mode >= AFSPOT_NCHOICES) return;
+    const struct af_preset *pr = &AF_PRESETS[mode];
+    af_draw_bracket_offbitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt, mode, spot_x_640, spot_y_480,
+                                 af_locked, (u32)pr->osd_half_w, (u32)pr->osd_half_h, 0u, 0u);
 }
 
 /* Fixed-stride char table (0 pointers -> 0 .data.rel.ro / 0 R_AARCH64_ABS64 relocs!) */
@@ -583,6 +743,29 @@ static u32 af_apply_tx(volatile struct data *d, u32 mode, const struct af_dma_op
     __atomic_store_n(&d->osd_half_h, (u32)pr->osd_half_h, __ATOMIC_RELAXED);
     __atomic_store_n(&d->osd_active, (u32)pr->active,     __ATOMIC_RELEASE);
     __atomic_store_n(&d->cur_mode,   mode,                __ATOMIC_RELEASE);
+    d->custom_resized = 0u;
+    d->resize_dirty   = 0u;
+    d->ok_cnt++;
+    return AF_ERR_OK;
+}
+
+static u32 af_apply_tx_wh(volatile struct data *d, u32 mode, u32 bw, u32 bh,
+                          const struct af_dma_ops *ops, void *ctx) {
+    if (mode == 0u || mode >= AFSPOT_NCHOICES) return AF_ERR_ALIAS;
+    u32 cw = af_clamp_u32(bw, AF_RESIZE_W_MIN, AF_RESIZE_W_MAX);
+    u32 ch = af_clamp_u32(bh, AF_RESIZE_H_MIN, AF_RESIZE_H_MAX);
+    struct cp_af_box_reg reg;
+    af_build_cp_reg_wh(1u, cw, ch, mode | 0x80u, &reg);
+
+    if (!ops->write_line_verify(ctx, CP_AF_BOX_REG_ADDR, (const u8 *)&reg)) {
+        return AF_ERR_DMA_WR;
+    }
+
+    __atomic_store_n(&d->osd_half_w, cw,   __ATOMIC_RELAXED);
+    __atomic_store_n(&d->osd_half_h, ch,   __ATOMIC_RELAXED);
+    __atomic_store_n(&d->osd_active, 1u,   __ATOMIC_RELEASE);
+    __atomic_store_n(&d->cur_mode,   mode, __ATOMIC_RELEASE);
+    d->custom_resized = 1u;
     d->ok_cnt++;
     return AF_ERR_OK;
 }
@@ -620,15 +803,53 @@ static u32 af_fa_on_restore(volatile struct data *d, const struct af_fa_ops *ops
         ops->sync_osd_wh(ctx, fw, fh);
     }
 
+    u32 rs = (orig_ss <= AF_SS_L) ? orig_ss : AF_SS_M;
     if (orig_fa != AF_FA_SPOT && af_fa_can_send_pid4022(orig_fa)) {
-        u32 rs = (orig_ss <= AF_SS_L) ? orig_ss : AF_SS_M;
         if (ops->set_fa_spot(ctx, orig_fa, rs)) {
             d->fa_restored_cnt++;
             return AF_FA_RES_RESTORED;
         }
         return AF_FA_RES_IPC_FAIL;
     }
+    /* Returning to stock Spot: force CP reload of stock Spot S/M/L dimensions via PID 0x4022 edge */
+    if (orig_fa == AF_FA_SPOT) {
+        if (sn.cur_ss == rs) {
+            (void)ops->set_fa_spot(ctx, AF_FA_SPOT, (rs == AF_SS_M) ? AF_SS_S : AF_SS_M);
+        }
+        if (ops->set_fa_spot(ctx, AF_FA_SPOT, rs)) {
+            d->fa_reloaded_cnt++;
+        }
+    }
     return AF_FA_RES_UNCHANGED;
+}
+
+static u32 af_fa_reload_spot_wh(volatile struct data *d, u32 osd_half_w, u32 osd_half_h,
+                                const struct af_fa_ops *ops, void *ctx) {
+    struct af_fa_state_snap sn;
+    ops->read_snap(ctx, &sn);
+    if (!sn.ready) {
+        return (sn.cur_fa == AF_FA_SPOT) ? AF_FA_RES_UNCHANGED : AF_FA_RES_DEFERRED;
+    }
+    u32 res = AF_FA_RES_UNCHANGED;
+    if (sn.cur_fa != AF_FA_SPOT) {
+        if (ops->set_fa_spot(ctx, AF_FA_SPOT, AF_SS_M)) {
+            d->fa_switched_cnt++;
+            res = AF_FA_RES_SWITCHED;
+        } else {
+            return AF_FA_RES_IPC_FAIL;
+        }
+    } else {
+        /* Wave 53 fix: ALWAYS toggle Spot M<->S on PID 0x4022 so Sony CP's change-detector
+         * re-runs all 5 AF box hooks and immediately loads the new ROI from 0x00115840! */
+        u32 next_ss = (sn.cur_ss == AF_SS_M) ? AF_SS_S : AF_SS_M;
+        if (ops->set_fa_spot(ctx, AF_FA_SPOT, next_ss)) {
+            d->fa_reloaded_cnt++;
+        } else {
+            return AF_FA_RES_IPC_FAIL;
+        }
+    }
+    ops->sync_osd_wh(ctx, osd_half_w * 2u, osd_half_h * 2u);
+    return res;
 }
 
 static u32 af_fa_on_select(volatile struct data *d, u32 mode, const struct af_fa_ops *ops, void *ctx) {
@@ -650,19 +871,8 @@ static u32 af_fa_on_select(volatile struct data *d, u32 mode, const struct af_fa
         d->saved_fa_valid = 1u;
     }
 
-    u32 res = AF_FA_RES_UNCHANGED;
-    if (sn.cur_fa != AF_FA_SPOT) {
-        if (ops->set_fa_spot(ctx, AF_FA_SPOT, AF_SS_M)) {
-            d->fa_switched_cnt++;
-            res = AF_FA_RES_SWITCHED;
-        } else {
-            return AF_FA_RES_IPC_FAIL;
-        }
-    }
-
     const struct af_preset *pr = &AF_PRESETS[mode];
-    ops->sync_osd_wh(ctx, (u32)pr->osd_half_w * 2u, (u32)pr->osd_half_h * 2u);
-    return res;
+    return af_fa_reload_spot_wh(d, (u32)pr->osd_half_w, (u32)pr->osd_half_h, ops, ctx);
 }
 
 #ifndef HOST_TEST
@@ -864,7 +1074,7 @@ static int hw_write_line_verify(void *vctx, u64 cp_addr, const u8 in64[64]) {
     return 1;
 }
 
-static u32 af_apply_hw(u32 mode) {
+static u32 af_apply_hw_ex(u32 mode, u32 custom_wh, u32 bw, u32 bh, u32 retries) {
     static const char s_mem[] __attribute__((aligned(8))) = "/dev/mem";
     volatile struct data *d = DATA();
     struct sc_io io;
@@ -872,12 +1082,14 @@ static u32 af_apply_hw(u32 mode) {
 
     u32 handle = 0u;
     u64 phys = 0UL;
-    for (u32 r = 0u; r < AF_DMM_RETRIES; r++) {
+    for (u32 r = 0u; r < retries; r++) {
         handle = 0u;
         phys = io.alloc(4096u, &handle);
         if (phys) break;
-        struct { long sec, nsec; } ts = { 0L, AF_DMM_RETRY_NS };
-        sc2(101, (long)&ts, 0L);
+        if (r + 1u < retries) {
+            struct { long sec, nsec; } ts = { 0L, AF_DMM_RETRY_NS };
+            sc2(101, (long)&ts, 0L);
+        }
     }
     if (!phys || (phys & 0x3fUL) || phys < 0x400000000UL || phys + 4096UL > 0x500000000UL) {
         if (phys) io.free_(handle);
@@ -899,13 +1111,20 @@ static u32 af_apply_hw(u32 mode) {
     }
 
     struct hw_dma_ctx ctx = { io, phys, (volatile u8 *)(mp + (long)lead) };
-    struct af_dma_ops ops = { hw_write_line_verify };
-    u32 err = af_apply_tx(d, mode, &ops, &ctx);
+    int (*p_wr)(void *, u64, const u8[64]) = hw_write_line_verify;
+    __asm__ volatile("" : "+r"(p_wr));
+    struct af_dma_ops ops = { p_wr };
+    u32 err = custom_wh ? af_apply_tx_wh(d, mode, bw, bh, &ops, &ctx)
+                        : af_apply_tx(d, mode, &ops, &ctx);
 
     sc2(215, mp, (long)maplen);
     sc1(57, fd);
     io.free_(handle);
     return err;
+}
+
+static u32 af_apply_hw(u32 mode) {
+    return af_apply_hw_ex(mode, 0u, 0u, 0u, AF_DMM_RETRIES);
 }
 
 /* Strict 0-NVRAM Volatile appFw PRM sync:
@@ -1228,6 +1447,76 @@ static void af_ops_detach(volatile struct data *d) {
     }
 }
 
+static int af_infra_key_held_ro(u64 cfg_tbl, u32 n_keys, u64 cache_tbl, u32 key_code) {
+    if (cfg_tbl < 0x10000UL || cache_tbl < 0x10000UL || n_keys == 0u || n_keys > 2048u) return 0;
+    int lo = 0, hi = (int)n_keys - 1;
+    while (lo <= hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        u32 kc = *(const volatile u32 *)(cfg_tbl + (u64)(u32)mid * 0x30UL + 0x08UL);
+        if (kc == key_code) {
+            u32 st = *(const volatile u32 *)(cache_tbl + (u64)(u32)mid * 0x2CUL + 0x08UL);
+            return (((st + 0x80000004u) > 3u) && st == 1u) ? 1 : 0;
+        }
+        if (kc < key_code) lo = mid + 1;
+        else               hi = mid - 1;
+    }
+    return 0;
+}
+
+static void af_read_infra_keys_ro(volatile struct data *d, u32 *out_c2, u32 *out_dir) {
+    *out_c2 = 0u;
+    *out_dir = 0u;
+    u64 lb = d->libobj_base;
+    if (lb < 0x10000UL) return;
+    if (!prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) ||
+        !prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) ||
+        !prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) return;
+    u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
+    if (inst < 0x10000UL) return;
+    u64 cfg    = *(const volatile u64 *)(inst + 0x20UL);
+    u32 n_keys = *(const volatile u32 *)(inst + 0x2CUL);
+    u64 cache  = *(const volatile u64 *)(inst + 0x38UL);
+    if (af_infra_key_held_ro(cfg, n_keys, cache, AF_PHY_KEY_C2) ||
+        af_infra_key_held_ro(cfg, n_keys, cache, AF_PHY_KEY_DELETE)) {
+        *out_c2 = 1u;
+        u32 dm = 0u;
+        if (af_infra_key_held_ro(cfg, n_keys, cache, AF_PHY_KEY_LEFT))  dm |= AF_DIR_LEFT;
+        if (af_infra_key_held_ro(cfg, n_keys, cache, AF_PHY_KEY_RIGHT)) dm |= AF_DIR_RIGHT;
+        if (af_infra_key_held_ro(cfg, n_keys, cache, AF_PHY_KEY_UP))    dm |= AF_DIR_UP;
+        if (af_infra_key_held_ro(cfg, n_keys, cache, AF_PHY_KEY_DOWN))  dm |= AF_DIR_DOWN;
+        *out_dir = dm;
+    }
+}
+
+__attribute__((noinline))
+static void af_commit_custom_resize_hw(volatile struct data *d) {
+    u32 mode = __atomic_load_n(&d->cur_mode, __ATOMIC_ACQUIRE);
+    if (mode == 0u || mode >= AFSPOT_NCHOICES) return;
+    if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
+    u32 w = af_clamp_u32(__atomic_load_n(&d->osd_half_w, __ATOMIC_RELAXED), AF_RESIZE_W_MIN, AF_RESIZE_W_MAX);
+    u32 h = af_clamp_u32(__atomic_load_n(&d->osd_half_h, __ATOMIC_RELAXED), AF_RESIZE_H_MIN, AF_RESIZE_H_MAX);
+    u32 err = af_apply_hw_ex(mode, 1u, w, h, 2u);
+    if (err == AF_ERR_OK) {
+        struct af_fa_ops fa_ops;
+        void (*p_read)(void *, struct af_fa_state_snap *) = hw_fa_read_snap;
+        int  (*p_set)(void *, u32, u32)                   = hw_fa_set_spot;
+        void (*p_osd)(void *, u32, u32)                   = hw_fa_sync_osd_wh;
+        __asm__ volatile("" : "+r"(p_read), "+r"(p_set), "+r"(p_osd));
+        fa_ops.read_snap   = p_read;
+        fa_ops.set_fa_spot = p_set;
+        fa_ops.sync_osd_wh = p_osd;
+        (void)af_fa_reload_spot_wh(d, w, h, &fa_ops, (void *)0);
+        d->resize_commits++;
+        char msg[44];
+        af_fmt_custom_toast(msg, w, h);
+        if (ux_post_toast(H.base, UX_SRC_AFSPOT, UX_PRIO_ACTION, UX_ACCENT_GOLD,
+                          AF_TOAST_MS_OK, UX_TF_REPLACE_SRC | UX_TF_SHOW_PROG, msg)) {
+            d->toast_sent++;
+        }
+    }
+    __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
+}
+
 __attribute__((used, noinline))
 u32 af_hook_is_dirty(void) {
     volatile struct data *d = DATA();
@@ -1244,6 +1533,9 @@ u32 af_hook_is_dirty(void) {
     u32 active = af_should_draw_bracket(mode, sm, sid, fa);
 
     if (!active) {
+        d->prev_c2 = 0u;
+        d->prev_dir_mask = 0u;
+        d->resize_dirty = 0u;
         if (d->was_drawn) {
             if (d->clear_ticks < 2u) d->clear_ticks = 2u;
         }
@@ -1254,12 +1546,23 @@ u32 af_hook_is_dirty(void) {
         return prev;
     }
 
+    u32 c2_held = 0u, dir_mask = 0u;
+    af_read_infra_keys_ro(d, &c2_held, &dir_mask);
+    u32 rsz_ev = af_resize_step_keys(d, c2_held, dir_mask);
+    if (rsz_ev == AF_RSZ_COMMIT) {
+        af_commit_custom_resize_hw(d);
+    }
+
     u32 sx = af_clamp_spot_x(hw_read_u32_guarded(APPFW_GETTER_SPOTX_VAL, G_SPOTX_VAL, APPFW_SPOTX_VAL_OFF, 320u));
     u32 sy = af_clamp_spot_y(hw_read_u32_guarded(APPFW_GETTER_SPOTY_VAL, G_SPOTY_VAL, APPFW_SPOTY_VAL_OFF, 240u));
     u32 lk = (hw_read_u32_guarded(APPFW_GETTER_AF_LOCK, G_AF_LOCK, APPFW_AF_LOCK_OFF, 0u) != 0u) ? 1u : 0u;
-    u32 sig = (mode << 24u) | (lk << 23u) | ((sx & 0x3FFu) << 11u) | (sy & 0x7FFu);
+    u32 cur_w = __atomic_load_n(&d->osd_half_w, __ATOMIC_RELAXED);
+    u32 cur_h = __atomic_load_n(&d->osd_half_h, __ATOMIC_RELAXED);
+    u32 sig = (mode << 24u) | (lk << 23u) | ((c2_held & 1u) << 22u) | ((d->custom_resized & 1u) << 21u) |
+              ((sx & 0x3FFu) << 10u) | (sy & 0x3FFu);
+    u32 wh_sig = ((cur_w & 0xFFFFu) << 16u) | (cur_h & 0xFFFFu);
 
-    if (d->clear_ticks > 0u || sig != d->drawn_sig || prev != 0u) {
+    if (rsz_ev != AF_RSZ_NONE || d->clear_ticks > 0u || sig != d->drawn_sig || wh_sig != d->drawn_wh || prev != 0u) {
         af_gfxeng_prepare_full(d, prev);
         return 1u;
     }
@@ -1275,6 +1578,7 @@ void af_hook_preswap(void) {
     if (mode == 0u) {
         d->was_drawn = 0u;
         d->drawn_sig = 0u;
+        d->drawn_wh  = 0u;
         goto chain_prev;
     }
 
@@ -1284,6 +1588,7 @@ void af_hook_preswap(void) {
     if (!af_should_draw_bracket(mode, sm, sid, fa)) {
         d->was_drawn = 0u;
         d->drawn_sig = 0u;
+        d->drawn_wh  = 0u;
         goto chain_prev;
     }
 
@@ -1314,10 +1619,17 @@ void af_hook_preswap(void) {
     u32 sx = af_clamp_spot_x(hw_read_u32_guarded(APPFW_GETTER_SPOTX_VAL, G_SPOTX_VAL, APPFW_SPOTX_VAL_OFF, 320u));
     u32 sy = af_clamp_spot_y(hw_read_u32_guarded(APPFW_GETTER_SPOTY_VAL, G_SPOTY_VAL, APPFW_SPOTY_VAL_OFF, 240u));
     u32 lk = (hw_read_u32_guarded(APPFW_GETTER_AF_LOCK, G_AF_LOCK, APPFW_AF_LOCK_OFF, 0u) != 0u) ? 1u : 0u;
-    af_draw_bracket_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt, mode, sx, sy, lk);
+    u32 cur_w = __atomic_load_n(&d->osd_half_w, __ATOMIC_RELAXED);
+    u32 cur_h = __atomic_load_n(&d->osd_half_h, __ATOMIC_RELAXED);
+    u32 rsz   = d->prev_c2 ? 1u : 0u;
+    u32 cust  = d->custom_resized ? 1u : 0u;
+    af_draw_bracket_offbitmap_ex((void *)virt, bmp_w, bmp_h, rowpx, fmt, mode, sx, sy, lk,
+                                 cur_w, cur_h, cust, rsz);
     __asm__ volatile("dsb sy" ::: "memory");
 
-    d->drawn_sig = (mode << 24u) | (lk << 23u) | ((sx & 0x3FFu) << 11u) | (sy & 0x7FFu);
+    d->drawn_sig = (mode << 24u) | (lk << 23u) | (rsz << 22u) | (cust << 21u) |
+                   ((sx & 0x3FFu) << 10u) | (sy & 0x3FFu);
+    d->drawn_wh  = ((cur_w & 0xFFFFu) << 16u) | (cur_h & 0xFFFFu);
     d->was_drawn = 1u;
     d->frames_drawn++;
 
@@ -1431,14 +1743,20 @@ __attribute__((section(".text.6putback"), used))
 void af_putback(void) {
     volatile struct data *d = DATA();
     d->putback_cnt++;
+    u32 was_mode = __atomic_load_n(&d->cur_mode, __ATOMIC_ACQUIRE);
     __atomic_store_n(&d->osd_active, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&d->cur_mode,   0u, __ATOMIC_RELEASE);
+    d->custom_resized = 0u;
+    d->resize_dirty   = 0u;
+    d->prev_c2        = 0u;
+    d->prev_dir_mask  = 0u;
     d->drawn_sig = 0u;
+    d->drawn_wh  = 0u;
     if (d->was_drawn && d->clear_ticks < 2u) d->clear_ticks = 2u;
     af_ops_detach(d);
-    if (d->saved_fa_valid == 0u && d->ok_cnt == 0u) return;
+    if (d->saved_fa_valid == 0u && was_mode == 0u && d->ok_cnt == 0u) return;
     if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
-    if (d->cur_mode != 0u) {
+    if (was_mode != 0u) {
         (void)af_apply_hw(0u);
     }
     if (d->saved_fa_valid != 0u) {

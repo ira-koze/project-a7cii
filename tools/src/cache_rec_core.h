@@ -115,7 +115,7 @@ typedef long long          crec_i64;
 #define CREC_LV_MAX_H            360u
 #define CREC_LV_Y_CAP            (CREC_LV_MAX_W * CREC_LV_MAX_H)               /* 230,400 B */
 #define CREC_LV_C_CAP            ((CREC_LV_MAX_W / 2u) * (CREC_LV_MAX_H / 2u)) /*  57,600 B */
-#define CREC_JPEG_QUALITY_STD    78u
+#define CREC_JPEG_QUALITY_STD    86u
 #define CREC_JPEG_QUALITY_FALLBK 52u
 
 /* Ver. 2.01 InfraInput REC button codes & LiveView Screen ID bitmasks */
@@ -208,6 +208,7 @@ typedef struct crec_scratch {
     crec_u32         mov_v_sizes[CREC_RING_SLOTS];
     crec_u32         mov_v_offs[CREC_RING_SLOTS];
     crec_u32         mov_a_offs[CREC_RING_SLOTS];
+    crec_u32         mov_v_durs_ms[CREC_RING_SLOTS];
 
     /* Stereo 48 kHz s16le capture FIFO fed by RO BTAB bridge (if loaded) */
     crec_u32         aud_fifo_rp;
@@ -238,7 +239,7 @@ typedef struct crec_scratch {
     crec_u8          video_ring[CREC_RING_SLOTS][CREC_FRAME_MAX_BYTES];    /* 15,728,640 B */
     crec_i16         audio_ring[CREC_RING_SLOTS][CREC_AUDIO_SLOT_SAMPLES]; /*  1,921,920 B */
 
-    /* Native in-camera .MOV / RAM clip review double-buffer & index (~375 KiB) */
+    /* Native in-camera .MOV / RAM clip review double-buffer (8-bit ABGR8888) & VFR index (~680 KiB) */
     crec_u32         rev_fb_idx;
     crec_u32         rev_w;
     crec_u32         rev_h;
@@ -247,10 +248,13 @@ typedef struct crec_scratch {
     crec_u32         rev_seq;
     crec_u32         rev_paused;
     crec_u32         rev_from_sd;
+    crec_u32         rev_cur_ms;
+    crec_u32         rev_tot_ms;
     crec_u32         rev_v_offs[CREC_RING_SLOTS];
     crec_u32         rev_v_sizes[CREC_RING_SLOTS];
+    crec_u32         rev_v_durs_ms[CREC_RING_SLOTS];
     crec_u8          rev_jpg[CREC_FRAME_MAX_BYTES];
-    crec_u16         rev_fb[2u][CREC_REV_FB_PX];
+    crec_u32         rev_fb[2u][CREC_REV_FB_PX];
 } crec_scratch_t;
 
 _Static_assert(sizeof(crec_scratch_t) <= (24u * 1024u * 1024u),
@@ -295,10 +299,11 @@ crec_u32 crec_encode_mjpeg_frame(const crec_u8 *y_plane,
                                  crec_u32 quality,
                                  crec_u8 *out_buf, crec_u32 out_cap);
 
-/* Pure-integer Baseline 4:2:0 MJPEG decoder -> RGBA4444 review buffer (2:1 when w>320, 1:1 <=320).
+/* Pure-integer Baseline 4:2:0 MJPEG decoder -> 8-bit ABGR8888 review buffer (2:1 when w>320, 1:1 <=320).
+ * Retains symbol name for CI parity; blitted with native 640x480 4x4 Bayer dithering!
  * 0 FP-arith, 0 ADRP, 0 LSE, 0 heap. Returns 1 on success with out_w & out_h, 0 on invalid JPEG. */
 crec_u32 crec_decode_mjpeg_to_rgba4444(const crec_u8 *jpg, crec_u32 len,
-                                       crec_u16 *out_fb, crec_u32 fb_cap_px,
+                                       crec_u32 *out_fb, crec_u32 fb_cap_px,
                                        crec_u32 *out_w, crec_u32 *out_h);
 
 #ifdef __cplusplus
@@ -747,7 +752,11 @@ static inline crec_u32 crec_ring_snapshot(crec_scratch_t *sc, crec_u32 want_fram
     crec_u32 ref_spf = sc->meta[newest_idx].audio_frames;
     if (ref_w < 16u || ref_h < 16u || ref_spf == 0u || ref_spf > CREC_AUDIO_SPF_MAX) return 0u;
 
-    /* Walk backward from newest to keep only contiguous matching-dimension frames */
+    /* Walk backward from newest to keep only contiguous matching-dimension frames.
+     * When live capture runs slower than 24 fps (avg dt > 55 ms), cap by real wall-clock window
+     * (3s / 5s / 10s) so Pre-Rec 3s saves ~3.0 s instead of 9.0 s! */
+    crec_u64 newest_ts = sc->meta[newest_idx].ts_ms;
+    crec_u64 want_ms   = (want_frames > 0u) ? (((crec_u64)want_frames * 1000ULL) / CREC_FPS_NOMINAL) : 0ULL;
     crec_u32 match = 0u;
     while (match < take) {
         crec_u32 si = (sc->ring_head + CREC_RING_SLOTS - 1u - match) % CREC_RING_SLOTS;
@@ -757,6 +766,12 @@ static inline crec_u32 crec_ring_snapshot(crec_scratch_t *sc, crec_u32 want_fram
             break;
         }
         match++;
+        if (want_ms > 0ULL && match >= 2u && newest_ts > m->ts_ms) {
+            crec_u64 span_ms = newest_ts - m->ts_ms;
+            if (span_ms >= want_ms && span_ms > (crec_u64)(match - 1u) * 55ULL) {
+                break;
+            }
+        }
     }
     if (match == 0u) return 0u;
 
@@ -907,23 +922,76 @@ static inline crec_u32 crec_put_dinf(crec_u8 *buf, crec_u32 pos) {
     return pos;
 }
 
-static inline crec_u32 crec_mov_build_moov(crec_u8 *out, crec_u32 cap,
-                                           const crec_u32 *v_sizes,
-                                           const crec_u32 *v_offs,
-                                           const crec_u32 *a_offs,
-                                           crec_u32 n_frames,
-                                           crec_u32 width, crec_u32 height,
-                                           crec_u32 ntsc_23976,
-                                           crec_u32 tmcd_mdat_off) {
+/* Derive exact per-frame wall-clock durations (ms) from captured ts_ms timestamps.
+ * Returns 1 when live capture is VFR (any dt > 48 ms -> true 1.00x real-time .MOV timing!),
+ * or 0 for nominal 24p/23.976p constant-rate streams (100% bit-identical constant stts/stsc). */
+static inline crec_u32 crec_compute_frame_durs_ms(const crec_scratch_t *sc,
+                                                  crec_u32 *out_durs_ms,
+                                                  crec_u32 *out_total_ms) {
+    if (!sc || !out_durs_ms || sc->snap_count == 0u || sc->snap_count > CREC_RING_SLOTS) {
+        if (out_total_ms) *out_total_ms = 0u;
+        return 0u;
+    }
+    crec_u32 n = sc->snap_count;
+    crec_u32 is_vfr = 0u;
+    for (crec_u32 i = 0u; i < n; i++) {
+        crec_u32 dt = 42u;
+        if (i + 1u < n) {
+            crec_u64 t0 = sc->meta[sc->snap_order[i]].ts_ms;
+            crec_u64 t1 = sc->meta[sc->snap_order[i + 1u]].ts_ms;
+            if (t1 > t0) {
+                crec_u64 d = t1 - t0;
+                dt = (d > 500ULL) ? 500u : (crec_u32)d;
+                if (dt > 48u) is_vfr = 1u;
+                if (dt < 42u) dt = 42u;
+            }
+        } else if (i > 0u) {
+            dt = out_durs_ms[i - 1u];
+        }
+        out_durs_ms[i] = dt;
+    }
+    crec_u32 tot = 0u;
+    if (is_vfr) {
+        for (crec_u32 i = 0u; i < n; i++) tot += out_durs_ms[i];
+    } else {
+        for (crec_u32 i = 0u; i < n; i++) out_durs_ms[i] = 42u;
+        tot = (n * 1000u + 12u) / CREC_FPS_NOMINAL;
+    }
+    if (out_total_ms) *out_total_ms = tot;
+    return is_vfr;
+}
+
+static inline crec_u32 crec_mov_build_moov_ex(crec_u8 *out, crec_u32 cap,
+                                              const crec_u32 *v_sizes,
+                                              const crec_u32 *v_offs,
+                                              const crec_u32 *a_offs,
+                                              const crec_u32 *v_durs_ms,
+                                              crec_u32 n_frames,
+                                              crec_u32 width, crec_u32 height,
+                                              crec_u32 ntsc_23976,
+                                              crec_u32 tmcd_mdat_off) {
     if (!out || !v_sizes || !v_offs || !a_offs || n_frames == 0u || n_frames > CREC_RING_SLOTS) return 0u;
     if (width < 16u || height < 16u) return 0u;
-    /* Worst-case size: ~1,900 B fixed + 12 B * n_frames (v_stsz + v_stco + a_stco) */
-    if (cap < 2048u + n_frames * 12u) return 0u;
+    /* Worst-case size: ~1,900 B fixed + (12 B CFR or 32 B VFR) * n_frames */
+    crec_u32 per_f = v_durs_ms ? 32u : 12u;
+    if (cap < 2048u + n_frames * per_f) return 0u;
 
     crec_u32 frame_delta = ntsc_23976 ? CREC_DELTA_23976 : CREC_DELTA_24P;
     crec_u32 audio_spf   = ntsc_23976 ? CREC_AUDIO_SPF_23976 : CREC_AUDIO_SPF_24P;
-    crec_u32 movie_dur   = n_frames * frame_delta;
-    crec_u32 audio_total = n_frames * audio_spf;
+    crec_u32 movie_dur   = 0u;
+    crec_u32 audio_total = 0u;
+    if (v_durs_ms) {
+        for (crec_u32 i = 0u; i < n_frames; i++) {
+            crec_u32 dm = v_durs_ms[i];
+            if (dm < 42u) dm = 42u;
+            if (dm > 500u) dm = 500u;
+            movie_dur   += dm * 24u; /* exact ticks @ 24000 Hz */
+            audio_total += dm * 48u; /* exact stereo frames @ 48000 Hz -> 0-sample A/V drift! */
+        }
+    } else {
+        movie_dur   = n_frames * frame_delta;
+        audio_total = n_frames * audio_spf;
+    }
 
     crec_u32 pos = 0u;
     crec_u32 s_moov = pos;
@@ -1033,10 +1101,32 @@ static inline crec_u32 crec_mov_build_moov(crec_u8 *out, crec_u32 cap,
 
         crec_u32 s_stts = pos;
         pos = crec_box_begin(out, pos, 's','t','t','s');
-        crec_put_be32(out + pos, 0u);          pos += 4u;
-        crec_put_be32(out + pos, 1u);          pos += 4u;
-        crec_put_be32(out + pos, n_frames);    pos += 4u;
-        crec_put_be32(out + pos, frame_delta); pos += 4u;
+        crec_put_be32(out + pos, 0u); pos += 4u;
+        if (!v_durs_ms) {
+            crec_put_be32(out + pos, 1u);          pos += 4u;
+            crec_put_be32(out + pos, n_frames);    pos += 4u;
+            crec_put_be32(out + pos, frame_delta); pos += 4u;
+        } else {
+            crec_u32 cnt_pos = pos;
+            crec_put_be32(out + pos, 0u); pos += 4u;
+            crec_u32 n_ent = 0u, i = 0u;
+            while (i < n_frames) {
+                crec_u32 dm = v_durs_ms[i];
+                if (dm < 42u) dm = 42u; else if (dm > 500u) dm = 500u;
+                crec_u32 run = 1u;
+                while (i + run < n_frames) {
+                    crec_u32 dn = v_durs_ms[i + run];
+                    if (dn < 42u) dn = 42u; else if (dn > 500u) dn = 500u;
+                    if (dn != dm) break;
+                    run++;
+                }
+                crec_put_be32(out + pos, run);       pos += 4u;
+                crec_put_be32(out + pos, dm * 24u);  pos += 4u;
+                n_ent++;
+                i += run;
+            }
+            crec_put_be32(out + cnt_pos, n_ent);
+        }
         pos = crec_box_end(out, s_stts, pos);
 
         crec_u32 s_stsc = pos;
@@ -1158,11 +1248,30 @@ static inline crec_u32 crec_mov_build_moov(crec_u8 *out, crec_u32 cap,
 
         crec_u32 s_stsc = pos;
         pos = crec_box_begin(out, pos, 's','t','s','c');
-        crec_put_be32(out + pos, 0u);        pos += 4u;
-        crec_put_be32(out + pos, 1u);        pos += 4u;
-        crec_put_be32(out + pos, 1u);        pos += 4u; /* first_chunk = 1 */
-        crec_put_be32(out + pos, audio_spf); pos += 4u; /* samples_per_chunk = 2000 or 2002 */
-        crec_put_be32(out + pos, 1u);        pos += 4u; /* sample_desc_index = 1 */
+        crec_put_be32(out + pos, 0u); pos += 4u;
+        if (!v_durs_ms) {
+            crec_put_be32(out + pos, 1u);        pos += 4u;
+            crec_put_be32(out + pos, 1u);        pos += 4u; /* first_chunk = 1 */
+            crec_put_be32(out + pos, audio_spf); pos += 4u; /* samples_per_chunk = 2000 or 2002 */
+            crec_put_be32(out + pos, 1u);        pos += 4u; /* sample_desc_index = 1 */
+        } else {
+            crec_u32 cnt_pos = pos;
+            crec_put_be32(out + pos, 0u); pos += 4u;
+            crec_u32 n_ent = 0u, prev_spf = 0u;
+            for (crec_u32 i = 0u; i < n_frames; i++) {
+                crec_u32 dm = v_durs_ms[i];
+                if (dm < 42u) dm = 42u; else if (dm > 500u) dm = 500u;
+                crec_u32 spf = dm * 48u;
+                if (i == 0u || spf != prev_spf) {
+                    crec_put_be32(out + pos, i + 1u); pos += 4u; /* 1-based first_chunk */
+                    crec_put_be32(out + pos, spf);    pos += 4u; /* samples_per_chunk */
+                    crec_put_be32(out + pos, 1u);     pos += 4u; /* sample_desc_index */
+                    prev_spf = spf;
+                    n_ent++;
+                }
+            }
+            crec_put_be32(out + cnt_pos, n_ent);
+        }
         pos = crec_box_end(out, s_stsc, pos);
 
         crec_u32 s_stsz = pos;
@@ -1329,12 +1438,24 @@ static inline crec_u32 crec_mov_build_moov(crec_u8 *out, crec_u32 cap,
     return (pos <= cap) ? pos : 0u;
 }
 
+static inline crec_u32 crec_mov_build_moov(crec_u8 *out, crec_u32 cap,
+                                           const crec_u32 *v_sizes,
+                                           const crec_u32 *v_offs,
+                                           const crec_u32 *a_offs,
+                                           crec_u32 n_frames,
+                                           crec_u32 width, crec_u32 height,
+                                           crec_u32 ntsc_23976,
+                                           crec_u32 tmcd_mdat_off) {
+    return crec_mov_build_moov_ex(out, cap, v_sizes, v_offs, a_offs, (const crec_u32 *)0,
+                                  n_frames, width, height, ntsc_23976, tmcd_mdat_off);
+}
+
 /* =========================================================================
  * 8. Toast & NATV Corner Pill Helpers (NATV_SRC = 62u, <= 19 ASCII chars!)
  * ========================================================================= */
 #include "natv_card_bus.h"
 
-static inline void crec_format_saved_toast(char out[48], crec_u32 seq, crec_u32 n_frames) {
+static inline void crec_format_saved_toast_ms(char out[48], crec_u32 seq, crec_u32 total_ms) {
     /* "PRE-REC SAVED * PREC_0001.MOV (5.0S)" (36 chars <= 47!) */
     static const char pfx[] = "PRE-REC SAVED * PREC_";
     crec_u32 p = 0u;
@@ -1346,7 +1467,7 @@ static inline void crec_format_saved_toast(char out[48], crec_u32 seq, crec_u32 
     out[p++] = (char)('0' + (n % 10u));
     static const char mid[] = ".MOV (";
     for (crec_u32 i = 0u; mid[i] != '\0' && p < 40u; i++) out[p++] = mid[i];
-    crec_u32 tenths = (n_frames * 10u + (CREC_FPS_NOMINAL / 2u)) / CREC_FPS_NOMINAL;
+    crec_u32 tenths = (total_ms + 50u) / 100u;
     crec_u32 secs = tenths / 10u;
     crec_u32 frac = tenths % 10u;
     if (secs >= 10u) out[p++] = (char)('0' + ((secs / 10u) % 10u));
@@ -1356,6 +1477,11 @@ static inline void crec_format_saved_toast(char out[48], crec_u32 seq, crec_u32 
     out[p++] = 'S';
     out[p++] = ')';
     out[p] = '\0';
+}
+
+static inline void crec_format_saved_toast(char out[48], crec_u32 seq, crec_u32 n_frames) {
+    crec_u32 ms = (n_frames * 1000u + (CREC_FPS_NOMINAL / 2u)) / CREC_FPS_NOMINAL;
+    crec_format_saved_toast_ms(out, seq, ms);
 }
 
 static inline void crec_format_natv_pill(char out[NATV_PILL_TEXT_CAP],
@@ -1659,12 +1785,12 @@ static inline crec_u32 crec_mov_find_child(const crec_u8 *buf, crec_u32 start, c
     return 0u;
 }
 
-/* Parse `moov` box of a PREC_####.MOV clip to extract frame offsets, sizes, width & height.
+/* Parse `moov` box of a PREC_####.MOV clip to extract frame offsets, sizes, optional per-frame ms durations, width & height.
  * Returns frame count (1..max_frames) on success, 0 on invalid/corrupt moov. */
-static inline crec_u32 crec_mov_parse_video_index(const crec_u8 *moov, crec_u32 moov_len,
-                                                  crec_u32 *v_offs, crec_u32 *v_sizes,
-                                                  crec_u32 max_frames,
-                                                  crec_u32 *out_w, crec_u32 *out_h) {
+static inline crec_u32 crec_mov_parse_video_index_ex(const crec_u8 *moov, crec_u32 moov_len,
+                                                     crec_u32 *v_offs, crec_u32 *v_sizes,
+                                                     crec_u32 *v_durs_ms, crec_u32 max_frames,
+                                                     crec_u32 *out_w, crec_u32 *out_h) {
     if (!moov || moov_len < 64u || !v_offs || !v_sizes || max_frames == 0u) return 0u;
     crec_u32 msz = crec_get_be32(moov);
     if (msz < 64u || msz > moov_len || moov[4] != 'm' || moov[5] != 'o' || moov[6] != 'o' || moov[7] != 'v') return 0u;
@@ -1676,17 +1802,21 @@ static inline crec_u32 crec_mov_parse_video_index(const crec_u8 *moov, crec_u32 
             crec_u32 md_sz = 0u;
             crec_u32 p_md = crec_mov_find_child(moov, tp + 8u, tp + bsz, 'm','d','i','a', &md_sz);
             if (p_md) {
-                crec_u32 hd_sz = 0u, mi_sz = 0u;
+                crec_u32 hd_sz = 0u, mi_sz = 0u, mh_sz = 0u;
+                crec_u32 p_mh = crec_mov_find_child(moov, p_md + 8u, p_md + md_sz, 'm','d','h','d', &mh_sz);
                 crec_u32 p_hd = crec_mov_find_child(moov, p_md + 8u, p_md + md_sz, 'h','d','l','r', &hd_sz);
                 crec_u32 p_mi = crec_mov_find_child(moov, p_md + 8u, p_md + md_sz, 'm','i','n','f', &mi_sz);
                 if (p_hd && hd_sz >= 20u && p_mi &&
                     moov[p_hd + 16u] == 'v' && moov[p_hd + 17u] == 'i' &&
                     moov[p_hd + 18u] == 'd' && moov[p_hd + 19u] == 'e') {
+                    crec_u32 ts = (p_mh && mh_sz >= 24u) ? crec_get_be32(moov + p_mh + 20u) : CREC_TIMESCALE;
+                    if (ts == 0u) ts = CREC_TIMESCALE;
                     crec_u32 sb_sz = 0u;
                     crec_u32 p_sb = crec_mov_find_child(moov, p_mi + 8u, p_mi + mi_sz, 's','t','b','l', &sb_sz);
                     if (!p_sb) return 0u;
-                    crec_u32 sd_sz = 0u, sz_sz = 0u, co_sz = 0u;
+                    crec_u32 sd_sz = 0u, ts_sz = 0u, sz_sz = 0u, co_sz = 0u;
                     crec_u32 p_sd = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','s','d', &sd_sz);
+                    crec_u32 p_ts = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','t','s', &ts_sz);
                     crec_u32 p_sz = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','s','z', &sz_sz);
                     crec_u32 p_co = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','c','o', &co_sz);
                     if (!p_sd || sd_sz < 52u || !p_sz || sz_sz < 20u || !p_co || co_sz < 16u) return 0u;
@@ -1702,6 +1832,19 @@ static inline crec_u32 crec_mov_parse_video_index(const crec_u8 *moov, crec_u32 
                         if (vs < 32u || vs > CREC_FRAME_MAX_BYTES || vo < 28u) return 0u;
                         v_sizes[i] = vs;
                         v_offs[i]  = vo;
+                        if (v_durs_ms) v_durs_ms[i] = 42u;
+                    }
+                    if (v_durs_ms && p_ts && ts_sz >= 16u) {
+                        crec_u32 n_ent = crec_get_be32(moov + p_ts + 12u);
+                        crec_u32 fi = 0u;
+                        for (crec_u32 e = 0u; e < n_ent && fi < nf && 16u + (e + 1u) * 8u <= ts_sz; e++) {
+                            crec_u32 rc  = crec_get_be32(moov + p_ts + 16u + e * 8u);
+                            crec_u32 dt  = crec_get_be32(moov + p_ts + 20u + e * 8u);
+                            crec_u32 dms = (crec_u32)(((crec_u64)dt * 1000ULL + (crec_u64)(ts >> 1u)) / (crec_u64)ts);
+                            if (dms < 20u) dms = 20u;
+                            if (dms > 500u) dms = 500u;
+                            for (crec_u32 r = 0u; r < rc && fi < nf; r++) v_durs_ms[fi++] = dms;
+                        }
                     }
                     if (out_w) *out_w = crec_get_be16(moov + p_sd + 48u);
                     if (out_h) *out_h = crec_get_be16(moov + p_sd + 50u);
@@ -1712,6 +1855,14 @@ static inline crec_u32 crec_mov_parse_video_index(const crec_u8 *moov, crec_u32 
         tp += bsz;
     }
     return 0u;
+}
+
+static inline crec_u32 crec_mov_parse_video_index(const crec_u8 *moov, crec_u32 moov_len,
+                                                  crec_u32 *v_offs, crec_u32 *v_sizes,
+                                                  crec_u32 max_frames,
+                                                  crec_u32 *out_w, crec_u32 *out_h) {
+    return crec_mov_parse_video_index_ex(moov, moov_len, v_offs, v_sizes, (crec_u32 *)0,
+                                         max_frames, out_w, out_h);
 }
 
 /* Compact uppercase + digit 5x7 font for on-camera Pre-Rec Review transport HUD */
@@ -1779,11 +1930,32 @@ static inline void crec_draw_rev_str(void *dst_virt, crec_u32 bmp_w, crec_u32 bm
     }
 }
 
-/* Render full-screen in-camera Pre-Rec clip review player (opaque theater backdrop + 2x/3x video + HUD) */
-static inline crec_u32 crec_draw_review_overlay_offbitmap(
+static inline crec_u16 crec_bayer_abgr_to_4444(crec_u32 p32, crec_u32 x, crec_u32 y) {
+    static const crec_u8 k_bayer4[16] = {
+         0u,  8u,  2u, 10u,
+        12u,  4u, 14u,  6u,
+         3u, 11u,  1u,  9u,
+        15u,  7u, 13u,  5u,
+    };
+    crec_u32 bias = (crec_u32)k_bayer4[((y & 3u) << 2u) | (x & 3u)] * 16u + 8u;
+    crec_u32 tr = ((p32 >>  0u) & 0xFFu) * 15u + bias;
+    crec_u32 tg = ((p32 >>  8u) & 0xFFu) * 15u + bias;
+    crec_u32 tb = ((p32 >> 16u) & 0xFFu) * 15u + bias;
+    crec_u32 r4 = (tr + 1u + (tr >> 8u)) >> 8u;
+    crec_u32 g4 = (tg + 1u + (tg >> 8u)) >> 8u;
+    crec_u32 b4 = (tb + 1u + (tb >> 8u)) >> 8u;
+    if (r4 > 15u) r4 = 15u;
+    if (g4 > 15u) g4 = 15u;
+    if (b4 > 15u) b4 = 15u;
+    return (crec_u16)((r4 << 12u) | (g4 << 8u) | (b4 << 4u) | 0xFu);
+}
+
+/* Render full-screen in-camera Pre-Rec clip review player (8-bit ABGR8888 + native 4x4 Bayer dither + true duration HUD) */
+static inline crec_u32 crec_draw_review_overlay_offbitmap_ex(
     void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h, crec_u32 rowpx, crec_u32 fmt,
-    const crec_u16 *src_fb, crec_u32 src_w, crec_u32 src_h,
-    crec_u32 seq, crec_u32 from_sd, crec_u32 cur_frame, crec_u32 total_frames, crec_u32 paused)
+    const crec_u32 *src_fb, crec_u32 src_w, crec_u32 src_h,
+    crec_u32 seq, crec_u32 from_sd, crec_u32 cur_frame, crec_u32 total_frames,
+    crec_u32 cur_ms, crec_u32 tot_ms, crec_u32 paused)
 {
     if (!dst_virt || !src_fb || src_w < 16u || src_h < 16u || src_w > CREC_REV_MAX_W || src_h > CREC_REV_MAX_H)
         return 0u;
@@ -1800,17 +1972,18 @@ static inline crec_u32 crec_draw_review_overlay_offbitmap(
     crec_u32 vx0 = (bmp_w - dw) >> 1u;
     crec_u32 vy0 = top_h + ((avail_h - dh) >> 1u);
 
-    /* Fill full screen with opaque dark cinema slate (0x000Fu) and blit decoded frame */
-    const crec_u16 c_bg  = 0x000Fu;
-    const crec_u32 c_bg32 = crec_rgba4444_to_abgr8888(c_bg);
+    /* Fill full screen with opaque dark cinema slate (0x000Fu) and blit 8-bit frame with 4x4 Ordered Bayer Dither */
+    const crec_u16 c_bg   = 0x000Fu;
+    const crec_u32 c_bg32 = 0xFF000000u;
     for (crec_u32 y = 0u; y < bmp_h; y++) {
         int in_v = (y >= vy0 && y < vy0 + dh) ? 1 : 0;
-        const crec_u16 *srow = in_v ? (src_fb + (((y - vy0) * src_h) / dh) * src_w) : (const crec_u16 *)0;
+        const crec_u32 *srow = in_v ? (src_fb + (((y - vy0) * src_h) / dh) * src_w) : (const crec_u32 *)0;
         if (fmt == 1u) {
             crec_u16 *drow = (crec_u16 *)dst_virt + y * rowpx;
             for (crec_u32 x = 0u; x < bmp_w; x++) {
                 if (in_v && x >= vx0 && x < vx0 + dw) {
-                    drow[x] = srow[((x - vx0) * src_w) / dw];
+                    crec_u32 sx = ((x - vx0) * src_w) / dw;
+                    drow[x] = crec_bayer_abgr_to_4444(srow[sx], x, y);
                 } else {
                     drow[x] = c_bg;
                 }
@@ -1819,7 +1992,7 @@ static inline crec_u32 crec_draw_review_overlay_offbitmap(
             crec_u32 *drow = (crec_u32 *)dst_virt + y * rowpx;
             for (crec_u32 x = 0u; x < bmp_w; x++) {
                 if (in_v && x >= vx0 && x < vx0 + dw) {
-                    drow[x] = crec_rgba4444_to_abgr8888(srow[((x - vx0) * src_w) / dw]);
+                    drow[x] = srow[((x - vx0) * src_w) / dw];
                 } else {
                     drow[x] = c_bg32;
                 }
@@ -1827,7 +2000,7 @@ static inline crec_u32 crec_draw_review_overlay_offbitmap(
         }
     }
 
-    /* Top header bar: PREC_####.MOV or RAM PRE-ROLL + PLAY/PAUSE status */
+    /* Top header bar: PREC_####.MOV or RAM PRE-ROLL + true 1.00x duration + PLAY/PAUSE status */
     char hdr[40];
     crec_u32 hp = 0u;
     if (from_sd) {
@@ -1844,8 +2017,8 @@ static inline crec_u32 crec_draw_review_overlay_offbitmap(
         for (crec_u32 i = 0u; s_ram[i]; i++) hdr[hp++] = s_ram[i];
     }
     hdr[hp++] = ' '; hdr[hp++] = ' ';
-    crec_u32 cur_t = ((cur_frame + 1u) * 10u + 12u) / CREC_FPS_NOMINAL;
-    crec_u32 tot_t = (total_frames * 10u + 12u) / CREC_FPS_NOMINAL;
+    crec_u32 cur_t = (tot_ms > 0u) ? ((cur_ms + 50u) / 100u) : (((cur_frame + 1u) * 10u + 12u) / CREC_FPS_NOMINAL);
+    crec_u32 tot_t = (tot_ms > 0u) ? ((tot_ms + 50u) / 100u) : ((total_frames * 10u + 12u) / CREC_FPS_NOMINAL);
     if (cur_t / 10u >= 10u) hdr[hp++] = (char)('0' + ((cur_t / 100u) % 10u));
     hdr[hp++] = (char)('0' + ((cur_t / 10u) % 10u)); hdr[hp++] = '.';
     hdr[hp++] = (char)('0' + (cur_t % 10u)); hdr[hp++] = '/';
@@ -1874,6 +2047,16 @@ static inline crec_u32 crec_draw_review_overlay_offbitmap(
     static const char s_hint[] = "< > STEP   OK PAUSE   C2/S1 EXIT";
     crec_draw_rev_str(dst_virt, bmp_w, bmp_h, rowpx, fmt, 20u * sc, bmp_h - 18u * sc, sc, 0xCCCFu, s_hint);
     return 1u;
+}
+
+static inline crec_u32 crec_draw_review_overlay_offbitmap(
+    void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h, crec_u32 rowpx, crec_u32 fmt,
+    const crec_u32 *src_fb, crec_u32 src_w, crec_u32 src_h,
+    crec_u32 seq, crec_u32 from_sd, crec_u32 cur_frame, crec_u32 total_frames, crec_u32 paused)
+{
+    return crec_draw_review_overlay_offbitmap_ex(
+        dst_virt, bmp_w, bmp_h, rowpx, fmt, src_fb, src_w, src_h,
+        seq, from_sd, cur_frame, total_frames, 0u, 0u, paused);
 }
 
 #endif /* WAVE50_CACHE_REC_CORE_H */

@@ -822,7 +822,7 @@ static int crec_decode_block_idct(crec_bitreader_t *br, crec_i32 blk[64], const 
     return 1;
 }
 
-static inline crec_u16 crec_ycbcr_to_rgba4444(crec_i32 y, crec_i32 cb, crec_i32 cr) {
+static inline crec_u32 crec_ycbcr_to_abgr8888(crec_i32 y, crec_i32 cb, crec_i32 cr) {
     crec_i32 u = cb - 128, v = cr - 128;
     crec_i32 r = y + ((359 * v + 128) >> 8);
     crec_i32 g = y - ((88 * u + 183 * v + 128) >> 8);
@@ -830,12 +830,11 @@ static inline crec_u16 crec_ycbcr_to_rgba4444(crec_i32 y, crec_i32 cb, crec_i32 
     if (r < 0) r = 0; else if (r > 255) r = 255;
     if (g < 0) g = 0; else if (g > 255) g = 255;
     if (b < 0) b = 0; else if (b > 255) b = 255;
-    return (crec_u16)((((crec_u32)r >> 4u) << 12u) | (((crec_u32)g >> 4u) << 8u) |
-                      (((crec_u32)b >> 4u) << 4u) | 0xFu);
+    return 0xFF000000u | ((crec_u32)b << 16u) | ((crec_u32)g << 8u) | (crec_u32)r;
 }
 
 crec_u32 crec_decode_mjpeg_to_rgba4444(const crec_u8 *jpg, crec_u32 len,
-                                       crec_u16 *out_fb, crec_u32 fb_cap_px,
+                                       crec_u32 *out_fb, crec_u32 fb_cap_px,
                                        crec_u32 *out_w, crec_u32 *out_h) {
     if (!jpg || len < 64u || !out_fb || !out_w || !out_h) return 0u;
     if (jpg[0] != 0xFFu || jpg[1] != 0xD8u) return 0u;
@@ -927,7 +926,7 @@ crec_u32 crec_decode_mjpeg_to_rgba4444(const crec_u8 *jpg, crec_u32 len,
                     if (dy >= oh) break;
                     crec_u32 bi_row = (r >= 4u) ? 2u : 0u;
                     crec_u32 yrow = (r & 3u) * 2u;
-                    crec_u16 *drow = out_fb + dy * ow;
+                    crec_u32 *drow = out_fb + dy * ow;
                     for (crec_u32 c = 0u; c < 8u; c++) {
                         crec_u32 dx = (mx >> 1u) + c;
                         if (dx >= ow) break;
@@ -935,7 +934,7 @@ crec_u32 crec_decode_mjpeg_to_rgba4444(const crec_u8 *jpg, crec_u32 len,
                         crec_u32 ycol = (c & 3u) * 2u;
                         crec_i32 yv = (yblk[yrow * 8u + ycol] + yblk[yrow * 8u + ycol + 1u] +
                                        yblk[(yrow + 1u) * 8u + ycol] + yblk[(yrow + 1u) * 8u + ycol + 1u] + 2) >> 2;
-                        drow[dx] = crec_ycbcr_to_rgba4444(yv, cbb[r * 8u + c], crb[r * 8u + c]);
+                        drow[dx] = crec_ycbcr_to_abgr8888(yv, cbb[r * 8u + c], crb[r * 8u + c]);
                     }
                 }
             } else {
@@ -943,14 +942,14 @@ crec_u32 crec_decode_mjpeg_to_rgba4444(const crec_u8 *jpg, crec_u32 len,
                     crec_u32 dy = my + r;
                     if (dy >= oh) break;
                     crec_u32 bi_row = (r >= 8u) ? 2u : 0u;
-                    crec_u16 *drow = out_fb + dy * ow;
+                    crec_u32 *drow = out_fb + dy * ow;
                     for (crec_u32 c = 0u; c < 16u; c++) {
                         crec_u32 dx = mx + c;
                         if (dx >= ow) break;
                         const crec_i32 *yblk = yb[bi_row + ((c >= 8u) ? 1u : 0u)];
                         crec_i32 yv = yblk[(r & 7u) * 8u + (c & 7u)];
                         crec_u32 ci = (r >> 1u) * 8u + (c >> 1u);
-                        drow[dx] = crec_ycbcr_to_rgba4444(yv, cbb[ci], crb[ci]);
+                        drow[dx] = crec_ycbcr_to_abgr8888(yv, cbb[ci], crb[ci]);
                     }
                 }
             }

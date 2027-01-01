@@ -20,7 +20,7 @@ import org.junit.Test
 import java.io.IOException
 
 /**
- * Pure-JVM unit tests for Sony USB transport verdicts & Wave 44 (v45.2) SuitePlan parity.
+ * Pure-JVM unit tests for Sony USB transport verdicts & Wave 44 (v46.0) SuitePlan parity.
  */
 class SonyUsbAndSuitePlanTest {
 
@@ -275,7 +275,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("45.2", SuitePlan.APP_VERSION)
+        assertEquals("46.0", SuitePlan.APP_VERSION)
         assertEquals(45, ModuleToggle.entries.size)
         assertEquals("--no-rec-mag", ModuleToggle.REC_MAG.cliFlag)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)

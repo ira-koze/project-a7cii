@@ -197,7 +197,7 @@ struct split_lut_scratch {
     u8  knot_idx[256u];                              /*     256 B: 0..18 per 8-bit input code */
     u16 knot_frac[256u];                             /*     512 B: 0..256 Q8 fraction per input code */
     u8  row_rgb[SPLIT_SURF_W * 3u + 48u];            /*   1,008 B: NEON unpacked row RGB scratch */
-    u16 fb[2][SPLIT_SURF_W * SPLIT_SURF_H];          /* 307,200 B: double-buffered 320x240 RGBA4444 */
+    u32 fb[2][SPLIT_SURF_W * SPLIT_SURF_H];          /* 614,400 B: double-buffered 320x240 8-bit ABGR8888 (0xFFBBGGRR / 0) */
     u32 fb_mode[2];
     u32 fb_wipe_pct[2];
     u32 fb_lut_src[2];
@@ -609,14 +609,14 @@ void split_render_frame_rgba4444(
     u8 *row_rgb_tmp,
     u32 mode, u32 wipe_pct, u32 hw_disp_lut_on,
     u32 active_y0_480, u32 active_y1_480,
-    u16 fb_out[SPLIT_SURF_W * SPLIT_SURF_H]);
+    u32 fb_out[SPLIT_SURF_W * SPLIT_SURF_H]);
 
 u16 split_composite_under_hud_rgba4444(u16 dst_hud, u16 src_lut);
 u32 split_composite_under_hud_abgr8888(u32 dst_hud, u32 src_lut);
 
 void split_blit_surface_and_chrome_under_hud(
     void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
-    const u16 fb[SPLIT_SURF_W * SPLIT_SURF_H],
+    const u32 fb[SPLIT_SURF_W * SPLIT_SURF_H],
     u32 mode, u32 wipe_pct, u32 active_y0_480, u32 active_y1_480,
     const char *lut_tag);
 

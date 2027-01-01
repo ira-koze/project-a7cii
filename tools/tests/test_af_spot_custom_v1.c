@@ -238,27 +238,31 @@ static void test_focus_area_vertical_integration(void) {
     CHK(strstr(af_toast_text_ex(1u, r1), "SPOT:M") != NULL && af_toast_dur_ms(1u, r1) == 3200u, "auto-switch toast 3200ms");
 
     u32 r2 = af_fa_on_select(&d, 3u, &fops, &hw); /* Wide Bar (90x28) -> 180x56 */
-    CHK(r2 == AF_FA_RES_UNCHANGED && hw.ipc_calls == 1u, "second custom preset skips redundant PID 0x4022");
+    CHK(r2 == AF_FA_RES_UNCHANGED && hw.ipc_calls == 2u && hw.cur_fa == AF_FA_SPOT && hw.cur_ss == AF_SS_S,
+        "second custom preset toggles Spot M->S via PID 0x4022 so CP reloads ROI immediately");
+    CHK(d.fa_reloaded_cnt == 1u, "fa_reloaded_cnt incremented on preset change");
     CHK(hw.cur_osd_w == 180u && hw.cur_osd_h == 56u, "OSD PRM 0x2246/47 snapped to Wide Bar 180x56");
     CHK(d.saved_fa == AF_FA_WIDE, "original saved Wide preserved across preset changes");
 
     u32 r0 = af_fa_on_select(&d, 0u, &fops, &hw); /* Off -> restore Wide */
-    CHK(r0 == AF_FA_RES_RESTORED && hw.cur_fa == AF_FA_WIDE && hw.cur_ss == AF_SS_S && hw.ipc_calls == 2u,
+    CHK(r0 == AF_FA_RES_RESTORED && hw.cur_fa == AF_FA_WIDE && hw.cur_ss == AF_SS_S && hw.ipc_calls == 3u,
         "Off restores original Wide + Spot S via PID 0x4022");
     CHK(hw.cur_osd_w == 500u && hw.cur_osd_h == 360u && d.saved_fa_valid == 0u, "Off restores original OSD W/H");
     CHK(strstr(af_toast_text_ex(0u, r0), "FOCUS AREA RESTORED") != NULL, "restore toast confirms restoration");
 
-    /* 4. Already in Spot: S -> zero PID 0x4022 IPC, immediate OSD snap, exact stock Spot: S restore */
+    /* 4. Already in Spot: S -> toggles Spot S->M via PID 0x4022 to force CP ROI reload, restores Spot: S on Off */
     memset(&d, 0, sizeof d);
     memset(&hw, 0, sizeof hw);
     hw.ready = 1u; hw.cur_fa = AF_FA_SPOT; hw.cur_ss = AF_SS_S; hw.cur_osd_w = 38u; hw.cur_osd_h = 38u;
     u32 rs1 = af_fa_on_select(&d, 2u, &fops, &hw); /* XL (79x64) -> 158x128 */
-    CHK(rs1 == AF_FA_RES_UNCHANGED && hw.ipc_calls == 0u, "already in Spot skips PID 0x4022");
+    CHK(rs1 == AF_FA_RES_UNCHANGED && hw.ipc_calls == 1u && hw.cur_ss == AF_SS_M,
+        "already in Spot:S toggles to Spot:M via PID 0x4022 so CP reloads XL ROI");
     CHK(hw.cur_osd_w == 158u && hw.cur_osd_h == 128u, "already in Spot snaps OSD to XL 158x128");
     CHK(strstr(af_toast_text_ex(2u, rs1), "ACTIVE") != NULL, "already in Spot shows ACTIVE toast");
     u32 rs0 = af_fa_on_select(&d, 0u, &fops, &hw);
-    CHK(rs0 == AF_FA_RES_UNCHANGED && hw.ipc_calls == 0u && hw.cur_osd_w == 38u && hw.cur_osd_h == 38u,
-        "Off restores stock Spot: S 38x38 with 0 IPC");
+    CHK(rs0 == AF_FA_RES_UNCHANGED && hw.ipc_calls == 2u && hw.cur_ss == AF_SS_S &&
+        hw.cur_osd_w == 38u && hw.cur_osd_h == 38u,
+        "Off reloads stock Spot: S 38x38 via PID 0x4022 M->S");
 
     /* 5. Playback/REC deferral -> zero IPC, clear SET FOCUS AREA: SPOT warning toast (3500 ms) */
     memset(&d, 0, sizeof d);
@@ -368,6 +372,53 @@ int main(void) {
         u32 evf_px = 0u;
         for (u32 k = 0u; k < 1024u * 768u; k++) if (bmp32[k] != 0u) evf_px++;
         CHK(evf_px > 500u, "EVF 1024x768 ABGR8888 bracket renders cleanly");
+
+        /* Wave 53: Live interactive C2+D-pad WxH resize FSM, clamping, Gold render, toast & CP reg */
+        struct data rd;
+        memset(&rd, 0, sizeof rd);
+        rd.cur_mode = 2u; rd.osd_active = 1u; rd.osd_half_w = 79u; rd.osd_half_h = 64u;
+        /* Holding C2 alone highlights Gold without marking resize_dirty */
+        CHK(af_resize_step_keys(&rd, 1u, 0u) == AF_RSZ_CHANGED && rd.resize_dirty == 0u,
+            "C2 hold enters Gold highlight cleanly without dirtying");
+        /* Right + Up steps by +6 each */
+        CHK(af_resize_step_keys(&rd, 1u, AF_DIR_RIGHT) == AF_RSZ_CHANGED && rd.osd_half_w == 85u && rd.custom_resized == 1u,
+            "C2+Right widens box by +6 to 85");
+        /* Holding same Right key does not auto-repeat without release */
+        CHK(af_resize_step_keys(&rd, 1u, AF_DIR_RIGHT) == AF_RSZ_NONE && rd.osd_half_w == 85u,
+            "C2+Right edge-triggered (no runaway repeat)");
+        /* Release Right, press Down */
+        CHK(af_resize_step_keys(&rd, 1u, 0u) == AF_RSZ_NONE, "C2 held arrow release is quiet");
+        CHK(af_resize_step_keys(&rd, 1u, AF_DIR_DOWN) == AF_RSZ_CHANGED && rd.osd_half_h == 58u,
+            "C2+Down shrinks height by -6 to 58");
+        /* Release C2 triggers commit! */
+        CHK(af_resize_step_keys(&rd, 0u, 0u) == AF_RSZ_COMMIT && rd.resize_dirty == 0u,
+            "C2 release with dirty resize emits AF_RSZ_COMMIT");
+        /* Clamping at min (10x10) and max (120x110) */
+        rd.osd_half_w = 12u; rd.osd_half_h = 12u;
+        (void)af_resize_step_keys(&rd, 1u, AF_DIR_LEFT | AF_DIR_DOWN);
+        CHK(rd.osd_half_w == 10u && rd.osd_half_h == 10u, "C2 resize clamps strictly at 10x10 min");
+        (void)af_resize_step_keys(&rd, 1u, 0u);
+        rd.osd_half_w = 118u; rd.osd_half_h = 108u;
+        (void)af_resize_step_keys(&rd, 1u, AF_DIR_RIGHT | AF_DIR_UP);
+        CHK(rd.osd_half_w == 120u && rd.osd_half_h == 110u, "C2 resize clamps strictly at 120x110 max");
+        /* Custom CP reg builder + af_apply_tx_wh */
+        struct sim_af_cp cp2;
+        memset(&cp2, 0, sizeof cp2);
+        CHK(af_apply_tx_wh(&rd, 2u, 72u, 42u, &ops, &cp2) == AF_ERR_OK, "af_apply_tx_wh writes custom 72x42 to CP");
+        struct cp_af_box_reg *rc = (struct cp_af_box_reg *)cp2.reg64;
+        CHK(rc->magic == AFBX_MAGIC && rc->box_w == 72u && rc->box_h == 42u && rc->sat_w == 36u && rc->sat_h == 21u,
+            "CP BOOT RAM reg holds exact custom 72x42 + half sat 36x21");
+        /* Toast & WxH tag formatting */
+        char wh_tag[10]; char msg[44];
+        af_fmt_wh_tag(wh_tag, 72u, 42u);
+        af_fmt_custom_toast(msg, 72u, 42u);
+        CHK(strcmp(wh_tag, "72X42") == 0 && strstr(msg, "CUSTOM 72x42") != NULL,
+            "live WxH tag (72X42) & custom toast (CUSTOM 72x42) formatted cleanly");
+        /* Gold Cinema highlight while resizing on 640x480 LCD */
+        memset(bmp16, 0, sizeof(bmp16));
+        af_draw_bracket_offbitmap_ex(bmp16, 640u, 480u, 640u, 1u, 2u, 320u, 240u, 0u, 72u, 42u, 1u, 1u);
+        CHK(bmp16[240u * 640u + (320u - 72u)] == 0xFA2Fu && bmp16[240u * 640u + (320u + 72u)] == 0xFA2Fu,
+            "live resize renders exact 72px half-width bracket in Cinema Gold 0xFA2F");
     }
 
 #if defined(__aarch64__) && defined(__linux__)

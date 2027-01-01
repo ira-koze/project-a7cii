@@ -25,10 +25,10 @@ void ref_split_render_frame_rgba4444(
     u8 *row_rgb_tmp,
     u32 mode, u32 wipe_pct, u32 hw_disp_lut_on,
     u32 active_y0_480, u32 active_y1_480,
-    u16 fb_out[SPLIT_SURF_W * SPLIT_SURF_H]);
+    u32 fb_out[SPLIT_SURF_W * SPLIT_SURF_H]);
 void ref_split_blit_surface_and_chrome_under_hud(
     void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
-    const u16 fb[SPLIT_SURF_W * SPLIT_SURF_H],
+    const u32 fb[SPLIT_SURF_W * SPLIT_SURF_H],
     u32 mode, u32 wipe_pct, u32 active_y0_480, u32 active_y1_480,
     const char *lut_tag);
 
@@ -265,7 +265,7 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
     static u8 cube[SPLIT_CUBE_BYTES], row_tmp[SPLIT_SURF_W * 3u + 48u];
     static u8 ki[256];
     static u16 kf[256];
-    static u16 fb_n[SPLIT_SURF_W * SPLIT_SURF_H], fb_r[SPLIT_SURF_W * SPLIT_SURF_H];
+    static u32 fb_n[SPLIT_SURF_W * SPLIT_SURF_H], fb_r[SPLIT_SURF_W * SPLIT_SURF_H];
     static u16 ob_n[640u * 480u], ob_r[640u * 480u];
     static u32 ob32[640u * 480u];
 
@@ -285,19 +285,19 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
                                         modes[tc], wipes[tc], 0u, 0u, 479u, fb_r);
         CHECK(memcmp(fb_n, fb_r, sizeof(fb_n)) == 0);
 
-        /* Verify Original half is transparent (0x0000) & LUT half is opaque across FULL 3:2 Open Gate [0..479]! */
+        /* Verify Original half is transparent (0x00000000) & LUT half is opaque 8-bit ABGR8888 across FULL 3:2 Open Gate [0..479]! */
         if (modes[tc] == SPLIT_MODE_VERT_50 || modes[tc] == SPLIT_MODE_WIPE_SWEEP) {
             u32 sx = (SPLIT_SURF_W * wipes[tc]) / 100u;
             CHECK(fb_n[5u * SPLIT_SURF_W + (sx - 10u)] == 0u);
-            CHECK((fb_n[5u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
+            CHECK((fb_n[5u * SPLIT_SURF_W + (sx + 10u)] >> 24u) == 0xFFu);
             CHECK(fb_n[120u * SPLIT_SURF_W + (sx - 10u)] == 0u);
-            CHECK((fb_n[120u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
-            CHECK((fb_n[235u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
+            CHECK((fb_n[120u * SPLIT_SURF_W + (sx + 10u)] >> 24u) == 0xFFu);
+            CHECK((fb_n[235u * SPLIT_SURF_W + (sx + 10u)] >> 24u) == 0xFFu);
         } else {
             u32 hy_span = 239u;
             u32 shy = (hy_span * wipes[tc] + 50u) / 100u;
             CHECK(fb_n[(shy - 10u) * SPLIT_SURF_W + 160u] == 0u);
-            CHECK((fb_n[(shy + 10u) * SPLIT_SURF_W + 160u] & 0x000Fu) == 0x000Fu);
+            CHECK((fb_n[(shy + 10u) * SPLIT_SURF_W + 160u] >> 24u) == 0xFFu);
         }
 
         /* 2. Seed OffBitmap with opaque Sony HUD glyphs + anti-aliased HUD edges + sentinel top/bottom bars */
@@ -360,11 +360,31 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
         }
     }
 
-    /* 3. Verify Display LUT ON inversion (Left = PRC Original opaque, Right = 0x0000 HW LUT pass-through) */
+    /* 3. Verify Display LUT ON inversion (Left = 8-bit PRC Original opaque, Right = 0 HW LUT pass-through) */
     split_render_frame_rgba4444(m_uyvy_src, 180u, 640u, cube, ki, kf, row_tmp,
                                 SPLIT_MODE_VERT_50, 50u, 1u /* hw_disp_lut_on */, 42u, 431u, fb_n);
-    CHECK((fb_n[120u * SPLIT_SURF_W + 80u]  & 0x000Fu) == 0x000Fu);
+    CHECK((fb_n[120u * SPLIT_SURF_W + 80u]  >> 24u) == 0xFFu);
     CHECK(fb_n[120u * SPLIT_SURF_W + 240u] == 0u);
+
+    /* 3B. Verify 4x4 Ordered Bayer Dithering: pure black/white 0 speckle + smooth dark mid-step tone! */
+    memset(fb_n, 0, sizeof(fb_n));
+    for (u32 hy = 40u; hy < 80u; hy++) {
+        for (u32 hx = 10u; hx < 40u; hx++) fb_n[hy * SPLIT_SURF_W + hx] = 0xFF000000u; /* pure black */
+        for (u32 hx = 40u; hx < 70u; hx++) fb_n[hy * SPLIT_SURF_W + hx] = 0xFFFFFFFFu; /* pure white */
+        for (u32 hx = 70u; hx < 100u; hx++) fb_n[hy * SPLIT_SURF_W + hx] = 0xFF080808u; /* dark mid-step 8/255 */
+    }
+    memset(ob_n, 0, sizeof(ob_n));
+    split_blit_surface_and_chrome_under_hud(ob_n, 640u, 480u, 640u, 1u, fb_n,
+                                            SPLIT_MODE_VERT_50, 50u, 0u, 479u, "LUT");
+    u32 blk_bad = 0u, wht_bad = 0u, dither_sum = 0u;
+    for (u32 y = 100u; y < 104u; y++) {
+        for (u32 x = 32u; x < 36u; x++) if (ob_n[y * 640u + x] != 0x000Fu) blk_bad++;
+        for (u32 x = 96u; x < 100u; x++) if (ob_n[y * 640u + x] != 0xFFFFu) wht_bad++;
+        for (u32 x = 160u; x < 164u; x++) dither_sum += (u32)((ob_n[y * 640u + x] >> 12u) & 0xFu);
+    }
+    CHECK(blk_bad == 0u);
+    CHECK(wht_bad == 0u);
+    CHECK(dither_sum >= 7u && dither_sum <= 8u); /* 8/17 * 16 = 7.53 -> 7 or 8 of 16 pixels lit! */
 
     /* 4. Verify ABGR8888 (fmt == 2) letterbox bounds [60..419] & HUD preservation */
     memset(ob32, 0, sizeof(ob32));

@@ -399,7 +399,7 @@ void sfx_idct_8x8(const sfx_s16 coef[64], const sfx_u16 qt[64],
     for (sfx_u32 col = 0u; col < 8u; col++) {
         sfx_s16 v[8];
         for (sfx_u32 r = 0u; r < 8u; r++) {
-            sfx_s32 p = (sfx_s32)((sfx_s16)(coef[r * 8u + col] * (sfx_s16)qt[r * 8u + col])) << 2;
+            sfx_s32 p = (sfx_s32)((sfx_s16)(coef[r * 8u + col] * (sfx_s16)qt[r * 8u + col])) * 4;
             if (p >  32767) p =  32767;
             if (p < -32768) p = -32768;
             v[r] = (sfx_s16)p;
@@ -426,7 +426,7 @@ sfx_u64 sfx_fdct_quant_8x8_zz(const sfx_u8 *src, sfx_u32 src_stride,
     for (sfx_u32 r = 0u; r < 8u; r++) {
         const sfx_u8 *s = src + r * src_stride;
         sfx_s16 v[8];
-        for (sfx_u32 c = 0u; c < 8u; c++) v[c] = (sfx_s16)(((sfx_s32)s[c] - 128) << 2);
+        for (sfx_u32 c = 0u; c < 8u; c++) v[c] = (sfx_s16)(((sfx_s32)s[c] - 128) * 4);
         sfx_fdct_1d_scalar16(v);
         for (sfx_u32 c = 0u; c < 8u; c++) tmp[c][r] = v[c];
     }
