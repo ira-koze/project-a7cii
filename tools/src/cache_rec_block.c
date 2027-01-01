@@ -97,6 +97,7 @@ static const u32 CREC_ALIASES[CREC_NROWS] = { 765u, 766u, 767u, 768u, 769u, 770u
 #define CREC_NR_OPENAT          56L
 #define CREC_NR_CLOSE           57L
 #define CREC_NR_GETDENTS64      61L
+#define CREC_NR_LSEEK           62L
 #define CREC_NR_READ            63L
 #define CREC_NR_WRITE           64L
 #define CREC_NR_PWRITE64        68L
@@ -191,7 +192,7 @@ struct crec_data {
     char dcim_root_buf[32];
     char prec_dir_buf[48];
 
-    /* Dynamic RW libObj ops[+0x20]/[+0xC8] Cinema Line `PRE` indicator state (+0x290+) */
+    /* Dynamic RW libObj ops[+0x20]/[+0xC8] Cinema Line `PRE` indicator & Review Player state */
     u32 ops_hooked;
     u32 clear_ticks;
     u32 was_drawn;
@@ -200,6 +201,10 @@ struct crec_data {
     u32 last_drawn_full;
     u32 last_drawn_flash;
     u32 hud_blits;
+    u32 review_req;
+    u32 review_frame_seq;
+    u32 last_drawn_rev_seq;
+    u32 review_clips_played;
     u64 ops_ptr;
     u64 prev_is_dirty;
     u64 prev_preswap;
@@ -508,6 +513,7 @@ __attribute__((noinline))
 static void crec_ops_detach(volatile struct crec_data *d) {
     if (__atomic_load_n(&d->ops_hooked, __ATOMIC_ACQUIRE) == 0u) return;
     u64 ops = d->ops_ptr;
+    int ok_p = 0, ok_d = 0;
     if (ops >= 0x10000ULL) {
         u64 our_dirty   = (u64)crec_hook_is_dirty;
         u64 our_preswap = (u64)crec_hook_preswap;
@@ -515,14 +521,17 @@ static void crec_ops_detach(volatile struct crec_data *d) {
         volatile u64 *slot_preswap = (volatile u64 *)(ops + 0xC8ULL);
         if (d->prev_preswap >= 0x10000ULL) {
             u64 exp = our_preswap;
-            (void)__atomic_compare_exchange_n(slot_preswap, &exp, d->prev_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            ok_p = __atomic_compare_exchange_n(slot_preswap, &exp, d->prev_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? 1 : 0;
         }
         if (d->prev_is_dirty >= 0x10000ULL) {
             u64 exp = our_dirty;
-            (void)__atomic_compare_exchange_n(slot_dirty, &exp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            ok_d = __atomic_compare_exchange_n(slot_dirty, &exp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ? 1 : 0;
         }
     }
-    __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
+    /* Cycle-proof: only clear ops_hooked when BOTH CAS pops succeeded so a peer above us never loops! */
+    if (ok_p && ok_d) {
+        __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
+    }
 }
 
 static u32 crec_gfxeng_drain_partial(volatile struct crec_data *d, u32 prev_dirty) {
@@ -572,7 +581,8 @@ static int crec_should_draw_pre_hud(volatile struct crec_data *d, u32 *out_mode,
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return 0;
     u32 mode  = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
     u32 phase = __atomic_load_n(&d->phase, __ATOMIC_ACQUIRE);
-    if (phase != CREC_PHASE_FLUSHING && phase != CREC_PHASE_REC_YIELD && !crec_mode_is_armed(mode)) {
+    if (phase != CREC_PHASE_REVIEW && phase != CREC_PHASE_FLUSHING &&
+        phase != CREC_PHASE_REC_YIELD && !crec_mode_is_armed(mode)) {
         return 0;
     }
     u32 sm = crec_read_sysmode();
@@ -597,9 +607,11 @@ u32 crec_hook_is_dirty(void) {
     u32 tgt   = crec_target_frames_for_mode(mode);
     u32 full  = (tgt > 0u && d->ring_count >= tgt) ? 1u : 0u;
     u32 flash = (phase == CREC_PHASE_FLUSHING) ? (u32)((crec_mono_ms() >> 8u) & 1ULL) : 1u;
+    u32 rseq  = __atomic_load_n(&d->review_frame_seq, __ATOMIC_ACQUIRE);
 
     if (d->was_drawn && (!active || mode != d->last_drawn_mode || phase != d->last_drawn_phase ||
-                         full != d->last_drawn_full || flash != d->last_drawn_flash)) {
+                         full != d->last_drawn_full || flash != d->last_drawn_flash ||
+                         (phase == CREC_PHASE_REVIEW && rseq != d->last_drawn_rev_seq))) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
     if (d->clear_ticks > 0u) {
@@ -607,7 +619,9 @@ u32 crec_hook_is_dirty(void) {
         return 1u;
     }
     if (active) {
-        if (!d->was_drawn || prev != 0u || crec_gfxeng_drain_partial(d, prev) != 0u) {
+        if (!d->was_drawn || prev != 0u ||
+            (phase == CREC_PHASE_REVIEW && rseq != d->last_drawn_rev_seq) ||
+            crec_gfxeng_drain_partial(d, prev) != 0u) {
             crec_gfxeng_prepare_full(d, prev);
             return 1u;
         }
@@ -642,24 +656,40 @@ void crec_hook_preswap(void) {
     if (bmp_w < 320u || bmp_w > 1920u || bmp_h < 240u || bmp_h > 1280u ||
         rowpx < bmp_w || rowpx > 2048u || (fmt != 1u && fmt != 2u)) goto chain_prev;
 
-    if (!crec_gfxeng_was_full_clear(d)) {
+    if (phase != CREC_PHASE_REVIEW && !crec_gfxeng_was_full_clear(d)) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
         crec_request_appfw_redraw(d);
         goto chain_prev;
     }
 
     (void)((gperm_finish_t)(lb + LIBOBJ_GPERM_FINISH))();
+    u32 drew = 0u;
     u32 tgt   = crec_target_frames_for_mode(mode);
     u32 rc    = d->ring_count;
     u32 full  = (tgt > 0u && rc >= tgt) ? 1u : 0u;
     u32 flash = (phase == CREC_PHASE_FLUSHING) ? (u32)((crec_mono_ms() >> 8u) & 1ULL) : 1u;
-    if (crec_draw_pre_indicator_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt,
-                                          mode, phase, rc, tgt, flash)) {
-        d->was_drawn        = 1u;
-        d->last_drawn_mode  = mode;
-        d->last_drawn_phase = phase;
-        d->last_drawn_full  = full;
-        d->last_drawn_flash = flash;
+    u32 rseq  = __atomic_load_n(&d->review_frame_seq, __ATOMIC_ACQUIRE);
+    if (phase == CREC_PHASE_REVIEW) {
+        u64 sp = __atomic_load_n(&d->scratch_ptr, __ATOMIC_ACQUIRE);
+        if (sp >= 0x10000ULL) {
+            const crec_scratch_t *sc = (const crec_scratch_t *)sp;
+            u32 fbi = __atomic_load_n(&sc->rev_fb_idx, __ATOMIC_ACQUIRE) & 1u;
+            drew = crec_draw_review_overlay_offbitmap(
+                (void *)virt, bmp_w, bmp_h, rowpx, fmt,
+                sc->rev_fb[fbi], sc->rev_w, sc->rev_h,
+                sc->rev_seq, sc->rev_from_sd, sc->rev_frame, sc->rev_total, sc->rev_paused);
+        }
+    } else {
+        drew = crec_draw_pre_indicator_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt,
+                                                 mode, phase, rc, tgt, flash);
+    }
+    if (drew) {
+        d->was_drawn          = 1u;
+        d->last_drawn_mode    = mode;
+        d->last_drawn_phase   = phase;
+        d->last_drawn_full    = full;
+        d->last_drawn_flash   = flash;
+        d->last_drawn_rev_seq = rseq;
         d->hud_blits++;
         __asm__ volatile("dsb sy" ::: "memory");
     }
@@ -773,6 +803,48 @@ static const char *crec_find_dcim_root(volatile struct crec_data *d) {
         }
     }
     return (const char *)0;
+}
+
+static int crec_sd_open_rd(volatile struct crec_data *d, const char *path, struct crec_sd_file *out) {
+    out->fh = (void *)0; out->fd = -1; out->is_fsys = 0u; out->is_open = 0u;
+    if (d->open_fds >= CREC_MAX_OPEN_FDS) { d->err = CREC_ERR_FD_LIMIT; return 0; }
+    if (d->fsys_avail) {
+        if (!d->fsys_fn[6] || !d->fsys_fn[8]) return 0;
+        void *h = (void *)0;
+        if (((int (*)(const char *, void **, u32))d->fsys_fn[4])(path, &h, FSYS_CMN_O_RDONLY) != 0 || !h) return 0;
+        out->fh = h; out->is_fsys = 1u; out->is_open = 1u;
+    } else {
+        i64 fd = crec_sc(CREC_NR_OPENAT, CREC_AT_FDCWD, (long)path, CREC_O_RDONLY, 0L, 0L, 0L);
+        if (fd < 0) return 0;
+        out->fd = (int)fd; out->is_open = 1u;
+    }
+    u32 cur = __atomic_add_fetch(&d->open_fds, 1u, __ATOMIC_RELAXED);
+    if (cur > d->peak_open_fds) d->peak_open_fds = cur;
+    return 1;
+}
+
+static int crec_sd_seek_abs(volatile struct crec_data *d, struct crec_sd_file *f, u32 off) {
+    if (!f || !f->is_open) return 0;
+    if (f->is_fsys) {
+        u64 npos = 0ULL;
+        return (((int (*)(void *, i64, int, u64 *))d->fsys_fn[8])(f->fh, (i64)off, 0, &npos) == 0) ? 1 : 0;
+    }
+    return (crec_sc(CREC_NR_LSEEK, (long)f->fd, (long)off, 0L, 0L, 0L, 0L) >= 0) ? 1 : 0;
+}
+
+static u32 crec_sd_read_some(volatile struct crec_data *d, struct crec_sd_file *f, void *buf, u32 len) {
+    u8 *p = (u8 *)buf;
+    u32 done = 0u;
+    while (done < len) {
+        u32 rem = len - done;
+        u32 ch = (rem > CREC_IO_CHUNK_BYTES) ? CREC_IO_CHUNK_BYTES : rem;
+        int r = f->is_fsys
+            ? ((int (*)(void *, void *, int))d->fsys_fn[6])(f->fh, p + done, (int)ch)
+            : (int)crec_sc(CREC_NR_READ, (long)f->fd, (long)(p + done), (long)ch, 0L, 0L, 0L);
+        if (r <= 0) break;
+        done += (u32)r;
+    }
+    return done;
 }
 
 static int crec_sd_open_wr_new(volatile struct crec_data *d, const char *path, struct crec_sd_file *out) {
@@ -900,119 +972,190 @@ static u32 crec_scan_max_prec_seq(volatile struct crec_data *d, crec_scratch_t *
 }
 
 /* =========================================================================
- * 100% Read-Only Live 48 kHz Stereo PCM Tap via BTAB Mailbox (0 writes!)
+ * Persistent RO /dev/mem + DMM + BTAB Handle (0 per-frame open/alloc churn!)
+ * Released immediately on Playback / Menu / REC / Review / Off / Shutdown!
  * ========================================================================= */
+struct crec_dma_ctx {
+    int       devmem_fd;
+    int       yield_held;
+    u32       dmm_sz;
+    u32       dmm_hdl;
+    u64       dmm_phys;
+    u64       map_base;
+    u64       map_len;
+    const u8 *dmm_buf;
+    u64       btab_map;
+    alloc_t   fn_alloc;
+    free_t    fn_free;
+    xfer_t    fn_xfer;
+};
+
+static void crec_dma_init(struct crec_dma_ctx *c) {
+    crec_zero(c, (u32)sizeof(*c));
+    c->devmem_fd = -1;
+}
+
 __attribute__((noinline))
-static u32 crec_poll_btab_audio_ro(crec_scratch_t *sc) {
-    if (!sc) return 0u;
+static void crec_dma_release(struct crec_dma_ctx *c) {
+    if (!c) return;
+    if (c->btab_map) {
+        (void)crec_sc(CREC_NR_MUNMAP, (long)c->btab_map, 4096L, 0L, 0L, 0L, 0L);
+        c->btab_map = 0ULL;
+    }
+    if (c->map_base) {
+        (void)crec_sc(CREC_NR_MUNMAP, (long)c->map_base, (long)c->map_len, 0L, 0L, 0L, 0L);
+        c->map_base = 0ULL; c->map_len = 0ULL; c->dmm_buf = (const u8 *)0;
+    }
+    if (c->dmm_phys && c->dmm_hdl && c->fn_free) {
+        (void)c->fn_free(c->dmm_hdl);
+    }
+    c->dmm_phys = 0ULL; c->dmm_hdl = 0u; c->dmm_sz = 0u;
+    if (c->yield_held) {
+        scope_dmm_yield_release(H.base);
+        c->yield_held = 0;
+    }
+    if (c->devmem_fd >= 0) {
+        (void)crec_sc(CREC_NR_CLOSE, (long)c->devmem_fd, 0L, 0L, 0L, 0L, 0L);
+        c->devmem_fd = -1;
+    }
+}
+
+__attribute__((noinline))
+static int crec_dma_ensure(volatile struct crec_data *d, struct crec_dma_ctx *c) {
+    if (c->devmem_fd >= 0 && c->dmm_buf && c->dmm_phys && c->fn_xfer) return 1;
+    crec_dma_release(c);
+    u64 sc_base = crec_ensure_libsencore(d);
+    if (sc_base < 0x10000ULL) return 0;
+    if (!crec_prologue_ok(sc_base, LIBSC_ALLOC, G_SC_ALLOC, 4u) ||
+        !crec_prologue_ok(sc_base, LIBSC_FREE,  G_SC_FREE,  4u) ||
+        !crec_prologue_ok(sc_base, LIBSC_XFER,  G_SC_XFER,  4u)) {
+        return 0;
+    }
+    c->fn_alloc = (alloc_t)(sc_base + LIBSC_ALLOC);
+    c->fn_free  = (free_t )(sc_base + LIBSC_FREE);
+    c->fn_xfer  = (xfer_t )(sc_base + LIBSC_XFER);
+
     static const char s_devmem[] = "/dev/mem";
     i64 fd = crec_sc(CREC_NR_OPENAT, CREC_AT_FDCWD, (long)s_devmem, CREC_O_RDONLY | CREC_O_SYNC, 0L, 0L, 0L);
-    if (fd < 0) return 0u;
+    if (fd < 0) return 0;
+    c->devmem_fd = (int)fd;
+    c->yield_held = scope_dmm_yield_acquire(H.base);
 
-    u32 got_live = 0u;
-    u64 mbox_pa  = BTAB_AVCAM_PHYS_BASE + (u64)BTAB_MBOX_PAGE;
+    u32 try_sizes[2] = { CREC_DMM_FAST_SIZE, CREC_DMM_SAFE_SIZE };
+    for (u32 k = 0u; k < 2u; k++) {
+        u32 req_sz = try_sizes[k], thdl = 0u;
+        u64 phys = c->fn_alloc(req_sz, &thdl);
+        if (!phys || thdl == 0u || (phys & 0x3FULL) != 0ULL ||
+            phys < CREC_RAM_LO || phys + (u64)req_sz > CREC_RAM_HI) {
+            if (phys && thdl != 0u) (void)c->fn_free(thdl);
+            continue;
+        }
+        u64 lead = phys & 0xFFFULL;
+        u64 mlen = (lead + (u64)req_sz + 0xFFFULL) & ~0xFFFULL;
+        i64 m = crec_sc(CREC_NR_MMAP, 0L, (long)mlen, CREC_PROT_READ, CREC_MAP_SHARED,
+                        (long)fd, (long)(phys - lead));
+        if ((m & 0xFFFL) != 0L || (u64)m >= 0xFFFFFFFFFFFFF000ULL) {
+            (void)c->fn_free(thdl);
+            continue;
+        }
+        c->dmm_sz   = req_sz;
+        c->dmm_hdl  = thdl;
+        c->dmm_phys = phys;
+        c->map_base = (u64)m;
+        c->map_len  = mlen;
+        c->dmm_buf  = (const u8 *)(c->map_base + lead);
+        break;
+    }
+    if (!c->dmm_buf) { crec_dma_release(c); return 0; }
+
+    u64 mbox_pa = BTAB_AVCAM_PHYS_BASE + (u64)BTAB_MBOX_PAGE;
     i64 mp = crec_sc(CREC_NR_MMAP, 0L, 4096L, CREC_PROT_READ, CREC_MAP_SHARED, (long)fd, (long)mbox_pa);
-    if ((mp & 0xFFFL) == 0L && (u64)mp < 0xFFFFFFFFFFFFF000ULL) {
-        const volatile struct btab_mailbox *mb =
-            (const volatile struct btab_mailbox *)((u64)mp + (u64)BTAB_MBOX_PAGE_REL);
-        if (mb->magic == BTAB_MAGIC && mb->version == BTAB_VERSION) {
-            /* Path A: Active BT/USB mic 48 KiB DMM ring (independent RO reader cursor!) */
-            u32 bt_en = __atomic_load_n(&mb->bt_enable, __ATOMIC_ACQUIRE);
-            u32 bt_rb = mb->bt_ring_bytes;
-            u64 bt_pa = mb->bt_ring_phys;
-            if (bt_en == 1u && bt_rb == BTAB_RING_BYTES &&
-                bt_pa >= CREC_RAM_LO && bt_pa + (u64)bt_rb <= CREC_RAM_HI && (bt_pa & 0xFFFULL) == 0ULL) {
-                u32 wp = __atomic_load_n(&mb->bt_wp, __ATOMIC_ACQUIRE);
-                if (!sc->aud_bt_synced) {
-                    sc->aud_bt_rp_cursor = wp;
-                    sc->aud_bt_synced    = 1u;
-                }
-                u32 delta = wp - sc->aud_bt_rp_cursor;
-                if (delta > BTAB_RING_BYTES) {
-                    sc->aud_bt_rp_cursor = wp - BTAB_SLOT_BYTES;
-                    delta = BTAB_SLOT_BYTES;
-                }
-                if (delta > 16384u) delta = 16384u;
-                delta &= ~3u; /* whole stereo s16 frames */
-                if (delta >= 4u) {
-                    i64 rp = crec_sc(CREC_NR_MMAP, 0L, (long)BTAB_RING_BYTES, CREC_PROT_READ,
-                                     CREC_MAP_SHARED, (long)fd, (long)bt_pa);
-                    if ((rp & 0xFFFL) == 0L && (u64)rp < 0xFFFFFFFFFFFFF000ULL) {
-                        const u8 *rbuf = (const u8 *)(u64)rp;
-                        u32 start = sc->aud_bt_rp_cursor % BTAB_RING_BYTES;
-                        u32 first = BTAB_RING_BYTES - start;
-                        if (first > delta) first = delta;
-                        crec_copy(sc->io_buf, rbuf + start, first);
-                        if (delta > first) crec_copy(sc->io_buf + first, rbuf, delta - first);
-                        (void)crec_sc(CREC_NR_MUNMAP, (long)rp, (long)BTAB_RING_BYTES, 0L, 0L, 0L, 0L);
-                        crec_aud_fifo_push(sc, (const crec_i16 *)(const void *)sc->io_buf, delta >> 2u);
-                        sc->aud_bt_rp_cursor += delta;
-                        got_live = 1u;
-                    }
-                }
-            } else {
-                sc->aud_bt_synced = 0u;
-                /* Path B: Stock mic live av-cam.bin LPCM ring slot (0x1800 B = 1,536 stereo frames) */
-                u64 lpa = mb->lpcm_phys;
-                u32 lsz = mb->lpcm_size;
-                u32 csz = mb->chunk_bytes;
-                u32 tks = __atomic_load_n(&mb->avcam_ticks, __ATOMIC_ACQUIRE);
-                if (tks != sc->aud_last_avcam_ticks && csz == BTAB_SLOT_BYTES &&
-                    lsz >= BTAB_SLOT_BYTES && lsz <= 0x40000u &&
-                    lpa >= CREC_RAM_LO && lpa + (u64)lsz <= CREC_RAM_HI) {
-                    u32 sl = mb->active_slot;
-                    if ((u64)(sl + 1u) * (u64)BTAB_SLOT_BYTES <= (u64)lsz) {
-                        u64 spa  = lpa + (u64)sl * (u64)BTAB_SLOT_BYTES;
-                        u64 plo  = spa & ~0xFFFULL;
-                        u64 lead = spa - plo;
-                        u64 mlen = (lead + (u64)BTAB_SLOT_BYTES + 0xFFFULL) & ~0xFFFULL;
-                        i64 lp = crec_sc(CREC_NR_MMAP, 0L, (long)mlen, CREC_PROT_READ,
-                                         CREC_MAP_SHARED, (long)fd, (long)plo);
-                        if ((lp & 0xFFFL) == 0L && (u64)lp < 0xFFFFFFFFFFFFF000ULL) {
-                            crec_copy(sc->io_buf, (const u8 *)((u64)lp + lead), BTAB_SLOT_BYTES);
-                            (void)crec_sc(CREC_NR_MUNMAP, (long)lp, (long)mlen, 0L, 0L, 0L, 0L);
-                            crec_aud_fifo_push(sc, (const crec_i16 *)(const void *)sc->io_buf, BTAB_SLOT_FRAMES);
-                            sc->aud_last_avcam_ticks = tks;
-                            got_live = 1u;
-                        }
-                    }
+    if ((mp & 0xFFFL) == 0L && (u64)mp < 0xFFFFFFFFFFFFF000ULL) c->btab_map = (u64)mp;
+    return 1;
+}
+
+/* 100% Read-Only Live 48 kHz Stereo PCM Tap via Persistent BTAB Mailbox (0 writes!) */
+__attribute__((noinline))
+static u32 crec_poll_btab_audio_ro(crec_scratch_t *sc, const struct crec_dma_ctx *c) {
+    if (!sc || !c || c->devmem_fd < 0 || !c->btab_map) return 0u;
+    u32 got_live = 0u;
+    const volatile struct btab_mailbox *mb =
+        (const volatile struct btab_mailbox *)(c->btab_map + (u64)BTAB_MBOX_PAGE_REL);
+    if (mb->magic != BTAB_MAGIC || mb->version != BTAB_VERSION) return 0u;
+    u32 bt_en = __atomic_load_n(&mb->bt_enable, __ATOMIC_ACQUIRE);
+    u32 bt_rb = mb->bt_ring_bytes;
+    u64 bt_pa = mb->bt_ring_phys;
+    if (bt_en == 1u && bt_rb == BTAB_RING_BYTES &&
+        bt_pa >= CREC_RAM_LO && bt_pa + (u64)bt_rb <= CREC_RAM_HI && (bt_pa & 0xFFFULL) == 0ULL) {
+        u32 wp = __atomic_load_n(&mb->bt_wp, __ATOMIC_ACQUIRE);
+        if (!sc->aud_bt_synced) { sc->aud_bt_rp_cursor = wp; sc->aud_bt_synced = 1u; }
+        u32 delta = wp - sc->aud_bt_rp_cursor;
+        if (delta > BTAB_RING_BYTES) { sc->aud_bt_rp_cursor = wp - BTAB_SLOT_BYTES; delta = BTAB_SLOT_BYTES; }
+        if (delta > 16384u) delta = 16384u;
+        delta &= ~3u;
+        if (delta >= 4u) {
+            i64 rp = crec_sc(CREC_NR_MMAP, 0L, (long)BTAB_RING_BYTES, CREC_PROT_READ,
+                             CREC_MAP_SHARED, (long)c->devmem_fd, (long)bt_pa);
+            if ((rp & 0xFFFL) == 0L && (u64)rp < 0xFFFFFFFFFFFFF000ULL) {
+                const u8 *rbuf = (const u8 *)(u64)rp;
+                u32 start = sc->aud_bt_rp_cursor % BTAB_RING_BYTES;
+                u32 first = BTAB_RING_BYTES - start;
+                if (first > delta) first = delta;
+                crec_copy(sc->io_buf, rbuf + start, first);
+                if (delta > first) crec_copy(sc->io_buf + first, rbuf, delta - first);
+                (void)crec_sc(CREC_NR_MUNMAP, (long)rp, (long)BTAB_RING_BYTES, 0L, 0L, 0L, 0L);
+                crec_aud_fifo_push(sc, (const crec_i16 *)(const void *)sc->io_buf, delta >> 2u);
+                sc->aud_bt_rp_cursor += delta;
+                got_live = 1u;
+            }
+        }
+    } else {
+        sc->aud_bt_synced = 0u;
+        u64 lpa = mb->lpcm_phys; u32 lsz = mb->lpcm_size; u32 csz = mb->chunk_bytes;
+        u32 tks = __atomic_load_n(&mb->avcam_ticks, __ATOMIC_ACQUIRE);
+        if (tks != sc->aud_last_avcam_ticks && csz == BTAB_SLOT_BYTES &&
+            lsz >= BTAB_SLOT_BYTES && lsz <= 0x40000u &&
+            lpa >= CREC_RAM_LO && lpa + (u64)lsz <= CREC_RAM_HI) {
+            u32 sl = mb->active_slot;
+            if ((u64)(sl + 1u) * (u64)BTAB_SLOT_BYTES <= (u64)lsz) {
+                u64 spa = lpa + (u64)sl * (u64)BTAB_SLOT_BYTES;
+                u64 plo = spa & ~0xFFFULL, lead = spa - plo;
+                u64 mlen = (lead + (u64)BTAB_SLOT_BYTES + 0xFFFULL) & ~0xFFFULL;
+                i64 lp = crec_sc(CREC_NR_MMAP, 0L, (long)mlen, CREC_PROT_READ,
+                                 CREC_MAP_SHARED, (long)c->devmem_fd, (long)plo);
+                if ((lp & 0xFFFL) == 0L && (u64)lp < 0xFFFFFFFFFFFFF000ULL) {
+                    crec_copy(sc->io_buf, (const u8 *)((u64)lp + lead), BTAB_SLOT_BYTES);
+                    (void)crec_sc(CREC_NR_MUNMAP, (long)lp, (long)mlen, 0L, 0L, 0L, 0L);
+                    crec_aud_fifo_push(sc, (const crec_i16 *)(const void *)sc->io_buf, BTAB_SLOT_FRAMES);
+                    sc->aud_last_avcam_ticks = tks;
+                    got_live = 1u;
                 }
             }
         }
-        (void)crec_sc(CREC_NR_MUNMAP, (long)mp, 4096L, 0L, 0L, 0L, 0L);
     }
-    (void)crec_sc(CREC_NR_CLOSE, (long)fd, 0L, 0L, 0L, 0L, 0L);
     return got_live;
 }
 
-/* =========================================================================
- * 100% RO LiveView PRC L0/L1 Grabber (dir == 0 HARD INVARIANT!)
- * ========================================================================= */
+/* 100% RO LiveView PRC L0/L1 Grabber (dir == 0 HARD INVARIANT!) */
 static int crec_dmm_read_chunk_ro(xfer_t fn_xfer, u64 dmm_phys, const u8 *dmm_buf, u32 dmm_cap,
                                   int devmem_fd, const crec_prc_desc_t *pd,
                                   u64 rel_off, u8 *dst, u32 len) {
     if (!pd || !dst || len == 0u || len > dmm_cap) return 0;
     u64 phys = pd->y_phys + rel_off;
     if (phys < pd->y_phys) return 0;
-
     if (pd->bank == CREC_BANK_CP_DRAM_8G || pd->bank == CREC_BANK_CP_DRAM_5G) {
         u64 cp_lim = (pd->bank == CREC_BANK_CP_DRAM_8G) ? 0x80000000ULL : 0xFE000000ULL;
-        u64 cp64   = (u64)pd->cp_addr + rel_off;
-        u64 a_lo   = cp64 & ~63ULL;
-        u64 a_hi   = (cp64 + (u64)len + 63ULL) & ~63ULL;
-        u32 n      = (u32)(a_hi - a_lo);
-        u32 lead   = (u32)(cp64 - a_lo);
+        u64 cp64 = (u64)pd->cp_addr + rel_off;
+        u64 a_lo = cp64 & ~63ULL, a_hi = (cp64 + (u64)len + 63ULL) & ~63ULL;
+        u32 n = (u32)(a_hi - a_lo), lead = (u32)(cp64 - a_lo);
         if (a_hi > cp_lim || n == 0u || n > dmm_cap || !dmm_buf || !dmm_phys) return 0;
-        /* HARD INVARIANT: dir == 0 ALWAYS (100% RO!) */
         if (fn_xfer(0u /* STRICTLY RO! */, a_lo, dmm_phys, n) != 0u) return 0;
         crec_copy(dst, dmm_buf + lead, len);
         return 1;
     }
-
     if (pd->bank == CREC_BANK_LINUX_DRAM) {
         if (phys < CREC_RAM_LO || phys + (u64)len > CREC_RAM_HI || devmem_fd < 0) return 0;
-        u64 p_lo   = phys & ~0xFFFULL;
-        u64 lead   = phys - p_lo;
+        u64 p_lo = phys & ~0xFFFULL, lead = phys - p_lo;
         u64 maplen = (lead + (u64)len + 0xFFFULL) & ~0xFFFULL;
         i64 m = crec_sc(CREC_NR_MMAP, 0L, (long)maplen, CREC_PROT_READ, CREC_MAP_SHARED,
                         (long)devmem_fd, (long)p_lo);
@@ -1026,131 +1169,72 @@ static int crec_dmm_read_chunk_ro(xfer_t fn_xfer, u64 dmm_phys, const u8 *dmm_bu
 
 __attribute__((noinline))
 static int crec_grab_liveview_ro(volatile struct crec_data *d, crec_scratch_t *sc,
-                                 u32 *out_w, u32 *out_h) {
-    if (!sc || !out_w || !out_h) return 0;
-    u64 sc_base = crec_ensure_libsencore(d);
-    if (sc_base < 0x10000ULL) return 0;
-    if (!crec_prologue_ok(sc_base, LIBSC_ALLOC, G_SC_ALLOC, 4u) ||
-        !crec_prologue_ok(sc_base, LIBSC_FREE,  G_SC_FREE,  4u) ||
-        !crec_prologue_ok(sc_base, LIBSC_XFER,  G_SC_XFER,  4u)) {
+                                 struct crec_dma_ctx *c, u32 *out_w, u32 *out_h) {
+    if (!sc || !c || !out_w || !out_h || !crec_dma_ensure(d, c)) return 0;
+    xfer_t fn_xfer = c->fn_xfer;
+    int got_desc = 0;
+    crec_prc_desc_t desc;
+    crec_zero(&desc, (u32)sizeof(desc));
+    if (fn_xfer(0u /* STRICTLY RO! */, CREC_CP_PRC_ADAM_BASE, c->dmm_phys, CREC_CP_PRC_ADAM_LEN) == 0u) {
+        const u8 *raw = c->dmm_buf + CREC_CP_PRC_ADAM_OFF;
+        u32 widx = crec_le32(raw + CREC_PRC_ADAM_WIDX_OFF);
+        if (widx < 4u) {
+            u32 latest = (widx + 3u) & 3u;
+            const u8 *slot = raw + CREC_PRC_ADAM_RING_OFF + latest * CREC_PRC_SLOT_BYTES;
+            if (crec_parse_prc_slot_l0_first(slot, c->dmm_sz, &desc)) got_desc = 1;
+        }
+    }
+    if (!got_desc && fn_xfer(0u /* STRICTLY RO! */, CREC_CP_PRC_LC_BASE, c->dmm_phys, CREC_CP_PRC_LC_LEN) == 0u) {
+        const u8 *slot = c->dmm_buf + CREC_CP_PRC_LC_OFF;
+        if (crec_parse_prc_slot_l0_first(slot, c->dmm_sz, &desc)) got_desc = 1;
+    }
+    if (!got_desc || desc.row_stride == 0u || desc.row_stride + 128u > c->dmm_sz) {
+        crec_dma_release(c);
         return 0;
     }
-    alloc_t fn_alloc = (alloc_t)(sc_base + LIBSC_ALLOC);
-    free_t  fn_free  = (free_t )(sc_base + LIBSC_FREE);
-    xfer_t  fn_xfer  = (xfer_t )(sc_base + LIBSC_XFER);
-
-    static const char s_devmem[] = "/dev/mem";
-    i64 devmem_fd = crec_sc(CREC_NR_OPENAT, CREC_AT_FDCWD, (long)s_devmem, CREC_O_RDONLY | CREC_O_SYNC, 0L, 0L, 0L);
-    if (devmem_fd < 0) return 0;
-
-    int yield_held = scope_dmm_yield_acquire(H.base);
-
-    u32 try_sizes[2] = { CREC_DMM_FAST_SIZE, CREC_DMM_SAFE_SIZE };
-    u32 dmm_sz = 0u, hdl = 0u;
-    u64 dmm_phys = 0ULL, map_base = 0ULL, map_len = 0ULL;
-    const u8 *dmm_buf = (const u8 *)0;
-
-    for (u32 k = 0u; k < 2u; k++) {
-        u32 req_sz = try_sizes[k];
-        u32 thdl = 0u;
-        u64 phys = fn_alloc(req_sz, &thdl);
-        if (!phys || thdl == 0u || (phys & 0x3FULL) != 0ULL ||
-            phys < CREC_RAM_LO || phys + (u64)req_sz > CREC_RAM_HI) {
-            if (phys && thdl != 0u) (void)fn_free(thdl);
-            continue;
+    u32 dst_w = 640u, dst_h = 360u;
+    crec_choose_output_dims(&desc, &dst_w, &dst_h);
+    u32 cw = dst_w >> 1u;
+    u32 strip_cap = (c->dmm_sz - 128u < CREC_IO_CHUNK_BYTES) ? (c->dmm_sz - 128u) : CREC_IO_CHUNK_BYTES;
+    u32 rows_per_dma = strip_cap / desc.row_stride;
+    if (rows_per_dma == 0u) rows_per_dma = 1u;
+    int ok = 1;
+    u32 dst_y = 0u;
+    for (u32 cy0 = 0u; cy0 < desc.valid_h && dst_y < dst_h && ok; cy0 += rows_per_dma) {
+        u32 n_rows = desc.valid_h - cy0;
+        if (n_rows > rows_per_dma) n_rows = rows_per_dma;
+        u32 sy_next = (dst_y * desc.valid_h) / dst_h;
+        if (sy_next >= cy0 + n_rows) continue;
+        u32 chunk_bytes = n_rows * desc.row_stride;
+        u64 rel_off = (u64)cy0 * (u64)desc.row_stride;
+        if (!crec_dmm_read_chunk_ro(fn_xfer, c->dmm_phys, c->dmm_buf, c->dmm_sz,
+                                    c->devmem_fd, &desc, rel_off, sc->io_buf, chunk_bytes)) {
+            d->dma_errors++;
+            ok = 0;
+            break;
         }
-        u64 lead = phys & 0xFFFULL;
-        u64 mlen = (lead + (u64)req_sz + 0xFFFULL) & ~0xFFFULL;
-        i64 m = crec_sc(CREC_NR_MMAP, 0L, (long)mlen, CREC_PROT_READ, CREC_MAP_SHARED,
-                        (long)devmem_fd, (long)(phys - lead));
-        if ((m & 0xFFFL) != 0L || (u64)m >= 0xFFFFFFFFFFFFF000ULL) {
-            (void)fn_free(thdl);
-            continue;
-        }
-        dmm_sz   = req_sz;
-        hdl      = thdl;
-        dmm_phys = phys;
-        map_base = (u64)m;
-        map_len  = mlen;
-        dmm_buf  = (const u8 *)(map_base + lead);
-        break;
-    }
-
-    int ok = 0;
-    if (dmm_buf && dmm_phys) {
-        int got_desc = 0;
-        crec_prc_desc_t desc;
-        crec_zero(&desc, (u32)sizeof(desc));
-
-        /* Read ADAM PRC ring descriptor strictly RO (dir == 0); prefers L0 640px, falls back to L1 320px */
-        if (fn_xfer(0u /* STRICTLY RO! */, CREC_CP_PRC_ADAM_BASE, dmm_phys, CREC_CP_PRC_ADAM_LEN) == 0u) {
-            const u8 *raw = dmm_buf + CREC_CP_PRC_ADAM_OFF;
-            u32 widx = crec_le32(raw + CREC_PRC_ADAM_WIDX_OFF);
-            if (widx < 4u) {
-                u32 latest = (widx + 3u) & 3u;
-                const u8 *slot = raw + CREC_PRC_ADAM_RING_OFF + latest * CREC_PRC_SLOT_BYTES;
-                if (crec_parse_prc_slot_l0_first(slot, dmm_sz, &desc)) got_desc = 1;
-            }
-        }
-        if (!got_desc && fn_xfer(0u /* STRICTLY RO! */, CREC_CP_PRC_LC_BASE, dmm_phys, CREC_CP_PRC_LC_LEN) == 0u) {
-            const u8 *slot = dmm_buf + CREC_CP_PRC_LC_OFF;
-            if (crec_parse_prc_slot_l0_first(slot, dmm_sz, &desc)) got_desc = 1;
-        }
-
-        if (got_desc && desc.row_stride > 0u && desc.row_stride + 128u <= dmm_sz) {
-            u32 dst_w = 640u, dst_h = 360u;
-            crec_choose_output_dims(&desc, &dst_w, &dst_h);
-            u32 cw = dst_w >> 1u;
-            u32 strip_cap = (dmm_sz - 128u < CREC_IO_CHUNK_BYTES) ? (dmm_sz - 128u) : CREC_IO_CHUNK_BYTES;
-            u32 rows_per_dma = strip_cap / desc.row_stride;
-            if (rows_per_dma == 0u) rows_per_dma = 1u;
-            ok = 1;
-            u32 dst_y = 0u;
-            for (u32 cy0 = 0u; cy0 < desc.valid_h && dst_y < dst_h && ok; cy0 += rows_per_dma) {
-                u32 n_rows = desc.valid_h - cy0;
-                if (n_rows > rows_per_dma) n_rows = rows_per_dma;
-                u32 sy_next = (dst_y * desc.valid_h) / dst_h;
-                if (sy_next >= cy0 + n_rows) continue;
-
-                u32 chunk_bytes = n_rows * desc.row_stride;
-                u64 rel_off = (u64)cy0 * (u64)desc.row_stride;
-                if (!crec_dmm_read_chunk_ro(fn_xfer, dmm_phys, dmm_buf, dmm_sz,
-                                            (int)devmem_fd, &desc, rel_off, sc->io_buf, chunk_bytes)) {
-                    d->dma_errors++;
-                    ok = 0;
-                    break;
-                }
-                while (dst_y < dst_h) {
-                    u32 sy = (dst_y * desc.valid_h) / dst_h;
-                    if (sy >= desc.valid_h) sy = desc.valid_h - 1u;
-                    if (sy >= cy0 + n_rows) break;
-                    const u8 *row = sc->io_buf + (sy - cy0) * desc.row_stride;
-                    u32 emit_c = ((dst_y & 1u) == 0u) ? 1u : 0u;
-                    u32 ci = (dst_y >> 1u) * cw;
-                    /* Dispatches into Cortex-A53 integer NEON vld4_u8 fast path in cache_rec_neon.o! */
-                    crec_uyvy_row_to_420(row, desc.valid_w, dst_w,
-                                         sc->lv_y + dst_y * dst_w,
-                                         emit_c ? (sc->lv_cb + ci) : (crec_u8 *)0,
-                                         emit_c ? (sc->lv_cr + ci) : (crec_u8 *)0,
-                                         emit_c);
-                    dst_y++;
-                }
-            }
-            if (ok && dst_y == dst_h) {
-                *out_w = dst_w;
-                *out_h = dst_h;
-                d->dma_reads++;
-            } else {
-                ok = 0;
-            }
+        while (dst_y < dst_h) {
+            u32 sy = (dst_y * desc.valid_h) / dst_h;
+            if (sy >= desc.valid_h) sy = desc.valid_h - 1u;
+            if (sy >= cy0 + n_rows) break;
+            const u8 *row = sc->io_buf + (sy - cy0) * desc.row_stride;
+            u32 emit_c = ((dst_y & 1u) == 0u) ? 1u : 0u;
+            u32 ci = (dst_y >> 1u) * cw;
+            crec_uyvy_row_to_420(row, desc.valid_w, dst_w,
+                                 sc->lv_y + dst_y * dst_w,
+                                 emit_c ? (sc->lv_cb + ci) : (crec_u8 *)0,
+                                 emit_c ? (sc->lv_cr + ci) : (crec_u8 *)0,
+                                 emit_c);
+            dst_y++;
         }
     }
-
-    if (map_base) (void)crec_sc(CREC_NR_MUNMAP, (long)map_base, (long)map_len, 0L, 0L, 0L, 0L);
-    if (dmm_phys && hdl) (void)fn_free(hdl);
-    if (yield_held) scope_dmm_yield_release(H.base);
-    (void)crec_sc(CREC_NR_CLOSE, (long)devmem_fd, 0L, 0L, 0L, 0L, 0L);
-    return ok;
+    if (ok && dst_y == dst_h) {
+        *out_w = dst_w; *out_h = dst_h;
+        d->dma_reads++;
+        return 1;
+    }
+    crec_dma_release(c);
+    return 0;
 }
 
 /* =========================================================================
@@ -1274,22 +1358,164 @@ static int crec_flush_snapshot_mov(volatile struct crec_data *d, crec_scratch_t 
     return 1;
 }
 
-static int crec_read_rec_key_held(volatile struct crec_data *d) {
+static int crec_get_infra_tables(volatile struct crec_data *d, u64 *cfg, u32 *n_keys, u64 *cache) {
     u64 lb = crec_ensure_libobj(d);
     if (lb < 0x10000ULL) return 0;
     if (!crec_prologue_ok(lb, LIBOBJ_INFRA_GETINST,  G_INFRA_GETINST,  8u) ||
         !crec_prologue_ok(lb, LIBOBJ_INFRA_FINDIDX,  G_INFRA_FINDIDX,  8u) ||
-        !crec_prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) {
-        return 0;
-    }
+        !crec_prologue_ok(lb, LIBOBJ_INFRA_GETCACHE, G_INFRA_GETCACHE, 8u)) return 0;
     u64 inst = *(const volatile u64 *)(lb + LIBOBJ_INFRA_INST_PTR);
     if (inst < 0x10000ULL) return 0;
-    u64 cfg_tbl   = *(const volatile u64 *)(inst + 0x20ULL);
-    u32 n_keys    = *(const volatile u32 *)(inst + 0x2CULL);
-    u64 cache_tbl = *(const volatile u64 *)(inst + 0x38ULL);
-    return (crec_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, CREC_PHY_KEY_REC) ||
-            crec_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, CREC_PHY_KEY_VG_REC) ||
-            crec_infra_key_held_ro(cfg_tbl, n_keys, cache_tbl, CREC_PHY_KEY_REC_TRIG)) ? 1 : 0;
+    *cfg = *(const volatile u64 *)(inst + 0x20ULL);
+    *n_keys = *(const volatile u32 *)(inst + 0x2CULL);
+    *cache = *(const volatile u64 *)(inst + 0x38ULL);
+    return 1;
+}
+
+static int crec_read_rec_key_held(volatile struct crec_data *d) {
+    u64 cfg = 0ULL, cache = 0ULL; u32 n_keys = 0u;
+    if (!crec_get_infra_tables(d, &cfg, &n_keys, &cache)) return 0;
+    return (crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_REC) ||
+            crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_VG_REC) ||
+            crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_REC_TRIG)) ? 1 : 0;
+}
+
+/* Native on-camera Pre-Rec Clip Review Player (plays newest DCIM/103PREC/PREC_####.MOV or live RAM ring!) */
+__attribute__((noinline))
+static void crec_run_review_player(volatile struct crec_data *d, crec_scratch_t *sc) {
+    if (!sc) return;
+    struct crec_sd_file rf;
+    rf.fh = (void *)0; rf.fd = -1; rf.is_fsys = 0u; rf.is_open = 0u;
+    u32 total = 0u, from_sd = 0u, seq = 0u;
+
+    /* Source A: Newest saved PREC_####.MOV on SD card */
+    const char *dcim = crec_find_dcim_root(d);
+    if (dcim) {
+        static const char s_sub[] = "103PREC";
+        crec_join_path((char *)d->prec_dir_buf, (u32)sizeof(d->prec_dir_buf), dcim, s_sub);
+        u32 max_seq = crec_scan_max_prec_seq(d, sc, (const char *)d->prec_dir_buf);
+        if (max_seq > 0u) {
+            char nm[16], full[96];
+            static const char e_mov[3] = { 'M','O','V' };
+            crec_format_prec_name(nm, max_seq, e_mov);
+            crec_join_path(full, (u32)sizeof(full), (const char *)d->prec_dir_buf, nm);
+            if (crec_sd_open_rd(d, full, &rf)) {
+                u8 hdr28[28];
+                if (crec_sd_read_some(d, &rf, hdr28, 28u) == 28u &&
+                    hdr28[4] == 'f' && hdr28[5] == 't' && hdr28[24] == 'm' && hdr28[25] == 'd') {
+                    u32 mdat_sz = crec_get_be32(hdr28 + 20u);
+                    u32 moov_off = 20u + mdat_sz;
+                    if (mdat_sz > 28u && crec_sd_seek_abs(d, &rf, moov_off)) {
+                        u32 mlen = crec_sd_read_some(d, &rf, sc->moov_buf, CREC_MOOV_BUF_CAP);
+                        u32 mw = 0u, mh = 0u;
+                        u32 nf = crec_mov_parse_video_index(sc->moov_buf, mlen,
+                                                            sc->rev_v_offs, sc->rev_v_sizes,
+                                                            CREC_RING_SLOTS, &mw, &mh);
+                        if (nf > 0u) { total = nf; from_sd = 1u; seq = max_seq; }
+                    }
+                }
+                if (!from_sd) crec_sd_close(d, &rf);
+            }
+        }
+    }
+
+    /* Source B: Live rolling RAM pre-roll ring if no saved .MOV yet */
+    if (total == 0u && sc->ring_count > 0u) {
+        crec_smpte_tc_t dummy_tc = { 1u, 0u, 0u, 0u };
+        u32 sn = crec_ring_snapshot(sc, sc->ring_count, &dummy_tc, 0u);
+        if (sn > 0u) { total = sn; from_sd = 0u; seq = 0u; }
+    }
+    if (total == 0u) {
+        static const char s_noclip[] = "PRE-REC * NO SAVED CLIP YET";
+        crec_emit_toast(d, s_noclip, UX_PRIO_INFO, UX_ACCENT_SLATE, 2400u);
+        return;
+    }
+
+    /* Wait up to 8 s for user to exit Menu to LiveView before taking over LCD OffBitmap */
+    u64 w0 = crec_mono_ms();
+    while (!crec_should_buffer_live(crec_read_sysmode(), crec_read_top_sid())) {
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
+            crec_read_sysmode() == 4u || crec_is_rec_busy(crec_read_rec_status()) ||
+            (crec_mono_ms() - w0) > 8000ULL) {
+            crec_sd_close(d, &rf);
+            return;
+        }
+        crec_sleep_ms(25u);
+    }
+
+    sc->rev_seq = seq; sc->rev_from_sd = from_sd; sc->rev_total = total;
+    sc->rev_frame = 0u; sc->rev_paused = 0u;
+    (void)crec_ops_attach(d);
+    d->phase = CREC_PHASE_REVIEW; d->peer.phase = CREC_PHASE_REVIEW;
+    d->review_clips_played++;
+
+    u32 fi = 0u, paused = 0u, need_dec = 1u;
+    u32 prev_l = 0u, prev_r = 0u, prev_ok = 0u;
+    u64 t_enter = crec_mono_ms();
+    for (;;) {
+        u64 t0 = crec_mono_ms();
+        if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
+        u32 sm = crec_read_sysmode(), sid = crec_read_top_sid();
+        if (!crec_should_buffer_live(sm, sid) || crec_is_rec_busy(crec_read_rec_status())) break;
+
+        /* RO InfraInput controls (350 ms arming grace so menu-exit S1/MENU press never cancels!) */
+        u64 cfg = 0ULL, cache = 0ULL; u32 n_keys = 0u;
+        if (crec_get_infra_tables(d, &cfg, &n_keys, &cache)) {
+            if ((t0 - t_enter) >= 350ULL) {
+                if (crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_DELETE) ||
+                    crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_C2) ||
+                    crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_MENU) ||
+                    crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_PLAY) ||
+                    crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_S1) ||
+                    crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_REC)) {
+                    break;
+                }
+            }
+            u32 kl = (u32)crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_LEFT);
+            u32 kr = (u32)crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_RIGHT);
+            u32 ko = (u32)crec_infra_key_held_ro(cfg, n_keys, cache, CREC_PHY_KEY_ENTER);
+            if (ko && !prev_ok) { paused ^= 1u; sc->rev_paused = paused; need_dec = 1u; }
+            if (kl && !prev_l) { fi = (fi >= 12u) ? (fi - 12u) : 0u; need_dec = 1u; }
+            if (kr && !prev_r) { fi = (fi + 12u < total) ? (fi + 12u) : (total - 1u); need_dec = 1u; }
+            prev_l = kl; prev_r = kr; prev_ok = ko;
+        }
+
+        if (need_dec) {
+            const u8 *jptr = (const u8 *)0; u32 jlen = 0u;
+            if (from_sd) {
+                u32 vof = sc->rev_v_offs[fi], vsz = sc->rev_v_sizes[fi];
+                if (vsz <= CREC_FRAME_MAX_BYTES && crec_sd_seek_abs(d, &rf, vof) &&
+                    crec_sd_read_some(d, &rf, sc->rev_jpg, vsz) == vsz) {
+                    jptr = sc->rev_jpg; jlen = vsz;
+                }
+            } else {
+                u32 si = sc->snap_order[fi];
+                jptr = sc->video_ring[si]; jlen = sc->meta[si].jpeg_len;
+            }
+            if (jptr && jlen >= 64u) {
+                u32 back = (__atomic_load_n(&sc->rev_fb_idx, __ATOMIC_ACQUIRE) ^ 1u) & 1u;
+                u32 ow = 0u, oh = 0u;
+                if (crec_decode_mjpeg_to_rgba4444(jptr, jlen, sc->rev_fb[back], CREC_REV_FB_PX, &ow, &oh)) {
+                    sc->rev_w = ow; sc->rev_h = oh; sc->rev_frame = fi; sc->rev_paused = paused;
+                    __atomic_store_n(&sc->rev_fb_idx, back, __ATOMIC_RELEASE);
+                    __atomic_fetch_add(&d->review_frame_seq, 1u, __ATOMIC_ACQ_REL);
+                    crec_request_appfw_redraw(d);
+                }
+            }
+            need_dec = 0u;
+        }
+
+        if (!paused) {
+            fi = (fi + 1u < total) ? (fi + 1u) : 0u;
+            need_dec = 1u;
+        }
+        u64 el = crec_mono_ms() - t0;
+        crec_sleep_ms((el < 41ULL) ? (u32)(41ULL - el) : 4u);
+    }
+
+    crec_sd_close(d, &rf);
+    if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    crec_request_appfw_redraw(d);
 }
 
 /* =========================================================================
@@ -1306,18 +1532,21 @@ void *crec_worker_main(void *arg) {
 
     u32 pace_idx = 0u;
     u32 pill_div = 0u;
+    struct crec_dma_ctx dma;
+    crec_dma_init(&dma);
 
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
 
         u32 mode       = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
         u32 do_save    = __atomic_exchange_n(&d->save_now_req, 0u, __ATOMIC_ACQ_REL);
-        u32 do_test    = __atomic_exchange_n(&d->selftest_req, 0u, __ATOMIC_ACQ_REL);
+        u32 do_rev     = __atomic_exchange_n(&d->review_req,   0u, __ATOMIC_ACQ_REL);
         u32 target_f   = crec_target_frames_for_mode(mode);
         d->peer.mode        = mode;
         d->peer.ring_target = target_f;
 
-        if (!crec_mode_is_armed(mode) && !do_save && !do_test) {
+        if (!crec_mode_is_armed(mode) && !do_save && !do_rev) {
+            crec_dma_release(&dma);
             crec_free_scratch(d);
             d->phase             = CREC_PHASE_IDLE;
             d->peer.phase        = CREC_PHASE_IDLE;
@@ -1343,41 +1572,26 @@ void *crec_worker_main(void *arg) {
         d->last_sm = sm;
         d->ticks++;
 
-        /* Row 5: Deterministic Self-Test Clip (72 frames = 3.0 s @ 24 fps, 640x360 SMPTE + 1 kHz stereo + tmcd) */
-        if (do_test) {
-            crec_ring_reset(sc);
-            u32 ph = 0u;
-            crec_i16 *pcm_tmp = (crec_i16 *)(void *)sc->io_buf;
-            for (u32 fi = 0u; fi < CREC_FRAMES_3S; fi++) {
-                if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
-                crec_synth_smpte_bars_420(sc->lv_y, sc->lv_cb, sc->lv_cr, 640u, 360u, fi);
-                crec_synth_1khz_stereo(pcm_tmp, CREC_AUDIO_SPF_24P, &ph);
-                (void)crec_ring_push_frame(sc, sc->lv_y, sc->lv_cb, sc->lv_cr,
-                                           640u, 360u, CREC_JPEG_QUALITY_STD,
-                                           pcm_tmp, CREC_AUDIO_SPF_24P, 1u, t0 + (u64)fi * 42ULL);
-                d->frames_encoded++;
-            }
-            crec_smpte_tc_t test_end_tc = { 1u, 0u, 3u, 0u }; /* Rewinds 72 frames -> exact 01:00:00:00! */
-            if (crec_ring_snapshot(sc, CREC_FRAMES_3S, &test_end_tc, 0u) > 0u) {
-                (void)crec_flush_snapshot_mov(d, sc, 0);
-            }
-            crec_ring_reset(sc);
-            d->ring_count      = 0u;
-            d->peer.ring_count = 0u;
+        /* Row 5: Native In-Camera Clip Review Player (newest DCIM/103PREC/PREC_####.MOV or RAM buffer!) */
+        if (do_rev) {
+            crec_dma_release(&dma);
+            crec_run_review_player(d, sc);
             __atomic_store_n(&d->display_row, mode, __ATOMIC_RELEASE);
             if (!crec_mode_is_armed(mode)) {
                 crec_free_scratch(d);
+                d->phase = CREC_PHASE_IDLE; d->peer.phase = CREC_PHASE_IDLE;
                 crec_natv_clear(H.base);
                 crec_request_appfw_redraw(d);
                 break;
             }
-            d->phase      = CREC_PHASE_ROLLING;
-            d->peer.phase = CREC_PHASE_ROLLING;
+            d->phase = CREC_PHASE_ROLLING; d->peer.phase = CREC_PHASE_ROLLING;
+            crec_request_appfw_redraw(d);
             continue;
         }
 
         /* Row 4: Save Pre-Roll Now (instant manual dump of live rolling buffer!) */
         if (do_save) {
+            crec_dma_release(&dma);
             if (sc->ring_count == 0u) {
                 d->err = CREC_ERR_EMPTY_RING;
                 static const char s_empty[] = "PRE-REC * NO BUFFER YET";
@@ -1417,6 +1631,7 @@ void *crec_worker_main(void *arg) {
 
         /* Movie REC rising edge: lock in snapshot and yield DMA + SD to Sony 4K REC! */
         if (rec_now && d->prev_rec_active == 0u && !d->pending_rec_flush) {
+            crec_dma_release(&dma);
             int have_snap = 0;
             if (d->key_snap_armed && sc->snap_count > 0u && (t0 - d->key_snap_ts_ms) <= 1500ULL) {
                 have_snap = 1;
@@ -1444,6 +1659,7 @@ void *crec_worker_main(void *arg) {
 
         /* Yield 100% DMA & SD bandwidth while Sony's primary Movie REC is active/closing */
         if (d->pending_rec_flush) {
+            crec_dma_release(&dma);
             if (crec_is_rec_busy(rst)) {
                 d->phase      = CREC_PHASE_REC_YIELD;
                 d->peer.phase = CREC_PHASE_REC_YIELD;
@@ -1463,25 +1679,25 @@ void *crec_worker_main(void *arg) {
         }
 
         if (crec_is_rec_busy(rst)) {
+            crec_dma_release(&dma);
             d->phase      = CREC_PHASE_REC_YIELD;
             d->peer.phase = CREC_PHASE_REC_YIELD;
             crec_sleep_ms(40u);
             continue;
         }
 
-        /* Active rolling capture strictly in Stills/Movie LiveView (pause cleanly in Menus/Playback!) */
+        /* Active rolling capture strictly in Stills/Movie LiveView (releases DMA immediately in Menus/Playback!) */
         if (crec_should_buffer_live(sm, top_sid)) {
             d->phase      = CREC_PHASE_ROLLING;
             d->peer.phase = CREC_PHASE_ROLLING;
 
-            u32 aud_live = crec_poll_btab_audio_ro(sc);
-            if (aud_live) {
-                d->audio_live      = 1u;
-                d->peer.audio_live = 1u;
-            }
-
             u32 lv_w = 0u, lv_h = 0u;
-            if (crec_grab_liveview_ro(d, sc, &lv_w, &lv_h)) {
+            if (crec_grab_liveview_ro(d, sc, &dma, &lv_w, &lv_h)) {
+                u32 aud_live = crec_poll_btab_audio_ro(sc, &dma);
+                if (aud_live) {
+                    d->audio_live      = 1u;
+                    d->peer.audio_live = 1u;
+                }
                 if (crec_ring_push_frame(sc, sc->lv_y, sc->lv_cb, sc->lv_cr,
                                          lv_w, lv_h, CREC_JPEG_QUALITY_STD,
                                          (const crec_i16 *)0, CREC_AUDIO_SPF_24P, 0u, t0) > 0u) {
@@ -1501,6 +1717,7 @@ void *crec_worker_main(void *arg) {
                 crec_request_appfw_redraw(d);
             }
         } else {
+            crec_dma_release(&dma);
             d->phase      = CREC_PHASE_IDLE;
             d->peer.phase = CREC_PHASE_IDLE;
         }
@@ -1514,6 +1731,7 @@ void *crec_worker_main(void *arg) {
         crec_sleep_ms(sleep_ms);
     }
 
+    crec_dma_release(&dma);
     crec_free_scratch(d);
     if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u ||
         !crec_mode_is_armed(__atomic_load_n(&d->mode, __ATOMIC_ACQUIRE))) {
@@ -1699,13 +1917,13 @@ u32 crec_commit(u32 alias) {
         crec_emit_toast(d, s_off, UX_PRIO_ACTION, UX_ACCENT_SLATE, 1800u);
     } else if (idx == CREC_ROW_SAVE_NOW) {
         __atomic_store_n(&d->save_now_req, 1u, __ATOMIC_RELEASE);
-    } else if (idx == CREC_ROW_SELFTEST) {
+    } else if (idx == CREC_ROW_REVIEW) {
+        __atomic_store_n(&d->review_req, 1u, __ATOMIC_RELEASE);
         __atomic_store_n(&d->selftest_req, 1u, __ATOMIC_RELEASE);
-        d->phase      = CREC_PHASE_FLUSHING;
-        d->peer.phase = CREC_PHASE_FLUSHING;
         (void)crec_ops_attach_safe(d);
         crec_natv_clear(crec_appfw_base());
-        crec_redraw_safe(d);
+        static const char s_rev[] = "PRE-REC REVIEW * EXIT MENU TO WATCH";
+        crec_emit_toast(d, s_rev, UX_PRIO_ACTION, UX_ACCENT_TEAL, CREC_TOAST_MS);
     } else {
         __atomic_store_n(&d->mode, idx, __ATOMIC_RELEASE);
         d->peer.mode        = idx;

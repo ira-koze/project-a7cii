@@ -512,6 +512,28 @@ static void test_ring_audio_and_mov(const char *dump_mov_path) {
     CHK(st_mov != NULL, "Self-Test 640x360 MOV assembly");
     if (st_mov) {
         verify_mov_binary(st_mov, st_len, CREC_FRAMES_3S, 640u, 360u, 0u, 24u * 3600u);
+        /* Wave 52E: Verify in-camera MOV moov index parser + Baseline MJPEG->RGBA4444 review decoder & HUD! */
+        crec_u32 mdat_sz = crec_get_be32(st_mov + 20u);
+        crec_u32 moov_off = 20u + mdat_sz;
+        crec_u32 rv_offs[CREC_RING_SLOTS], rv_szs[CREC_RING_SLOTS], mw = 0u, mh = 0u;
+        crec_u32 rnf = crec_mov_parse_video_index(st_mov + moov_off, st_len - moov_off,
+                                                  rv_offs, rv_szs, CREC_RING_SLOTS, &mw, &mh);
+        CHK(rnf == CREC_FRAMES_3S && mw == 640u && mh == 360u, "MOV review moov parser extracts 72f 640x360");
+        crec_u32 dw = 0u, dh = 0u;
+        CHK(crec_decode_mjpeg_to_rgba4444(st_mov + rv_offs[0], rv_szs[0], sc->rev_fb[0], CREC_REV_FB_PX, &dw, &dh) == 1u,
+            "MJPEG review decoder decodes frame 0");
+        CHK(dw == 320u && dh == 180u, "640x360 decodes 2:1 to 320x180 RGBA4444");
+        /* Bar 0 (x=20) = White (high RGB), Bar 5 (x=220) = Red (high R, low G/B), Bar 7 (x=300) = Black */
+        crec_u16 p_wht = sc->rev_fb[0][40u * 320u + 20u];
+        crec_u16 p_red = sc->rev_fb[0][40u * 320u + 220u];
+        crec_u16 p_blk = sc->rev_fb[0][40u * 320u + 300u];
+        CHK(((p_wht >> 12u) & 0xFu) >= 13u && ((p_wht >> 8u) & 0xFu) >= 13u && ((p_wht >> 4u) & 0xFu) >= 13u, "Decoded White bar");
+        CHK(((p_red >> 12u) & 0xFu) >= 12u && ((p_red >> 8u) & 0xFu) <= 3u, "Decoded Red bar");
+        CHK(((p_blk >> 12u) & 0xFu) <= 2u && ((p_blk >> 8u) & 0xFu) <= 2u, "Decoded Black bar");
+        static crec_u16 rev_lcd[640u * 480u];
+        CHK(crec_draw_review_overlay_offbitmap(rev_lcd, 640u, 480u, 640u, 1u,
+                                               sc->rev_fb[0], dw, dh, 7u, 1u, 12u, rnf, 0u) == 1u,
+            "Review player overlay renders cleanly on 640x480 LCD");
         if (dump_mov_path) {
             FILE *fp = fopen(dump_mov_path, "wb");
             CHK(fp != NULL, "open --dump-mov output path");
@@ -530,11 +552,12 @@ static void test_ring_audio_and_mov(const char *dump_mov_path) {
  * Test 3: REC Fusion, TC Decode, PRC L0/L1, ScreenMgr, Fsys & Callbacks
  * ========================================================================= */
 static void test_platform_and_callbacks(void) {
-    /* REC fusion */
+    /* Ver. 2.01 REC fusion (procam 3/4 & master 4 are Movie STANDBY, NOT REC!) */
     CHK(crec_fuse_rec_status3(0u, 0u, 0u) == 0u && !crec_is_rec_active(0u) && !crec_is_rec_busy(0u), "REC idle");
+    CHK(crec_fuse_rec_status3(0u, 3u, 0u) == 0u && crec_fuse_rec_status3(4u, 4u, 3u) == 0u, "Movie Standby procam 3/4 & master 4 == 0");
     CHK(crec_fuse_rec_status3(0u, 1u, 0u) == 1u && crec_is_rec_active(1u) && crec_is_rec_busy(1u), "REC starting");
-    CHK(crec_fuse_rec_status3(0u, 0u, 3u) == 3u && crec_is_rec_active(3u) && crec_is_rec_busy(3u), "REC active");
-    CHK(crec_fuse_rec_status3(4u, 0u, 0u) == 4u && !crec_is_rec_active(4u) && crec_is_rec_busy(4u), "REC closing busy");
+    CHK(crec_fuse_rec_status3(0u, 2u, 0u) == 2u && crec_is_rec_active(2u) && crec_is_rec_busy(2u), "REC active");
+    CHK(crec_fuse_rec_status3(3u, 3u, 0u) == 3u && !crec_is_rec_active(3u) && crec_is_rec_busy(3u), "master==3 closing busy");
 
     /* Sony TC decode (direct, BCD, raw bytes, zero fallback) */
     crec_smpte_tc_t tc;
@@ -671,7 +694,7 @@ static void test_platform_and_callbacks(void) {
 
     /* Row 4 Save Now & Row 5 Self-Test flags stay 100% intact! */
     CHK(crec_commit(CREC_ALIASES[CREC_ROW_SAVE_NOW]) == 1u && g_crec_host_data.save_now_req == 1u, "Row 4 Save Now");
-    CHK(crec_commit(CREC_ALIASES[CREC_ROW_SELFTEST]) == 1u && g_crec_host_data.selftest_req == 1u, "Row 5 Self-Test");
+    CHK(crec_commit(CREC_ALIASES[CREC_ROW_REVIEW]) == 1u && g_crec_host_data.review_req == 1u, "Row 5 Review Last Pre-Rec");
     CHK(g_crec_host_natv_bus.pills[0].seq == 0u, "Row 5 Self-Test publishes NO bulky NATV corner pill");
 
     /* Simulate live scratch then invoke L38 crec_putback() -> verify mmap_live == 0 & ops detached! */

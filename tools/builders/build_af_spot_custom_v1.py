@@ -144,10 +144,22 @@ APPFW_GETTER_OSDW_VAL   = 0x0288FCC4  # PRM 0x2246 AF Frame OSD W (single-slot u
 APPFW_OSDW_VAL_OFF      = 0x07EF3990
 APPFW_GETTER_OSDH_VAL   = 0x0288FCEC  # PRM 0x2247 AF Frame OSD H (single-slot u32; 0x07EF39B8 is meta struct!)
 APPFW_OSDH_VAL_OFF      = 0x07EF39B0
+APPFW_GETTER_AF_LOCK    = 0x02860828  # NID_AF_LOCK_STATUS -> 0x07E65760 (0=standby, !=0=locked green!)
+APPFW_AF_LOCK_OFF       = 0x07E65760
+APPFW_SCRMGR_GETID      = 0x01E4BA34
+APPFW_SCRMGR_TOPID      = 0x01E4BD4C
 
 LIBOBJ_INST            = 0x0174F78
 LIBOBJ_MKTEXT          = 0x012459C
 LIBOBJ_IMPL            = 0x02EC9B8
+LIBOBJ_OPS_PTR         = 0x02EC900
+LIBOBJ_FBRM_PTR        = 0x02EBDE0
+LIBOBJ_GFXENG_PTR      = 0x02EC998
+LIBOBJ_GFXENG_INST     = 0x0173A50
+LIBOBJ_DRAIN_WGT       = 0x0173D6C
+LIBOBJ_IS_DIRTY        = 0x0159C28
+LIBOBJ_PRESWAP         = 0x0159D80
+LIBOBJ_GPERM_FINISH    = 0x01074C8
 
 LIBSC_ALLOC            = 0x0000EDA0
 LIBSC_FREE             = 0x0000EFA4
@@ -735,9 +747,21 @@ def build_pool_header(path: Path, label_slots):
         f"#define APPFW_OSDW_VAL_OFF      0x{APPFW_OSDW_VAL_OFF:x}UL",
         f"#define APPFW_GETTER_OSDH_VAL   0x{APPFW_GETTER_OSDH_VAL:x}UL",
         f"#define APPFW_OSDH_VAL_OFF      0x{APPFW_OSDH_VAL_OFF:x}UL",
+        f"#define APPFW_GETTER_AF_LOCK    0x{APPFW_GETTER_AF_LOCK:x}UL",
+        f"#define APPFW_AF_LOCK_OFF       0x{APPFW_AF_LOCK_OFF:x}UL",
+        f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
         f"#define LIBOBJ_INST             0x{LIBOBJ_INST:x}UL",
         f"#define LIBOBJ_MKTEXT           0x{LIBOBJ_MKTEXT:x}UL",
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
+        f"#define LIBOBJ_OPS_PTR          0x{LIBOBJ_OPS_PTR:x}UL",
+        f"#define LIBOBJ_FBRM_PTR         0x{LIBOBJ_FBRM_PTR:x}UL",
+        f"#define LIBOBJ_GFXENG_PTR       0x{LIBOBJ_GFXENG_PTR:x}UL",
+        f"#define LIBOBJ_GFXENG_INST      0x{LIBOBJ_GFXENG_INST:x}UL",
+        f"#define LIBOBJ_DRAIN_WGT        0x{LIBOBJ_DRAIN_WGT:x}UL",
+        f"#define LIBOBJ_IS_DIRTY         0x{LIBOBJ_IS_DIRTY:x}UL",
+        f"#define LIBOBJ_PRESWAP          0x{LIBOBJ_PRESWAP:x}UL",
+        f"#define LIBOBJ_GPERM_FINISH     0x{LIBOBJ_GPERM_FINISH:x}UL",
         f"#define LIBSC_ALLOC             0x{LIBSC_ALLOC:x}UL",
         f"#define LIBSC_FREE              0x{LIBSC_FREE:x}UL",
         f"#define LIBSC_CCACHE            0x{LIBSC_CCACHE:x}UL",
@@ -766,8 +790,14 @@ def build_pool_header(path: Path, label_slots):
         f"static const u32 G_ASPECT_B[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_ASPECT_B, 5))} }};",
         f"static const u32 G_OSDW_VAL[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_OSDW_VAL, 5))} }};",
         f"static const u32 G_OSDH_VAL[5]     = {{ {fmt_u32(appfw.words(APPFW_GETTER_OSDH_VAL, 5))} }};",
+        f"static const u32 G_AF_LOCK[5]      = {{ {fmt_u32(appfw.words(APPFW_GETTER_AF_LOCK, 5))} }};",
+        f"static const u32 G_SCRMGR[8]       = {{ {fmt_u32(appfw.words(APPFW_SCRMGR_GETID, 8))} }};",
+        f"static const u32 G_SCRMGR_TOP[8]   = {{ {fmt_u32(appfw.words(APPFW_SCRMGR_TOPID, 8))} }};",
         f"static const u32 G_INST[7]         = {{ {fmt_u32(libobj.words(LIBOBJ_INST, 7))} }};",
         f"static const u32 G_MKTEXT[8]       = {{ {fmt_u32(libobj.words(LIBOBJ_MKTEXT, 8))} }};",
+        f"static const u32 G_GFXENG_INST[4]  = {{ {fmt_u32(libobj.words(LIBOBJ_GFXENG_INST, 4))} }};",
+        f"static const u32 G_DRAIN_WGT[8]    = {{ {fmt_u32(libobj.words(LIBOBJ_DRAIN_WGT, 8))} }};",
+        f"static const u32 G_GPERM[4]        = {{ {fmt_u32(libobj.words(LIBOBJ_GPERM_FINISH, 4))} }};",
         f"static const u32 G_SC_ALLOC[4]     = {{ {fmt_u32(libsc.words(LIBSC_ALLOC, 4))} }};",
         f"static const u32 G_SC_FREE[4]      = {{ {fmt_u32(libsc.words(LIBSC_FREE, 4))} }};",
         f"static const u32 G_SC_CCACHE[4]    = {{ {fmt_u32(libsc.words(LIBSC_CCACHE, 4))} }};",
@@ -915,7 +945,7 @@ SECTIONS {
         e_shoff, = struct.unpack_from("<Q", eb, 40)
         e_shent, e_shnum, e_shstr = struct.unpack_from("<HHH", eb, 58)
         shstr_off, = struct.unpack_from("<Q", eb, e_shoff + e_shstr * e_shent + 24)
-        want = {"af_avail", "af_get", "af_set", "af_commit", "af_cond", "af_putback", "__rodata_start"}
+        want = {"af_avail", "af_get", "af_set", "af_commit", "af_cond", "af_putback", "af_hook_is_dirty", "af_hook_preswap", "__rodata_start"}
         syms = {}
         for i in range(e_shnum):
             sh = e_shoff + i * e_shent
@@ -939,9 +969,10 @@ SECTIONS {
         img = bytearray(code)
         img += b"\x00" * ((-len(img)) % 16)
         struct.pack_into(
-            "<8I", img, 0x18,
+            "<10I", img, 0x18,
             syms["af_avail"], syms["af_get"], syms["af_set"], syms["af_commit"],
             0, len(ALIASES), syms["af_cond"], syms["af_putback"],
+            syms["af_hook_is_dirty"], syms["af_hook_preswap"],
         )
         return bytes(img), len(code), syms
 

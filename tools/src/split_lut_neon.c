@@ -320,9 +320,11 @@ void split_render_frame_rgba4444(
         return;
     }
 
-    /* Enforce strict safe-zone clamp on half-res surface [21..215] -> full-res [42..431] */
-    u32 y0_480 = (active_y0_480 < SPLIT_SAFE_Y_MIN) ? SPLIT_SAFE_Y_MIN : active_y0_480;
-    u32 y1_480 = (active_y1_480 > SPLIT_SAFE_Y_MAX) ? SPLIT_SAFE_Y_MAX : active_y1_480;
+    /* Render full active video viewport [active_y0_480..active_y1_480] (0..479 for 3:2 Open Gate!).
+     * Step 2 composites UNDER Sony's HUD (`dst_hud OVER src_lut`) so top/bottom Sony icons stay crisp! */
+    u32 y0_480 = (active_y0_480 > 479u) ? 479u : active_y0_480;
+    u32 y1_480 = (active_y1_480 > 479u) ? 479u : active_y1_480;
+    if (y1_480 < y0_480) { y0_480 = 0u; y1_480 = 479u; }
     u32 hy0 = y0_480 >> 1u;
     u32 hy1 = y1_480 >> 1u;
     if (hy1 >= SPLIT_SURF_H) hy1 = SPLIT_SURF_H - 1u;
@@ -336,9 +338,9 @@ void split_render_frame_rgba4444(
     if (split_hy < hy0 + 6u) split_hy = hy0 + 6u;
     if (split_hy + 6u > hy1) split_hy = (hy1 > 6u) ? (hy1 - 6u) : hy0;
 
-    /* Map source PRC rows uniformly across active full-frame band [vy0..vy1] */
-    u32 full_y0 = (active_y0_480 == SPLIT_SAFE_Y_MIN && active_y1_480 == SPLIT_SAFE_Y_MAX) ? 0u : active_y0_480;
-    u32 full_h  = (full_y0 == 0u) ? 480u : (active_y1_480 - active_y0_480 + 1u);
+    /* Map source PRC rows uniformly across active full-frame band [y0_480..y1_480] */
+    u32 full_y0 = y0_480;
+    u32 full_h  = y1_480 - y0_480 + 1u;
     if (full_h < 2u) full_h = 2u;
 
     for (u32 hy = 0u; hy < SPLIT_SURF_H; hy++) {
@@ -619,12 +621,20 @@ void split_blit_surface_and_chrome_under_hud(
     u32 safe_y0 = 0u, safe_y1 = 0u;
     split_compute_safe_zone(bmp_h, &safe_y0, &safe_y1);
 
-    /* Scale active band into destination OffBitmap coordinates, strictly clamped to [safe_y0..safe_y1]! */
-    u32 dy_lo = (active_y0_480 * bmp_h) / 480u;
-    u32 dy_hi = (active_y1_480 * bmp_h) / 480u;
-    if (dy_lo < safe_y0) dy_lo = safe_y0;
-    if (dy_hi > safe_y1) dy_hi = safe_y1;
+    /* Scale active video viewport into destination OffBitmap coordinates (full 0..bmp_h-1 for 3:2 Open Gate!).
+     * Step 2 composites UNDER Sony's HUD (`dst_hud OVER src_lut`) so top/bottom HUD icons stay crisp ON TOP!
+     * Divider end-ticks & ORIG/<LUT> labels stay inside safe chrome band [ch_lo..ch_hi] so text never collides with HUD! */
+    u32 y0_c  = (active_y0_480 > 479u) ? 479u : active_y0_480;
+    u32 y1_c  = (active_y1_480 > 479u) ? 479u : active_y1_480;
+    u32 dy_lo = (y0_c * bmp_h) / 480u;
+    u32 dy_hi = (((y1_c + 1u) * bmp_h) / 480u);
+    dy_hi = (dy_hi > 0u) ? (dy_hi - 1u) : 0u;
+    if (dy_hi >= bmp_h) dy_hi = bmp_h - 1u;
     if (dy_lo > dy_hi) return;
+
+    u32 ch_lo = (dy_lo < safe_y0) ? safe_y0 : dy_lo;
+    u32 ch_hi = (dy_hi > safe_y1) ? safe_y1 : dy_hi;
+    if (ch_lo > ch_hi) { ch_lo = dy_lo; ch_hi = dy_hi; }
 
     /* Step 1: Blit razor-sharp 2 px wipe divider + tiny native end ticks + frameless drop-shadowed
      * `ORIG` / `<LUT>` ticks anchored directly on the divider line FIRST (0 bulky pill cards!),
@@ -635,8 +645,8 @@ void split_blit_surface_and_chrome_under_hud(
     if (split_x > bmp_w - 16u * sc) split_x = bmp_w - 16u * sc;
     u32 dy_span = (dy_hi > dy_lo) ? (dy_hi - dy_lo) : 1u;
     u32 split_y = dy_lo + (dy_span * wipe_pct + 50u) / 100u;
-    if (split_y < dy_lo + 12u * sc) split_y = dy_lo + 12u * sc;
-    if (split_y + 12u * sc > dy_hi) split_y = (dy_hi > 12u * sc) ? (dy_hi - 12u * sc) : dy_lo;
+    if (split_y < ch_lo + 12u * sc) split_y = ch_lo + 12u * sc;
+    if (split_y + 12u * sc > ch_hi) split_y = (ch_hi > 12u * sc) ? (ch_hi - 12u * sc) : ch_lo;
 
     /* Gold core (#F5A623 -> RGBA4444 0xFA2F), Cyan accent for Wipe Sweep (#38BDF8 -> 0x3BFF), Dark edge (0x111E) */
     u16 c_div  = (mode == SPLIT_MODE_WIPE_SWEEP) ? 0x3BFFu : 0xFA2Fu;
@@ -689,19 +699,19 @@ void split_blit_surface_and_chrome_under_hud(
         }
     } else {
         for (u32 y = dy_lo; y <= dy_hi; y++) {
-            if (split_x >= 2u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 2u, y, safe_y0, safe_y1, c_edge);
-            if (split_x >= 1u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 1u, y, safe_y0, safe_y1, c_div);
-            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x,      y, safe_y0, safe_y1, c_div);
-            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x + 1u, y, safe_y0, safe_y1, c_edge);
+            if (split_x >= 2u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 2u, y, dy_lo, dy_hi, c_edge);
+            if (split_x >= 1u) split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x - 1u, y, dy_lo, dy_hi, c_div);
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x,      y, dy_lo, dy_hi, c_div);
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x + 1u, y, dy_lo, dy_hi, c_edge);
         }
-        /* Crisp horizontal end-ticks at top & bottom ends of vertical divider */
+        /* Crisp horizontal end-ticks at top & bottom of safe chrome zone */
         for (u32 dt = 0u; dt <= tick_half * 2u; dt++) {
             u32 tx = (split_x + dt >= tick_half) ? (split_x + dt - tick_half) : 0u;
-            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, dy_lo, safe_y0, safe_y1, c_div);
-            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, dy_hi, safe_y0, safe_y1, c_div);
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, ch_lo, safe_y0, safe_y1, c_div);
+            split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, tx, ch_hi, safe_y0, safe_y1, c_div);
         }
         /* Subtle 3-tick center drag handle directly on the divider midpoint */
-        u32 mid_y = (dy_lo + dy_hi) >> 1u;
+        u32 mid_y = (ch_lo + ch_hi) >> 1u;
         for (int ky = -4; ky <= 4; ky += 4) {
             u32 gy = (u32)((i32)mid_y + ky * (i32)sc);
             for (u32 gx = 0u; gx < 3u * sc; gx++) {
@@ -711,8 +721,8 @@ void split_blit_surface_and_chrome_under_hud(
                 split_plot_under_hud(dst_virt, bmp_w, bmp_h, rowpx, fmt, split_x + 2u * sc + gx, gy, safe_y0, safe_y1, c_wht);
             }
         }
-        /* Tiny frameless `ORIG` (left) and `<LUT>`/`<XX>%` (right) ticks anchored on divider top end */
-        u32 ty = dy_lo + 4u * sc;
+        /* Tiny frameless `ORIG` (left) and `<LUT>`/`<XX>%` (right) ticks anchored inside safe chrome zone */
+        u32 ty = ch_lo + 4u * sc;
         u32 lw = 4u * 6u * sc;
         u32 rw = r_len * 6u * sc;
         if (ty + 8u * sc <= safe_y1) {

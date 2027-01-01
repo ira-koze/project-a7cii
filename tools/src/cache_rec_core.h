@@ -64,7 +64,8 @@ typedef long long          crec_i64;
 #define CREC_ROW_5S              2u /* Pre-Rec 5s (Auto REC): 120 frames @ 24 fps */
 #define CREC_ROW_10S             3u /* Pre-Rec 10s (Auto REC): 240 frames @ 24 fps */
 #define CREC_ROW_SAVE_NOW        4u /* Save Pre-Roll Now (one-shot instant manual dump) */
-#define CREC_ROW_SELFTEST        5u /* Self-Test Clip (SMPTE bars + 1 kHz stereo .MOV) */
+#define CREC_ROW_REVIEW          5u /* Review Last Pre-Rec (native on-camera .MOV / RAM player!) */
+#define CREC_ROW_SELFTEST        5u /* Legacy alias for host test compatibility */
 
 /* Error codes */
 #define CREC_OK                  0u
@@ -82,6 +83,7 @@ typedef long long          crec_i64;
 #define CREC_PHASE_ROLLING       1u
 #define CREC_PHASE_REC_YIELD     2u /* Snapshot frozen in RAM; yielding DMA & SD to Sony 4K REC */
 #define CREC_PHASE_FLUSHING      3u /* Atomic streaming flush to DCIM/103PREC/PREC_####.MOV */
+#define CREC_PHASE_REVIEW        4u /* Native in-camera .MOV / RAM clip review player */
 
 /* Hard resource & geometry ceilings (strictly <= 24 MiB anon mmap, <= 3 concurrent FDs!) */
 #define CREC_FPS_NOMINAL         24u
@@ -117,9 +119,20 @@ typedef long long          crec_i64;
 #define CREC_JPEG_QUALITY_FALLBK 52u
 
 /* Ver. 2.01 InfraInput REC button codes & LiveView Screen ID bitmasks */
+#define CREC_PHY_KEY_LEFT        0x00000015u
+#define CREC_PHY_KEY_MENU        0x000001ABu
+#define CREC_PHY_KEY_ENTER       0x000001ACu
+#define CREC_PHY_KEY_RIGHT       0x000001AFu
 #define CREC_PHY_KEY_REC         0x000001F0u
+#define CREC_PHY_KEY_S1          0x000001F1u
+#define CREC_PHY_KEY_PLAY        0x000001F7u
+#define CREC_PHY_KEY_DELETE      0x000001F8u
+#define CREC_PHY_KEY_C2          0x000070E7u
 #define CREC_PHY_KEY_VG_REC      0x000071D3u
 #define CREC_PHY_KEY_REC_TRIG    0x000071A4u
+#define CREC_REV_MAX_W           320u
+#define CREC_REV_MAX_H           240u
+#define CREC_REV_FB_PX           (CREC_REV_MAX_W * CREC_REV_MAX_H)
 #define CREC_LCD_SID_MASK        0x00805A2Du
 #define CREC_EVF_SID_MASK        0x01002412u
 #define CREC_LIBOBJ_BMP_MAGIC    0x00ABCDEFu
@@ -224,6 +237,20 @@ typedef struct crec_scratch {
     crec_slot_meta_t meta[CREC_RING_SLOTS];
     crec_u8          video_ring[CREC_RING_SLOTS][CREC_FRAME_MAX_BYTES];    /* 15,728,640 B */
     crec_i16         audio_ring[CREC_RING_SLOTS][CREC_AUDIO_SLOT_SAMPLES]; /*  1,921,920 B */
+
+    /* Native in-camera .MOV / RAM clip review double-buffer & index (~375 KiB) */
+    crec_u32         rev_fb_idx;
+    crec_u32         rev_w;
+    crec_u32         rev_h;
+    crec_u32         rev_frame;
+    crec_u32         rev_total;
+    crec_u32         rev_seq;
+    crec_u32         rev_paused;
+    crec_u32         rev_from_sd;
+    crec_u32         rev_v_offs[CREC_RING_SLOTS];
+    crec_u32         rev_v_sizes[CREC_RING_SLOTS];
+    crec_u8          rev_jpg[CREC_FRAME_MAX_BYTES];
+    crec_u16         rev_fb[2u][CREC_REV_FB_PX];
 } crec_scratch_t;
 
 _Static_assert(sizeof(crec_scratch_t) <= (24u * 1024u * 1024u),
@@ -267,6 +294,12 @@ crec_u32 crec_encode_mjpeg_frame(const crec_u8 *y_plane,
                                  crec_u32 w, crec_u32 h,
                                  crec_u32 quality,
                                  crec_u8 *out_buf, crec_u32 out_cap);
+
+/* Pure-integer Baseline 4:2:0 MJPEG decoder -> RGBA4444 review buffer (2:1 when w>320, 1:1 <=320).
+ * 0 FP-arith, 0 ADRP, 0 LSE, 0 heap. Returns 1 on success with out_w & out_h, 0 on invalid JPEG. */
+crec_u32 crec_decode_mjpeg_to_rgba4444(const crec_u8 *jpg, crec_u32 len,
+                                       crec_u16 *out_fb, crec_u32 fb_cap_px,
+                                       crec_u32 *out_w, crec_u32 *out_h);
 
 #ifdef __cplusplus
 }
@@ -418,21 +451,24 @@ static inline crec_u32 crec_seconds_for_mode(crec_u32 mode) {
     return 0u;
 }
 
-/* Ver. 2.01 fused Movie REC status (master / procam / slot1) */
+/* Ver. 2.01 fused Movie REC status:
+ *   master (0x07E54C20): 0/4 = Standby, 1 = Start, 2 = Active, 3 = Closing
+ *   procam (0x07E54C38): 0/3/4 = Standby, 1 = Start, 2 = Active (jump table 0x048b1778!)
+ *   slot1  (0x07E54C60): 0/3/4 = Standby, 1 = Start, 2 = Active
+ * Returns: 0 = Standby, 1 = Start, 2 = Active, 3 = Closing (master == 3 only!). */
 static inline crec_u32 crec_fuse_rec_status3(crec_u32 master, crec_u32 procam, crec_u32 slot1) {
-    if (master == 3u || procam == 3u || slot1 == 3u) return 3u;
     if (master == 2u || procam == 2u || slot1 == 2u) return 2u;
     if (master == 1u || procam == 1u || slot1 == 1u) return 1u;
-    if (master == 4u || procam == 4u || slot1 == 4u) return 4u;
+    if (master == 3u) return 3u;
     return 0u;
 }
 
 static inline int crec_is_rec_active(crec_u32 rst) {
-    return (rst == 1u || rst == 2u || rst == 3u) ? 1 : 0;
+    return (rst == 1u || rst == 2u) ? 1 : 0;
 }
 
 static inline int crec_is_rec_busy(crec_u32 rst) {
-    return (rst == 1u || rst == 2u || rst == 3u || rst == 4u) ? 1 : 0;
+    return (rst == 1u || rst == 2u || rst == 3u) ? 1 : 0;
 }
 
 /* Lock-free Ver. 2.01 LiveView screen classifier & ScreenManager z-order resolver */
@@ -1601,6 +1637,242 @@ static inline crec_u32 crec_draw_pre_indicator_offbitmap(
             tx += (lbl[i] == ' ') ? (4u * sc) : (6u * sc);
         }
     }
+    return 1u;
+}
+
+/* =========================================================================
+ * 10. QuickTime `.MOV` Video Index Parser & Native On-Camera Clip Review HUD
+ * ========================================================================= */
+static inline crec_u32 crec_mov_find_child(const crec_u8 *buf, crec_u32 start, crec_u32 end,
+                                           char a, char b, char c, char d, crec_u32 *out_sz) {
+    crec_u32 p = start;
+    while (p + 8u <= end) {
+        crec_u32 sz = crec_get_be32(buf + p);
+        if (sz < 8u || sz > end - p) return 0u;
+        if (buf[p + 4u] == (crec_u8)a && buf[p + 5u] == (crec_u8)b &&
+            buf[p + 6u] == (crec_u8)c && buf[p + 7u] == (crec_u8)d) {
+            if (out_sz) *out_sz = sz;
+            return p;
+        }
+        p += sz;
+    }
+    return 0u;
+}
+
+/* Parse `moov` box of a PREC_####.MOV clip to extract frame offsets, sizes, width & height.
+ * Returns frame count (1..max_frames) on success, 0 on invalid/corrupt moov. */
+static inline crec_u32 crec_mov_parse_video_index(const crec_u8 *moov, crec_u32 moov_len,
+                                                  crec_u32 *v_offs, crec_u32 *v_sizes,
+                                                  crec_u32 max_frames,
+                                                  crec_u32 *out_w, crec_u32 *out_h) {
+    if (!moov || moov_len < 64u || !v_offs || !v_sizes || max_frames == 0u) return 0u;
+    crec_u32 msz = crec_get_be32(moov);
+    if (msz < 64u || msz > moov_len || moov[4] != 'm' || moov[5] != 'o' || moov[6] != 'o' || moov[7] != 'v') return 0u;
+    crec_u32 tp = 8u;
+    while (tp + 8u <= msz) {
+        crec_u32 bsz = crec_get_be32(moov + tp);
+        if (bsz < 8u || bsz > msz - tp) break;
+        if (moov[tp + 4u] == 't' && moov[tp + 5u] == 'r' && moov[tp + 6u] == 'a' && moov[tp + 7u] == 'k') {
+            crec_u32 md_sz = 0u;
+            crec_u32 p_md = crec_mov_find_child(moov, tp + 8u, tp + bsz, 'm','d','i','a', &md_sz);
+            if (p_md) {
+                crec_u32 hd_sz = 0u, mi_sz = 0u;
+                crec_u32 p_hd = crec_mov_find_child(moov, p_md + 8u, p_md + md_sz, 'h','d','l','r', &hd_sz);
+                crec_u32 p_mi = crec_mov_find_child(moov, p_md + 8u, p_md + md_sz, 'm','i','n','f', &mi_sz);
+                if (p_hd && hd_sz >= 20u && p_mi &&
+                    moov[p_hd + 16u] == 'v' && moov[p_hd + 17u] == 'i' &&
+                    moov[p_hd + 18u] == 'd' && moov[p_hd + 19u] == 'e') {
+                    crec_u32 sb_sz = 0u;
+                    crec_u32 p_sb = crec_mov_find_child(moov, p_mi + 8u, p_mi + mi_sz, 's','t','b','l', &sb_sz);
+                    if (!p_sb) return 0u;
+                    crec_u32 sd_sz = 0u, sz_sz = 0u, co_sz = 0u;
+                    crec_u32 p_sd = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','s','d', &sd_sz);
+                    crec_u32 p_sz = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','s','z', &sz_sz);
+                    crec_u32 p_co = crec_mov_find_child(moov, p_sb + 8u, p_sb + sb_sz, 's','t','c','o', &co_sz);
+                    if (!p_sd || sd_sz < 52u || !p_sz || sz_sz < 20u || !p_co || co_sz < 16u) return 0u;
+                    crec_u32 nf_sz = crec_get_be32(moov + p_sz + 16u);
+                    crec_u32 nf_co = crec_get_be32(moov + p_co + 12u);
+                    crec_u32 nf = (nf_sz < nf_co) ? nf_sz : nf_co;
+                    if (nf == 0u) return 0u;
+                    if (nf > max_frames) nf = max_frames;
+                    if (20u + nf * 4u > sz_sz || 16u + nf * 4u > co_sz) return 0u;
+                    for (crec_u32 i = 0u; i < nf; i++) {
+                        crec_u32 vs = crec_get_be32(moov + p_sz + 20u + i * 4u);
+                        crec_u32 vo = crec_get_be32(moov + p_co + 16u + i * 4u);
+                        if (vs < 32u || vs > CREC_FRAME_MAX_BYTES || vo < 28u) return 0u;
+                        v_sizes[i] = vs;
+                        v_offs[i]  = vo;
+                    }
+                    if (out_w) *out_w = crec_get_be16(moov + p_sd + 48u);
+                    if (out_h) *out_h = crec_get_be16(moov + p_sd + 50u);
+                    return nf;
+                }
+            }
+        }
+        tp += bsz;
+    }
+    return 0u;
+}
+
+/* Compact uppercase + digit 5x7 font for on-camera Pre-Rec Review transport HUD */
+static inline void crec_rev_glyph_5x7(char ch, crec_u8 rows[7]) {
+    for (crec_u32 i = 0u; i < 7u; i++) rows[i] = 0u;
+    static const char k_c[38] = "0123456789ABCDEFIKLMNOPRSTUVWXY.:/_<>";
+    static const crec_u8 k_b[37][7] = {
+        {0x0E,0x11,0x13,0x15,0x19,0x11,0x0E}, {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E},
+        {0x0E,0x11,0x01,0x06,0x08,0x10,0x1F}, {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E},
+        {0x02,0x06,0x0A,0x12,0x1F,0x02,0x02}, {0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E},
+        {0x06,0x08,0x10,0x1E,0x11,0x11,0x0E}, {0x1F,0x01,0x02,0x04,0x08,0x08,0x08},
+        {0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E}, {0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C},
+        {0x0E,0x11,0x11,0x1F,0x11,0x11,0x11}, {0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E},
+        {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, {0x1C,0x12,0x11,0x11,0x11,0x12,0x1C},
+        {0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F}, {0x1F,0x10,0x10,0x1E,0x10,0x10,0x10},
+        {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, {0x11,0x12,0x14,0x18,0x14,0x12,0x11},
+        {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, {0x11,0x1B,0x15,0x15,0x11,0x11,0x11},
+        {0x11,0x19,0x15,0x13,0x11,0x11,0x11}, {0x0E,0x11,0x11,0x11,0x11,0x11,0x0E},
+        {0x1E,0x11,0x11,0x1E,0x10,0x10,0x10}, {0x1E,0x11,0x11,0x1E,0x14,0x12,0x11},
+        {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, {0x1F,0x04,0x04,0x04,0x04,0x04,0x04},
+        {0x11,0x11,0x11,0x11,0x11,0x11,0x0E}, {0x11,0x11,0x11,0x11,0x0A,0x0A,0x04},
+        {0x11,0x11,0x11,0x15,0x15,0x1B,0x11}, {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11},
+        {0x11,0x11,0x0A,0x04,0x04,0x04,0x04}, {0x00,0x00,0x00,0x00,0x00,0x0C,0x0C},
+        {0x00,0x0C,0x0C,0x00,0x0C,0x0C,0x00}, {0x01,0x02,0x02,0x04,0x08,0x08,0x10},
+        {0x00,0x00,0x00,0x00,0x00,0x00,0x1F}, {0x02,0x04,0x08,0x10,0x08,0x04,0x02},
+        {0x08,0x04,0x02,0x01,0x02,0x04,0x08},
+    };
+    for (crec_u32 i = 0u; i < 37u; i++) {
+        if (k_c[i] == ch) { for (crec_u32 r = 0u; r < 7u; r++) rows[r] = k_b[i][r]; return; }
+    }
+}
+
+static inline crec_u32 crec_rgba4444_to_abgr8888(crec_u16 c16) {
+    crec_u32 r = ((crec_u32)((c16 >> 12u) & 0xFu)) * 17u;
+    crec_u32 g = ((crec_u32)((c16 >>  8u) & 0xFu)) * 17u;
+    crec_u32 b = ((crec_u32)((c16 >>  4u) & 0xFu)) * 17u;
+    crec_u32 a = ((crec_u32)(c16 & 0xFu)) * 17u;
+    return (a << 24u) | (b << 16u) | (g << 8u) | r;
+}
+
+static inline void crec_plot_over(void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h,
+                                  crec_u32 rowpx, crec_u32 fmt, crec_u32 x, crec_u32 y, crec_u16 c16) {
+    if (x >= bmp_w || y >= bmp_h) return;
+    if (fmt == 1u) ((crec_u16 *)dst_virt)[y * rowpx + x] = c16;
+    else if (fmt == 2u) ((crec_u32 *)dst_virt)[y * rowpx + x] = crec_rgba4444_to_abgr8888(c16);
+}
+
+static inline void crec_draw_rev_str(void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h,
+                                     crec_u32 rowpx, crec_u32 fmt, crec_u32 x, crec_u32 y,
+                                     crec_u32 sc, crec_u16 col, const char *s) {
+    crec_u32 cx = x;
+    for (crec_u32 i = 0u; s[i] != '\0'; i++) {
+        crec_u8 g[7]; crec_rev_glyph_5x7(s[i], g);
+        for (crec_u32 r = 0u; r < 7u; r++) {
+            for (crec_u32 c = 0u; c < 5u; c++) {
+                if ((g[r] >> (4u - c)) & 1u) {
+                    for (crec_u32 ky = 0u; ky < sc; ky++)
+                        for (crec_u32 kx = 0u; kx < sc; kx++)
+                            crec_plot_over(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                           cx + c * sc + kx, y + r * sc + ky, col);
+                }
+            }
+        }
+        cx += (s[i] == ' ') ? (4u * sc) : (6u * sc);
+    }
+}
+
+/* Render full-screen in-camera Pre-Rec clip review player (opaque theater backdrop + 2x/3x video + HUD) */
+static inline crec_u32 crec_draw_review_overlay_offbitmap(
+    void *dst_virt, crec_u32 bmp_w, crec_u32 bmp_h, crec_u32 rowpx, crec_u32 fmt,
+    const crec_u16 *src_fb, crec_u32 src_w, crec_u32 src_h,
+    crec_u32 seq, crec_u32 from_sd, crec_u32 cur_frame, crec_u32 total_frames, crec_u32 paused)
+{
+    if (!dst_virt || !src_fb || src_w < 16u || src_h < 16u || src_w > CREC_REV_MAX_W || src_h > CREC_REV_MAX_H)
+        return 0u;
+    if ((fmt != 1u && fmt != 2u) || bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w) return 0u;
+
+    crec_u32 sc = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
+    crec_u32 top_h = 26u * sc, bot_h = 44u * sc;
+    crec_u32 avail_h = (bmp_h > top_h + bot_h) ? (bmp_h - top_h - bot_h) : bmp_h;
+    /* Aspect-preserving fit inside [0..bmp_w) x [top_h..top_h+avail_h) */
+    crec_u32 dw = bmp_w;
+    crec_u32 dh = (dw * src_h) / src_w;
+    if (dh > avail_h) { dh = avail_h; dw = (dh * src_w) / src_h; }
+    if (dw > bmp_w) dw = bmp_w;
+    crec_u32 vx0 = (bmp_w - dw) >> 1u;
+    crec_u32 vy0 = top_h + ((avail_h - dh) >> 1u);
+
+    /* Fill full screen with opaque dark cinema slate (0x000Fu) and blit decoded frame */
+    const crec_u16 c_bg  = 0x000Fu;
+    const crec_u32 c_bg32 = crec_rgba4444_to_abgr8888(c_bg);
+    for (crec_u32 y = 0u; y < bmp_h; y++) {
+        int in_v = (y >= vy0 && y < vy0 + dh) ? 1 : 0;
+        const crec_u16 *srow = in_v ? (src_fb + (((y - vy0) * src_h) / dh) * src_w) : (const crec_u16 *)0;
+        if (fmt == 1u) {
+            crec_u16 *drow = (crec_u16 *)dst_virt + y * rowpx;
+            for (crec_u32 x = 0u; x < bmp_w; x++) {
+                if (in_v && x >= vx0 && x < vx0 + dw) {
+                    drow[x] = srow[((x - vx0) * src_w) / dw];
+                } else {
+                    drow[x] = c_bg;
+                }
+            }
+        } else {
+            crec_u32 *drow = (crec_u32 *)dst_virt + y * rowpx;
+            for (crec_u32 x = 0u; x < bmp_w; x++) {
+                if (in_v && x >= vx0 && x < vx0 + dw) {
+                    drow[x] = crec_rgba4444_to_abgr8888(srow[((x - vx0) * src_w) / dw]);
+                } else {
+                    drow[x] = c_bg32;
+                }
+            }
+        }
+    }
+
+    /* Top header bar: PREC_####.MOV or RAM PRE-ROLL + PLAY/PAUSE status */
+    char hdr[40];
+    crec_u32 hp = 0u;
+    if (from_sd) {
+        static const char s_sd[] = "PREC_";
+        for (crec_u32 i = 0u; s_sd[i]; i++) hdr[hp++] = s_sd[i];
+        crec_u32 n = (seq == 0u) ? 1u : (((seq - 1u) % 9999u) + 1u);
+        hdr[hp++] = (char)('0' + ((n / 1000u) % 10u));
+        hdr[hp++] = (char)('0' + ((n / 100u) % 10u));
+        hdr[hp++] = (char)('0' + ((n / 10u) % 10u));
+        hdr[hp++] = (char)('0' + (n % 10u));
+        hdr[hp++] = '.'; hdr[hp++] = 'M'; hdr[hp++] = 'O'; hdr[hp++] = 'V';
+    } else {
+        static const char s_ram[] = "RAM PRE-ROLL";
+        for (crec_u32 i = 0u; s_ram[i]; i++) hdr[hp++] = s_ram[i];
+    }
+    hdr[hp++] = ' '; hdr[hp++] = ' ';
+    crec_u32 cur_t = ((cur_frame + 1u) * 10u + 12u) / CREC_FPS_NOMINAL;
+    crec_u32 tot_t = (total_frames * 10u + 12u) / CREC_FPS_NOMINAL;
+    if (cur_t / 10u >= 10u) hdr[hp++] = (char)('0' + ((cur_t / 100u) % 10u));
+    hdr[hp++] = (char)('0' + ((cur_t / 10u) % 10u)); hdr[hp++] = '.';
+    hdr[hp++] = (char)('0' + (cur_t % 10u)); hdr[hp++] = '/';
+    if (tot_t / 10u >= 10u) hdr[hp++] = (char)('0' + ((tot_t / 100u) % 10u));
+    hdr[hp++] = (char)('0' + ((tot_t / 10u) % 10u)); hdr[hp++] = '.';
+    hdr[hp++] = (char)('0' + (tot_t % 10u)); hdr[hp++] = 'S';
+    hdr[hp] = '\0';
+    crec_draw_rev_str(dst_virt, bmp_w, bmp_h, rowpx, fmt, 14u * sc, 9u * sc, sc, 0xFFFFu, hdr);
+    static const char s_play[]  = "PLAY";
+    static const char s_pause[] = "PAUSE";
+    crec_draw_rev_str(dst_virt, bmp_w, bmp_h, rowpx, fmt, bmp_w - 48u * sc, 9u * sc, sc,
+                      paused ? 0xFA2Fu : 0x3EDFu, paused ? s_pause : s_play);
+
+    /* Bottom transport bar + progress scrubber */
+    crec_u32 bx0 = 20u * sc, bx1 = bmp_w - 20u * sc;
+    crec_u32 by0 = bmp_h - 32u * sc, bh = 5u * sc;
+    crec_u32 bw = (bx1 > bx0) ? (bx1 - bx0) : 1u;
+    crec_u32 fill = (total_frames > 0u) ? (((cur_frame + 1u) * bw) / total_frames) : 0u;
+    if (fill > bw) fill = bw;
+    for (crec_u32 y = by0; y < by0 + bh; y++) {
+        for (crec_u32 x = bx0; x < bx1; x++) {
+            crec_plot_over(dst_virt, bmp_w, bmp_h, rowpx, fmt, x, y,
+                           (x - bx0 < fill) ? 0x3EDFu : 0x333Fu);
+        }
+    }
+    static const char s_hint[] = "< > STEP   OK PAUSE   C2/S1 EXIT";
+    crec_draw_rev_str(dst_virt, bmp_w, bmp_h, rowpx, fmt, 20u * sc, bmp_h - 18u * sc, sc, 0xCCCFu, s_hint);
     return 1u;
 }
 

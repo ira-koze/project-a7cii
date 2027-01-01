@@ -41,8 +41,15 @@ typedef unsigned long long u64;
 typedef long long          i64;
 
 struct pb_site  { u32 off; u8 len, kind; u8 stock[16], changed[16]; };
+#ifdef PB_PK_H
+struct __attribute__((packed)) pb_ptr   { u32 va, old_target; u16 new_off; };
+struct __attribute__((packed)) pb_treev { u32 va; int key; u16 old, new; };
+#define PB_PTR_FOFF(p) ((u64)(p)->va - PB_RW_DELTA)
+#else
 struct pb_ptr   { u32 va, foff, old_target, new_off; };
 struct pb_treev { u32 va; int key, old, new; };
+#define PB_PTR_FOFF(p) ((u64)(p)->foff)
+#endif
 
 #ifdef PB_PK_H
 #include PB_PK_H
@@ -130,7 +137,7 @@ static void out_raw(const void *b, u64 n) {
 
 __attribute__((noinline)) static void puts_(const char *s) { u64 n = 0; while (s[n]) n++; out_raw(s, n); }
 
-static void putnum(i64 v) {
+__attribute__((noinline)) static void putnum(i64 v) {
     char tmp[24], rev[24];
     u64 u;
     if (v < 0) { puts_("-"); u = (u64)(-v); } else { u = (u64)v; }
@@ -153,7 +160,7 @@ __attribute__((noinline)) static void puthex(const u8 *b, u64 n) {
     if (pos) out_raw(tmp, pos);
 }
 
-static void pb_x(u64 v) {
+__attribute__((noinline)) static void pb_x(u64 v) {
     u8 be[8];
     int k = 0;
     for (int i = 0; i < 8; i++) be[i] = (u8)(v >> (8 * (7 - i)));
@@ -401,7 +408,7 @@ static int check_site(const struct pb_site *e, int mapped) {
 
 static int check_ptr(const struct pb_ptr *p) {
     u64 v = 0;
-    if (!pb_mapped(p->va, 8u, p->foff) || !pb_rd(pb_lo + p->va, &v, 8u)) return PB_UNREAD;
+    if (!pb_mapped(p->va, 8u, PB_PTR_FOFF(p)) || !pb_rd(pb_lo + p->va, &v, 8u)) return PB_UNREAD;
     if (v == pb_lo + (u64)p->old_target) return PB_STOCK;
     u64 b = v - (u64)p->new_off;
     if (pb_block_at ? (b == pb_block_at) : pb_block_ok_hdr(b)) {
@@ -440,12 +447,11 @@ __attribute__((noinline)) static int pb_put(u64 at, const void *bytes, u64 n, in
 __attribute__((noinline)) static void pb_unpack_site(const u8 *pk, u16 pos, struct pb_site *out) {
     const u8 *p = pk + pos;
     out->off  = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
-    out->len  = p[4];
-    out->kind = p[5];
+    u32 ln = out->len = p[4], kd = out->kind = p[5];
     p += 6;
-    for (u32 j = 0; j < 16u; j++) {
-        out->stock[j]   = (j < out->len) ? p[j] : 0u;
-        out->changed[j] = (out->kind == 1u && j < out->len) ? p[out->len + j] : 0u;
+    for (u32 j = 0; j < ln; j++) {
+        out->stock[j] = p[j];
+        if (kd == 1u) out->changed[j] = p[ln + j];
     }
 }
 __attribute__((noinline)) static int pb_put_sites_pk(
@@ -453,14 +459,14 @@ __attribute__((noinline)) static int pb_put_sites_pk(
 {
     int failed = 0;
     struct pb_site s;
-    for (u64 k = 0; k < n && (!failed || rev_undo == 2); k++) {
+    for (u64 k = 0; k < n && (!failed || rev_undo); k++) {
         u64 i = rev_undo ? (n - 1u - k) : k;
         pb_unpack_site(pk, offs[i], &s);
-        if (rev_undo == 2) {
+        if (rev_undo) {
             if (done[i]) (void)pb_put(pb_lo + s.off, s.stock, s.len, 1);
-        } else if ((rev_undo ? (s.kind != 0u) : (s.kind == 1u)) && st[i] == (u8)want_st) {
+        } else if (s.kind == 1u && st[i] == (u8)want_st) {
             done[i] = 1;
-            failed = !pb_put(pb_lo + s.off, rev_undo ? s.stock : s.changed, s.len, 0);
+            failed = !pb_put(pb_lo + s.off, s.changed, s.len, 0);
         }
     }
     return failed;
@@ -506,6 +512,7 @@ static int pb_make_block(void) {
 }
 #endif
 
+#if LEVEL == 36
 static void dump_data_words(void) {
     if (!pb_block_at) return;
     u64 dp = 0;
@@ -524,6 +531,7 @@ static void dump_data_words(void) {
         puts_("\n");
     }
 }
+#endif
 
 static void pb_run(void) {
     u8 st_s0[PB_MAX], st_ds[PB_MAX], st_p[PB_MAX], st_t[PB_MAX];
@@ -603,7 +611,9 @@ static void pb_run(void) {
     puts_(" runtime="); putnum(n_runtime);
     puts_(" bad="); putnum(bad);
     puts_("\n");
+#if LEVEL == 36
     dump_data_words();
+#endif
 
 #if LEVEL == 36
     if (bad) puts_("== level 36 verdict: NOT READY: see the lines above\n");
@@ -643,7 +653,6 @@ static void pb_run(void) {
 #endif
     }
     if (!failed) {
-        dump_data_words();
         puts_("DONE: every site holds the target bytes (apply)\n");
         return;
     }

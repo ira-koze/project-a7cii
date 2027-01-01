@@ -519,8 +519,13 @@ int main(void) {
     CHECK(g_dma_read_cnt == 0u && g_dma_write_cnt == 0u, "100 awake frames = 0 DMA reads & 0 writes");
     CHECK(host_data.wake_triggers == 0u && host_data.armed == 1u, "armed with 0 wake triggers");
 
-    /* Test 2: All 4 wake triggers heal cleanly in Stills */
-    for (int mode = 0; mode < 4; mode++) {
+    /* Test 1B (Wave 52F): Awake 5s static-screen gap (Gallery/Menu exit) = 0 wake triggers & 0 DMA! */
+    advance_awake(5000000000ULL);
+    CHECK(wake_heal_tick(2u) == 0u && host_data.wake_triggers == 0u && g_dma_read_cnt == 0u,
+          "5s awake Gallery/Menu gap does NOT stall UI thread with false wake DMA");
+
+    /* Test 2: All 3 real Suspend-to-RAM wake triggers heal cleanly in Stills */
+    for (int mode = 0; mode < 3; mode++) {
         reset_sim();
         wake_heal_tick(2u); /* arm */
         advance_awake(16666666ULL);

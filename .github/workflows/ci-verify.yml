@@ -880,7 +880,8 @@ jobs:
           #define CREC_FORCE_SCALAR 1
           #define crec_uyvy_row_to_420    ref_crec_uyvy_row_to_420
           #define crec_fdct_8x8_loeffler  ref_crec_fdct_8x8_loeffler
-          #define crec_encode_mjpeg_frame ref_crec_encode_mjpeg_frame
+          #define crec_encode_mjpeg_frame       ref_crec_encode_mjpeg_frame
+          #define crec_decode_mjpeg_to_rgba4444 ref_crec_decode_mjpeg_to_rgba4444
           #include "cache_rec_neon.c"
           EOF
           compile_and_run test_cache_rec_v1 \

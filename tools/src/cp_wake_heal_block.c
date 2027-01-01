@@ -1142,9 +1142,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         return WH_ERR_OK;
     }
 
-    if (read_rec_status() != 0u) {
-        return WH_ERR_REC_ACTIVE;
-    }
+    { u32 _r = read_rec_status(); if (_r == 1u || _r == 2u) return WH_ERR_REC_ACTIVE; }
     wh_publish_pill(NATV_ACCENT_CYAN, "WAKE-HEAL * HEALING");
 
     /* 3. Allocate 20 KB temporary scratch:
@@ -1757,7 +1755,8 @@ u32 wake_heal_tick(u32 sm) {
         return 0u;
     }
 
-    /* 2. Detect Suspend-to-RAM / Power-Switch OFF->ON via 4 independent zero-DMA signals */
+    /* 2. Detect real Suspend-to-RAM / Power-Switch OFF->ON via 3 zero-DMA clock-divergence signals
+     * (Wave 52F: removed false-positive >=1.5s awake gap that stalled Gallery/Menu exit!) */
     u32 trig = 0u;
     if (mono_ns < d->last_mono_ns) {
         /* Signal 1: Sony utimer reset CLOCK_MONOTONIC backward on resume */
@@ -1775,9 +1774,7 @@ u32 wake_heal_tick(u32 sm) {
         } else {
             u64 d_real = real_ns - d->last_real_ns;
             if (d_real > d_mono + WH_JUMP_NS) trig |= 4u; /* Signal 3: REALTIME advanced over MONO */
-            if (d_real >= WH_FRAME_GAP_NS)    trig |= 8u; /* Signal 4: >= 1.5 s frame gap */
         }
-        if (d_mono >= WH_FRAME_GAP_NS) trig |= 8u; /* Signal 4b: monotonic frame gap (even if RTC stepped back) */
     }
 
     if (d->force_probe) {
@@ -1813,8 +1810,8 @@ u32 wake_heal_tick(u32 sm) {
         return 0u;
     }
 
-    /* Never touch CP while recording */
-    if (read_rec_status() != 0u) return 0u;
+    /* Never touch CP while recording (Ver. 2.01 procam: 1/2 = REC, 0/3/4 = Standby) */
+    { u32 _r = read_rec_status(); if (_r == 1u || _r == 2u) return 0u; }
 
     /* Non-blocking lock so nested calls never re-enter */
     if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQ_REL) != 0u) return 0u;

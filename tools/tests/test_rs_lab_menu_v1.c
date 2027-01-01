@@ -212,7 +212,7 @@ static void test_playback_and_rec_guards(void) {
     assert(g_rs_host_data.err == RS_ERR_BAD_SYSMODE);
     assert(g_lrs_wr_cnt == 0u && g_rsg_wr_cnt == 0u && g_ss_set_cnt == 0u);
 
-    /* Active REC in Movie mode MUST refuse and never DMA-write or touch SteadyShot */
+    /* Active REC (1=Start, 2=Active) in Movie mode MUST refuse and never DMA-write or touch SteadyShot */
     g_sysmode  = 3u;
     g_rec_stat = 1u;
     assert(rs_avail() == 1u);
@@ -220,6 +220,21 @@ static void test_playback_and_rec_guards(void) {
     assert(g_rs_host_data.err == RS_ERR_REC_ACTIVE);
     assert(g_lrs_wr_cnt == 0u && g_rsg_wr_cnt == 0u && g_ss_set_cnt == 0u);
     assert(latest_toast() && strstr(latest_toast()->text, "STOP REC FIRST") != NULL);
+    g_rec_stat = 2u;
+    assert(rs_avail() == 1u);
+    assert(rs_commit(RS_ALIASES[3]) == 0u);
+    assert(g_rs_host_data.err == RS_ERR_REC_ACTIVE);
+
+    /* Ver. 2.01 Movie Standby rec_status_procam 3 & 4 MUST remain ENABLED (rs_avail == 0)! */
+    g_rec_stat = 3u;
+    assert(rs_avail() == 0u);
+    assert(rs_commit(RS_ALIASES[1]) == 1u);
+    assert(g_rs_host_data.cur_mode == RS_MODE_LOWRS);
+    g_rec_stat = 4u;
+    assert(rs_avail() == 0u);
+    assert(rs_commit(RS_ALIASES[0]) == 1u);
+    assert(g_rs_host_data.cur_mode == RS_MODE_OFF);
+    g_lrs_wr_cnt = 0u; g_rsg_wr_cnt = 0u;
 
     /* Invalid alias refusal (with no staged selection) */
     g_rec_stat = 0u;

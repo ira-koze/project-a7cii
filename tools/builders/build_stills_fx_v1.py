@@ -658,7 +658,7 @@ def compile_pic_block(pool_h: Path, block_rows):
         )
         common_flags = [
             "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics",
-            "-mcmodel=tiny",
+            "-mcmodel=tiny", "-fno-ident",
             "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
             "-fno-strict-aliasing",
             "-fPIE", "-fvisibility=hidden", "-ffixed-x18",
@@ -666,7 +666,7 @@ def compile_pic_block(pool_h: Path, block_rows):
             "-ffunction-sections", "-fdata-sections",
             "-Wall", "-Wextra", "-Werror",
         ]
-        cold_flags = common_flags + ["-Oz", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops"]
+        cold_flags = common_flags + ["-Oz", "-fmerge-all-constants", "-fno-vectorize", "-fno-slp-vectorize", "-fno-unroll-loops"]
         hot_flags  = common_flags + ["-Os", "-fno-unroll-loops"]
         obj_blk = td / "blk.o"
         obj_hot = td / "hot.o"
@@ -1173,7 +1173,7 @@ def main():
         "-target", "aarch64-linux-gnu", "-mcpu=cortex_a53", "-mno-outline-atomics", "-std=gnu11", "-Oz",
         "-fno-tree-vectorize", "-Wall", "-Wextra", "-Werror",
         "-fPIC", "-shared", "-nostdlib", "-ffreestanding",
-        "-ffunction-sections", "-fdata-sections",
+        "-ffunction-sections", "-fdata-sections", "-fmerge-all-constants", "-fno-ident",
         "-fno-stack-protector", "-fno-builtin", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
         "-fno-jump-tables", "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
@@ -1211,9 +1211,11 @@ def main():
     for i in range(0, len(ds_pk), 16):
         pk_lines.append("    " + hx(ds_pk[i : i + 16]) + ",")
     pk_lines.append("};")
+    assert all(foff == va - RW_DELTA and bo <= 0xFFFF for va, foff, _, bo in pb_ptr)
+    assert all(0 <= ov <= 0xFFFF and 0 <= nv <= 0xFFFF for _, _, ov, nv in pb_trees)
     pk_lines.append(f"static const struct pb_ptr pb_ptr[{len(pb_ptr)}] = {{")
     for va, foff, old_t, bo in pb_ptr:
-        pk_lines.append(f"    {{ 0x{va:x}, 0x{foff:x}, 0x{old_t:x}, 0x{bo:x} }},")
+        pk_lines.append(f"    {{ 0x{va:x}, 0x{old_t:x}, 0x{bo:x} }},")
     pk_lines.append("};")
     pk_lines.append(f"static const volatile struct pb_treev pb_trees[{len(pb_trees)}] = {{")
     for c, key, ov, nv in pb_trees:

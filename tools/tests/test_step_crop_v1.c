@@ -882,6 +882,55 @@ static void test_lossless_jpeg_crop_and_exif(const char *dump_dir) {
         free(big_dst);
     }
 
+    /* Case E2: Wave 52D Native BIONZ XR mpr::RecordStill buffers (headerless FFDB main_jpg + 0xA4-prefixed screen_nail + standalone exif_src)! */
+    {
+        syn_spec_t sp = { 320u, 240u, 3u, 2u, 2u, 0u, 1, 0, 35u, 0, 0, 0, 0 };
+        sc_u32 slen = syn_build_jpeg(&sp, src_buf, buf_cap);
+        /* Find FF DB offset inside standard JPEG to build a headerless BIONZ XR main_jpg buffer */
+        sc_u32 dqt_off = 0u;
+        for (sc_u32 i = 2u; i + 4u < slen; i++) {
+            if (src_buf[i] == 0xFFu && src_buf[i + 1u] == 0xDBu) { dqt_off = i; break; }
+        }
+        CHK(dqt_off > 2u);
+        sc_u32 dlen = 0u, ow = 0u, oh = 0u;
+        CHKEQ(scrp_crop_jpeg_mem_ex(sc, src_buf + dqt_off, slen - dqt_off, dst_buf, buf_cap, &dlen,
+                                    SCRP_MODE_14X, 35u, &ow, &oh), SCRP_OK);
+        CHKEQ(ow, 224u); CHKEQ(oh, 160u);
+        /* Output MUST stay headerless (starts with FF DB, NOT FF D8)! */
+        CHK(dlen > 64u && dst_buf[0] == 0xFFu && dst_buf[1] == 0xDBu);
+        /* Patch standalone exif_src and prepend it onto headerless cropped main_jpg (exact Sony mpr::RecordStill concat)! */
+        sc_u8 exif_hdr[256];
+        CHK(dqt_off <= sizeof(exif_hdr));
+        memcpy(exif_hdr, src_buf, dqt_off);
+        scrp_exif_patch_stats_t est0;
+        CHKEQ(scrp_patch_exif_buf_in_place(exif_hdr, dqt_off, 224u, 160u, SCRP_MODE_14X, 35u, &est0), 1);
+        memmove(dst_buf + dqt_off, dst_buf, dlen);
+        memcpy(dst_buf, exif_hdr, dqt_off);
+        verify_cropped_jpeg_lossless(vsc, dst_buf, dlen + dqt_off, &sp, SCRP_MODE_14X, 224u, 160u, 3u, 2u, 49u);
+
+        /* 0xA4-prefixed Sony screen_nail buffer */
+        sc_u8 *scn_in = (sc_u8 *)malloc(SCRP_SCN_PREFIX_LEN + slen);
+        CHK(scn_in != NULL);
+        for (sc_u32 k = 0u; k < SCRP_SCN_PREFIX_LEN; k++) scn_in[k] = (sc_u8)(k ^ 0x5Au);
+        memcpy(scn_in + SCRP_SCN_PREFIX_LEN, src_buf, slen);
+        CHKEQ(scrp_crop_jpeg_mem_ex(sc, scn_in, SCRP_SCN_PREFIX_LEN + slen, dst_buf, buf_cap, &dlen,
+                                    SCRP_MODE_20X, 35u, &ow, &oh), SCRP_OK);
+        CHKEQ(ow, 160u); CHKEQ(oh, 112u);
+        CHK(memcmp(dst_buf, scn_in, SCRP_SCN_PREFIX_LEN) == 0);
+        CHK(dst_buf[SCRP_SCN_PREFIX_LEN] == 0xFFu && dst_buf[SCRP_SCN_PREFIX_LEN + 1u] == 0xD8u);
+        free(scn_in);
+
+        /* Standalone exif_src in-place patcher */
+        sc_u8 exif_copy[256];
+        CHK(dqt_off <= sizeof(exif_copy));
+        memcpy(exif_copy, src_buf, dqt_off);
+        scrp_exif_patch_stats_t est;
+        CHKEQ(scrp_patch_exif_buf_in_place(exif_copy, dqt_off, 4992u, 3328u, SCRP_MODE_14X, 35u, &est), 1);
+        CHKEQ(est.patched_0100, 1u); CHKEQ(est.patched_0101, 1u);
+        CHKEQ(est.patched_a002, 1u); CHKEQ(est.patched_a003, 1u);
+        CHKEQ(est.patched_a405, 1u); CHKEQ(est.new_fl35, 49u);
+    }
+
     /* Case F: Error rejection (bad SOI, progressive SOF2, tiny buffer overflow) */
     {
         sc_u8 bad_soi[8] = { 0x00, 0x00, 0xFF, 0xD9, 0, 0, 0, 0 };
@@ -914,26 +963,19 @@ static void test_frameline_and_safe_zone(void) {
 
     /* Render RGBA4444 (fmt=1) on 640x480 LCD with sentinel HUD pixels */
     memset(g_h_fb4444, 0, sizeof(g_h_fb4444));
-    /* Place opaque Sony HUD sentinel inside matte area and inside bottom bar */
+    /* Place opaque Sony HUD sentinels across top bar, matte area, box corner, and bottom bar */
+    g_h_fb4444[10u * 640u + 10u]  = 0x123Fu; /* Opaque Sony top HUD -> MUST stay 0x123F! */
     g_h_fb4444[50u * 640u + 10u]  = 0xF00Fu; /* Opaque red HUD in matte -> MUST stay 0xF00F! */
     g_h_fb4444[120u * 640u + 160u]= 0x0F0Fu; /* Opaque green HUD on box corner -> MUST stay 0x0F0F! */
-    g_h_fb4444[440u * 640u + 320u]= 0x1234u; /* Bottom bar -> MUST stay untouched! */
+    g_h_fb4444[440u * 640u + 320u]= 0x456Fu; /* Opaque Sony bottom HUD -> MUST stay 0x456F! */
 
     CHKEQ(scrp_draw_frameline_offbitmap(g_h_fb4444, 640u, 480u, 640u, 1u, 1u, SCRP_MODE_20X, 35u, 1), 1u);
 
-    /* ZERO modified pixels in top bar (y=0..41) and bottom bar (y=432..479)! */
-    sc_u32 bad_top = 0u, bad_bot = 0u;
-    for (sc_u32 y = 0u; y < 42u; y++) {
-        for (sc_u32 x = 0u; x < 640u; x++) if (g_h_fb4444[y * 640u + x] != 0u) bad_top++;
-    }
-    for (sc_u32 y = 432u; y < 480u; y++) {
-        for (sc_u32 x = 0u; x < 640u; x++) {
-            sc_u16 exp = (y == 440u && x == 320u) ? 0x1234u : 0u;
-            if (g_h_fb4444[y * 640u + x] != exp) bad_bot++;
-        }
-    }
-    CHKEQ(bad_top, 0u);
-    CHKEQ(bad_bot, 0u);
+    /* Full-bleed 3:2 dark matte extends to y=0..41 & y=432..479 UNDER Sony HUD while opaque HUD stays verbatim! */
+    CHKEQ(g_h_fb4444[10u * 640u + 10u], 0x123Fu);
+    CHKEQ(g_h_fb4444[440u * 640u + 320u], 0x456Fu);
+    CHKEQ(g_h_fb4444[10u * 640u + 20u], 0x0007u);
+    CHKEQ(g_h_fb4444[450u * 640u + 20u], 0x0007u);
 
     /* Opaque Sony HUD pixels preserved verbatim via Porter-Duff UNDER! */
     CHKEQ(g_h_fb4444[50u * 640u + 10u], 0xF00Fu);
@@ -955,18 +997,15 @@ static void test_frameline_and_safe_zone(void) {
     }
     CHK(tag_lit >= 20u);
 
-    /* 1024x768 EVF ABGR8888 (fmt=2) safe-zone check (y=68..689) */
+    /* 1024x768 EVF ABGR8888 (fmt=2) full-bleed matte UNDER opaque EVF HUD check */
     memset(g_h_fb8888, 0, sizeof(g_h_fb8888));
+    g_h_fb8888[12u * 1024u + 12u]  = 0xFF112233u; /* Opaque EVF top HUD */
+    g_h_fb8888[720u * 1024u + 50u] = 0xFF445566u; /* Opaque EVF bottom HUD */
     CHKEQ(scrp_draw_frameline_offbitmap(g_h_fb8888, 1024u, 768u, 1024u, 2u, 2u, SCRP_MODE_14X, 50u, 1), 1u);
-    sc_u32 evf_y0 = 0u, evf_y1 = 0u;
-    scrp_compute_safe_zone(768u, &evf_y0, &evf_y1);
-    CHKEQ(evf_y0, 68u); CHKEQ(evf_y1, 689u);
-    sc_u32 evf_leak = 0u;
-    for (sc_u32 y = 0u; y < evf_y0; y++)
-        for (sc_u32 x = 0u; x < 1024u; x++) if (g_h_fb8888[y * 1024u + x] != 0u) evf_leak++;
-    for (sc_u32 y = evf_y1 + 1u; y < 768u; y++)
-        for (sc_u32 x = 0u; x < 1024u; x++) if (g_h_fb8888[y * 1024u + x] != 0u) evf_leak++;
-    CHKEQ(evf_leak, 0u);
+    CHKEQ(g_h_fb8888[12u * 1024u + 12u], 0xFF112233u);
+    CHKEQ(g_h_fb8888[720u * 1024u + 50u], 0xFF445566u);
+    CHKEQ(g_h_fb8888[12u * 1024u + 100u], 0x77000000u);
+    CHKEQ(g_h_fb8888[720u * 1024u + 100u], 0x77000000u);
 }
 
 /* =========================================================================

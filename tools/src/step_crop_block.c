@@ -280,13 +280,14 @@ static u32 read_top_sid(void) {
 
 static u32 read_rec_status(void) {
 #ifndef HOST_TEST
+    /* Ver. 2.01: rec_status_master 0/4=Standby (1..3=REC); rec_status_procam 0/3/4=Standby (1..2=REC)! */
     if (scrp_prologue_ok(H.base, APPFW_REC_STATUS_MASTER, G_REC_STATUS_MASTER, 5u)) {
         u32 st = *(const volatile u32 *)(H.base + APPFW_REC_STATUS_MASTER_OFF);
-        if (st >= 1u && st <= 4u) return st;
+        if (st >= 1u && st <= 3u) return st;
     }
     if (scrp_prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) {
         u32 st = *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
-        if (st >= 1u && st <= 4u) return st;
+        if (st == 1u || st == 2u) return st;
     }
     return 0u;
 #else
@@ -310,6 +311,21 @@ static u32 read_live_focal_mm(void) {
     return scrp_normalize_focal_x10(raw_x10);
 #else
     return scrp_normalize_focal_x10(host_scrp_focal_x10());
+#endif
+}
+
+/* Lock-free probe of stills_fx_c2_v1 (leaf 0x05A657A8, magic 'STFX'):
+ * when loaded, stills_fx calls step_crop_gallery_op() directly inside mpr::RecordStill so
+ * cropped shots land directly in Sony's native Playback Gallery with ZERO 150 ms SD polling! */
+static u32 probe_peer_stills_fx_loaded(void) {
+#ifndef HOST_TEST
+    if (H.base < 0x10000ULL) return 0u;
+    u64 av = *(const volatile u64 *)(H.base + SCRP_STFX_LEAF_VA + 0xA8ULL);
+    if (av < 0x10040ULL || ((av - 0x40ULL) & 0xFFFULL) != 0ULL) return 0u;
+    u64 blk = av - 0x40ULL;
+    return (*(const volatile u32 *)blk == SCRP_STFX_MAGIC) ? 1u : 0u;
+#else
+    return 0u;
 #endif
 }
 
@@ -532,16 +548,21 @@ static void scrp_ops_detach(volatile struct scrp_data *d) {
         u64 our_preswap = (u64)&H + (u64)H.e_preswap;
         volatile u64 *slot_dirty   = (volatile u64 *)(ops + 0x20ULL);
         volatile u64 *slot_preswap = (volatile u64 *)(ops + 0xC8ULL);
+        int ok_p = 0, ok_d = 0;
         if (d->prev_preswap >= 0x10000ULL) {
             u64 exp = our_preswap;
-            (void)__atomic_compare_exchange_n(slot_preswap, &exp, d->prev_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            ok_p = __atomic_compare_exchange_n(slot_preswap, &exp, d->prev_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
         }
         if (d->prev_is_dirty >= 0x10000ULL) {
             u64 exp = our_dirty;
-            (void)__atomic_compare_exchange_n(slot_dirty, &exp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+            ok_d = __atomic_compare_exchange_n(slot_dirty, &exp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
         }
+        if (ok_p && ok_d) {
+            __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
+        }
+    } else {
+        __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
     }
-    __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
 #else
     host_scrp_ops_detach(d);
 #endif
@@ -1222,8 +1243,9 @@ static int scrp_worker_step(volatile struct scrp_data *d) {
         request_appfw_redraw();
     }
 
-    /* Throttle SD Fsys scan to every 3rd 50 ms tick (~150 ms) while keeping key poll snappy at 50 ms! */
-    u32 do_sd_poll = ((d->sd_poll_div % 3u) == 0u) ? 1u : 0u;
+    /* When stills_fx_c2_v1 is loaded, mpr::RecordStill crops directly into Sony's native Playback Gallery
+     * via step_crop_gallery_op() -> skip 150 ms SD Fsys polling completely (0 SD scans/sec, 0 duplicates)! */
+    u32 do_sd_poll = (probe_peer_stills_fx_loaded() == 0u && (d->sd_poll_div % 3u) == 0u) ? 1u : 0u;
     d->sd_poll_div++;
     if (do_sd_poll) {
 #ifndef HOST_TEST
@@ -1353,6 +1375,62 @@ static void ensure_worker_started(volatile struct scrp_data *d) {
     }
     d->worker_spawns++;
 #endif
+}
+
+/* =========================================================================
+ * 8B. Wave 52D Native Playback Gallery Peer Entrypoint (called by stills_fx_c2_v1)
+ *   op == 0: Lossless MCU center-crop JPEG buffer (`in` -> `out`, supports SOI/FFDB/0xA4!)
+ *   op == 1: Patch separate Sony BIONZ XR exif_src buffer in-place (W/H/35mm-eq)
+ *   op == 2: Post native Gallery confirmation toast & bump telemetry counters
+ * ========================================================================= */
+__attribute__((used, noinline))
+u32 step_crop_gallery_op(u32 op, const u8 *in, u32 in_len, u8 *out, u32 out_cap, u32 *out_len, u32 *out_wh) {
+    volatile struct scrp_data *d = DATA();
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return (u32)SCRP_ERR_PREEMPTED;
+    u32 mode = __atomic_load_n(&d->mode, __ATOMIC_ACQUIRE);
+    if (mode != (u32)SCRP_MODE_14X && mode != (u32)SCRP_MODE_20X) return (u32)SCRP_ERR_BAD_ARG;
+    if (probe_peer_xpan_active() != 0u) return (u32)SCRP_ERR_PREEMPTED;
+
+    u32 fl = d->focal_mm;
+    if (op == 0u) {
+        if (!in || !out || in_len < 64u || out_cap < 64u || !out_len) return (u32)SCRP_ERR_BAD_ARG;
+        struct scrp_scratch *sc = scrp_alloc_scratch(d);
+        if (!sc) return (u32)SCRP_ERR_MMAP;
+        sc_u32 cw = 0u, ch = 0u, ol = 0u;
+        scrp_err_t er = scrp_crop_jpeg_mem_ex(sc, in, in_len, out, out_cap, &ol, mode, fl, &cw, &ch);
+        scrp_free_scratch(d, sc);
+        if (er != SCRP_OK) return (u32)er;
+        *out_len = ol;
+        if (out_wh) *out_wh = (cw << 16u) | (ch & 0xFFFFu);
+        return (u32)SCRP_OK;
+    }
+    if (op == 1u) {
+        if (!out || out_cap < 18u || in_len == 0u) return (u32)SCRP_ERR_BAD_ARG;
+        scrp_exif_patch_stats_t st;
+        (void)scrp_patch_exif_buf_in_place(out, out_cap, in_len >> 16u, in_len & 0xFFFFu, mode, fl, &st);
+        return (u32)SCRP_OK;
+    }
+    if (op == 2u) {
+        d->cropped_cnt++;
+        d->gallery_crops++;
+        d->last_out_wh    = in_len;
+        d->last_out_bytes = out_cap;
+        scrp_emit_toast(UX_PRIO_ACTION, UX_ACCENT_TEAL,
+                        (mode == (u32)SCRP_MODE_14X) ? "STEP CROP 1.4X * SAVED (GALLERY)"
+                                                      : "STEP CROP 2.0X * SAVED (GALLERY)");
+        request_appfw_redraw();
+        return (u32)SCRP_OK;
+    }
+    return (u32)SCRP_ERR_BAD_ARG;
+}
+
+static void scrp_publish_gallery_hook(volatile struct scrp_data *d) {
+    u32 (*fn)(u32, const u8 *, u32, u8 *, u32, u32 *, u32 *) = step_crop_gallery_op;
+#ifndef HOST_TEST
+    __asm__ volatile("" : "+r"(fn));
+#endif
+    __atomic_store_n(&d->fn_gallery_crop, (sc_u64)(uintptr_t)fn, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->gallery_magic,   SCRP_GALLERY_MAGIC,    __ATOMIC_RELEASE);
 }
 
 /* =========================================================================
@@ -1559,6 +1637,8 @@ __attribute__((used, noinline))
 void step_crop_putback(void) {
     volatile struct scrp_data *d = DATA();
     __atomic_store_n(&d->mode, (u32)SCRP_MODE_OFF, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&d->gallery_magic, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&d->fn_gallery_crop, 0ULL, __ATOMIC_SEQ_CST);
     __atomic_store_n(&d->shutdown, 1u, __ATOMIC_SEQ_CST);
     scrp_key_cycle_reset((scrp_key_cycle_fsm_t *)&d->key_fsm);
     scrp_clear_natv_pill(d);
@@ -1662,6 +1742,7 @@ u32 step_crop_commit(u32 alias) {
     if (prev_mode == (u32)SCRP_MODE_OFF) {
         d->baseline_seeded = 0u;
     }
+    scrp_publish_gallery_hook(d);
     __atomic_store_n(&d->mode, idx, __ATOMIC_SEQ_CST);
     (void)scrp_ops_attach(d);
     ensure_worker_started(d);

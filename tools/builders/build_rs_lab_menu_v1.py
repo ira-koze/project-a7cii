@@ -570,6 +570,12 @@ def build_sites(appfw: Elf64Img, label_slots):
     labels_d, writes_d = [], []
 
     # Leaf writes (en9 +0x3E is appended STRICTLY LAST!)
+    # Replace stock Mode-Inhibit caution strings (0x0216002c, 0x0216002d) with generic 0x20000001
+    # so greyed-out taps during REC/Playback never falsely tell the user to leave Movie Mode!
+    caut_old = struct.pack("<II", 0x0216002C, 0x0216002D)
+    caut_new = struct.pack("<II", 0x20000001, 0x20000001)
+    assert appfw.at(LEAF_VA + 0x18, 8) == caut_old, f"Unexpected caution bytes @ +0x18: {appfw.at(LEAF_VA + 0x18, 8).hex()}"
+    writes_d.append((LEAF_VA + 0x18, 1, caut_old, caut_new, LEAF_VA + 0x18 - rw_delta))
     writes_d.append((LEAF_VA + 0x28, 1, b"\x00\x01", b"\x01\x01", LEAF_VA + 0x28 - rw_delta))
     writes_d.append((
         LEAF_VA + 0x54, 1,

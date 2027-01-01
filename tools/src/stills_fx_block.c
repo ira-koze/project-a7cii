@@ -79,6 +79,10 @@ _Static_assert(sizeof(struct sfx_hdr) == 0x40u, "sfx_hdr must be 64 bytes");
 #define PEER_DSQ_LEAF_VA  0x05A10C08ULL /* dsqmenu_c2_v2 leaf (didx=0x421, mid=1044) */
 #define PEER_DSQ_MAGIC    0x32515344u   /* 'DSQ2' */
 #endif
+#define PEER_SCRP_LEAF_VA      0x059F91D0ULL /* step_crop_c2_v1 leaf */
+#define PEER_SCRP_MAGIC        0x50524353u   /* 'SCRP' */
+#define PEER_SCRP_GLRY_MAGIC   0x474C5259u   /* 'GLRY' */
+typedef u32 (*sfx_scrp_cb_t)(u32 op, const u8 *in, u32 in_len, u8 *out, u32 out_cap, u32 *out_len, u32 *out_wh);
 
 #ifndef HOST_TEST
 static const volatile struct sfx_hdr H __attribute__((section(".text.hdr"), used)) = {
@@ -626,18 +630,23 @@ static u32 sfx_map_stock_idx(u32 roll, u32 cl, u32 *out_is_800t) {
 }
 
 #ifndef HOST_TEST
-__attribute__((noinline)) static u32 sfx_read_peer_dw(u64 leaf_va, u32 magic, u32 dw_idx) {
-    if (H.appfw_base < 0x10000ULL) return 0u;
+__attribute__((noinline)) static u64 sfx_peer_dp(u64 leaf_va, u32 magic) {
+    if (H.appfw_base < 0x10000ULL) return 0ULL;
     u64 fn_va = *(const volatile u64 *)(H.appfw_base + leaf_va + 0xa8ULL);
-    if (fn_va < 0x10000ULL || (fn_va >= H.appfw_base && fn_va < H.appfw_base + 0x08000000ULL)) return 0u;
+    if (fn_va < 0x10000ULL || (fn_va >= H.appfw_base && fn_va < H.appfw_base + 0x08000000ULL)) return 0ULL;
     u64 blk = fn_va & ~0xfffULL;
     const volatile u32 *h32 = (const volatile u32 *)blk;
     const volatile u64 *h64 = (const volatile u64 *)blk;
     if (h32[0] == magic && h32[1] == 1u && h64[1] == H.appfw_base &&
         blk + (u64)h32[6] == fn_va && h64[2] >= 0x10000ULL && (h64[2] & 0xfffULL) == 0ULL) {
-        return ((const volatile u32 *)h64[2])[dw_idx];
+        return h64[2];
     }
-    return 0u;
+    return 0ULL;
+}
+
+__attribute__((noinline)) static u32 sfx_read_peer_dw(u64 leaf_va, u32 magic, u32 dw_idx) {
+    u64 dp = sfx_peer_dp(leaf_va, magic);
+    return dp ? ((const volatile u32 *)dp)[dw_idx] : 0u;
 }
 #endif
 
@@ -681,12 +690,11 @@ __attribute__((noinline)) static void sfx_emit_grain_toast(struct sfx_data *d, u
     while (*p) buf[o++] = *p++;
     const char *sn = SN + ((stock < SFX_NSTOCKS) ? stock : 0u) * 6u;
     for (u32 i = 0u; i < 6u; i++) if (sn[i] != ' ') buf[o++] = sn[i];
-    if (lvl == 0u) {
-        buf[o++] = ' '; buf[o++] = 'O'; buf[o++] = 'F'; buf[o++] = 'F';
-    } else {
-        buf[o++] = ' '; buf[o++] = 'L'; buf[o++] = 'V'; buf[o++] = 'L'; buf[o++] = ' ';
+    const char *t = (lvl == 0u) ? " OFF" : " LVL ";
+    while (*t) buf[o++] = *t++;
+    if (lvl != 0u) {
         buf[o++] = (char)('0' + lvl);
-        if (is_800t) { buf[o++] = ' '; buf[o++] = '+'; buf[o++] = 'H'; buf[o++] = 'A'; buf[o++] = 'L'; }
+        if (is_800t) { for (t = " +HAL"; *t; ) buf[o++] = *t++; }
     }
     buf[o] = '\0';
     sfx_emit_toast(d, (lvl == 0u) ? UX_ACCENT_SLATE : UX_ACCENT_GOLD, buf);
@@ -1135,7 +1143,7 @@ __attribute__((noinline)) static sfx_err_t sfx_arm_double_exp_cnt(struct sfx_dat
     return SFX_OK;
 }
 
-static void sfx_process_jpg_info(struct sfx_data *d, struct sfx_workspace *ws,
+__attribute__((noinline)) static void sfx_process_jpg_info(struct sfx_data *d, struct sfx_workspace *ws,
                                  struct sfx_stage_pool *pool,
                                  struct sfx_jpg_info *ji, sfx_mode_t mode, u32 seed,
                                  const u8 *f1_main, u32 f1_main_len,
@@ -1366,6 +1374,62 @@ __attribute__((noinline)) static void sfx_finish_unlock_toast(
     }
 }
 
+/* Lock-free Wave 52D Step Crop Gallery peer probe (calls step_crop_gallery_op in-place inside mpr::RecordStill!) */
+__attribute__((noinline)) static sfx_scrp_cb_t sfx_probe_step_crop(void) {
+#ifndef HOST_TEST
+    u64 dp = sfx_peer_dp(PEER_SCRP_LEAF_VA, PEER_SCRP_MAGIC);
+    if (!dp) return 0;
+    u32 m = __atomic_load_n((const volatile u32 *)(dp + 0x24ULL), __ATOMIC_ACQUIRE);
+    if ((m != 1u && m != 2u) ||
+        __atomic_load_n((const volatile u32 *)(dp + 0x50ULL), __ATOMIC_ACQUIRE) != PEER_SCRP_GLRY_MAGIC) return 0;
+    u64 fp = __atomic_load_n((const volatile u64 *)(dp + 0x58ULL), __ATOMIC_ACQUIRE);
+    return (fp >= 0x10000ULL) ? (sfx_scrp_cb_t)fp : 0;
+#else
+    return 0;
+#endif
+}
+
+__attribute__((noinline)) static void sfx_sync_j1_sizes(struct sfx_jpg_info *j0, struct sfx_jpg_info *j1) {
+    j1->main_jpg.valid_size = j0->main_jpg.valid_size;
+    if (j1->screen_nail.mem_handle == j0->screen_nail.mem_handle) j1->screen_nail.valid_size = j0->screen_nail.valid_size;
+    if (j1->thum_jpg.mem_handle == j0->thum_jpg.mem_handle) j1->thum_jpg.valid_size = j0->thum_jpg.valid_size;
+}
+
+__attribute__((noinline)) static void sfx_step_crop_jpg_info(
+    struct sfx_data *d, struct sfx_stage_pool *pool, struct sfx_jpg_info *ji,
+    sfx_scrp_cb_t cb, int is_primary)
+{
+    struct sfx_area_info *ais[4] = { &ji->main_jpg, &ji->screen_nail, &ji->thum_jpg, &ji->exif_src };
+    u32 main_wh = 0u, main_len = 0u;
+    for (u32 k = 0u; k < 4u; k++) {
+        struct sfx_area_info *ai = ais[k];
+        if ((k == 3u && main_wh == 0u) || ai->mem_handle == 0u || ai->valid_size == 0u) continue;
+        struct sfx_mapped_area ma;
+        if (!sfx_map_area(d, ai, &ma)) continue;
+        u64 need = (k < 3u) ? ((u64)ma.valid_len + (u64)ma.avail_cap + 64ULL) : ((u64)ma.valid_len + 64ULL);
+        u8 *st = sfx_stage_ensure(d, pool, need);
+        if (st) {
+            sfx_burst_copy(st, ma.ptr, ma.valid_len);
+            if (k < 3u) {
+                u8 *ob = st + ((ma.valid_len + 15u) & ~15u);
+                u32 nl = 0u, wh = 0u;
+                if (cb(0u, st, ma.valid_len, ob, ma.avail_cap, &nl, &wh) == 0u && nl > 0u && nl <= ma.avail_cap) {
+                    sfx_burst_copy(ma.ptr, ob, nl);
+                    SFX_DSB_SY();
+                    ai->valid_size = nl;
+                    if (k == 0u) { main_wh = wh; main_len = nl; }
+                }
+            } else {
+                (void)cb(1u, 0, main_wh, st, ma.valid_len, 0, 0);
+                sfx_burst_copy(ma.ptr, st, ma.valid_len);
+                SFX_DSB_SY();
+            }
+        }
+        sfx_unmap_area(&ma);
+    }
+    if (is_primary && main_wh != 0u) (void)cb(2u, 0, main_wh, 0, main_len, 0, 0);
+}
+
 __attribute__((noinline)) static u32 call_stock_record_still(void *in_param, void *out_param) {
 #ifndef HOST_TEST
     return ((mpr_record_still_t)(H.appfw_base + APPFW_MPR_RECORD_STILL))(in_param, out_param);
@@ -1392,22 +1456,15 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
     u8 mist_mode    = (d->mist_mode < (u8)SFX_MIST_COUNT) ? d->mist_mode : 0u;
     u8 color_chrome = (d->color_chrome < (u8)SFX_CHROME_COUNT) ? d->color_chrome : 0u;
     u8 dsq_state    = (u8)sfx_detect_active_dsq();
-
-    if (raw_mode == 0u && stock_grain == 0u && mist_mode == 0u && color_chrome == 0u && dsq_state == 0u) {
-        __atomic_fetch_add(&d->pass_thru_cnt, 1u, __ATOMIC_RELAXED);
-        return call_stock_record_still(in_param, out_param);
-    }
-
-    if (read_sysmode_direct() != 2u || read_rec_status_direct() != 0u) {
-        __atomic_fetch_add(&d->pass_thru_cnt, 1u, __ATOMIC_RELAXED);
-        return call_stock_record_still(in_param, out_param);
-    }
+    sfx_scrp_cb_t scrp_cb = sfx_probe_step_crop();
+    int sfx_active = (raw_mode != 0u || stock_grain != 0u || mist_mode != 0u || color_chrome != 0u || dsq_state != 0u);
 
     struct sfx_record_still_in *in = (struct sfx_record_still_in *)in_param;
     struct sfx_jpg_info *j0 = in->jpg0, *j1 = in->jpg1;
     struct sfx_jpg_info *primary = (j0 && j0->main_jpg.mem_handle != 0u) ? j0 :
                                    (j1 && j1->main_jpg.mem_handle != 0u) ? j1 : 0;
-    if (!primary) {
+    if ((!sfx_active && !scrp_cb) || !primary ||
+        read_sysmode_direct() != 2u || read_rec_status_direct() != 0u) {
         __atomic_fetch_add(&d->pass_thru_cnt, 1u, __ATOMIC_RELAXED);
         return call_stock_record_still(in_param, out_param);
     }
@@ -1438,86 +1495,85 @@ u32 __attribute__((used)) sfx_hook_record_still(void *in_param, void *out_param)
         sfx_capture_clean_snap(d, primary, &clean_snap);
     }
 
-    /* Wave 46: For Anamorphic Double Exposure Shot 1, arm full-res Frame 1 BEFORE de-squeezing SD copy! */
-    if (arming_f1 && mode == SFX_MODE_DOUBLE_EXP) {
-        (void)sfx_arm_double_exp_cnt(d, 0, primary, 1u);
-    }
-
-    u64 ws_cap = 0ULL;
-    struct sfx_workspace *ws = (struct sfx_workspace *)sfx_anon_mmap(sizeof(*ws), &ws_cap);
-    if (!ws) {
-        sfx_munmap_tracked(d, clean_snap.buf, clean_snap.cap);
-        d->last_err = (u32)SFX_ERR_MMAP_WS;
-        sfx_unlock_and_drain(d);
-        return call_stock_record_still(in_param, out_param);
-    }
-    d->mmap_active++;
-    sfx_setup_mt(ws, d);
-
-    sfx_mode_t eff_mode = arming_f1 ? SFX_MODE_OFF : mode;
-    int explicit_grain_mode = (eff_mode == SFX_MODE_GRAIN_FINE || eff_mode == SFX_MODE_GRAIN_CLASSIC || eff_mode == SFX_MODE_GRAIN_800T);
-    ws->grain_level    = explicit_grain_mode ? 0u : stock_grain;
-    ws->grain_halation = (!explicit_grain_mode && stock_grain > 0u && is_800t) ? 1u : 0u;
-    ws->mist_mode      = mist_mode;
-    ws->color_chrome   = color_chrome;
-    ws->dsq_state      = dsq_state;
-
     struct sfx_stage_pool stage_pool = { 0, 0ULL };
-    struct sfx_lc_snap lc_snap = { 0, 0ULL, 0u, 0u, 0u, 0u, 0u, 0 };
-    struct sfx_lc_snap *snap_arg = (mode == SFX_MODE_LIVE_COMP) ? &lc_snap : 0;
+    int has_j1 = (j1 && j0 && j1 != j0 && primary == j0 && j1->main_jpg.mem_handle != 0u);
+    int j1_alias = (has_j1 && j1->main_jpg.mem_handle == j0->main_jpg.mem_handle);
 
-    const u8 *f1_main = 0, *f1_scn = 0, *f1_thm = 0;
-    u32 f1_main_len = 0u, f1_scn_len = 0u, f1_thm_len = 0u;
-    if (is_dual_mode && !arming_f1 && d->dexp_va != 0ULL) {
-        f1_main = (const u8 *)d->dexp_va; f1_main_len = d->dexp_main_len;
-        f1_scn  = f1_main + f1_main_len;  f1_scn_len  = d->dexp_scn_len;
-        f1_thm  = f1_scn + f1_scn_len;    f1_thm_len  = d->dexp_thm_len;
-    }
-
-    sfx_process_jpg_info(d, ws, &stage_pool, primary, eff_mode, seed,
-                         f1_main, f1_main_len, f1_scn, f1_scn_len, f1_thm, f1_thm_len, 1, snap_arg);
-
-    if (j1 && j0 && j1 != j0 && primary == j0 && j1->main_jpg.mem_handle != 0u) {
-        if (j1->main_jpg.mem_handle == j0->main_jpg.mem_handle) {
-            j1->main_jpg.valid_size = j0->main_jpg.valid_size;
-            if (j1->screen_nail.mem_handle == j0->screen_nail.mem_handle) j1->screen_nail.valid_size = j0->screen_nail.valid_size;
-            if (j1->thum_jpg.mem_handle == j0->thum_jpg.mem_handle) j1->thum_jpg.valid_size = j0->thum_jpg.valid_size;
-        } else {
-            sfx_process_jpg_info(d, ws, &stage_pool, j1, eff_mode, seed,
-                                 f1_main, f1_main_len, f1_scn, f1_scn_len, f1_thm, f1_thm_len, 0, 0);
+    if (sfx_active) {
+        /* Wave 46: For Anamorphic Double Exposure Shot 1, arm full-res Frame 1 BEFORE de-squeezing SD copy! */
+        if (arming_f1 && mode == SFX_MODE_DOUBLE_EXP) {
+            (void)sfx_arm_double_exp_cnt(d, 0, primary, 1u);
         }
-    }
 
-    sfx_stage_free(d, &stage_pool);
-
-    if (mode == SFX_MODE_DOUBLE_EXP && !arming_f1) {
-        u32 err_seen = d->last_err;
-        sfx_disarm_double_exp_locked(d);
-        if (err_seen == (u32)SFX_ERR_DEXP_MISMATCH) {
-            if (sfx_arm_double_exp_cnt(d, &ws->dec1, primary, 1u) == SFX_OK) d->last_err = (u32)SFX_ERR_DEXP_MISMATCH;
+        u64 ws_cap = 0ULL;
+        struct sfx_workspace *ws = (struct sfx_workspace *)sfx_anon_mmap(sizeof(*ws), &ws_cap);
+        if (!ws) {
+            sfx_munmap_tracked(d, clean_snap.buf, clean_snap.cap);
+            d->last_err = (u32)SFX_ERR_MMAP_WS;
+            sfx_unlock_and_drain(d);
+            return call_stock_record_still(in_param, out_param);
         }
-    } else if (mode == SFX_MODE_LIVE_COMP) {
-        u32 err_seen = d->last_err;
-        if (err_seen == (u32)SFX_OK) {
-            u32 next_cnt = arming_f1 ? 1u : ((prev_armed < 999u) ? (prev_armed + 1u) : 999u);
-            if (lc_snap.ok && lc_snap.buf) {
-                sfx_install_armed_bundle_locked(d, &ws->dec1, lc_snap.buf, lc_snap.cap,
-                                                lc_snap.main_len, lc_snap.scn_len, lc_snap.thm_len,
-                                                lc_snap.main_w, lc_snap.main_h, next_cnt);
-                lc_snap.buf = 0; lc_snap.cap = 0ULL;
-            } else {
-                (void)sfx_arm_double_exp_cnt(d, &ws->dec1, primary, next_cnt);
+        d->mmap_active++;
+        sfx_setup_mt(ws, d);
+
+        sfx_mode_t eff_mode = arming_f1 ? SFX_MODE_OFF : mode;
+        int explicit_grain_mode = (eff_mode == SFX_MODE_GRAIN_FINE || eff_mode == SFX_MODE_GRAIN_CLASSIC || eff_mode == SFX_MODE_GRAIN_800T);
+        ws->grain_level    = explicit_grain_mode ? 0u : stock_grain;
+        ws->grain_halation = (!explicit_grain_mode && stock_grain > 0u && is_800t) ? 1u : 0u;
+        ws->mist_mode      = mist_mode;
+        ws->color_chrome   = color_chrome;
+        ws->dsq_state      = dsq_state;
+
+        struct sfx_lc_snap lc_snap = { 0, 0ULL, 0u, 0u, 0u, 0u, 0u, 0 };
+        struct sfx_lc_snap *snap_arg = (mode == SFX_MODE_LIVE_COMP) ? &lc_snap : 0;
+
+        const u8 *f1_main = 0, *f1_scn = 0, *f1_thm = 0;
+        u32 f1_main_len = 0u, f1_scn_len = 0u, f1_thm_len = 0u;
+        if (is_dual_mode && !arming_f1 && d->dexp_va != 0ULL) {
+            f1_main = (const u8 *)d->dexp_va; f1_main_len = d->dexp_main_len;
+            f1_scn  = f1_main + f1_main_len;  f1_scn_len  = d->dexp_scn_len;
+            f1_thm  = f1_scn + f1_scn_len;    f1_thm_len  = d->dexp_thm_len;
+        }
+
+        sfx_process_jpg_info(d, ws, &stage_pool, primary, eff_mode, seed,
+                             f1_main, f1_main_len, f1_scn, f1_scn_len, f1_thm, f1_thm_len, 1, snap_arg);
+        if (j1_alias) sfx_sync_j1_sizes(j0, j1);
+        else if (has_j1) sfx_process_jpg_info(d, ws, &stage_pool, j1, eff_mode, seed,
+                                              f1_main, f1_main_len, f1_scn, f1_scn_len, f1_thm, f1_thm_len, 0, 0);
+
+        if (mode == SFX_MODE_DOUBLE_EXP && !arming_f1) {
+            u32 err_seen = d->last_err;
+            sfx_disarm_double_exp_locked(d);
+            if (err_seen == (u32)SFX_ERR_DEXP_MISMATCH) {
+                if (sfx_arm_double_exp_cnt(d, &ws->dec1, primary, 1u) == SFX_OK) d->last_err = (u32)SFX_ERR_DEXP_MISMATCH;
             }
-        } else if (err_seen == (u32)SFX_ERR_DEXP_MISMATCH) {
-            if (sfx_arm_double_exp_cnt(d, &ws->dec1, primary, 1u) == SFX_OK) d->last_err = (u32)SFX_ERR_DEXP_MISMATCH;
+        } else if (mode == SFX_MODE_LIVE_COMP) {
+            u32 err_seen = d->last_err;
+            if (err_seen == (u32)SFX_OK) {
+                u32 next_cnt = arming_f1 ? 1u : ((prev_armed < 999u) ? (prev_armed + 1u) : 999u);
+                if (lc_snap.ok && lc_snap.buf) {
+                    sfx_install_armed_bundle_locked(d, &ws->dec1, lc_snap.buf, lc_snap.cap,
+                                                    lc_snap.main_len, lc_snap.scn_len, lc_snap.thm_len,
+                                                    lc_snap.main_w, lc_snap.main_h, next_cnt);
+                    lc_snap.buf = 0; lc_snap.cap = 0ULL;
+                } else {
+                    (void)sfx_arm_double_exp_cnt(d, &ws->dec1, primary, next_cnt);
+                }
+            } else if (err_seen == (u32)SFX_ERR_DEXP_MISMATCH) {
+                if (sfx_arm_double_exp_cnt(d, &ws->dec1, primary, 1u) == SFX_OK) d->last_err = (u32)SFX_ERR_DEXP_MISMATCH;
+            }
         }
+        sfx_munmap_tracked(d, lc_snap.buf, lc_snap.cap);
+        sfx_munmap_tracked(d, ws, ws_cap);
     }
 
-    sfx_munmap_tracked(d, lc_snap.buf, lc_snap.cap);
-    sfx_munmap_tracked(d, ws, ws_cap);
-
+    if (scrp_cb && !arming_f1) {
+        sfx_step_crop_jpg_info(d, &stage_pool, primary, scrp_cb, 1);
+        if (j1_alias) sfx_sync_j1_sizes(j0, j1);
+        else if (has_j1) sfx_step_crop_jpg_info(d, &stage_pool, j1, scrp_cb, 0);
+    }
+    sfx_stage_free(d, &stage_pool);
     sfx_finish_unlock_toast(d, t0, mode, arming_f1);
-
     /* Call Sony stock mpr::RecordStill STRICTLY ONCE! */
     u32 rc = call_stock_record_still(in_param, out_param);
 

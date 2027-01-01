@@ -332,6 +332,44 @@ int main(void) {
     /* 5. Pure-RAM Focus Area vertical integration tests */
     test_focus_area_vertical_integration();
 
+    /* 6. Wave 52C LiveView Custom AF Spot Bracket Overlay renderer tests */
+    {
+        static u16 bmp16[640u * 480u];
+        static u32 bmp32[1024u * 768u];
+        /* Gating: Stills/Movie + Spot + LiveView SID only; 0 px in Playback/Menu/Wide */
+        CHK(af_should_draw_bracket(1u, 3u, 0u, AF_FA_SPOT) == 1u, "draw enabled in Movie Spot LiveView");
+        CHK(af_should_draw_bracket(3u, 2u, 0u, AF_FA_SPOT) == 1u, "draw enabled in Stills Spot LiveView");
+        CHK(af_should_draw_bracket(0u, 3u, 0u, AF_FA_SPOT) == 0u, "draw off when mode==0");
+        CHK(af_should_draw_bracket(2u, 4u, 0u, AF_FA_SPOT) == 0u, "draw off in Playback");
+        CHK(af_should_draw_bracket(2u, 3u, 0x2e1u, AF_FA_SPOT) == 0u, "draw off in Menu");
+        CHK(af_should_draw_bracket(2u, 3u, 0u, AF_FA_WIDE) == 0u, "draw off when Focus Area != Spot");
+
+        /* Distinct bounding dimensions across ALL 5 custom presets on 640x480 LCD! */
+        u32 px_cnt[6] = { 0 };
+        for (u32 m = 1u; m < AFSPOT_NCHOICES; m++) {
+            memset(bmp16, 0, sizeof(bmp16));
+            af_draw_bracket_offbitmap(bmp16, 640u, 480u, 640u, 1u, m, 320u, 240u, (m == 3u) ? 1u : 0u);
+            /* Safe zone: 0 px touched in top bar y < 42 or bottom bar y >= 432 */
+            int safe = 1;
+            for (u32 y = 0u; y < 42u; y++) for (u32 x = 0u; x < 640u; x++) if (bmp16[y * 640u + x] != 0u) safe = 0;
+            for (u32 y = 432u; y < 480u; y++) for (u32 x = 0u; x < 640u; x++) if (bmp16[y * 640u + x] != 0u) safe = 0;
+            CHK(safe == 1, "AF bracket respects strict [42..431] HUD safe zone");
+            for (u32 k = 0u; k < 640u * 480u; k++) if (bmp16[k] != 0u) px_cnt[m]++;
+            CHK(px_cnt[m] > 80u, "AF bracket draws visible frame & corner brackets");
+        }
+        /* Wide Bar (3:1, 180x56) draws green when AF locked & reaches x = 320 +/- 90 */
+        memset(bmp16, 0, sizeof(bmp16));
+        af_draw_bracket_offbitmap(bmp16, 640u, 480u, 640u, 1u, 3u, 320u, 240u, 1u);
+        CHK(bmp16[240u * 640u + 230u] == 0x0E4Fu && bmp16[240u * 640u + 410u] == 0x0E4Fu,
+            "Wide Bar 3:1 renders exact 180px width in Sony AF Green when locked");
+        /* EVF 1024x768 ABGR8888 (fmt==2) path */
+        memset(bmp32, 0, sizeof(bmp32));
+        af_draw_bracket_offbitmap(bmp32, 1024u, 768u, 1024u, 2u, 2u, 320u, 240u, 0u);
+        u32 evf_px = 0u;
+        for (u32 k = 0u; k < 1024u * 768u; k++) if (bmp32[k] != 0u) evf_px++;
+        CHK(evf_px > 500u, "EVF 1024x768 ABGR8888 bracket renders cleanly");
+    }
+
 #if defined(__aarch64__) && defined(__linux__)
     test_real_aarch64_reticle_cave();
 #ifdef AF_HAS_PIC_BLOCK_TEST

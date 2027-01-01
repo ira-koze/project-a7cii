@@ -278,21 +278,24 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
     const u32 wipes[7]  = { 50u, 20u, 50u, 75u, 25u, 50u, 75u };
 
     for (u32 tc = 0u; tc < 7u; tc++) {
-        /* 1. Render half-res split surface: bit-exact NEON vs Scalar! */
+        /* 1. Render half-res split surface: bit-exact NEON vs Scalar across full-bleed 3:2 Open Gate [0..479]! */
         split_render_frame_rgba4444(m_uyvy_src, 180u, 640u, cube, ki, kf, row_tmp,
-                                    modes[tc], wipes[tc], 0u, 42u, 431u, fb_n);
+                                    modes[tc], wipes[tc], 0u, 0u, 479u, fb_n);
         ref_split_render_frame_rgba4444(m_uyvy_src, 180u, 640u, cube, ki, kf, row_tmp,
-                                        modes[tc], wipes[tc], 0u, 42u, 431u, fb_r);
+                                        modes[tc], wipes[tc], 0u, 0u, 479u, fb_r);
         CHECK(memcmp(fb_n, fb_r, sizeof(fb_n)) == 0);
 
-        /* Verify Original half is transparent (0x0000) & LUT half is opaque when hw_disp_lut_on == 0 */
+        /* Verify Original half is transparent (0x0000) & LUT half is opaque across FULL 3:2 Open Gate [0..479]! */
         if (modes[tc] == SPLIT_MODE_VERT_50 || modes[tc] == SPLIT_MODE_WIPE_SWEEP) {
             u32 sx = (SPLIT_SURF_W * wipes[tc]) / 100u;
+            CHECK(fb_n[5u * SPLIT_SURF_W + (sx - 10u)] == 0u);
+            CHECK((fb_n[5u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
             CHECK(fb_n[120u * SPLIT_SURF_W + (sx - 10u)] == 0u);
             CHECK((fb_n[120u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
+            CHECK((fb_n[235u * SPLIT_SURF_W + (sx + 10u)] & 0x000Fu) == 0x000Fu);
         } else {
-            u32 hy_span = (431u >> 1u) - (42u >> 1u);
-            u32 shy = (42u >> 1u) + (hy_span * wipes[tc] + 50u) / 100u;
+            u32 hy_span = 239u;
+            u32 shy = (hy_span * wipes[tc] + 50u) / 100u;
             CHECK(fb_n[(shy - 10u) * SPLIT_SURF_W + 160u] == 0u);
             CHECK((fb_n[(shy + 10u) * SPLIT_SURF_W + 160u] & 0x000Fu) == 0x000Fu);
         }
@@ -300,36 +303,40 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
         /* 2. Seed OffBitmap with opaque Sony HUD glyphs + anti-aliased HUD edges + sentinel top/bottom bars */
         memset(ob_n, 0, sizeof(ob_n));
         for (u32 x = 0u; x < 640u; x++) {
-            ob_n[10u  * 640u + x] = 0x123Fu; /* Top bar y < 42 */
-            ob_n[432u * 640u + x] = 0x456Fu; /* Bottom bar y == 432 */
-            ob_n[470u * 640u + x] = 0x789Fu; /* Bottom bar y == 470 */
+            ob_n[10u  * 640u + x] = 0x123Fu; /* Opaque top Sony HUD row */
+            ob_n[432u * 640u + x] = 0x456Fu; /* Opaque bottom Sony HUD row */
+            ob_n[470u * 640u + x] = 0x789Fu; /* Opaque bottom Sony HUD row */
         }
-        /* Opaque Sony AF box inside safe zone + AA HUD edge (alpha=0x7) */
+        /* Opaque Sony AF box inside frame + AA HUD edge (alpha=0x7) */
         for (u32 x = 350u; x < 420u; x++) ob_n[240u * 640u + x] = 0x0F0Fu;
         ob_n[241u * 640u + 400u] = 0xFFF7u;
         memcpy(ob_r, ob_n, sizeof(ob_n));
 
         split_blit_surface_and_chrome_under_hud(ob_n, 640u, 480u, 640u, 1u, fb_n,
-                                                modes[tc], wipes[tc], 42u, 431u, "LUT1");
+                                                modes[tc], wipes[tc], 0u, 479u, "LUT1");
         ref_split_blit_surface_and_chrome_under_hud(ob_r, 640u, 480u, 640u, 1u, fb_r,
-                                                    modes[tc], wipes[tc], 42u, 431u, "LUT1");
+                                                    modes[tc], wipes[tc], 0u, 479u, "LUT1");
         CHECK(memcmp(ob_n, ob_r, sizeof(ob_n)) == 0);
 
-        /* HARD INVARIANT: 0 pixels touched in y < 42 or y >= 432! */
-        int safe_ok = 1;
-        for (u32 y = 0u; y < 42u; y++) {
-            for (u32 x = 0u; x < 640u; x++) {
-                u16 exp = (y == 10u) ? 0x123Fu : 0u;
-                if (ob_n[y * 640u + x] != exp) safe_ok = 0;
-            }
+        /* HARD INVARIANT: Opaque Sony top/bottom HUD rows stay 100% unmodified UNDER full-bleed Open Gate! */
+        int hud_bars_ok = 1;
+        for (u32 x = 0u; x < 640u; x++) {
+            if (ob_n[10u  * 640u + x] != 0x123Fu) hud_bars_ok = 0;
+            if (ob_n[432u * 640u + x] != 0x456Fu) hud_bars_ok = 0;
+            if (ob_n[470u * 640u + x] != 0x789Fu) hud_bars_ok = 0;
         }
-        for (u32 y = 432u; y < 480u; y++) {
-            for (u32 x = 0u; x < 640u; x++) {
-                u16 exp = (y == 432u) ? 0x456Fu : ((y == 470u) ? 0x789Fu : 0u);
-                if (ob_n[y * 640u + x] != exp) safe_ok = 0;
-            }
+        CHECK(hud_bars_ok == 1);
+
+        /* Full-bleed 3:2 Open Gate grades transparent gaps at y=20 (top) & y=455 (bottom) on the LUT side! */
+        if (modes[tc] == SPLIT_MODE_VERT_50 || modes[tc] == SPLIT_MODE_WIPE_SWEEP) {
+            u32 sx = (640u * wipes[tc]) / 100u;
+            CHECK(ob_n[20u * 640u + (sx - 20u)] == 0u);
+            CHECK((ob_n[20u * 640u + (sx + 20u)] & 0x000Fu) == 0x000Fu);
+            CHECK((ob_n[455u * 640u + (sx + 20u)] & 0x000Fu) == 0x000Fu);
+        } else {
+            CHECK(ob_n[20u * 640u + 320u] == 0u);
+            CHECK((ob_n[455u * 640u + 320u] & 0x000Fu) == 0x000Fu);
         }
-        CHECK(safe_ok == 1);
 
         /* HARD INVARIANT: Opaque Sony HUD pixels inside graded region stay 100% unmodified! */
         int hud_ok = 1;
@@ -340,7 +347,7 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
 
         /* Verify crisp 2 px divider line exists at expected coordinates (incl. dragged Horiz!) */
         if (modes[tc] == SPLIT_MODE_HORIZ_50) {
-            u32 sy = 42u + ((431u - 42u) * wipes[tc] + 50u) / 100u;
+            u32 sy = (479u * wipes[tc] + 50u) / 100u;
             CHECK(ob_n[sy * 640u + 100u] == 0xFA2Fu);
             CHECK(ob_n[(sy - 1u) * 640u + 100u] == 0xFA2Fu);
             /* Verify zero bulky top-bar corner pill box above y=65 in Horizontal 50%/75% */
@@ -359,19 +366,32 @@ static void test_suite3_modes_safezone_and_hud_preservation(void) {
     CHECK((fb_n[120u * SPLIT_SURF_W + 80u]  & 0x000Fu) == 0x000Fu);
     CHECK(fb_n[120u * SPLIT_SURF_W + 240u] == 0u);
 
-    /* 4. Verify ABGR8888 (fmt == 2) safe zone & HUD preservation */
+    /* 4. Verify ABGR8888 (fmt == 2) letterbox bounds [60..419] & HUD preservation */
     memset(ob32, 0, sizeof(ob32));
     ob32[200u * 640u + 400u] = 0xFF00FF00u;
     ob32[435u * 640u + 100u] = 0xFF112233u;
     split_render_frame_rgba4444(m_uyvy_src, 180u, 640u, cube, ki, kf, row_tmp,
-                                SPLIT_MODE_VERT_50, 50u, 0u, 42u, 431u, fb_n);
+                                SPLIT_MODE_VERT_50, 50u, 0u, 60u, 419u, fb_n);
     split_blit_surface_and_chrome_under_hud(ob32, 640u, 480u, 640u, 2u, fb_n,
-                                            SPLIT_MODE_VERT_50, 50u, 42u, 431u, "LUT");
+                                            SPLIT_MODE_VERT_50, 50u, 60u, 419u, "LUT");
     CHECK(ob32[200u * 640u + 400u] == 0xFF00FF00u);
     CHECK(ob32[435u * 640u + 100u] == 0xFF112233u);
     CHECK((ob32[200u * 640u + 450u] >> 24u) == 0xFFu);
     CHECK(ob32[200u * 640u + 100u] == 0u);
     CHECK(ob32[440u * 640u + 450u] == 0u);
+
+    /* 5. Verify split_compute_active_band returns full-bleed 0..479 in Movie 3:2 Open Gate & Stills! */
+    u32 ay0 = 99u, ay1 = 99u;
+    split_compute_active_band(3u, 180u, 1u /* 4K 3:2 OG */, 0u, &ay0, &ay1);
+    CHECK(ay0 == 0u && ay1 == 479u);
+    split_compute_active_band(3u, 180u, 2u /* 5.7K 3:2 OG */, 0u, &ay0, &ay1);
+    CHECK(ay0 == 0u && ay1 == 479u);
+    split_compute_active_band(3u, 180u, 3u /* 2.40:1 Scope */, 0u, &ay0, &ay1);
+    CHECK(ay0 == 106u && ay1 == 373u);
+    split_compute_active_band(3u, 180u, 0u /* 16:9 */, 0u, &ay0, &ay1);
+    CHECK(ay0 == 60u && ay1 == 419u);
+    split_compute_active_band(2u, 214u, 0u /* Stills 3:2 */, 0u, &ay0, &ay1);
+    CHECK(ay0 == 0u && ay1 == 479u);
 }
 
 static void test_suite4_control_block_lifecycle(void) {
@@ -447,8 +467,12 @@ static void test_suite4_control_block_lifecycle(void) {
         split_transform_panel_xy(100, 200, 2u, 0u, &tx, &ty); CHECK(tx == 200 && ty == 539);
         split_transform_panel_xy(100, 200, 2u, 1u, &tx, &ty); CHECK(tx == 279 && ty == 100);
 
-        /* Gating: touch polling strictly disabled during REC (rst != 0), Playback, and Menu! */
+        /* Gating: touch polling strictly disabled during active REC (rst 1/2), Playback, and Menu;
+         * Movie Standby rec_status_procam 3 & 4 MUST remain enabled! */
         CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 0u) == 1u);
+        CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 3u) == 1u); /* Movie Standby! */
+        CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 4u) == 1u); /* Movie Standby! */
+        CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 1u) == 0u); /* REC Start! */
         CHECK(split_should_poll_touch(3u, 0u, SPLIT_MODE_VERT_50, 2u) == 0u); /* Active REC! */
         CHECK(split_should_poll_touch(1u, 0u, SPLIT_MODE_VERT_50, 0u) == 0u); /* Playback! */
         CHECK(split_should_poll_touch(3u, 0x2e1u, SPLIT_MODE_VERT_50, 0u) == 0u); /* Menu! */

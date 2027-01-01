@@ -63,6 +63,10 @@ typedef int64_t            sc_i64;
 #define SCRP_XPAN_MAGIC           0x4E415058u /* 'XPAN' */
 #define SCRP_XPAN_MODE_OFF        0x003Cu     /* xpan_stills struct data.mode */
 #define SCRP_XPAN_CROP_RATIO_OFF  0x0F14u     /* xpan_stills struct data.crop_ratio */
+#define SCRP_STFX_LEAF_VA         0x05A657A8ULL
+#define SCRP_STFX_MAGIC           0x58465453u /* 'STFX' */
+#define SCRP_GALLERY_MAGIC        0x474C5259u /* 'GLRY': Wave 52D native Playback Gallery hook ABI */
+#define SCRP_SCN_PREFIX_LEN       0xA4u       /* Sony BIONZ XR 164-byte screen_nail header */
 
 /* Verified Ver. 2.01 LiveView screen IDs (LCD + EVF; strictly excludes Menu/Fn/Playback/Dialogs) */
 #define SCRP_LCD_SID_MASK         0x00805A2Du
@@ -190,7 +194,12 @@ struct scrp_data {
     sc_u32 frames_blitted;    /* +0x48 (dw[18]): live viewfinder framelines drawn */
     sc_u32 playback_yields;   /* +0x4c (dw[19]): instant 0 ms Playback/Menu preemptions */
 
-    /* +0x50+: Extended volatile telemetry, dynamic libObj chain & Fsys resolver */
+    /* +0x50..+0x5f: Wave 52D Native Playback Gallery Peer Hook ABI (called by stills_fx_c2_v1!) */
+    sc_u32 gallery_magic;     /* +0x50: SCRP_GALLERY_MAGIC ('GLRY') when fn_gallery_crop is ready */
+    sc_u32 gallery_crops;     /* +0x54: count of native in-camera Gallery shots cropped in-place */
+    sc_u64 fn_gallery_crop;   /* +0x58: PIC fn ptr to step_crop_gallery_op(...) */
+
+    /* +0x60+: Extended volatile telemetry, dynamic libObj chain & Fsys resolver */
     sc_u32 was_drawn;
     sc_u32 last_drawn_mode;
     sc_u32 last_drawn_focal;
@@ -265,7 +274,10 @@ _Static_assert(__builtin_offsetof(struct scrp_data, open_fds)      == 0x28u, "dw
 _Static_assert(__builtin_offsetof(struct scrp_data, peak_open_fds) == 0x2cu, "dw[11] peak_open_fds");
 _Static_assert(__builtin_offsetof(struct scrp_data, mmap_live)     == 0x30u, "dw[12] mmap_live");
 _Static_assert(__builtin_offsetof(struct scrp_data, cropped_cnt)   == 0x34u, "dw[13] cropped_cnt");
-_Static_assert(__builtin_offsetof(struct scrp_data, ops_hooked)    == 0x40u, "dw[16] ops_hooked");
+_Static_assert(__builtin_offsetof(struct scrp_data, ops_hooked)      == 0x40u, "dw[16] ops_hooked");
+_Static_assert(__builtin_offsetof(struct scrp_data, gallery_magic)   == 0x50u, "gallery_magic ABI");
+_Static_assert(__builtin_offsetof(struct scrp_data, gallery_crops)   == 0x54u, "gallery_crops ABI");
+_Static_assert(__builtin_offsetof(struct scrp_data, fn_gallery_crop) == 0x58u, "fn_gallery_crop ABI");
 _Static_assert(sizeof(struct scrp_data) <= 8192u, "scrp_data must fit in 8 KB control page");
 
 /* =========================================================================
@@ -858,8 +870,9 @@ static inline void scrp_glyph_5x7(char ch, sc_u8 rows[7]) {
     }
 }
 
-/* Draw sleek Leica-Q3 / RX1R-III semi-transparent dark outer surround + 1 px crisp white/gold
- * center crop frameline strictly inside [safe_y0..safe_y1] (0 px on bottom bar y >= 432!). */
+/* Draw sleek Leica-Q3 / RX1R-III full-bleed 3:2 semi-transparent dark outer surround UNDER Sony HUD
+ * (`0..bmp_h-1`: every opaque Sony top/bottom HUD pixel da==15/255 stays 100% crisp ON TOP!)
+ * + 1 px crisp white/gold center crop frameline strictly inside [safe_y0..safe_y1]. */
 static inline sc_u32 scrp_draw_frameline_offbitmap(void *dst_virt, sc_u32 bmp_w, sc_u32 bmp_h,
                                                    sc_u32 rowpx, sc_u32 fmt,
                                                    sc_u32 panel_kind, sc_u32 mode,
@@ -873,7 +886,7 @@ static inline sc_u32 scrp_draw_frameline_offbitmap(void *dst_virt, sc_u32 bmp_w,
     const sc_u16 c_gold  = 0xFA2Fu; /* Gold corner L-brackets (#F5A623) */
     const sc_u16 c_edge  = 0x111Du; /* Subtle 1 px dark outer contrast halo */
 
-    for (sc_u32 y = fr.safe_y0; y <= fr.safe_y1; y++) {
+    for (sc_u32 y = 0u; y < bmp_h; y++) {
         int in_y = (y >= fr.ry0 && y <= fr.ry1);
         if (fmt == 1u) {
             sc_u16 *row = (sc_u16 *)dst_virt + y * rowpx;
@@ -1899,7 +1912,8 @@ static inline scrp_err_t scrp_crop_jpeg_stream(struct scrp_scratch *s,
     return SCRP_OK;
 }
 
-/* Convenience in-memory wrapper for unit tests & direct buffer cropping */
+/* Convenience in-memory wrapper supporting standard SOI, Sony headerless FFDB main_jpg,
+ * AND Sony 0xA4-prefixed screen_nail buffers (exact match to Ver. 2.01 mpr::RecordStill)! */
 struct scrp_mem_io {
     const sc_u8 *src;
     sc_u32       src_len;
@@ -1908,26 +1922,74 @@ struct scrp_mem_io {
     sc_u32       dst_cap;
     sc_u32       dst_pos;
     sc_u8        overflow;
+    sc_u8        synth_soi; /* 2 -> emit synthetic FF D8 on read (headerless FFDB input) */
+    sc_u8        skip_soi;  /* 2 -> drop emitted FF D8 on write (preserve headerless FFDB!) */
 };
+
+static inline int scrp_match_jpeg_head(const sc_u8 *p, sc_u32 avail, sc_u8 *out_had_soi) {
+    if (avail >= 4u && p[0] == 0xFFu && p[1] == 0xD8u && p[2] == 0xFFu) {
+        *out_had_soi = 1u;
+        return 1;
+    }
+    if (avail >= 70u && p[0] == 0xFFu && p[1] == 0xDBu) {
+        sc_u32 dqt_len = ((sc_u32)p[2] << 8u) | (sc_u32)p[3];
+        if (dqt_len >= 67u && dqt_len <= 522u && 2u + dqt_len < avail && p[2u + dqt_len] == 0xFFu) {
+            *out_had_soi = 0u;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static inline int scrp_find_jpeg_head(const sc_u8 *src, sc_u32 len, sc_u32 *out_off, sc_u8 *out_had_soi) {
+    if (!src || len < 4u) return 0;
+    if (scrp_match_jpeg_head(src, len, out_had_soi)) { *out_off = 0u; return 1; }
+    if (len > SCRP_SCN_PREFIX_LEN + 4u &&
+        scrp_match_jpeg_head(src + SCRP_SCN_PREFIX_LEN, len - SCRP_SCN_PREFIX_LEN, out_had_soi)) {
+        *out_off = SCRP_SCN_PREFIX_LEN;
+        return 1;
+    }
+    sc_u32 lim = (len - 3u < 256u) ? (len - 3u) : 256u;
+    for (sc_u32 i = 1u; i < lim; i++) {
+        if (i == SCRP_SCN_PREFIX_LEN) continue;
+        if (scrp_match_jpeg_head(src + i, len - i, out_had_soi)) { *out_off = i; return 1; }
+    }
+    return 0;
+}
 
 static inline sc_i64 scrp_mem_read_cb(void *vctx, sc_u8 *dst, sc_u32 cap) {
     struct scrp_mem_io *m = (struct scrp_mem_io *)vctx;
-    if (m->src_pos >= m->src_len) return 0;
-    sc_u32 rem = m->src_len - m->src_pos;
-    sc_u32 tk  = (rem > cap) ? cap : rem;
-    sc_copy(dst, m->src + m->src_pos, tk);
-    m->src_pos += tk;
-    return (sc_i64)tk;
+    sc_u32 wrote = 0u;
+    while (m->synth_soi > 0u && wrote < cap) {
+        dst[wrote++] = (m->synth_soi == 2u) ? 0xFFu : 0xD8u;
+        m->synth_soi--;
+    }
+    if (wrote < cap && m->src_pos < m->src_len) {
+        sc_u32 rem = m->src_len - m->src_pos;
+        sc_u32 tk  = (rem > cap - wrote) ? (cap - wrote) : rem;
+        sc_copy(dst + wrote, m->src + m->src_pos, tk);
+        m->src_pos += tk;
+        wrote += tk;
+    }
+    return (sc_i64)wrote;
 }
 
 static inline sc_i64 scrp_mem_write_cb(void *vctx, const sc_u8 *src, sc_u32 len) {
     struct scrp_mem_io *m = (struct scrp_mem_io *)vctx;
-    if (len > m->dst_cap || m->dst_pos > m->dst_cap - len) {
+    sc_u32 off = 0u;
+    while (m->skip_soi > 0u && off < len) {
+        off++;
+        m->skip_soi--;
+    }
+    sc_u32 rem = len - off;
+    if (rem > m->dst_cap || m->dst_pos > m->dst_cap - rem) {
         m->overflow = 1u;
         return -1;
     }
-    sc_copy(m->dst + m->dst_pos, src, len);
-    m->dst_pos += len;
+    if (rem > 0u) {
+        sc_copy(m->dst + m->dst_pos, src + off, rem);
+        m->dst_pos += rem;
+    }
     return (sc_i64)len;
 }
 
@@ -1938,14 +2000,65 @@ static inline scrp_err_t scrp_crop_jpeg_mem(struct scrp_scratch *s,
                                             sc_u32 *out_w, sc_u32 *out_h) {
     struct scrp_mem_io mio;
     mio.src = src; mio.src_len = src_len; mio.src_pos = 0u;
-    mio.dst = dst; mio.dst_cap = dst_cap; mio.dst_pos = 0u; mio.overflow = 0u;
+    mio.dst = dst; mio.dst_cap = dst_cap; mio.dst_pos = 0u;
+    mio.overflow = 0u; mio.synth_soi = 0u; mio.skip_soi = 0u;
     sc_u64 ob = 0ULL;
     scrp_err_t er = scrp_crop_jpeg_stream(s, scrp_mem_read_cb, scrp_mem_write_cb,
                                           (scrp_yield_cb_t)0, &mio,
                                           mode, fallback_fl_mm, out_w, out_h, &ob);
     if (er == SCRP_ERR_IO && mio.overflow) return SCRP_ERR_OUT_CAP;
-    if (er == SCRP_OK && out_len) *out_len = (sc_u32)ob;
+    if (er == SCRP_OK && out_len) *out_len = mio.dst_pos;
     return er;
+}
+
+/* Native BIONZ XR mpr::RecordStill wrapper: handles SOI, headerless FFDB main_jpg, and 0xA4-prefixed screen_nail! */
+static inline scrp_err_t scrp_crop_jpeg_mem_ex(struct scrp_scratch *s,
+                                               const sc_u8 *src, sc_u32 src_len,
+                                               sc_u8 *dst, sc_u32 dst_cap, sc_u32 *out_len,
+                                               sc_u32 mode, sc_u32 fallback_fl_mm,
+                                               sc_u32 *out_w, sc_u32 *out_h) {
+    sc_u32 prefix = 0u;
+    sc_u8 had_soi = 0u;
+    if (!scrp_find_jpeg_head(src, src_len, &prefix, &had_soi)) return SCRP_ERR_NO_SOI;
+    if (prefix > dst_cap) return SCRP_ERR_OUT_CAP;
+    if (prefix > 0u) sc_copy(dst, src, prefix);
+
+    struct scrp_mem_io mio;
+    mio.src = src + prefix; mio.src_len = src_len - prefix; mio.src_pos = 0u;
+    mio.dst = dst + prefix; mio.dst_cap = dst_cap - prefix; mio.dst_pos = 0u;
+    mio.overflow  = 0u;
+    mio.synth_soi = had_soi ? 0u : 2u;
+    mio.skip_soi  = had_soi ? 0u : 2u;
+
+    sc_u64 ob = 0ULL;
+    scrp_err_t er = scrp_crop_jpeg_stream(s, scrp_mem_read_cb, scrp_mem_write_cb,
+                                          (scrp_yield_cb_t)0, &mio,
+                                          mode, fallback_fl_mm, out_w, out_h, &ob);
+    if (er == SCRP_ERR_IO && mio.overflow) return SCRP_ERR_OUT_CAP;
+    if (er == SCRP_OK && out_len) *out_len = prefix + mio.dst_pos;
+    return er;
+}
+
+/* Patch standalone Sony BIONZ XR exif_src buffer (FF D8 FF E1 ... or FF E1 ...) in-place! */
+static inline int scrp_patch_exif_buf_in_place(sc_u8 *buf, sc_u32 len,
+                                               sc_u32 out_w, sc_u32 out_h,
+                                               sc_u32 mode, sc_u32 fallback_fl_mm,
+                                               scrp_exif_patch_stats_t *stats) {
+    if (!buf || len < 18u) return 0;
+    sc_u32 pos = (buf[0] == 0xFFu && buf[1] == 0xD8u) ? 2u : 0u;
+    while (pos + 4u <= len) {
+        if (buf[pos] != 0xFFu) break;
+        sc_u8 mk = buf[pos + 1u];
+        if (mk == 0xDAu || mk == 0xD9u) break;
+        sc_u32 slen = sc_rd16_be(buf + pos + 2u);
+        if (slen < 2u || pos + 2u + slen > len) break;
+        if (mk == 0xE1u && slen >= 16u &&
+            sc_rd32_be(buf + pos + 4u) == 0x45786966u && sc_rd16_be(buf + pos + 8u) == 0u) {
+            return scrp_patch_exif_app1_segment(buf + pos, 2u + slen, out_w, out_h, mode, fallback_fl_mm, stats);
+        }
+        pos += 2u + slen;
+    }
+    return 0;
 }
 
 #ifdef __cplusplus

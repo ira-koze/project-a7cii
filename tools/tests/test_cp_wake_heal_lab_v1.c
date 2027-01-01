@@ -462,7 +462,7 @@ static void test_allfps_full_lifecycle(void) {
 
     /* Cold reboot + wake directly in Movie (sm==3): 0 writes, heal_pending==1 (dw[8]), amber toast */
     simulate_cp_cold_reboot();
-    advance_wake_clock(4u);
+    advance_wake_clock(2u);
     wr0 = g_dma_write_cnt;
     CHECK(wake_heal_tick(3u) == 0u, "wake in Movie defers heal");
     CHECK(g_dma_write_cnt == wr0, "wake in Movie performs 0 CP writes");
@@ -496,6 +496,13 @@ static void test_allfps_full_lifecycle(void) {
     ts = find_latest_uxmb_slot();
     CHECK(ts != NULL && ts->accent == WH_ACCENT_GREEN, "green restored toast posted to UXMB");
 
+    /* Wave 52F: Awake 5s static Gallery/Menu gap MUST NOT trigger Wake-Heal DMA! */
+    {
+        u32 prev_wt = host_data.wake_triggers, prev_pa = host_data.probe_attempts;
+        g_clk[0] += 5000000000ULL; g_clk[1] += 5000000000ULL; g_clk[7] += 5000000000ULL;
+        CHECK(wake_heal_tick(2u) == 0u && host_data.wake_triggers == prev_wt &&
+              host_data.probe_attempts == prev_pa, "5s awake Gallery/Menu gap = 0 false wake DMA");
+    }
     /* Cycles 2 and 3 with remaining wake triggers (trig 1: mono backward, trig 3: real jump) */
     for (u32 cyc = 2u; cyc <= 3u; cyc++) {
         simulate_cp_cold_reboot();

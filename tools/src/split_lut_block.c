@@ -239,8 +239,9 @@ static u32 read_rec_status_raw(void) {
 }
 
 static u32 is_rec_transition(void) {
+    /* Ver. 2.01 0x048b1778 on rec_status_procam (0x07E54C38): 0/3/4=Standby, 1=REC Start, 2=REC Active. */
     u32 rst = read_rec_status_raw();
-    return (rst == 1u || rst == 3u || rst == 4u) ? 1u : 0u;
+    return (rst == 1u) ? 1u : 0u;
 }
 
 /* Lock-free read-only Ver. 2.01 capacitive touchscreen slot poll:
@@ -334,8 +335,17 @@ static u32 probe_peer_og_mode(void) {
     if (mg != SPLIT_PEER_OG_NTSC && mg != SPLIT_PEER_OG_PAL) return 0xFFu;
     u64 dp = *(const volatile u64 *)(blk + 0x10ULL);
     if (dp < 0x10000ULL) return 0xFFu;
-    u32 m = __atomic_load_n((const volatile u32 *)(dp + 0x0Cu), __ATOMIC_ACQUIRE);
-    return (m <= 6u) ? m : 0u;
+    /* Prefer verified CP register cache cp_raw (+0x38 = 0x4F470000..06), then last_target (+0x24) after commit;
+     * otherwise return 0xFFu so live CP DMA read (d->cp_og_mode @ 0x00115780) is authoritative! */
+    u32 cp_raw = __atomic_load_n((const volatile u32 *)(dp + 0x38u), __ATOMIC_ACQUIRE);
+    if ((cp_raw & 0xFFFFFF00u) == 0x4F470000u && (cp_raw & 0xFFu) <= 6u) {
+        return cp_raw & 0xFFu;
+    }
+    if (__atomic_load_n((const volatile u32 *)(dp + 0x08u), __ATOMIC_ACQUIRE) != 0u) {
+        u32 lt = __atomic_load_n((const volatile u32 *)(dp + 0x24u), __ATOMIC_ACQUIRE);
+        if (lt <= 6u) return lt;
+    }
+    return 0xFFu;
 #else
     return host_og_mode();
 #endif
@@ -350,7 +360,8 @@ static u32 probe_peer_ff60p_mode(void) {
     if (*(const volatile u32 *)blk != SPLIT_PEER_FF60_MAGIC) return 0u;
     u64 dp = *(const volatile u64 *)(blk + 0x10ULL);
     if (dp < 0x10000ULL) return 0u;
-    u32 m = __atomic_load_n((const volatile u32 *)(dp + 0x0Cu), __ATOMIC_ACQUIRE);
+    /* ff60p_menu struct data: cur_mode is at +0x24 (0=Off, 1=16:9, 2=3:2 OG, 3=2.4:1). */
+    u32 m = __atomic_load_n((const volatile u32 *)(dp + 0x24u), __ATOMIC_ACQUIRE);
     return (m <= 3u) ? m : 0u;
 #else
     return host_ff60_mode();
@@ -901,8 +912,8 @@ static int split_worker_step(volatile struct split_lut_data *d,
     }
 
     u32 rst = read_rec_status_raw();
-    /* REC start/stop transition pause */
-    if (rst == 1u || rst == 3u || rst == 4u) {
+    /* REC start transition pause ONLY (0/3/4 = Standby on rec_status_procam 0x07E54C38!) */
+    if (rst == 1u) {
         split_touch_drag_reset((struct split_touch_drag *)&d->touch);
         split_dmm_release(io);
         d->rec_pauses++;
@@ -1043,7 +1054,7 @@ static int split_worker_step(volatile struct split_lut_data *d,
         if (!keep_dmm || io->dmm_size < SPLIT_DMM_FAST_SIZE) split_dmm_release(io);
         if (yield_req) scope_dmm_yield_release(y_base);
         d->dup_skips++;
-        sleep_ms(2u);
+        sleep_ms(d->touch.dragging ? 8u : 16u);
         return 1;
     }
 
@@ -1117,7 +1128,7 @@ static int split_worker_step(volatile struct split_lut_data *d,
         og_mode = (pog == 0xFFu) ? d->cp_og_mode : pog;
         ff60_mode = probe_peer_ff60p_mode();
     }
-    u32 ay0 = SPLIT_SAFE_Y_MIN, ay1 = SPLIT_SAFE_Y_MAX;
+    u32 ay0 = 0u, ay1 = 479u;
     split_compute_active_band(sm, src_h, og_mode, ff60_mode, &ay0, &ay1);
 
     /* Invoke dedicated Cortex-A53 NEON 20^3 trilinear split renderer! */
@@ -1150,7 +1161,7 @@ static int split_worker_step(volatile struct split_lut_data *d,
     if (!__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) && !is_rec_transition()) {
         request_appfw_redraw();
     }
-    sleep_ms(2u);
+    sleep_ms(d->touch.dragging ? 10u : 28u);
     return 1;
 }
 

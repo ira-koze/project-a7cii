@@ -119,7 +119,7 @@ LABELS_TXT = [
     "Pre-Rec 5s (Auto REC)",   # Row 2 (767)
     "Pre-Rec 10s (Auto REC)",  # Row 3 (768)
     "Save Pre-Roll Now",       # Row 4 (769)
-    "Self-Test Clip",          # Row 5 (770)
+    "Review Last Pre-Rec",     # Row 5 (770)
 ]
 
 # Verified Ver. 2.01 Firmware Addresses
@@ -612,6 +612,7 @@ def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
         "#define crec_uyvy_row_to_420    ref_crec_uyvy_row_to_420\n"
         "#define crec_fdct_8x8_loeffler  ref_crec_fdct_8x8_loeffler\n"
         "#define crec_encode_mjpeg_frame ref_crec_encode_mjpeg_frame\n"
+        "#define crec_decode_mjpeg_to_rgba4444 ref_crec_decode_mjpeg_to_rgba4444\n"
         '#include "cache_rec_neon.c"\n',
         encoding="ascii", newline="\n",
     )

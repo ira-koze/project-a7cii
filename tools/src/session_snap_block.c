@@ -259,7 +259,8 @@ static u32 read_sysmode(void) {
 
 static u32 read_rec_status(void) {
     if (!prologue_ok(H.base, APPFW_REC_STATUS_FN, G_REC_STATUS, 5u)) return 0u;
-    return *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    u32 v = *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+    return (v == 1u || v == 2u) ? v : 0u;
 }
 
 static int is_outside_appfw(u64 ptr) {
@@ -1337,6 +1338,10 @@ __attribute__((used))
 void snap_boot_kick(void) {
     volatile struct snap_data *d = DATA();
     ensure_defaults(d);
+    /* Wave 52F: Zero idle background polling when POSIX /mnt/sd is unmounted on Ver. 2.01! */
+#ifndef HOST_TEST
+    if (!snap_find_sd_root()) return;
+#endif
     (void)ensure_worker_started(d);
 }
 
@@ -1351,7 +1356,11 @@ __attribute__((used, noinline))
 #endif
 u32 snap_avail(void) {
     ensure_labels();
+#ifndef HOST_TEST
+    if (snap_find_sd_root()) (void)ensure_worker_started(DATA());
+#else
     (void)ensure_worker_started(DATA());
+#endif
     return 0u; /* 0 = ENABLED / AVAILABLE in Stills & Movie */
 }
 

@@ -1157,7 +1157,7 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
         d->probe_budget = 0u;
         return WH_ERR_OK;
     }
-    if (read_rec_status() != 0u) return WH_ERR_REC_ACTIVE;
+    { u32 _r = read_rec_status(); if (_r == 1u || _r == 2u) return WH_ERR_REC_ACTIVE; }
 
     /* 3A. Verify AP snapshot CRC-32 BEFORE touching CP */
     if (snap->nhooks > WH_SNAP_MAX_HOOKS || snap->ncaves > WH_SNAP_MAX_CAVES ||
@@ -1544,7 +1544,7 @@ u32 wake_heal_tick(u32 sm) {
     }
 
     /* Take one-time live CP snapshot in Stills mode (sm==2, rec==0) right after install */
-    if ((!d->snap_ok || d->force_resnap) && sm == 2u && read_rec_status() == 0u) {
+    if ((!d->snap_ok || d->force_resnap) && sm == 2u && !(read_rec_status() == 1u || read_rec_status() == 2u)) {
         if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQ_REL) == 0u) {
             struct wh_io io;
             u32 oerr = wh_open_io(&io, 2u);
@@ -1564,7 +1564,8 @@ u32 wake_heal_tick(u32 sm) {
         return 0u;
     }
 
-    /* Detect Suspend-to-RAM / Power-Switch OFF->ON via 4 zero-DMA clock signals */
+    /* Detect real Suspend-to-RAM / Power-Switch OFF->ON via 3 zero-DMA clock-divergence signals
+     * (Wave 52F: removed false-positive >=1.5s awake gap that stalled Gallery/Menu exit!) */
     u32 trig = 0u;
     if (mono_ns < d->last_mono_ns) {
         trig |= 1u;
@@ -1577,9 +1578,7 @@ u32 wake_heal_tick(u32 sm) {
         } else {
             u64 d_real = real_ns - d->last_real_ns;
             if (d_real > d_mono + WH_JUMP_NS) trig |= 4u;
-            if (d_real >= WH_FRAME_GAP_NS)    trig |= 8u;
         }
-        if (d_mono >= WH_FRAME_GAP_NS) trig |= 8u;
     }
     if (d->force_probe) { d->force_probe = 0u; trig |= 16u; }
 
@@ -1605,7 +1604,7 @@ u32 wake_heal_tick(u32 sm) {
         (mono_ns - d->last_probe_ns) < WH_PROBE_INTERVAL_NS) {
         return 0u;
     }
-    if (read_rec_status() != 0u) return 0u;
+    { u32 _r = read_rec_status(); if (_r == 1u || _r == 2u) return 0u; }
     if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQ_REL) != 0u) return 0u;
 
     d->last_probe_ns = mono_ns;

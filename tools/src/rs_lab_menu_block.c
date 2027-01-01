@@ -251,6 +251,12 @@ static u32 rs_mode_needs_active_ss(u32 mode) {
             mode == RS_MODE_HLOCK_15) ? 1u : 0u;
 }
 
+/* Ver. 2.01 jump table 0x048b1778 on rec_status_procam (0x07E54C38):
+ * 0/3/4 = Standby (ENABLED!), 1 = REC Start, 2 = REC Active. */
+static u32 rs_is_rec_active(u32 rec) {
+    return (rec == 1u || rec == 2u) ? 1u : 0u;
+}
+
 /* ------------------------------------------------------------------ Platform Layer (Target AArch64 vs HOST_TEST) */
 
 #ifndef HOST_TEST
@@ -970,7 +976,7 @@ static void rs_sync_mode_once(void) {
     volatile struct rs_data *d = DATA();
     if (__atomic_load_n(&d->inited_mode, __ATOMIC_ACQUIRE) != 0u) return;
     u32 sm = read_sysmode();
-    if ((sm != 2u && sm != 3u) || read_rec_status() != 0u) return;
+    if ((sm != 2u && sm != 3u) || rs_is_rec_active(read_rec_status())) return;
     u32 zero = 0u;
     if (!__atomic_compare_exchange_n(&d->busy, &zero, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return;
@@ -1003,7 +1009,7 @@ static u32 rs_do_commit_inner(u32 alias) {
         d->fail_cnt++;
         return 0u;
     }
-    if (read_rec_status() != 0u) {
+    if (rs_is_rec_active(read_rec_status())) {
         d->err = RS_ERR_REC_ACTIVE;
         d->fail_cnt++;
         rs_post_toast("RS LAB * STOP REC FIRST", UX_PRIO_WARN, UX_ACCENT_WARN, 3000u);
@@ -1198,7 +1204,7 @@ u32 rs_avail(void) {
     ensure_labels();
     u32 sm  = read_sysmode();
     u32 rec = read_rec_status();
-    if ((sm == 2u || sm == 3u) && rec == 0u) {
+    if ((sm == 2u || sm == 3u) && !rs_is_rec_active(rec)) {
         rs_sync_mode_once();
         volatile struct rs_data *d = DATA();
         if (d && __atomic_load_n(&d->inited_mode, __ATOMIC_ACQUIRE) != 0u) {
@@ -1276,7 +1282,7 @@ void rs_putback(void) {
     if (!d) return;
     d->putback_calls++;
     rs_update_natv_pill(RS_MODE_OFF, RS_MSTEADY_UNKNOWN);
-    if (read_rec_status() != 0u) return;
+    if (rs_is_rec_active(read_rec_status())) return;
     u32 zero = 0u;
     if (!__atomic_compare_exchange_n(&d->busy, &zero, 1u, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         return;

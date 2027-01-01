@@ -35,6 +35,10 @@ typedef u32   (*cetus_sub_id_t)(void);
 typedef void  (*prm_lock_t)(void *guard);
 typedef void  (*prm_mirror_t)(u32 prm_id);
 typedef void  (*prm_notify_t)(u32 prm_id);
+typedef u32   (*af_is_dirty_t)(void);
+typedef void  (*af_preswap_t)(void);
+typedef int   (*af_gperm_finish_t)(void);
+typedef void  (*af_drain_wgt_t)(void *gfxeng);
 
 struct af_label_slot {
     u32  va_a;
@@ -90,6 +94,13 @@ struct af_label_slot {
 
 #define AF_TOAST_MS_OK      3200u
 #define AF_TOAST_MS_WARN    3500u
+
+/* LiveView OSD Custom AF Bracket Overlay constants (LCD 640x480 + EVF 1024x768) */
+#define AF_LCD_SID_MASK     0x00805A2Du
+#define AF_EVF_SID_MASK     0x01002412u
+#define AF_LIBOBJ_BMP_MAGIC 0x00ABCDEFu
+#define AF_SAFE_Y_MIN_480   42u
+#define AF_SAFE_Y_MAX_480   431u
 
 struct af_preset {
     u16 active;
@@ -156,7 +167,8 @@ struct hdr {
     u32 e_avail, e_get, e_set, e_commit, rows, nrows;
     u32 e_cond;
     u32 e_putback;  /* +0x34: invoked by reclaim_pb_loader.c on Level 38 Put-Back */
-    u32 pad[2];
+    u32 e_is_dirty; /* +0x38: dynamic libObj ops[+0x20] chain (attached ONLY when cur_mode != 0) */
+    u32 e_preswap;  /* +0x3c: dynamic libObj ops[+0xC8] chain (live custom AF bracket overlay) */
 };
 _Static_assert(sizeof(struct hdr) == 0x40u, "hdr must be 64 bytes");
 
@@ -193,6 +205,16 @@ struct data {
     volatile u32 fa_switched_cnt;
     volatile u32 fa_restored_cnt;
     volatile u32 prm_sync_cnt;
+    /* Wave 52C live custom AF Spot bracket overlay state (0 overhead when Off!) */
+    volatile u32 ops_hooked;
+    volatile u32 was_drawn;
+    volatile u32 clear_ticks;
+    volatile u32 drawn_sig;
+    volatile u32 frames_drawn;
+    u64 libobj_base;
+    u64 ops_ptr;
+    u64 prev_is_dirty;
+    u64 prev_preswap;
     u64 rec_labels[2u * AFSPOT_NLABELS];
 };
 _Static_assert(__builtin_offsetof(struct data, osd_active) == 0x18u, "osd_active at +0x18");
@@ -265,6 +287,225 @@ static void af_stock_spot_osd_wh(u32 ss, u32 *out_w, u32 *out_h) {
     if (ss == AF_SS_S)      { *out_w = 38u; *out_h = 38u; }
     else if (ss == AF_SS_L) { *out_w = 98u; *out_h = 82u; }
     else                    { *out_w = 68u; *out_h = 60u; }
+}
+
+/* =========================================================================
+ * Wave 52C Pure-Integer Custom AF Spot LiveView Bracket Renderer
+ * (0 FP/SIMD, supports LCD 640x480 RGBA4444 + EVF 1024x768 + ABGR8888)
+ * ========================================================================= */
+
+static inline u32 af_is_liveview_sid(u32 sid) {
+    if (sid < 32u && ((((AF_LCD_SID_MASK | AF_EVF_SID_MASK) >> sid) & 1u) != 0u)) return 1u;
+    return (sid == 225u || sid == 226u) ? 1u : 0u;
+}
+
+static inline u32 af_resolve_scrmgr_top_sid(const volatile u64 *view9,
+                                            const volatile u64 *ctrl3,
+                                            const volatile u32 *sid3) {
+    if (!view9 || !ctrl3 || !sid3) return 0x4b7u;
+    if (ctrl3[2] != 0ULL || view9[6] != 0ULL || view9[7] != 0ULL || view9[8] != 0ULL) {
+        u32 s2 = sid3[2];
+        return (s2 < 0x4b7u && !af_is_liveview_sid(s2)) ? s2 : 0x4b7u;
+    }
+    if (ctrl3[1] != 0ULL || view9[3] != 0ULL || view9[4] != 0ULL || view9[5] != 0ULL) {
+        u32 s1 = sid3[1];
+        return (s1 < 0x4b7u && !af_is_liveview_sid(s1)) ? s1 : 0x31au;
+    }
+    if (view9[2] != 0ULL || view9[1] != 0ULL) {
+        u32 s0 = sid3[0];
+        return (s0 < 0x4b7u && !af_is_liveview_sid(s0)) ? s0 : 0x2e1u;
+    }
+    if (ctrl3[0] != 0ULL) return sid3[0];
+    return 0x4b7u;
+}
+
+static inline u32 af_should_draw_bracket(u32 mode, u32 sm, u32 top_sid, u32 fa) {
+    if (mode == 0u || mode >= AFSPOT_NCHOICES) return 0u;
+    if (sm != 2u && sm != 3u) return 0u; /* Stills & Movie ONLY; 0 px in Playback! */
+    if (fa != AF_FA_SPOT) return 0u;
+    return af_is_liveview_sid(top_sid);
+}
+
+static inline u32 af_clamp_spot_x(u32 raw_x) {
+    return (raw_x >= 32u && raw_x <= 608u) ? raw_x : 320u;
+}
+
+static inline u32 af_clamp_spot_y(u32 raw_y) {
+    return (raw_y >= 28u && raw_y <= 452u) ? raw_y : 240u;
+}
+
+static inline u32 af_pack_abgr8888_from_4444(u16 c16) {
+    u32 r = ((u32)(c16 >> 12u) & 0xFu) * 17u;
+    u32 g = ((u32)(c16 >>  8u) & 0xFu) * 17u;
+    u32 b = ((u32)(c16 >>  4u) & 0xFu) * 17u;
+    u32 a = ((u32)(c16 >>  0u) & 0xFu) * 17u;
+    return (a << 24u) | (b << 16u) | (g << 8u) | r;
+}
+
+static void af_plot_px(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+                       u32 x, u32 y, u32 sy0, u32 sy1, u16 c16) {
+    if (x >= bmp_w || y >= bmp_h || y < sy0 || y > sy1) return;
+    if (fmt == 1u) {
+        ((u16 *)dst_virt)[y * rowpx + x] = c16;
+    } else if (fmt == 2u) {
+        ((u32 *)dst_virt)[y * rowpx + x] = af_pack_abgr8888_from_4444(c16);
+    }
+}
+
+static void af_fill_rect(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+                         u32 x0, u32 y0, u32 x1, u32 y1, u32 sy0, u32 sy1, u16 c16) {
+    if (x0 > x1 || y0 > y1) return;
+    if (x1 >= bmp_w) x1 = bmp_w - 1u;
+    if (y0 < sy0) y0 = sy0;
+    if (y1 > sy1) y1 = sy1;
+    if (y1 >= bmp_h) y1 = bmp_h - 1u;
+    if (x0 > x1 || y0 > y1) return;
+    if (fmt == 1u) {
+        u16 *d16 = (u16 *)dst_virt;
+        for (u32 y = y0; y <= y1; y++) {
+            u16 *row = d16 + y * rowpx;
+            for (u32 x = x0; x <= x1; x++) row[x] = c16;
+        }
+    } else if (fmt == 2u) {
+        u32 c32 = af_pack_abgr8888_from_4444(c16);
+        u32 *d32 = (u32 *)dst_virt;
+        for (u32 y = y0; y <= y1; y++) {
+            u32 *row = d32 + y * rowpx;
+            for (u32 x = x0; x <= x1; x++) row[x] = c32;
+        }
+    }
+}
+
+/* Compact 5x7 glyphs solely for preset tags: "XS", "XL", "3:1", "1:3", "MIC" */
+static void af_tag_glyph_5x7(char ch, u8 rows[7]) {
+    static const char k_ch[10] = "13:CILMSX";
+    static const u8 k_bm[9][7] = {
+        {0x04,0x0C,0x04,0x04,0x04,0x04,0x0E}, /* 1 */
+        {0x1E,0x01,0x01,0x0E,0x01,0x01,0x1E}, /* 3 */
+        {0x00,0x04,0x04,0x00,0x04,0x04,0x00}, /* : */
+        {0x0E,0x11,0x10,0x10,0x10,0x11,0x0E}, /* C */
+        {0x0E,0x04,0x04,0x04,0x04,0x04,0x0E}, /* I */
+        {0x10,0x10,0x10,0x10,0x10,0x10,0x1F}, /* L */
+        {0x11,0x1B,0x15,0x15,0x11,0x11,0x11}, /* M */
+        {0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E}, /* S */
+        {0x11,0x11,0x0A,0x04,0x0A,0x11,0x11}, /* X */
+    };
+    for (u32 r = 0u; r < 7u; r++) rows[r] = 0u;
+    for (u32 i = 0u; i < 9u; i++) {
+        if (k_ch[i] == ch) {
+            for (u32 r = 0u; r < 7u; r++) rows[r] = k_bm[i][r];
+            return;
+        }
+    }
+}
+
+static void af_draw_tag(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+                        u32 x0, u32 y0, u32 sc, u32 sy0, u32 sy1,
+                        const char *txt, u16 fg, u16 sh) {
+    u32 x = x0;
+    for (u32 i = 0u; txt[i] != '\0' && i < 4u; i++) {
+        u8 rows[7];
+        af_tag_glyph_5x7(txt[i], rows);
+        for (u32 r = 0u; r < 7u; r++) {
+            u8 bits = rows[r];
+            for (u32 c = 0u; c < 5u; c++) {
+                if ((bits >> (4u - c)) & 1u) {
+                    for (u32 dy = 0u; dy < sc; dy++) {
+                        for (u32 dx = 0u; dx < sc; dx++) {
+                            af_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                       x + c * sc + dx + sc, y0 + r * sc + dy + sc, sy0, sy1, sh);
+                            af_plot_px(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                       x + c * sc + dx, y0 + r * sc + dy, sy0, sy1, fg);
+                        }
+                    }
+                }
+            }
+        }
+        x += 6u * sc;
+    }
+}
+
+/* Render unmistakable native-Sony-style custom AF Spot brackets + preset tag at live (spot_x, spot_y). */
+static void af_draw_bracket_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+                                      u32 mode, u32 spot_x_640, u32 spot_y_480, u32 af_locked) {
+    static const char k_tags[AFSPOT_NCHOICES][4] = { "", "XS", "XL", "3:1", "1:3", "MIC" };
+    if (!dst_virt || mode == 0u || mode >= AFSPOT_NCHOICES) return;
+    if (bmp_w < 320u || bmp_h < 240u || rowpx < bmp_w || (fmt != 1u && fmt != 2u)) return;
+
+    u32 sy0 = (bmp_h * AF_SAFE_Y_MIN_480 + 479u) / 480u;
+    u32 sy1 = (bmp_h * AF_SAFE_Y_MAX_480) / 480u;
+    if (sy1 >= bmp_h) sy1 = bmp_h - 1u;
+    if (sy0 >= sy1) { sy0 = 0u; sy1 = bmp_h - 1u; }
+
+    u32 sc = (bmp_w >= 960u && bmp_h >= 700u) ? 2u : 1u;
+    const struct af_preset *pr = &AF_PRESETS[mode];
+    u32 sx = af_clamp_spot_x(spot_x_640);
+    u32 sy = af_clamp_spot_y(spot_y_480);
+
+    u32 cx = (sx * bmp_w + 320u) / 640u;
+    u32 cy = (sy * bmp_h + 240u) / 480u;
+    u32 hw = ((u32)pr->osd_half_w * bmp_w + 320u) / 640u;
+    u32 hh = ((u32)pr->osd_half_h * bmp_h + 240u) / 480u;
+    if (hw < 6u * sc) hw = 6u * sc;
+    if (hh < 6u * sc) hh = 6u * sc;
+
+    u32 x0 = (cx > hw + 2u * sc) ? (cx - hw) : (2u * sc);
+    u32 x1 = (cx + hw + 2u * sc < bmp_w) ? (cx + hw) : (bmp_w - 1u - 2u * sc);
+    u32 y0 = (cy > hh + sy0 + sc) ? (cy - hh) : (sy0 + sc);
+    u32 y1 = (cy + hh + sc <= sy1) ? (cy + hh) : (sy1 - sc);
+    if (x1 <= x0 + 4u * sc || y1 <= y0 + 4u * sc) return;
+
+    /* Bright Sony AF Green (0x0E4F) when locked; crisp Cinema Cyan-White (0x4EFF) standby + dark shadow (0x111E) */
+    u16 fg = af_locked ? 0x0E4Fu : 0x4EFFu;
+    u16 hi = af_locked ? 0x8F8Fu : 0xFFFFu;
+    u16 sh = 0x111Eu;
+
+    /* 1. Subtle dark outer shadow outline around full custom ROI frame */
+    u32 sx0 = (x0 > sc) ? (x0 - sc) : x0;
+    u32 sy_t = (y0 > sy0 + sc) ? (y0 - sc) : y0;
+    u32 sx1 = (x1 + sc < bmp_w) ? (x1 + sc) : x1;
+    u32 sy_b = (y1 + sc <= sy1) ? (y1 + sc) : y1;
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx0, sy_t, sx1, sy_t + sc - 1u, sy0, sy1, sh);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx0, sy_b - sc + 1u, sx1, sy_b, sy0, sy1, sh);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx0, sy_t, sx0 + sc - 1u, sy_b, sy0, sy1, sh);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, sx1 - sc + 1u, sy_t, sx1, sy_b, sy0, sy1, sh);
+
+    /* 2. Crisp 1*sc full perimeter hairline showing the exact custom PDAF/CDAF ROI dimensions */
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y0, x1, y0 + sc - 1u, sy0, sy1, fg);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y1 - sc + 1u, x1, y1, sy0, sy1, fg);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y0, x0 + sc - 1u, y1, sy0, sy1, fg);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - sc + 1u, y0, x1, y1, sy0, sy1, fg);
+
+    /* 3. Bold 2*sc Sony-style corner L-brackets */
+    u32 bw = (x1 - x0) / 3u;
+    u32 bh = (y1 - y0) / 3u;
+    u32 arm = (bw < bh) ? bw : bh;
+    if (arm > 14u * sc) arm = 14u * sc;
+    if (arm < 4u * sc)  arm = 4u * sc;
+    u32 th = 2u * sc;
+    /* Top-Left */
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y0, x0 + arm, y0 + th - 1u, sy0, sy1, hi);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y0, x0 + th - 1u, y0 + arm, sy0, sy1, hi);
+    /* Top-Right */
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - arm, y0, x1, y0 + th - 1u, sy0, sy1, hi);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - th + 1u, y0, x1, y0 + arm, sy0, sy1, hi);
+    /* Bottom-Left */
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y1 - th + 1u, x0 + arm, y1, sy0, sy1, hi);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, y1 - arm, x0 + th - 1u, y1, sy0, sy1, hi);
+    /* Bottom-Right */
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - arm, y1 - th + 1u, x1, y1, sy0, sy1, hi);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, x1 - th + 1u, y1 - arm, x1, y1, sy0, sy1, hi);
+
+    /* 4. Center precision pip (especially crisp on XS & Micro Spot!) */
+    u32 pip = (mode == 1u || mode == 5u) ? (2u * sc) : (3u * sc);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx - pip, cy, cx + pip, cy + sc - 1u, sy0, sy1, fg);
+    af_fill_rect(dst_virt, bmp_w, bmp_h, rowpx, fmt, cx, cy - pip, cx + sc - 1u, cy + pip, sy0, sy1, fg);
+
+    /* 5. Crisp compact preset tag ("XS", "XL", "3:1", "1:3", "MIC") tucked on top-left or bottom-left corner */
+    u32 ty = (y0 >= sy0 + 10u * sc) ? (y0 - 9u * sc) : (y1 + 3u * sc);
+    if (ty + 8u * sc <= sy1) {
+        af_draw_tag(dst_virt, bmp_w, bmp_h, rowpx, fmt, x0, ty, sc, sy0, sy1, k_tags[mode], fg, sh);
+    }
 }
 
 /* Fixed-stride char table (0 pointers -> 0 .data.rel.ro / 0 R_AARCH64_ABS64 relocs!) */
@@ -429,7 +670,7 @@ __attribute__((section(".text.0hdr"), used))
 static const volatile struct hdr H = {
     AFBX_MAGIC, 1u, 0UL, 0UL,
     0x40u, 0x80u, 0xc0u, 0x100u, 0u, AFSPOT_NCHOICES,
-    0x140u, 0u, { 0u, 0u }
+    0x140u, 0u, 0u, 0u
 };
 #define FN(type, addr) ((type)(H.base + (addr)))
 #define DATA() ((volatile struct data *)H.data)
@@ -739,7 +980,8 @@ static void hw_fa_read_snap(void *ctx, struct af_fa_state_snap *out) {
 
     u32 rec_m = hw_read_u32_guarded(APPFW_GETTER_REC_MASTER, G_REC_MASTER, APPFW_REC_MASTER_OFF, 0u);
     u32 rec_p = hw_read_u32_guarded(APPFW_GETTER_REC_PROCAM, G_REC_PROCAM, APPFW_REC_PROCAM_OFF, 0u);
-    if ((rec_m >= 1u && rec_m <= 3u) || (rec_p >= 1u && rec_p <= 3u)) return; /* Active Movie REC */
+    /* Ver. 2.01 0x048b1778: on rec_status_procam (0x07E54C38), 3 & 4 are Standby; ONLY 1/2 are active REC! */
+    if ((rec_m >= 1u && rec_m <= 3u) || rec_p == 1u || rec_p == 2u) return; /* Active Movie REC */
 
     out->ready = 1u;
 }
@@ -864,6 +1106,229 @@ static void ensure_labels(void) {
     if (d->label == 0u) d->label = label_init_once();
 }
 
+/* =========================================================================
+ * Wave 52C Dynamic Cycle-Proof libObj ops[+0x20]/[+0xC8] Live AF Overlay
+ * ========================================================================= */
+
+static u64 af_resolve_libobj_base(volatile struct data *d) {
+    static const char s_inst[] = "_ZN2ux6resmgr15ResourceManager15sys_getInstanceEv";
+    u64 cached = __atomic_load_n(&d->libobj_base, __ATOMIC_ACQUIRE);
+    if (cached >= 0x10000UL) return cached;
+    if (H.base < 0x10000UL || !prologue_ok(H.base, APPFW_DLSYM, G_DLSYM, 4u)) return 0UL;
+    if (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) < 0x10000UL) return 0UL;
+    u64 a = (u64)FN(dlsym_t, APPFW_DLSYM)(0, s_inst);
+    u64 lb = a - LIBOBJ_INST;
+    if (!a || (lb & 0xfffUL)) return 0UL;
+    if (!prologue_ok(lb, LIBOBJ_INST, G_INST, 7u)) return 0UL;
+    __atomic_store_n(&d->libobj_base, lb, __ATOMIC_RELEASE);
+    return lb;
+}
+
+static u64 af_resolve_gfxeng(volatile struct data *d) {
+    u64 lb = af_resolve_libobj_base(d);
+    if (lb < 0x10000UL) return 0UL;
+    if (!prologue_ok(lb, LIBOBJ_GFXENG_INST, G_GFXENG_INST, 4u)) return 0UL;
+    if (!prologue_ok(lb, LIBOBJ_DRAIN_WGT, G_DRAIN_WGT, 8u)) return 0UL;
+    u64 gx = *(const volatile u64 *)(lb + LIBOBJ_GFXENG_PTR);
+    return (gx >= 0x10000UL) ? gx : 0UL;
+}
+
+static u32 af_read_top_sid(void) {
+    if (!prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR, 8u) ||
+        !prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) {
+        return 0x4b7u;
+    }
+    u64 sm = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000UL) return 0x4b7u;
+    return af_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2e8UL),
+        (const volatile u64 *)(sm + 0x330UL),
+        (const volatile u32 *)(sm + 0x348UL));
+}
+
+static void af_gfxeng_prepare_full(volatile struct data *d, u32 prev_dirty) {
+    u64 gx = af_resolve_gfxeng(d);
+    if (!gx) return;
+    u64 lb = d->libobj_base;
+    if (prev_dirty == 0u &&
+        (*(const volatile u8 *)(gx + 0x310UL) == 0u ||
+         (*(const volatile u8 *)(gx + 0x2e0UL) & 1u) != 0u)) {
+        ((af_drain_wgt_t)(lb + LIBOBJ_DRAIN_WGT))((void *)gx);
+    }
+    *(volatile u8 *)(gx + 0x32aUL) = 0u;
+}
+
+static u32 af_gfxeng_was_full_clear(volatile struct data *d) {
+    u64 gx = af_resolve_gfxeng(d);
+    if (!gx) return 1u;
+    u32 nslots = (u32)(*(const volatile u8 *)(gx + 0xf9UL));
+    if (nslots < 1u || nslots > 8u) return 1u;
+    for (u32 i = 0u; i < nslots; i++) {
+        if (*(const volatile u8 *)(gx + 0xfcUL + (u64)i * 0x44UL + 2UL) != 0u) return 1u;
+    }
+    return 0u;
+}
+
+static int af_ops_attach(volatile struct data *d) {
+    if (__atomic_load_n(&d->ops_hooked, __ATOMIC_ACQUIRE) != 0u) return 1;
+    u64 lb = af_resolve_libobj_base(d);
+    if (lb < 0x10000UL) return 0;
+    if (!prologue_ok(lb, LIBOBJ_GPERM_FINISH, G_GPERM, 4u)) return 0;
+    if (!prologue_ok(lb, LIBOBJ_GFXENG_INST,  G_GFXENG_INST, 4u)) return 0;
+    if (!prologue_ok(lb, LIBOBJ_DRAIN_WGT,    G_DRAIN_WGT, 8u)) return 0;
+    if (H.e_is_dirty == 0u || H.e_preswap == 0u) return 0;
+    u64 ops = *(const volatile u64 *)(lb + LIBOBJ_OPS_PTR);
+    if (ops < 0x10000UL) return 0;
+
+    u64 our_dirty   = (u64)&H + (u64)H.e_is_dirty;
+    u64 our_preswap = (u64)&H + (u64)H.e_preswap;
+    volatile u64 *slot_dirty   = (volatile u64 *)(ops + 0x20UL);
+    volatile u64 *slot_preswap = (volatile u64 *)(ops + 0xC8UL);
+
+    u64 cur_d = __atomic_load_n(slot_dirty, __ATOMIC_ACQUIRE);
+    u64 cur_p = __atomic_load_n(slot_preswap, __ATOMIC_ACQUIRE);
+    if (cur_d < 0x10000UL || cur_p < 0x10000UL) return 0;
+    if (cur_d == our_dirty || cur_p == our_preswap) return 0;
+
+    __atomic_store_n(&d->prev_is_dirty, cur_d, __ATOMIC_RELEASE);
+    if (!__atomic_compare_exchange_n(slot_dirty, &cur_d, our_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return 0;
+    }
+    __atomic_store_n(&d->prev_preswap, cur_p, __ATOMIC_RELEASE);
+    if (!__atomic_compare_exchange_n(slot_preswap, &cur_p, our_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        u64 tmp = our_dirty;
+        (void)__atomic_compare_exchange_n(slot_dirty, &tmp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        return 0;
+    }
+    d->ops_ptr = ops;
+    __atomic_store_n(&d->ops_hooked, 1u, __ATOMIC_RELEASE);
+    return 1;
+}
+
+/* Cycle-proof CAS detach: only clears ops_hooked when BOTH slots cleanly popped off head! */
+static void af_ops_detach(volatile struct data *d) {
+    if (__atomic_load_n(&d->ops_hooked, __ATOMIC_ACQUIRE) == 0u) return;
+    u64 ops = d->ops_ptr;
+    if (ops < 0x10000UL) return;
+    u64 our_dirty   = (u64)&H + (u64)H.e_is_dirty;
+    u64 our_preswap = (u64)&H + (u64)H.e_preswap;
+    volatile u64 *slot_dirty   = (volatile u64 *)(ops + 0x20UL);
+    volatile u64 *slot_preswap = (volatile u64 *)(ops + 0xC8UL);
+    int ok_p = 0, ok_d = 0;
+    if (d->prev_preswap >= 0x10000UL) {
+        u64 exp = our_preswap;
+        ok_p = __atomic_compare_exchange_n(slot_preswap, &exp, d->prev_preswap, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    }
+    if (d->prev_is_dirty >= 0x10000UL) {
+        u64 exp = our_dirty;
+        ok_d = __atomic_compare_exchange_n(slot_dirty, &exp, d->prev_is_dirty, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    }
+    if (ok_p && ok_d) {
+        __atomic_store_n(&d->ops_hooked, 0u, __ATOMIC_RELEASE);
+    }
+}
+
+__attribute__((used, noinline))
+u32 af_hook_is_dirty(void) {
+    volatile struct data *d = DATA();
+    u64 prev_fn = __atomic_load_n(&d->prev_is_dirty, __ATOMIC_ACQUIRE);
+    if (prev_fn < 0x10000UL && d->libobj_base >= 0x10000UL) prev_fn = d->libobj_base + LIBOBJ_IS_DIRTY;
+    u32 prev = (prev_fn >= 0x10000UL) ? ((af_is_dirty_t)prev_fn)() : 0u;
+
+    u32 mode = __atomic_load_n(&d->cur_mode, __ATOMIC_ACQUIRE);
+    if (mode == 0u && !d->was_drawn && d->clear_ticks == 0u) return prev;
+
+    u32 sm   = hw_read_u32_guarded(APPFW_GETTER_SYSMODE, G_SYSMODE, APPFW_SYSMODE_OFF, 0u);
+    u32 sid  = af_read_top_sid();
+    u32 fa   = hw_read_u32_guarded(APPFW_GETTER_FA_VAL, G_FA_VAL, APPFW_FA_VAL_OFF, AF_FA_WIDE);
+    u32 active = af_should_draw_bracket(mode, sm, sid, fa);
+
+    if (!active) {
+        if (d->was_drawn) {
+            if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+        }
+        if (d->clear_ticks > 0u) {
+            af_gfxeng_prepare_full(d, prev);
+            return 1u;
+        }
+        return prev;
+    }
+
+    u32 sx = af_clamp_spot_x(hw_read_u32_guarded(APPFW_GETTER_SPOTX_VAL, G_SPOTX_VAL, APPFW_SPOTX_VAL_OFF, 320u));
+    u32 sy = af_clamp_spot_y(hw_read_u32_guarded(APPFW_GETTER_SPOTY_VAL, G_SPOTY_VAL, APPFW_SPOTY_VAL_OFF, 240u));
+    u32 lk = (hw_read_u32_guarded(APPFW_GETTER_AF_LOCK, G_AF_LOCK, APPFW_AF_LOCK_OFF, 0u) != 0u) ? 1u : 0u;
+    u32 sig = (mode << 24u) | (lk << 23u) | ((sx & 0x3FFu) << 11u) | (sy & 0x7FFu);
+
+    if (d->clear_ticks > 0u || sig != d->drawn_sig || prev != 0u) {
+        af_gfxeng_prepare_full(d, prev);
+        return 1u;
+    }
+    return prev;
+}
+
+__attribute__((used, noinline))
+void af_hook_preswap(void) {
+    volatile struct data *d = DATA();
+    if (d->clear_ticks > 0u) d->clear_ticks--;
+
+    u32 mode = __atomic_load_n(&d->cur_mode, __ATOMIC_ACQUIRE);
+    if (mode == 0u) {
+        d->was_drawn = 0u;
+        d->drawn_sig = 0u;
+        goto chain_prev;
+    }
+
+    u32 sm  = hw_read_u32_guarded(APPFW_GETTER_SYSMODE, G_SYSMODE, APPFW_SYSMODE_OFF, 0u);
+    u32 sid = af_read_top_sid();
+    u32 fa  = hw_read_u32_guarded(APPFW_GETTER_FA_VAL, G_FA_VAL, APPFW_FA_VAL_OFF, AF_FA_WIDE);
+    if (!af_should_draw_bracket(mode, sm, sid, fa)) {
+        d->was_drawn = 0u;
+        d->drawn_sig = 0u;
+        goto chain_prev;
+    }
+
+    u64 lb = d->libobj_base;
+    if (lb < 0x10000UL) goto chain_prev;
+    u64 fbrm  = *(const volatile u64 *)(lb + LIBOBJ_FBRM_PTR);
+    u64 fimpl = (fbrm  >= 0x10000UL) ? *(const volatile u64 *)(fbrm  + 0x08UL) : 0UL;
+    u64 slot  = (fimpl >= 0x10000UL) ? *(const volatile u64 *)(fimpl + 0x70UL) : 0UL;
+    u64 bmp   = (slot  >= 0x10000UL) ? *(const volatile u64 *)(slot  + 0x00UL) : 0UL;
+    u64 desc  = (bmp   >= 0x10000UL) ? *(const volatile u64 *)(bmp   + 0x08UL) : 0UL;
+    u64 virt  = (bmp   >= 0x10000UL) ? *(const volatile u64 *)(bmp   + 0x10UL) : 0UL;
+    if (desc < 0x10000UL || virt < 0x10000UL) goto chain_prev;
+    if (*(const volatile u32 *)(desc + 0x00UL) != AF_LIBOBJ_BMP_MAGIC) goto chain_prev;
+    u32 bmp_w = *(const volatile u16 *)(desc + 0x08UL);
+    u32 bmp_h = *(const volatile u16 *)(desc + 0x0aUL);
+    u32 rowpx = *(const volatile u16 *)(desc + 0x18UL);
+    u32 fmt   = *(const volatile u32 *)(desc + 0x1cUL);
+    if (bmp_w < 320u || bmp_w > 1920u || bmp_h < 240u || bmp_h > 1280u ||
+        rowpx < bmp_w || rowpx > 2048u || (fmt != 1u && fmt != 2u)) goto chain_prev;
+
+    if (!af_gfxeng_was_full_clear(d)) {
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+        trigger_osd_redraw();
+        goto chain_prev;
+    }
+
+    ((af_gperm_finish_t)(lb + LIBOBJ_GPERM_FINISH))();
+    u32 sx = af_clamp_spot_x(hw_read_u32_guarded(APPFW_GETTER_SPOTX_VAL, G_SPOTX_VAL, APPFW_SPOTX_VAL_OFF, 320u));
+    u32 sy = af_clamp_spot_y(hw_read_u32_guarded(APPFW_GETTER_SPOTY_VAL, G_SPOTY_VAL, APPFW_SPOTY_VAL_OFF, 240u));
+    u32 lk = (hw_read_u32_guarded(APPFW_GETTER_AF_LOCK, G_AF_LOCK, APPFW_AF_LOCK_OFF, 0u) != 0u) ? 1u : 0u;
+    af_draw_bracket_offbitmap((void *)virt, bmp_w, bmp_h, rowpx, fmt, mode, sx, sy, lk);
+    __asm__ volatile("dsb sy" ::: "memory");
+
+    d->drawn_sig = (mode << 24u) | (lk << 23u) | ((sx & 0x3FFu) << 11u) | (sy & 0x7FFu);
+    d->was_drawn = 1u;
+    d->frames_drawn++;
+
+chain_prev:
+    {
+        u64 prev_fn = __atomic_load_n(&d->prev_preswap, __ATOMIC_ACQUIRE);
+        if (prev_fn < 0x10000UL && d->libobj_base >= 0x10000UL) prev_fn = d->libobj_base + LIBOBJ_PRESWAP;
+        if (prev_fn >= 0x10000UL) ((af_preswap_t)prev_fn)();
+    }
+}
+
 __attribute__((section(".text.1avail"), used))
 u32 af_avail(void) {
     ensure_labels();
@@ -932,6 +1397,15 @@ u32 af_commit(u32 alias) {
     fa_ops.set_fa_spot = p_set;
     fa_ops.sync_osd_wh = p_osd;
     u32 fa_res = af_fa_on_select(d, m, &fa_ops, (void *)0);
+    if (m != 0u) {
+        (void)af_ops_attach(d);
+        d->drawn_sig = 0u;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+    } else {
+        d->drawn_sig = 0u;
+        if (d->was_drawn && d->clear_ticks < 2u) d->clear_ticks = 2u;
+        if (!d->was_drawn) af_ops_detach(d);
+    }
     __atomic_store_n(&d->busy, 0u, __ATOMIC_RELEASE);
     d->err = AF_ERR_OK;
 
@@ -958,7 +1432,11 @@ void af_putback(void) {
     volatile struct data *d = DATA();
     d->putback_cnt++;
     __atomic_store_n(&d->osd_active, 0u, __ATOMIC_RELEASE);
-    if (d->cur_mode == 0u && d->saved_fa_valid == 0u) return;
+    __atomic_store_n(&d->cur_mode,   0u, __ATOMIC_RELEASE);
+    d->drawn_sig = 0u;
+    if (d->was_drawn && d->clear_ticks < 2u) d->clear_ticks = 2u;
+    af_ops_detach(d);
+    if (d->saved_fa_valid == 0u && d->ok_cnt == 0u) return;
     if (__atomic_exchange_n(&d->busy, 1u, __ATOMIC_ACQUIRE) != 0u) return;
     if (d->cur_mode != 0u) {
         (void)af_apply_hw(0u);

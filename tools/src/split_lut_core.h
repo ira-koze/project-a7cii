@@ -453,7 +453,8 @@ static inline void split_compute_safe_zone(u32 bmp_h, u32 *out_y0, u32 *out_y1) 
     *out_y1 = y1;
 }
 
-/* Intersect active video viewport with strict safe zone [42..431] */
+/* Active video viewport in 480p LCD space (0..479 for 3:2 Stills & Open Gate, 106..373 for 2.40:1, 60..419 for 16:9).
+ * Composites UNDER Sony's HUD (`dst_hud OVER src_lut`) so 3:2 Open Gate is full-bleed 0..479 with crisp Sony HUD on top! */
 static inline void split_compute_active_band(u32 sm, u32 src_h, u32 og_mode, u32 ff60_mode,
                                              u32 *out_y0, u32 *out_y1) {
     u32 vy0, vy1;
@@ -465,8 +466,6 @@ static inline void split_compute_active_band(u32 sm, u32 src_h, u32 og_mode, u32
     } else {
         vy0 = 60u; vy1 = 419u;
     }
-    if (vy0 < SPLIT_SAFE_Y_MIN) vy0 = SPLIT_SAFE_Y_MIN;
-    if (vy1 > SPLIT_SAFE_Y_MAX) vy1 = SPLIT_SAFE_Y_MAX;
     *out_y0 = vy0;
     *out_y1 = vy1;
 }
@@ -505,9 +504,9 @@ static inline u32 split_should_render_live(u32 sm, u32 top_sid, u32 mode) {
     return split_is_liveview_sid(top_sid);
 }
 
-/* Strictly poll read-only touch ONLY in Live View (NOT Menu, NOT Playback, NOT REC!) */
+/* Strictly poll read-only touch ONLY in Live View (NOT Menu, NOT Playback, NOT active REC 1/2!) */
 static inline u32 split_should_poll_touch(u32 sm, u32 top_sid, u32 mode, u32 rec_status) {
-    if (rec_status != 0u) return 0u;
+    if (rec_status == 1u || rec_status == 2u) return 0u;
     return split_should_render_live(sm, top_sid, mode);
 }
 

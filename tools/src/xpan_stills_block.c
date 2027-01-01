@@ -4484,8 +4484,10 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         d->clear_ticks--;
         force_full_rect = 1;
     }
-    if (toast_draw_now || clean_glass || (any_peer_act & ~(1u << XPAN_OB_ASTRO)) != 0u) {
-        /* Force clean full-screen OffBitmap repaint on animating toast/peers/arcade/Clean Glass -> ZERO ghosts! */
+    u32 static_peers = (1u << XPAN_OB_ASTRO) | (1u << XPAN_OB_UXER) | (1u << XPAN_OB_UHDR);
+    if (toast_draw_now || clean_glass || (any_peer_act & ~static_peers) != 0u) {
+        /* Force clean full-screen OffBitmap repaint on animating toast/peers/arcade/Clean Glass -> ZERO ghosts!
+         * Static Playback/LiveView badges (ASTRO/UXER/UHDR) only repaint when Sony marks OSD dirty! */
         force_full_rect = 1;
     }
 
@@ -4510,7 +4512,7 @@ u32 xpan_hook_draw_fb(void *gfxeng) {
         goto finish_gfx_ret0;
     }
 
-    if ((fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || p_act[XPAN_OB_ASTRO] || rec_tally_active) && !force_full_rect) {
+    if ((fg_active || fcrk_hud_active || status_pill_active || sfx_prev_active || telem_pro_active || ((any_peer_act & static_peers) != 0u) || rec_tally_active) && !force_full_rect) {
         LIBOBJ_FN(lb, void (*)(void *), LIBOBJ_FULL_DIRTY)(x20_40);
     }
 
