@@ -120,20 +120,39 @@ LIBSC_XFER           = 0x00013D90
 # Verified Ver. 2.01 CP (cpapp-b.bin, base 0x00108000) addresses & exact stock bytes
 CP_BASE             = 0x00108000
 CP_MAILBOX_VA       = 0x001158C0
-CP_HOOK_CAVE_VA     = 0x00C2FF40  # verified executable SOLID .text slack (0x00C2F3E0..0x00C2FFFF, 0 Frontier cols!)
+CP_HOOK_CAVE_VA     = 0x00C2FD00  # 64 B aligned inside verified 92 B zero SOLID .text hole 0x00C2FCF4..0x00C2FD50!
 CP_EXEC_CAVE_LO     = 0x00C2F3E0
 CP_EXEC_CAVE_HI     = 0x00C30000
 CP_COLD_FLUSH_VA    = 0x00C2FF00
 CP_SITE_VA          = 0x00AB7AFA
 CP_SITE_STOCK_10B   = bytes([0x41, 0xF6, 0x35, 0x30, 0x10, 0x80, 0x01, 0x20, 0x70, 0x47])
-CP_PATCH_BW_4B      = bytes([0x78, 0xF1, 0x21, 0xBA])  # b.w #0x00c2ff40 (Capstone-verified!)
-# Optional / superseded standalone CP headers NOT in any of the 4 Unified Frontier profiles
-# (also guarded at runtime by Pre-flight Guard 1 requiring 64 zero bytes at 0x00C2FF40!):
+CP_PATCH_BW_4B      = bytes([0x78, 0xF1, 0x01, 0xB9])  # b.w #0x00c2fd00 (Capstone-verified!)
+# Menus-only experimental lab CP headers + superseded pre-W15 legacy CP headers that extend into
+# 0x00C2FD00..0x00C2FD3F (also guarded at runtime by Pre-flight Guard 1 requiring 64 zero bytes!).
+# NOTE: af_spot_custom_cp_c2_v1.h & highfps_scope_cp_c2_v1.h are NO LONGER excluded — strictly verified 0-collision!
 LEGACY_EXCL_CP_CAVE_HEADERS = {
-    "expected_words_af_spot_custom_cp_c2_v1.h",
-    "expected_words_highfps_scope_cp_c2_v1.h",
+    "expected_words_low_rs_cp_c2_v1.h",
+    "expected_words_og1080_hfr_cp_c2_v1.h",
+    "expected_words_og58k_50p_cp_c2_v1.h",
+    "expected_words_og_allfps_cp_c2_v1.h",
     "expected_words_og_multi_cp_c2_v1.h",
     "expected_words_og_multi_cp_pal_c2_v1.h",
+    "expected_words_og57cp_safe_c2_v1.h",
+    "expected_words_og57cp_safe_c2_v2.h",
+    "expected_words_ogan69cp_safe_c2_v1.h",
+    "expected_words_ogan69cp_safe_c2_v2.h",
+    "expected_words_outsz2560_safe_c2_v3.h",
+}
+# Critical active CP peers that MUST be present and verified 0-collision against 0x00C2FD00..0x00C2FD3F:
+REQUIRED_ZERO_COLLISION_CP_HEADERS = {
+    "expected_words_og_multi_cp_w15_c2_v1.h",
+    "expected_words_og_multi_cp_pal_w15_c2_v1.h",
+    "expected_words_ff60p_2f_8lane_c2_v1.h",
+    "expected_words_af_spot_custom_cp_c2_v1.h",
+    "expected_words_highfps_scope_cp_c2_v1.h",
+    "expected_words_rs_gyro_rtmd_cp_c2_v1.h",
+    "expected_words_evffill_c2_v1.h",
+    "expected_words_xpan_cp_c2_v1.h",
 }
 CP_THUMB_HOOK_52B   = bytes.fromhex(
     "012814d81ab445f6c003c0f211031c6844f24121c5f249318c4207d1043333f8100018b11abc1080012070471abc41f63530108001207047"
@@ -274,6 +293,9 @@ def verify_ver201_cpapp_and_thumb2():
     cv_off = CP_HOOK_CAVE_VA - CP_BASE
     assert cp[mb_off : mb_off + 64] == b"\x00" * 64, "CP mailbox 0x001158C0..+64 is NOT all-zero!"
     assert cp[cv_off : cv_off + 64] == b"\x00" * 64, f"CP exec cave 0x{CP_HOOK_CAVE_VA:08x}..+64 is NOT all-zero!"
+    # Also verify full 92-byte enclosing hole 0x00C2FCF4..0x00C2FD50 is 100% zero in Ver. 2.01 cpapp-b.bin!
+    hole_off = 0x00C2FCF4 - CP_BASE
+    assert cp[hole_off : hole_off + 92] == b"\x00" * 92, "CP 92 B hole 0x00C2FCF4..0x00C2FD50 is NOT all-zero!"
 
     # 2. Verify exact 10 B stock get_gyro_sensitivity @ 0x00ab7afa..0x00ab7b03
     s_off = CP_SITE_VA - CP_BASE
@@ -329,15 +351,19 @@ def verify_ver201_cpapp_and_thumb2():
             if not is_legacy:
                 active_checked += 1
             txt = hp.read_text(encoding="utf-8", errors="replace")
-            for m in re.finditer(r"\{\s*0x([0-9a-fA-F]+)\s*,", txt):
+            for m in re.finditer(r"\{\s*0x([0-9a-fA-F]+)\s*,\s*(?:(\d+)\s*,)?", txt):
                 a = int(m.group(1), 16)
-                for b in range(a, a + 4):
+                ln = int(m.group(2)) if (m.group(2) and 0 < int(m.group(2)) <= 4096) else 4
+                for b in range(a, a + ln):
                     assert b not in always_cp_bytes, f"CP MAILBOX/SITE COLLISION with {hp.name} @ 0x{b:08x}!"
                     if not is_legacy:
                         assert b not in cave_cp_bytes, f"CP EXEC CAVE COLLISION with {hp.name} @ 0x{b:08x}!"
+    missing_req = REQUIRED_ZERO_COLLISION_CP_HEADERS - seen_cp
+    assert not missing_req, f"Required active CP peer headers missing from scan: {sorted(missing_req)}"
     print(f"  [VER 2.01 CPAPP] Verified cpapp-b.bin (0x00ab7afa stock + 4/4 BIS/SPI callers + "
-          f"mailbox 0x{CP_MAILBOX_VA:08x} + exec cave 0x{CP_HOOK_CAVE_VA:08x} all-zero + "
-          f"52B Thumb-2 hook + 0 collisions across {active_checked}/{cp_checked} active CP headers)!")
+          f"mailbox 0x{CP_MAILBOX_VA:08x} + 92B hole 0x00c2fcf4..0x00c2fd50 & cave 0x{CP_HOOK_CAVE_VA:08x} all-zero + "
+          f"56B Thumb-2 hook + 0 collisions across {active_checked}/{cp_checked} active CP headers "
+          f"incl. {len(REQUIRED_ZERO_COLLISION_CP_HEADERS)}/{len(REQUIRED_ZERO_COLLISION_CP_HEADERS)} required peers)!")
 
 
 def audit_dead_donor_leaf(appfw: Elf64Img):
@@ -883,9 +909,40 @@ def run_layer1_coexistence_smoke(pins: dict):
     return rep
 
 
+def deploy_to_kits(hdr_path: Path, pins: dict, des_json_path: Path):
+    kits = [
+        MOD_ROOT / "a7cii-open-gate-test",
+        MOD_ROOT / "a7cii-open-gate-kit-v1",
+    ]
+    deployed = 0
+    for kit in kits:
+        if not kit.is_dir():
+            continue
+        ct6 = kit / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+        for hsub in ("helper_pp", "helper"):
+            dst_h = ct6 / hsub / hdr_path.name
+            if dst_h.parent.is_dir():
+                dst_h.write_bytes(hdr_path.read_bytes())
+                assert dst_h.read_bytes() == hdr_path.read_bytes()
+        for lv, info in sorted(pins.items()):
+            src_so = Path(info["path"])
+            dst_so = ct6 / "helper_c2" / src_so.name
+            dst_so.parent.mkdir(parents=True, exist_ok=True)
+            dst_so.write_bytes(src_so.read_bytes())
+            assert hashlib.sha256(dst_so.read_bytes()).hexdigest() == info["sha256"]
+        dst_des = kit / "windows" / "tools" / "modding" / "designs" / des_json_path.name
+        dst_des.parent.mkdir(parents=True, exist_ok=True)
+        dst_des.write_bytes(des_json_path.read_bytes())
+        assert dst_des.read_bytes() == des_json_path.read_bytes()
+        deployed += 1
+    assert deployed == 2, f"Expected 2 sibling kits for dual-kit deploy, got {deployed}"
+    print(f"  [DUAL-KIT DEPLOY] Mirrored {DESIGN} header (helper_pp+helper), L36/37/38 .so, and design JSON identically to {deployed} kits!")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-qemu", action="store_true")
+    ap.add_argument("--deploy", action="store_true", help="Mirror rebuilt header, L36/37/38 .so, and design JSON identically to both sibling kits")
     args = ap.parse_args()
 
     print(f"=== Building {DESIGN} (Wave 39 Deliverable 2: True Anamorphic IBIS Directional Scaling) ===")
@@ -1010,8 +1067,15 @@ def main():
         "levels": pins,
         "layer1_qemu_ok": bool(l1_rep and l1_rep.get("all_ok")),
     }
-    (STAGE_DES / f"{DESIGN}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
-    (STAGE_ROOT / "build_anamorphic_ibis_v1_report.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
+    des_json_p = STAGE_DES / f"{DESIGN}.json"
+    des_json_p.write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (STAGE_ROOT / "build_anamorphic_ibis_v1_report.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if args.deploy:
+        deploy_to_kits(hdr_path, pins, des_json_p)
+    print("\n=== SHA-256 PINS (anamorphic_ibis_c2_v1) ===")
+    for lv in (36, 37, 38):
+        b_sz = pins[lv]["bytes"]
+        print(f'    ({lv}, "{DESIGN}"): "{pins[lv]["sha256"]}",  # {b_sz:,} B (free {65520 - b_sz:,} B)')
     print(f"\n=== PASS: {DESIGN} built, tested, audited & staged under {STAGE_ROOT} ===")
 
 

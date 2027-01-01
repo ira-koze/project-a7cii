@@ -84,9 +84,11 @@ BASE                  = 0x00108000
 DRV_RX_BASE           = 0x00C2F400
 DRV_RX_LIMIT          = 0x00C2FD80  # 2,432 B; strictly < af_spot_custom_cp @ 0x00c2fd98 & evffill @ 0x00c2fe30!
 
-SQ24_ADDR_REG         = 0x00117000
+SQ24_ADDR_REG         = 0x00117000  # Constant 'SQ24' identity sentinel (cp_wake_heal_lab probe safe!)
+SQ24_ADDR_ENABLE      = 0x00117004  # Live toggleable enable word (0=OFF Stock 120p default, 'SQ24'=ON 240p/200p)
 SQ24_REG_ON           = 0x53513234  # 'SQ24'
 SQ24_REG_OFF          = 0x46460000
+SQ24_LM_REG_OFF       = 0x00459F08  # libmpr.so RW .bss live toggle flag (0/OFF=Stock 120p, 'SQ24'=ON)
 SQ24_ADDR_CFG         = 0x00117040
 SQ24_ADDR_STATE       = 0x00117140
 SQ24_ADDR_SPI_NTSC    = 0x00117200  # 129 B + 3 pad -> 0x00117284
@@ -614,7 +616,7 @@ def build_cp_module(out_dir: Path) -> dict:
 
     state_ptrs_blob = struct.pack(
         "<14I",
-        SQ24_ADDR_REG, SQ24_REG_OFF, 0x018AEB8C, 0x01210F4A, SQ24_ADDR_ZPD_0AE0,
+        SQ24_ADDR_ENABLE, SQ24_REG_ON, 0x018AEB8C, 0x01210F4A, SQ24_ADDR_ZPD_0AE0,
         0x010FDCB0, 0x010FE8E0, 0x0039C469, SQ24_ADDR_BUNDLES, SQ24_ADDR_JOBS,
         SQ24_ADDR_CC_NTSC, SQ24_ADDR_REC_AE0, SQ24_ADDR_SPI_NTSC, SQ24_ADDR_SPI_PAL,
     )
@@ -835,30 +837,138 @@ def build_cp_module(out_dir: Path) -> dict:
     }
 
 
+def _diff_chunks_16(off0: int, old_b: bytes, new_b: bytes) -> list[tuple[int, bytes, bytes]]:
+    """Coalesce differing bytes into <= 16-byte mp_site writes (bridging <= 3-byte identical gaps)."""
+    assert len(old_b) == len(new_b)
+    chunks: list[tuple[int, bytes, bytes]] = []
+    i, n = 0, len(old_b)
+    while i < n:
+        if old_b[i] == new_b[i]:
+            i += 1
+            continue
+        start, end = i, i + 1
+        while end < n and (end - start) < 16:
+            if old_b[end] != new_b[end]:
+                end += 1
+            else:
+                nxt = end
+                while nxt < n and (nxt - start) < 16 and old_b[nxt] == new_b[nxt]:
+                    nxt += 1
+                if nxt < n and (nxt - start) < 16 and (nxt - end) <= 3:
+                    end = nxt + 1
+                else:
+                    break
+        chunks.append((off0 + start, old_b[start:end], new_b[start:end]))
+        i = end
+    return chunks
+
+
+def _load_peer_touched_av_offsets() -> set[int]:
+    """Collect every av-cam.bin byte offset touched by ANY peer expected_mp_*.h / og_menu_pool_*.h / ff60p_menu_pool.h."""
+    touched: set[int] = set()
+    search_hdirs = []
+    for kname in ("a7cii-open-gate-test", "a7cii-open-gate-kit-v1"):
+        hd = _paths.MOD_ROOT / kname / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check" / "helper"
+        if hd.is_dir():
+            search_hdirs.append(hd)
+    if KIT_HLP not in search_hdirs and KIT_HLP.is_dir():
+        search_hdirs.append(KIT_HLP)
+    for hdir in search_hdirs:
+        for hp in hdir.glob("expected_mp_*.h"):
+            if any(x in hp.name for x in ("sq240p", "og_multi_file", "og_allfps_file", "scope120p_file", "highfps_scope_file", "ff60p_og32_file", "og30p_4k_file", "low_rs_file", "pal50_ff241")):
+                continue
+            txt = hp.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"mp_av\[\]\s*=\s*\{(.*?)\};", txt, re.S)
+            if m:
+                for mm in re.finditer(r"\{\s*(0x[0-9a-fA-F]+),\s*(\d+),\s*(\d+),", m.group(1)):
+                    o, l = int(mm.group(1), 16), int(mm.group(2))
+                    touched.update(range(o, o + l))
+    for pat in ("og_menu_pool_*.h", "ff60p_menu_pool.h"):
+        for root in (_LOCAL_TOOLS.parent, _paths.MOD_ROOT / "a7cii-open-gate-test"):
+            if not root.is_dir():
+                continue
+            for hp in root.rglob(pat):
+                txt = hp.read_text(encoding="utf-8", errors="ignore")
+                for m in re.finditer(r"AV_TBL\[\d+\]\s*=\s*\{(.*?)\};", txt, re.S):
+                    raw = bytes(int(x, 16) for x in re.findall(r"0x[0-9a-fA-F]+", m.group(1)))
+                    pos = cur = 0
+                    mult = 6 if "OG_" in txt else 3
+                    while pos + 3 <= len(raw):
+                        delta = raw[pos] | (raw[pos + 1] << 8)
+                        ln = raw[pos + 2]
+                        pos += 3
+                        if ln == 0:
+                            break
+                        cur += delta
+                        touched.update(range(0x38F000 + cur, 0x38F000 + cur + ln))
+                        pos += mult * ln
+    return touched
+
+
+def _sim_avcam_d0_select(img: bytes, codec: int, input_fps: int, coding_fps: int, f0c: int, br: int, f14: int, f18: int, w: int, h: int) -> tuple[int, int]:
+    """Exact port of av-cam.bin D0 linear selector (0x222960..0x222bcc) + PF key lookup (0x222cfc..0x222d38)."""
+    D0 = 0x39188C
+    found_idx, found_key = -1, 0
+    for idx in range(3, 689):
+        base = D0 + idx * 0x90
+        f0, f4, f8, fc, f10, f14v, f18v = struct.unpack_from("<7I", img, base)
+        dw, dh = struct.unpack_from("<HH", img, base + 0x7E)
+        if f0 != codec or f8 != coding_fps or fc != f0c or f10 != br or f14v != f14 or f18v != f18:
+            continue
+        if dw != w or dh != h:
+            continue
+        if input_fps == 0:
+            if f4 != 0:
+                continue
+        else:
+            if f4 != 0xFFFFFFFF and f4 < input_fps:
+                continue
+        found_idx = idx
+        found_key = struct.unpack_from("<I", img, base + 0x28)[0]
+        break
+    if found_idx < 0:
+        return -1, -1
+    # Exact port of av-cam.bin 0x222cfc..0x222d38 linear PF scan from 0x3A9C1C
+    poff = 0x3A9C1C
+    pf_found = -1
+    while poff + 0x100 <= len(img):
+        k = struct.unpack_from("<I", img, poff + 0x20)[0]
+        if k == found_key:
+            pf_found = poff
+            break
+        poff += 0x100
+        if struct.unpack_from("<I", img, poff)[0] == 0:
+            break
+    return found_idx, pf_found
+
+
 def collect_av_sq240p_writes():
-    """Collect verified, non-overlapping av-cam.bin patches for sq240p_file_c2_v1:
-      1. ClipFrame 0x38F734: unused 8K (7680, 4320, 4) -> (1280, 544, 29)  [1280x720 already native @ 0x38F7B4!]
-      2. Normal Movie 100p/120p XAVC-S HD (k=50..53, idx=10..13):
-         - NTSC (k=50, 52, f8=6): 1280x544, esram=0x780, GOP=(120,240), VUI time_scale 240000->480000 (239.760 fps!)
-         - PAL  (k=51, 53, f8=8): 1280x720, esram=0x780, GOP=(96,192),  VUI num_units_in_tick 1200->600 (200.000 fps!)
-      3. Native 239.76p (k=104904, idx=126, f8=7): 1280x720 -> 1280x544 (k=104905 PAL 200p already native 1280x720!)
-      4. S&Q XAVC-S HD (f4=240, idx=84..107, k=104002..104702, 19 rows incl. 10-bit 4:2:2):
-         - NTSC (f8 in {0,2,5,6}): 1280x544, esram=0x780 (preserves playback VUI & GOP for 10x/8x/4x slow-mo!)
-         - PAL  (f8 in {1,3,8}):   1280x720, esram=0x780 (preserves playback VUI & GOP for 8x/4x slow-mo!)
-      All 24 patched keys are 100% DISJOINT from every Normal Movie 24p..60p, 4K, HEVC, Time-Lapse, and Proxy key!
+    """Wave 54.4 ZERO-STOCK-CLOBBER av-cam.bin table builder for sq240p_file_c2_v1:
+      - Leaves ALL 40 stock 1920x1080 rows (4 Normal 120p/100p + 36 S&Q HD) 100% UNTOUCHED!
+        * Fixes live S&Q crash completely: S&Q 1..60fps ALWAYS matches stock 1920x1080 rows!
+        * Enables instant live toggle (240p Slow-Mo Off <-> On): Off uses stock 1920x1080 120p/100p,
+          On uses cloned 1-CORE 1280x544 (NTSC 239.76p) / 1280x720 (PAL 200p) rows in untouched dead donor slots!
+      - Places all 35 1-CORE 240p/200p profiles (4 Normal + 19 S&Q 0x04 + 7 S&Q 0x0e + 5 S&Q 0x18)
+        into 100%-untouched exclusive dead D0+PF donor slots (idx=128..129 720p, idx=23,32..36 8K AVC,
+        idx=173..177 shadowed 1-CORE S-I S&Q, 7x 8K HEVC, 15x dead AVCHD), keeping each donor's unique key!
+      - Keeps ClipFrame 0x38F734 -> (1280, 544, 29) and native 240p idx=126 (k=104904) -> 1280x544.
+      - Runs build-time av-cam.bin 0x222960 linear-scan + 0x222cfc PF-lookup proof on ALL 40 stock + 35 240p queries!
     """
-    prof_by_key = {}
-    for poff in range(0x3A901C, 0x3D501C, 0x100):
+    touched_peer = _load_peer_touched_av_offsets()
+
+    prof_by_key: dict[int, int] = {}
+    for poff in range(0x3A9C1C, 0x3D501C, 0x100):
         if poff + 0x100 > len(av):
             break
+        if struct.unpack_from("<I", av, poff)[0] == 0:
+            break
         k = struct.unpack_from("<I", av, poff + 0x20)[0]
-        w, h = struct.unpack_from("<HH", av, poff + 0x04)
-        if k and w in (1280, 1920, 3840, 4096):
+        if k:
             prof_by_key[k] = poff
 
     D0 = 0x39188C
-    other_keys = set()
-    target_descs = []
+    key_use_cnt: dict[int, int] = {}
+    all_rows = []
     for idx in range(689):
         base = D0 + idx * 0x90
         if base + 0x90 > len(av):
@@ -866,95 +976,168 @@ def collect_av_sq240p_writes():
         f0, f4, f8 = struct.unpack_from("<III", av, base)
         w, h = struct.unpack_from("<HH", av, base + 0x7E)
         key = struct.unpack_from("<I", av, base + 0x28)[0]
-        if key == 0:
+        core = struct.unpack_from("<H", av, base + 0x78)[0]
+        if key:
+            key_use_cnt[key] = key_use_cnt.get(key, 0) + 1
+        all_rows.append((idx, base, f0, f4, f8, key, w, h, core))
+
+    norm_srcs = [r for r in all_rows if r[3] == 0 and r[2] == 0x04 and r[4] in (6, 8) and (r[6], r[7]) == (1920, 1080)]
+    nat240_srcs = [r for r in all_rows if r[3] == 0 and r[2] == 0x04 and r[4] == 7 and r[5] == 104904 and (r[6], r[7]) == (1280, 720)]
+    sq04_srcs = [r for r in all_rows if r[3] == 240 and r[2] == 0x04 and r[5] < 900000 and (r[6], r[7]) == (1920, 1080)]
+    sq0e_srcs = [r for r in all_rows if r[3] == 240 and r[2] == 0x0E and r[5] < 900000 and (r[6], r[7]) == (1920, 1080)]
+    sq18_srcs = [r for r in all_rows if r[3] == 240 and r[2] == 0x18 and r[5] < 200000 and (r[6], r[7]) == (1920, 1080)]
+    assert (len(norm_srcs), len(nat240_srcs), len(sq04_srcs), len(sq0e_srcs), len(sq18_srcs)) == (4, 1, 19, 7, 5), (
+        f"Unexpected source counts: {(len(norm_srcs), len(nat240_srcs), len(sq04_srcs), len(sq0e_srcs), len(sq18_srcs))}"
+    )
+
+    # Protected stock 1920x1080 spans (MUST stay 100% UNTOUCHED!)
+    protected_stock_bytes: set[int] = set()
+    for sr in norm_srcs + sq04_srcs + sq0e_srcs + sq18_srcs:
+        protected_stock_bytes.update(range(sr[1], sr[1] + 0x90))
+        sp = prof_by_key[sr[5]]
+        protected_stock_bytes.update(range(sp, sp + 0x100))
+
+    # Untouched exclusive dead donor pools (0 peer overlap, unique key, PF inside reachable 0x3A9C1C scan!)
+    donors_04_720, donors_04_8k, donors_0e_8k, donors_18_sh, donors_avchd = [], [], [], [], []
+    for r in all_rows:
+        idx, base, f0, f4, f8, key, w, h, core = r
+        if not key or key not in prof_by_key or key_use_cnt[key] != 1:
             continue
-        is_norm_120 = (f4 == 0 and f0 == 0x04 and f8 in (6, 8) and (w, h) == (1920, 1080))
-        is_nat_240  = (f4 == 0 and f0 == 0x04 and f8 == 7 and key == 104904 and (w, h) == (1280, 720))
-        # Patch ALL 3 codecs accepted by sq24_is_hd_main_comb (comb 1=XAVC-S 0x04, comb 3=XAVC S-I 0x18, comb 10=XAVC HS 0x0E)
-        is_sq_hd    = (f4 == 240 and f0 in (0x04, 0x18, 0x0E) and key < 900000 and (w, h) == (1920, 1080))
-        if is_norm_120:
-            target_descs.append(("norm", idx, base, f0, f8, key, w, h))
-        elif is_nat_240:
-            target_descs.append(("nat240", idx, base, f0, f8, key, w, h))
-        elif is_sq_hd:
-            target_descs.append(("sq_hd", idx, base, f0, f8, key, w, h))
-        else:
-            other_keys.add(key)
+        poff = prof_by_key[key]
+        if any(x in touched_peer for x in range(base, base + 0x90)) or any(x in touched_peer for x in range(poff, poff + 0x100)):
+            continue
+        if any(x in protected_stock_bytes for x in range(base, base + 0x90)) or any(x in protected_stock_bytes for x in range(poff, poff + 0x100)):
+            continue
+        if 173 <= idx <= 177:
+            donors_18_sh.append(r)
+        elif idx in (128, 129):
+            donors_04_720.append(r)
+        elif f0 == 0x04 and w == 7680:
+            donors_04_8k.append(r)
+        elif f0 == 0x0E and w == 7680:
+            donors_0e_8k.append(r)
+        elif f0 == 0x14:
+            donors_avchd.append(r)
 
-    assert len(target_descs) == 41, f"Expected 41 target descriptors (4 norm + 1 nat240 + 36 sq_hd), got {len(target_descs)}"
+    def make_target_pair(kind: str, src_row, donor_key: int) -> tuple[bytes, bytes]:
+        _, sbase, f0, _, f8, skey, _, _, core = src_row
+        spoff = prof_by_key[skey]
+        is_pal = f8 in (1, 3, 8, 9)
+        new_w, new_h = 1280, (720 if is_pal else 544)
+        d = bytearray(av[sbase : sbase + 0x90])
+        p = bytearray(av[spoff : spoff + 0x100])
+        # Keep donor's own unique key so D0+0x28 <-> PF+0x20 stays 1:1 unique across the whole table!
+        struct.pack_into("<I", d, 0x28, donor_key)
+        struct.pack_into("<I", p, 0x20, donor_key)
+        struct.pack_into("<HH", d, 0x7E, new_w, new_h)
+        struct.pack_into("<HH", p, 0x04, new_w, new_h)
+        struct.pack_into("<II", p, 0x34, new_w, new_h)
+        struct.pack_into("<HH", p, 0x8A if f0 == 0x0E else 0x8E, new_w, new_h)
+        assert struct.unpack_from("<I", p, 0x4C)[0] == 0xB40
+        struct.pack_into("<I", p, 0x4C, 0x780)
+        if kind == "sq_hd":
+            assert struct.unpack_from("<H", p, 0x56)[0] == 544
+            if core == 2:
+                old_d38, old_d3c = struct.unpack_from("<II", d, 0x38)
+                exp_d3c = 8 if f0 == 0x18 else 6
+                new_d3c = 3 if f0 == 0x18 else 1
+                assert old_d38 == 2 and old_d3c == exp_d3c
+                struct.pack_into("<II", d, 0x38, 0, new_d3c)
+                struct.pack_into("<H", d, 0x78, 0)
+            new_p56 = (352 if is_pal else 272) if f0 == 0x18 else 0
+            struct.pack_into("<H", p, 0x56, new_p56)
+        elif kind == "norm":
+            assert core == 0, f"Expected 1-CORE Normal HD 100/120p, got core={core}"
+            if is_pal:
+                assert struct.unpack_from("<HH", p, 0x9C) == (48, 96) and struct.unpack_from("<H", p, 0xD2)[0] == 1200
+                struct.pack_into("<HH", p, 0x9C, 96, 192)
+                struct.pack_into("<H", p, 0xD2, 600)
+            else:
+                assert struct.unpack_from("<HH", p, 0x9C) == (60, 120) and struct.unpack_from("<I", p, 0xD4)[0] == 240000
+                struct.pack_into("<HH", p, 0x9C, 120, 240)
+                struct.pack_into("<I", p, 0xD4, 480000)
+        return bytes(d), bytes(p)
+
     writes: list[tuple[int, bytes, bytes]] = []
-
-    # ClipFrame: native 1280x720 already at 0x38F7B4; repurpose unused 8K 0x38F734 -> (1280, 544, 29)
+    # 1. ClipFrame: native 1280x720 already at 0x38F7B4; repurpose unused 8K 0x38F734 -> (1280, 544, 29)
     assert av[0x38F7B4:0x38F7C0] == struct.pack("<III", 1280, 720, 29)
     cf_old = struct.pack("<III", 7680, 4320, 4)
     cf_new = struct.pack("<III", 1280, 544, 29)
     assert av[0x38F734:0x38F740] == cf_old
     writes.append((0x38F734, cf_old, cf_new))
 
-    seen_profs = set()
-    for kind, idx, base, f0, f8, key, old_w, old_h in target_descs:
-        assert key not in other_keys, f"Shared profile key {key}!"
-        poff = prof_by_key[key]
-        assert poff not in seen_profs
-        seen_profs.add(poff)
+    # 2. Native 239.76p (idx=126, k=104904, f8=7): 1280x720 -> 1280x544 (unused on stock a7C II)
+    n126 = nat240_srcs[0]
+    p126 = prof_by_key[n126[5]]
+    writes.append((n126[1] + 0x7E, struct.pack("<HH", 1280, 720), struct.pack("<HH", 1280, 544)))
+    writes.append((p126 + 0x04,    struct.pack("<HH", 1280, 720), struct.pack("<HH", 1280, 544)))
+    writes.append((p126 + 0x34,    struct.pack("<II", 1280, 720), struct.pack("<II", 1280, 544)))
+    writes.append((p126 + 0x8E,    struct.pack("<HH", 1280, 720), struct.pack("<HH", 1280, 544)))
 
-        is_pal = f8 in (1, 3, 8, 9)
-        new_w = 1280
-        new_h = 720 if is_pal else 544
-        core_val = struct.unpack_from("<H", av, base + 0x78)[0]
+    # 3. Assign all 35 cloned 1-CORE 1280x544/1280x720 profiles to minimal-diff dead donor slots!
+    used_donor_idxs: set[int] = set()
+    cloned_map: list[tuple[str, tuple, tuple]] = []
 
-        # D0 selector width/height (+0x7e u16 w, +0x80 u16 h)
-        writes.append((base + 0x7E, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
-        # Profile (+0x04 u16 w,h), (+0x34 u32 w,h), and codec-specific EncConfig (+0x8a HEVC / +0x8e AVC & S-I)
-        writes.append((poff + 0x04, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
-        writes.append((poff + 0x34, struct.pack("<II", old_w, old_h), struct.pack("<II", new_w, new_h)))
-        wh3_off = 0x8A if f0 == 0x0E else 0x8E
-        writes.append((poff + wh3_off, struct.pack("<HH", old_w, old_h), struct.pack("<HH", new_w, new_h)))
+    def assign_group(kind: str, srcs: list, pool: list) -> list:
+        avail = list(pool)
+        for sr in srcs:
+            best = None
+            for di, dr in enumerate(avail):
+                td, tp = make_target_pair(kind, sr, dr[5])
+                dpoff = prof_by_key[dr[5]]
+                ch = _diff_chunks_16(dr[1], av[dr[1] : dr[1] + 0x90], td) + _diff_chunks_16(dpoff, av[dpoff : dpoff + 0x100], tp)
+                if best is None or len(ch) < len(best[0]):
+                    best = (ch, di, dr)
+            assert best is not None, f"Exhausted donor pool for {kind}!"
+            ch, di, dr = best
+            avail.pop(di)
+            assert dr[0] not in used_donor_idxs
+            used_donor_idxs.add(dr[0])
+            writes.extend(ch)
+            cloned_map.append((kind, sr, dr))
+        return avail
 
-        if old_w == 1920:
-            assert struct.unpack_from("<I", av, poff + 0x4C)[0] == 0xB40
-            writes.append((poff + 0x4C, struct.pack("<I", 0xB40), struct.pack("<I", 0x780)))
-        else:
-            assert struct.unpack_from("<I", av, poff + 0x4C)[0] == 0x780
-
-        # CRITICAL Imola2 VCD 2CORE stripe height invariant (vcd_firmware_imola2.bin 0x196c60 / 0x196c98):
-        #   - AVC progressive (f0 in 0x04/0x18): (p56 & 0xf) == 0 && abs(p56 - H/2) <= 16  (else ERR 0x3006!)
-        #   - HEVC (f0 == 0x0E):                 (p56 & 0x1f) == 0 && abs(p56 - H/2) <= 32 (else ERR 0x3006!)
-        # All 36 stock S&Q HD profiles carry p56 = 544 (for H=1080); shrink to 272/288 (NTSC 544) or 352 (PAL 720)!
-        if kind == "sq_hd":
-            old_p56 = struct.unpack_from("<H", av, poff + 0x56)[0]
-            assert old_p56 == 544, f"Unexpected sq_hd p56={old_p56} @ 0x{poff:x} (idx={idx}, f0=0x{f0:02x})"
-            if f0 == 0x0E:
-                new_p56 = 352 if is_pal else 288
-                assert (new_p56 & 0x1F) == 0 and abs(new_p56 - (new_h // 2)) <= 32
-            else:
-                new_p56 = 352 if is_pal else 272
-                assert (new_p56 & 0x0F) == 0 and abs(new_p56 - (new_h // 2)) <= 16
-            writes.append((poff + 0x56, struct.pack("<H", old_p56), struct.pack("<H", new_p56)))
-        elif core_val == 2:
-            cur_p56 = struct.unpack_from("<H", av, poff + 0x56)[0]
-            align_m = 0x1F if f0 == 0x0E else 0x0F
-            max_d   = 32 if f0 == 0x0E else 16
-            assert (cur_p56 & align_m) == 0 and abs(cur_p56 - (new_h // 2)) <= max_d, (
-                f"2CORE stripe violation @ 0x{poff:x}: p56={cur_p56}, H={new_h}"
-            )
-
-        if kind == "norm":
-            if is_pal:
-                # Match native Sony k=104905 (200p): GOP (48,96)->(96,192), VUI num_units_in_tick 1200->600
-                writes.append((poff + 0x9C, struct.pack("<HH", 48, 96), struct.pack("<HH", 96, 192)))
-                writes.append((poff + 0xD2, struct.pack("<H", 1200), struct.pack("<H", 600)))
-            else:
-                # Match native Sony k=104904 (239.76p): GOP (60,120)->(120,240), VUI time_scale 240000->480000
-                writes.append((poff + 0x9C, struct.pack("<HH", 60, 120), struct.pack("<HH", 120, 240)))
-                writes.append((poff + 0xD4, struct.pack("<I", 240000), struct.pack("<I", 480000)))
+    rem_04 = assign_group("norm",  norm_srcs, donors_04_720 + donors_04_8k)
+    _      = assign_group("sq_hd", sq04_srcs, rem_04 + donors_avchd)
+    _      = assign_group("sq_hd", sq0e_srcs, donors_0e_8k)
+    _      = assign_group("sq_hd", sq18_srcs, donors_18_sh)
+    assert len(cloned_map) == 35
 
     writes.sort(key=lambda x: x[0])
     for fo, ob, nb in writes:
         assert av[fo : fo + len(ob)] == ob and ob != nb, f"av-cam mismatch @ 0x{fo:x}"
+        assert all(x not in protected_stock_bytes for x in range(fo, fo + len(ob))), f"CLOBBERED STOCK 1920x1080 @ 0x{fo:x}!"
+        if fo != 0x38F734:
+            assert all(x not in touched_peer for x in range(fo, fo + len(ob))), f"PEER AV-CAM OVERLAP @ 0x{fo:x}!"
     for (a, oa, _), (b, _, _) in zip(writes, writes[1:]):
         assert a + len(oa) <= b, f"Overlapping av-cam writes @ 0x{a:x} / 0x{b:x}"
-    return writes, len(target_descs)
+
+    # 4. Build-Time av-cam.bin D0 Linear-Scan + PF Lookup Verification on patched image!
+    patched = bytearray(av)
+    for fo, ob, nb in writes:
+        patched[fo : fo + len(ob)] = nb
+    pimg = bytes(patched)
+    for kind, sr, dr in cloned_map:
+        sidx, sbase, f0, f4, f8, skey, _, _, _ = sr
+        _, _, _, fc, br, f14, f18 = struct.unpack_from("<7I", av, sbase)
+        # (a) Stock 1920x1080 query MUST STILL hit the EXACT untouched stock row & stock PF!
+        for q_in in ([0] if kind == "norm" else [1, 30, 60, 120]):
+            got_i, got_p = _sim_avcam_d0_select(pimg, f0, q_in, f8, fc, br, f14, f18, 1920, 1080)
+            assert got_i == sidx and got_p == prof_by_key[skey], (
+                f"Stock 1920x1080 query broken for {kind} idx={sidx} in={q_in}: got ({got_i}, 0x{got_p:x})"
+            )
+        # (b) 240p/200p query (1280x544 NTSC / 1280x720 PAL) MUST hit our cloned 1-CORE donor row & PF!
+        is_pal = f8 in (1, 3, 8, 9)
+        tw, th = 1280, (720 if is_pal else 544)
+        for q_in in ([0] if kind == "norm" else [100 if is_pal else 120]):
+            got_i, got_p = _sim_avcam_d0_select(pimg, f0, q_in, f8, fc, br, f14, f18, tw, th)
+            assert got_i == dr[0] and got_p == prof_by_key[dr[5]], (
+                f"240p query failed for {kind} src={sidx} -> donor={dr[0]} ({tw}x{th}): got ({got_i}, 0x{got_p:x})"
+            )
+            assert struct.unpack_from("<H", pimg, D0 + got_i * 0x90 + 0x78)[0] == 0, "Donor core != 0 (1-CORE)!"
+            assert struct.unpack_from("<I", pimg, got_p + 0x4C)[0] == 0x780, "Donor esram != 0x780!"
+    print(f"  [AV-CAM SIM] 100% PASS: 40/40 stock 1920x1080 queries UNTOUCHED + 35/35 1-CORE 240p/200p donor queries matched ({len(writes)} sites, 0 stock clobber)!")
+    return writes, len(cloned_map) + 1
 
 
 def build_file_module(out_dir: Path) -> dict:
@@ -977,10 +1160,12 @@ def build_file_module(out_dir: Path) -> dict:
         bin_f = td / f"{design}.bin"
 
         ld_f.write_text(f"""ENTRY(sq24_tramp_enc1)
-libmpr_ret_enc1    = 0x0d2ccc;
-libmpr_ret_enc2    = 0x0d2fac;
-libmpr_ret_track   = 0x21f2fc;
-libmpr_ret_fps     = 0x21f32c;
+libmpr_ret_enc1     = 0x0d2ccc;
+libmpr_ret_enc2     = 0x0d2fac;
+libmpr_ret_track    = 0x21f2fc;
+libmpr_ret_fps      = 0x21f32c;
+libmpr_ret_ready_fr = 0x0cbffc;
+libmpr_sq24_reg     = 0x459f08;
 SECTIONS {{
     . = 0x{MPR_CAVE_BASE:06x};
     .text : {{
@@ -988,6 +1173,7 @@ SECTIONS {{
         KEEP(*(.text.sq24_tramp_enc2))
         KEEP(*(.text.sq24_tramp_track))
         KEEP(*(.text.sq24_tramp_fps))
+        KEEP(*(.text.sq24_tramp_ready_fr))
         *(.text*)
     }}
     /DISCARD/ : {{ *(.comment) *(.note*) *(.eh_frame*) }}
@@ -1016,7 +1202,7 @@ SECTIONS {{
 
         syms = parse_elf64_syms(
             elf_f.read_bytes(),
-            {"sq24_tramp_enc1", "sq24_tramp_enc2", "sq24_tramp_track", "sq24_tramp_fps"},
+            {"sq24_tramp_enc1", "sq24_tramp_enc2", "sq24_tramp_track", "sq24_tramp_fps", "sq24_tramp_ready_fr"},
         )
         assert syms["sq24_tramp_enc1"] == MPR_CAVE_BASE
         code = bin_f.read_bytes()
@@ -1025,14 +1211,24 @@ SECTIONS {{
         assert all(b == 0 for b in mpr[MPR_CAVE_BASE : MPR_CAVE_BASE + len(cave)])
         insns = list(md64.disasm(code, MPR_CAVE_BASE))
         assert len(insns) * 4 == len(code)
-        for ins in insns:
-            assert ins.mnemonic not in ("adr", "adrp"), f"Unexpected {ins.mnemonic} @ 0x{ins.address:x}"
+        adrp_cnt = 0
+        for ii, ins in enumerate(insns):
+            if ins.mnemonic == "adrp":
+                nxt = insns[ii + 1] if ii + 1 < len(insns) else None
+                assert "#0x459000" in ins.op_str and nxt is not None and nxt.mnemonic == "ldr" and "#0xf08" in nxt.op_str, (
+                    f"Unexpected ADRP @ 0x{ins.address:x}: {ins.mnemonic} {ins.op_str}"
+                )
+                adrp_cnt += 1
+            else:
+                assert ins.mnemonic != "adr", f"Unexpected adr @ 0x{ins.address:x}"
             assert not ins.mnemonic.startswith(FORBIDDEN_LSE), f"Forbidden LSE {ins.mnemonic} @ 0x{ins.address:x}"
             assert not FP_SIMD_RE.search(ins.op_str), f"Forbidden FP/SIMD {ins.mnemonic} {ins.op_str} @ 0x{ins.address:x}"
-        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, 0 ADRP, 0 LSE, 0 FP/SIMD)")
+        assert adrp_cnt == 2, f"Expected 2 intra-ELF libmpr+0x459f08 ADRP reads, got {adrp_cnt}"
+        print(f"  [A64 CAVE] 0x{MPR_CAVE_BASE:x}..0x{MPR_CAVE_BASE+len(cave):x} ({len(cave)} B, {len(insns)} insns, {adrp_cnt} verified libmpr+0x459f08 ADRPs, 0 LSE, 0 FP/SIMD)")
 
     # 0x11E3B4 left 100% STOCK so [x1+#0x28] carries native sq_capture_fps (0 in Normal/TL, 100/120/200/240 in S&Q)!
     hooks = [
+        ("SetMainReadyFR",   0x0CBFF8, bytes.fromhex("602e48b9"), enc_a64_b(0x0CBFF8, syms["sq24_tramp_ready_fr"])),
         ("SetEncOpenParam",  0x0D2CBC, bytes.fromhex("600b4079"), enc_a64_b(0x0D2CBC, syms["sq24_tramp_enc1"])),
         ("SetEncOpenParam2", 0x0D2F9C, bytes.fromhex("600b4079"), enc_a64_b(0x0D2F9C, syms["sq24_tramp_enc2"])),
         ("MP4TrackMergeWH",  0x21F2F8, bytes.fromhex("07840079"), enc_a64_b(0x21F2F8, syms["sq24_tramp_track"])),
@@ -1043,6 +1239,7 @@ SECTIONS {{
 
     lm_entries = [
         (0x000000, 16, 0, mpr[0x000000:0x000010], b""),
+        (0x0CBFEC, 12, 0, mpr[0x0CBFEC:0x0CBFF8], b""),
         (0x0D2CB0, 12, 0, mpr[0x0D2CB0:0x0D2CBC], b""),
         (0x0D2F90, 12, 0, mpr[0x0D2F90:0x0D2F9C], b""),
         (0x11E3B4,  4, 0, mpr[0x11E3B4:0x11E3B8], b""),  # Guard: confirm stock sq_capture_fps copy untouched!

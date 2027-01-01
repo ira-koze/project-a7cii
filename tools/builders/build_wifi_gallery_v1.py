@@ -247,7 +247,7 @@ def verify_libfsys_exports(libfsys: Elf64Img) -> dict[str, int]:
 
 
 def verify_source_invariants():
-    for fname in ("wifi_gallery_core.h", "wifi_gallery_block.c"):
+    for fname in ("wifi_gallery_core.h", "wifi_gallery_block.c", "wifi_gallery_loader.c", "pb_loader_packed_common.h"):
         p = COMMON_DIR / fname
         txt = p.read_text(encoding="utf-8")
         low = txt.lower()
@@ -711,10 +711,13 @@ def audit_built_so(so_path: Path, level: int, embedded_block: bytes):
         if nm == ".text":
             md = C.Cs(C.CS_ARCH_ARM64, C.CS_MODE_LITTLE_ENDIAN)
             insns = list(md.disasm(raw[sh_off : sh_off + sh_sz], sh_addr))
+            fp_reg_re = re.compile(r"\b[vqdshb](?:[0-9]|[12][0-9]|3[01])\b")
             for idx_i, ins in enumerate(insns):
                 mn = ins.mnemonic.lower()
+                assert mn != "adrp", f"L{level} loader forbidden ADRP @ 0x{ins.address:x}"
                 assert not mn.startswith(LSE_PREFIXES), f"L{level} loader LSE {mn}"
                 assert not mn.startswith(FP_ARITH_PREFIXES), f"L{level} loader FP {mn}"
+                assert not fp_reg_re.search(ins.op_str.lower()), f"L{level} loader FP/SIMD reg {mn} {ins.op_str}"
                 if level == 36 and mn == "svc":
                     for prev in insns[max(0, idx_i - 6) : idx_i]:
                         if prev.mnemonic == "mov" and re.match(r"^[wx]8,\s*#(0x44|68)$", prev.op_str):
@@ -774,6 +777,16 @@ def run_c_unit_tests(skip_qemu: bool):
         out_h = run([str(exe_host)], cwd=td).strip()
         assert "0 failed" in out_h, f"Host test failed:\n{out_h}"
         print(f"  [HOST C TEST] {out_h}")
+
+        if not skip_qemu:
+            wsl_test_c = "/mnt/" + str(test_c.resolve())[0].lower() + "/" + str(test_c.resolve())[3:].replace("\\", "/")
+            wsl_inc    = "/mnt/" + str(COMMON_DIR.resolve())[0].lower() + "/" + str(COMMON_DIR.resolve())[3:].replace("\\", "/")
+            out_g = run(["wsl", "-d", "Ubuntu", "--", "bash", "-ec",
+                         f"trap 'rm -f /tmp/w54_test_wgal_gcc' EXIT; "
+                         f"gcc -O2 -Wall -Wextra -Werror -DHOST_TEST=1 -std=gnu11 -I'{wsl_inc}' '{wsl_test_c}' -lm -lpthread -o /tmp/w54_test_wgal_gcc; "
+                         f"/tmp/w54_test_wgal_gcc"]).strip()
+            assert "0 failed" in out_g, f"WSL2 GCC test failed:\n{out_g}"
+            print(f"  [WSL2 GCC TEST] {out_g}")
 
         a64_bin = STAGE_ROOT / "_tmp_test_wgal_a64"
         try:
@@ -860,9 +873,36 @@ def run_layer1_coexistence_smoke(pins: dict):
     return rep
 
 
+def deploy_dual_kits(hdr_path: Path, pins: dict, des_path: Path):
+    kits = [MOD_ROOT / k for k in ("a7cii-open-gate-test", "a7cii-open-gate-kit-v1") if (MOD_ROOT / k).is_dir()]
+    assert len(kits) == 2, f"Expected both sibling kits, found {kits}"
+    hdr_sha = hashlib.sha256(hdr_path.read_bytes()).hexdigest()
+    des_sha = hashlib.sha256(des_path.read_bytes()).hexdigest()
+    for kit in kits:
+        ct6 = kit / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+        des = kit / "windows" / "tools" / "modding" / "designs"
+        for sub in ("helper_pp", "helper"):
+            dst_h = ct6 / sub / hdr_path.name
+            dst_h.parent.mkdir(parents=True, exist_ok=True)
+            _paths.safe_copy2(hdr_path, dst_h)
+            assert hashlib.sha256(dst_h.read_bytes()).hexdigest() == hdr_sha, f"Header parity mismatch on {dst_h}"
+        for lv, info in sorted(pins.items()):
+            src_so = Path(info["path"])
+            dst_so = ct6 / "helper_c2" / src_so.name
+            dst_so.parent.mkdir(parents=True, exist_ok=True)
+            _paths.safe_copy2(src_so, dst_so)
+            assert hashlib.sha256(dst_so.read_bytes()).hexdigest() == info["sha256"], f"SO parity mismatch on {dst_so}"
+        dst_d = des / des_path.name
+        dst_d.parent.mkdir(parents=True, exist_ok=True)
+        _paths.safe_copy2(des_path, dst_d)
+        assert hashlib.sha256(dst_d.read_bytes()).hexdigest() == des_sha, f"Design parity mismatch on {dst_d}"
+    print(f"  [DUAL-KIT DEPLOY] Mirrored {DESIGN} header, L36/37/38 .so, and design JSON identically to {len(kits)} kits!")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--skip-qemu", action="store_true")
+    ap.add_argument("--deploy", action="store_true", help="Mirror built artifacts identically to both sibling kits.")
     args = ap.parse_args()
 
     print(f"=== Building {DESIGN} (Wave 36: PIN-Gated 5 GHz Wi-Fi Browser Gallery & LUT Uploader) ===")
@@ -929,27 +969,82 @@ def main():
     hdr_path = STAGE_PP / f"expected_pb_{DESIGN}.h"
     hdr_path.write_text("\n".join(hdr_lines) + "\n", encoding="ascii", newline="\n")
 
-    loader_c = _paths.find_file("reclaim_pb_loader.c")
+    # Internal packed site-table header for Level 37 only (keeps expected_pb_*.h 100% standard
+    # for L36/L38 & readback_expectations, and keeps pb_block 100% uncompressed verbatim!)
+    rw_delta = appfw.rw_delta(LEAF_VA)
+    assert all(fo == va - rw_delta for va, _, _, _, fo in pb_ds), "pb_ds foff != va - rw_delta"
+    assert all(foff == va - rw_delta and role_off[role] <= 0xFFFF for va, foff, _, role in pb_ptr)
+    assert 0 <= LEAF_RBTREE_OLD <= 0xFFFF and 0 <= LEAF_GRP <= 0xFFFF
+    def pack_sites(items):
+        buf = bytearray()
+        for va, k, ob, nb in items:
+            assert 1 <= len(ob) <= 16
+            buf += struct.pack("<IBB", va, len(ob), k) + ob
+            if k == 1:
+                assert len(nb) == len(ob)
+                buf += nb
+        return bytes(buf)
+    s0_pk = pack_sites(pb_s0)
+    ds_pk = pack_sites([(va, k, ob, nb) for va, k, ob, nb, _ in pb_ds])
+    pk_lines = [
+        f"/* Internal packed-site L37 header for {DESIGN} (pb_block stays 100% uncompressed!). */",
+        f'#define PB_DESIGN "{DESIGN}"',
+        '#define PB_LIB "appFw.so"',
+        f"#define PB_RW_DELTA 0x{rw_delta:x}ULL",
+        "#define PB_MAX 64",
+        f"#define PB_N_S0 {len(pb_s0)}",
+        f"#define PB_N_DS {len(pb_ds)}",
+        f"#define PB_N_PTR {len(pb_ptr)}",
+        f"#define PB_N_TREE {len(ALIASES)}",
+        f"#define PB_BLOCK_BYTES {len(blk_img)}UL",
+        f"static const u8 pb_s0_pk[{len(s0_pk)}] = {{",
+    ]
+    for i in range(0, len(s0_pk), 16):
+        pk_lines.append("    " + hx(s0_pk[i : i + 16]) + ",")
+    pk_lines += ["};", f"static const u8 pb_ds_pk[{len(ds_pk)}] = {{"]
+    for i in range(0, len(ds_pk), 16):
+        pk_lines.append("    " + hx(ds_pk[i : i + 16]) + ",")
+    pk_lines += ["};", "static const struct pb_ptr pb_ptr[PB_N_PTR] = {"]
+    for va, foff, old_t, role in pb_ptr:
+        pk_lines.append(f"    {{ 0x{va:x}, 0x{old_t:x}, 0x{role_off[role]:x} }},")
+    pk_lines += ["};", f"static const volatile struct pb_treev pb_trees[{len(ALIASES)}] = {{"]
+    for al in ALIASES:
+        pk_lines.append(f"    {{ 0x07602f70u, {al}, {LEAF_RBTREE_OLD}, {LEAF_GRP} }},")
+    pk_lines += ["};", f"static const u8 pb_block[{len(blk_img)}] = {{"]
+    for i in range(0, len(blk_img), 16):
+        pk_lines.append("    " + hx(blk_img[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_hdr_path = STAGE_ROOT / f"expected_pb_{DESIGN}_pk.h"
+    pk_hdr_path.write_text("\n".join(pk_lines) + "\n", encoding="ascii", newline="\n")
+
+    loader_c = _paths.find_file("wifi_gallery_loader.c")
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only",
-        "-fno-vectorize", "-fno-slp-vectorize", "-mno-outline-atomics",
-        "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-implicit-float",
+        "-mcmodel=tiny", "-std=gnu11", "-Oz",
+        "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize", "-mno-outline-atomics",
+        "-ffunction-sections", "-fdata-sections", "-fmerge-all-constants", "-fno-ident",
+        "-fno-jump-tables", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+        "-shared", "-fPIC", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-        "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
+        "-Wall", "-Wextra", "-Werror", f"-I{COMMON_DIR}",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections",
+        "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
     pins = {}
     for lv in (36, 37, 38):
         out_so = STAGE_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
+        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else ([f'-DPB_PK_H="{pk_hdr_path.resolve().as_posix()}"'] if lv == 37 else [])
         run(cc_so + [f"-DLEVEL={lv}", f'-DPB_H="{hdr_path.resolve().as_posix()}"'] + extra +
             [str(loader_c), "-o", str(out_so)])
         audit_built_so(out_so, lv, blk_img)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
-        print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {65520 - len(raw):5d} B) SHA256={sha}")
+        free_b = 65520 - len(raw)
+        if lv == 37:
+            assert free_b >= 1500, f"L37 headroom below 1500 B target: {free_b} B ({len(raw)} B)"
+        print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {free_b:5d} B) SHA256={sha}")
         pins[lv] = {"sha256": sha, "bytes": len(raw), "path": str(out_so)}
 
     skip_qemu = args.skip_qemu or _paths.skip_qemu()
@@ -977,8 +1072,14 @@ def main():
         "levels": pins,
         "layer1_qemu_ok": bool(l1_rep and l1_rep.get("all_ok")),
     }
-    (STAGE_DES / f"{DESIGN}.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
-    (STAGE_ROOT / "build_wifi_gallery_v1_report.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8")
+    des_path = STAGE_DES / f"{DESIGN}.json"
+    des_path.write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+    (STAGE_ROOT / "build_wifi_gallery_v1_report.json").write_text(json.dumps(des_doc, indent=2) + "\n", encoding="utf-8", newline="\n")
+    if args.deploy:
+        deploy_dual_kits(hdr_path, pins, des_path)
+    print("\n=== SHA-256 PINS (wifi_gallery_c2_v1) ===")
+    for lv, info in sorted(pins.items()):
+        print(f'    ({lv}, "{DESIGN}"): "{info["sha256"]}",  # {info["bytes"]:,} B (free {65520 - info["bytes"]:,} B)')
     print(f"\n=== PASS: {DESIGN} built, tested, audited & staged under {STAGE_ROOT} ===")
 
 

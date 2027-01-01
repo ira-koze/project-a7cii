@@ -34,7 +34,7 @@ typedef __INT64_TYPE__   tcj_i64;
 /* Module identity & peer HUD ABI */
 #define TCJ_MAGIC               0x534A4354u /* 'TCJS' */
 #define TCJ_VERSION             1u
-#define TCJ_NROWS               6u
+#define TCJ_NROWS               8u
 #define TCJ_HUD_DATA_OFF        0x0200u
 
 /* Unified NATV / UXMB source ID (matches natv_card_bus.h) */
@@ -43,13 +43,15 @@ typedef __INT64_TYPE__   tcj_i64;
 #endif
 #define UX_SRC_TC_JAM           57u
 
-/* 6 Radio-List Menu Rows (aliases 5213..5218) */
+/* 8 Radio-List Menu Rows (aliases 5213..5220) */
 #define TCJ_ROW_OFF             0u /* Off: clean stop/close/clear */
 #define TCJ_ROW_LTC_JAM         1u /* Jam 3.5mm LTC (2s & unplug!) */
 #define TCJ_ROW_UDP_SYNC        2u /* Wi-Fi UDP TC Sync (:9042) */
 #define TCJ_ROW_AUTO_DRIFT      3u /* Auto-Jam (3.5mm+UDP) + Drift Mon */
 #define TCJ_ROW_TOD_JAM         4u /* Jam System Clock TOD (1-tap RTC) */
 #define TCJ_ROW_LTC_MON         5u /* LTC Signal Monitor (100% RO, 0 TC writes) */
+#define TCJ_ROW_SYNC_FOLLOWER   6u /* Multi-Cam LAN Sync REC Follower (UDP :9042) */
+#define TCJ_ROW_SYNC_LEADER     7u /* Multi-Cam LAN Sync REC Leader (Broadcast REC) */
 
 /* Supported SMPTE 12M frame-rate codes */
 #define TCJ_FPS_23976           0u /* 24000/1001 fps (2002.0 samples/frame @ 48 kHz) */
@@ -70,12 +72,22 @@ typedef __INT64_TYPE__   tcj_i64;
 #define TCJ_LTC_MIN_BIT_Q8      3840u   /* 15.0 samples * 256 (~40 fps upper bound) */
 #define TCJ_LTC_MAX_BIT_Q8      8192u   /* 32.0 samples * 256 (~18.75 fps lower bound) */
 
-/* Wi-Fi / LAN UDP Timecode Beacon (`TCJ1`) wire constants */
+/* Wi-Fi / LAN UDP Timecode Beacon & Multi-Cam Sync REC (`TCJ1`) wire constants */
 #define TCJ_UDP_PORT            9042u
-#define TCJ_PKT_BYTES           32u
+#define TCJ_PKT_BYTES           32u /* Legacy cmd=0 TC beacon */
+#define TCJ_SYNC_PKT_BYTES      36u /* Wave 54 cmd=1|2 authenticated Sync REC */
 #define TCJ_PKT_MAGIC           0x54434A31u /* "TCJ1" big-endian */
 #define TCJ_PKT_VERSION         1u
 #define TCJ_PKT_MAX_LATENCY_MS  500u
+
+/* Wave 54 Multi-Cam Sync REC command codes (wire hdr byte 7) & session PIN bounds */
+#define TCJ_CMD_TC_BEACON       0u
+#define TCJ_CMD_SYNC_REC_START  1u
+#define TCJ_CMD_SYNC_REC_STOP   2u
+#define TCJ_DEFAULT_SYNC_PIN    7201u
+#define TCJ_SYNC_PIN_MIN        1u
+#define TCJ_SYNC_PIN_MAX        99999999u
+#define TCJ_SYNC_LEADER_SID     0x4C44u /* 'LD' default Leader sender_id */
 
 #define TCJ_PKT_F_DROP_FRAME    (1u << 0)
 #define TCJ_PKT_F_FREE_RUN      (1u << 1)
@@ -93,6 +105,8 @@ typedef __INT64_TYPE__   tcj_i64;
 #define TCJ_PKT_ERR_LATENCY     7u
 #define TCJ_PKT_ERR_REPLAY      8u
 #define TCJ_PKT_ERR_NON_LAN     9u
+#define TCJ_PKT_ERR_CMD         10u
+#define TCJ_PKT_ERR_AUTH        11u
 
 /* Jam source & runtime state codes */
 #define TCJ_SRC_NONE            0u
@@ -107,6 +121,81 @@ typedef __INT64_TYPE__   tcj_i64;
 #define TCJ_STATE_JAMMED        4u
 #define TCJ_STATE_MONITOR       5u
 #define TCJ_STATE_REC_GUARD     6u
+#define TCJ_STATE_SYNC_FOLLOWER 7u
+#define TCJ_STATE_SYNC_LEADER   8u
+
+/* Ver. 2.01 OSAL Key Mailbox & ScreenManager Movie REC Guard (disassembly-verified!) */
+#define TCJ_OSAL_KEY_MBX        0x005503E0u
+#define TCJ_OSAL_KEY_MSG_SIZE   0x20u
+#define TCJ_OSAL_KEY_WAIT       1u
+#define TCJ_KEY_TACT_STARTSTOP  0x0000001Cu /* Movie REC button keycode */
+#define TCJ_SYSMODE_STILLS      2u
+#define TCJ_SYSMODE_MOVIE       3u
+#define TCJ_LCD_SID_MASK        0x000010F0u
+#define TCJ_EVF_SID_MASK        0x00002F00u
+#define TCJ_MAG_SID_MASK        0x0000C000u
+
+typedef int (*tcj_osal_valloc_t)(tcj_u32 qid, void **out_msg, tcj_u32 size, tcj_u32 wait);
+typedef int (*tcj_osal_snd_t)(tcj_u32 qid, void *msg);
+typedef int (*tcj_osal_free_t)(tcj_u32 qid, void *msg);
+
+static inline int tcj_osal_send_key_pulse(tcj_osal_valloc_t fn_alloc,
+                                          tcj_osal_snd_t fn_snd,
+                                          tcj_osal_free_t fn_free,
+                                          tcj_u32 keycode,
+                                          tcj_u32 pressed) {
+    if (!fn_alloc || !fn_snd || !fn_free) return 0;
+    void *msg = (void *)0;
+    if (fn_alloc(TCJ_OSAL_KEY_MBX, &msg, TCJ_OSAL_KEY_MSG_SIZE, TCJ_OSAL_KEY_WAIT) != 0 || !msg) {
+        return 0;
+    }
+    volatile tcj_u32 *mw = (volatile tcj_u32 *)msg;
+    for (tcj_u32 k = 0u; k < 8u; k++) mw[k] = 0u;
+    mw[0] = keycode;
+    mw[2] = pressed ? 1u : 0u;
+    if (fn_snd(TCJ_OSAL_KEY_MBX, msg) != 0) {
+        (void)fn_free(TCJ_OSAL_KEY_MBX, msg);
+        return 0;
+    }
+    return 1;
+}
+
+static inline int tcj_is_liveview_sid(tcj_u32 sid) {
+    if (sid >= 32u) return 0;
+    return (((1u << sid) & (TCJ_LCD_SID_MASK | TCJ_EVF_SID_MASK)) != 0u) ? 1 : 0;
+}
+
+static inline int tcj_is_shooting_sid(tcj_u32 sid) {
+    if (sid < 32u) {
+        tcj_u32 bit = 1u << sid;
+        return ((bit & (TCJ_LCD_SID_MASK | TCJ_EVF_SID_MASK | TCJ_MAG_SID_MASK)) != 0u) ? 1 : 0;
+    }
+    if (sid == 225u || sid == 226u || sid == 0x343u) return 1;
+    return 0;
+}
+
+static inline tcj_u32 tcj_resolve_scrmgr_top_sid(const volatile tcj_u64 *view9,
+                                                 const volatile tcj_u64 *ctrl3,
+                                                 const volatile tcj_u32 *sid3) {
+    if (!view9 || !ctrl3 || !sid3) return 0x4B7u;
+    if (ctrl3[2] != 0ULL || view9[6] != 0ULL || view9[7] != 0ULL || view9[8] != 0ULL) {
+        tcj_u32 s2 = sid3[2];
+        return (s2 < 0x4B7u && !tcj_is_liveview_sid(s2)) ? s2 : 0x4B7u;
+    }
+    if (ctrl3[1] != 0ULL || view9[3] != 0ULL || view9[4] != 0ULL || view9[5] != 0ULL) {
+        tcj_u32 s1 = sid3[1];
+        return (s1 < 0x4B7u && !tcj_is_liveview_sid(s1)) ? s1 : 0x4B7u;
+    }
+    if (ctrl3[0] != 0ULL || view9[0] != 0ULL || view9[1] != 0ULL || view9[2] != 0ULL) {
+        tcj_u32 s0 = sid3[0];
+        return (s0 < 0x4B7u) ? s0 : 0x4B7u;
+    }
+    return 0x4B7u;
+}
+
+static inline tcj_u32 tcj_sync_pin_preset(tcj_u32 idx) {
+    return TCJ_DEFAULT_SYNC_PIN + (idx & 3u); /* 7201..7204 */
+}
 
 /* Audio capture backend codes */
 #define TCJ_AUD_NONE            0u
@@ -133,13 +222,16 @@ struct tcj_beacon_pkt {
     tcj_u8  version;
     tcj_u8  flags;
     tcj_u8  fps_code;
-    tcj_u8  reserved;
+    tcj_u8  reserved; /* mirrors wire byte 7 (cmd: 0=TC_BEACON, 1=SYNC_START, 2=SYNC_STOP) */
     tcj_u32 seq;
     struct tcj_timecode tc;
     tcj_u32 subframe_us;
     tcj_u16 latency_comp_ms;
     tcj_u16 sender_id;
     tcj_u32 tx_epoch_s;
+    tcj_u8  cmd;
+    tcj_u8  pad_cmd[3];
+    tcj_u32 pin_tag;
 };
 
 struct tcj_replay_state {
@@ -822,45 +914,130 @@ static inline tcj_u32 tcj_is_lan_ipv4_be32(tcj_u32 ip_be32) {
     return 0u;
 }
 
-static inline tcj_u32 tcj_pkt_encode(tcj_u8 out[TCJ_PKT_BYTES], const struct tcj_beacon_pkt *in) {
-    if (!out || !in || !tcj_tc_is_valid(&in->tc)) return TCJ_PKT_ERR_TC_RANGE;
+/* LAN destination check for Leader TX (RFC1918/link-local/loopback OR 255.255.255.255). */
+static inline tcj_u32 tcj_is_lan_dest_ipv4_be32(tcj_u32 ip_be32) {
+    if (ip_be32 == 0xFFFFFFFFu) return 1u;
+    return tcj_is_lan_ipv4_be32(ip_be32);
+}
+
+/* Keyed ARX 32-bit session PIN tag over hdr[0..27] (byte-for-byte identical to tc_beacon_sender.py) */
+static inline tcj_u32 tcj_rotl32(tcj_u32 x, tcj_u32 r) {
+    return (x << r) | (x >> (32u - r));
+}
+
+static inline void tcj_arx_mix(tcj_u32 s[4]) {
+    s[0] += s[1]; s[3] = tcj_rotl32(s[3] ^ s[0], 16u);
+    s[2] += s[3]; s[1] = tcj_rotl32(s[1] ^ s[2], 12u);
+    s[0] += s[1]; s[3] = tcj_rotl32(s[3] ^ s[0],  8u);
+    s[2] += s[3]; s[1] = tcj_rotl32(s[1] ^ s[2],  7u);
+}
+
+static inline tcj_u32 tcj_compute_pin_tag(tcj_u32 pin, const tcj_u8 hdr28[28]) {
+    if (!hdr28) return 0u;
+    tcj_u32 s[4];
+    s[0] = 0x54434A31u ^ pin;
+    s[1] = 0x9E3779B9u + (pin * 0x85EBCA6Bu);
+    s[2] = 0x243F6A88u ^ tcj_rotl32(pin, 13u);
+    s[3] = 0xB7E15162u + (pin ^ 0xC2B2AE35u);
+    for (tcj_u32 off = 0u; off < 28u; off += 4u) {
+        tcj_u32 w = tcj_rd_be32(hdr28 + off);
+        s[0] ^= w;
+        tcj_arx_mix(s);
+        tcj_arx_mix(s);
+    }
+    s[2] ^= (0xA5A55A5Au ^ pin);
+    for (tcj_u32 r = 0u; r < 4u; r++) {
+        tcj_arx_mix(s);
+    }
+    return s[0] ^ s[1] ^ s[2] ^ s[3];
+}
+
+static inline tcj_u32 tcj_pack_hdr28(tcj_u8 out28[28], const struct tcj_beacon_pkt *in, tcj_u8 cmd) {
+    if (!out28 || !in || !tcj_tc_is_valid(&in->tc)) return TCJ_PKT_ERR_TC_RANGE;
     if (in->latency_comp_ms > TCJ_PKT_MAX_LATENCY_MS || in->subframe_us >= 1000000u) {
         return TCJ_PKT_ERR_LATENCY;
     }
-    tcj_wr_be32(out +  0u, TCJ_PKT_MAGIC);
-    out[4]  = TCJ_PKT_VERSION;
-    out[5]  = (tcj_u8)((in->flags & (tcj_u8)(~TCJ_PKT_F_DROP_FRAME)) |
-                       (in->tc.drop_frame ? TCJ_PKT_F_DROP_FRAME : 0u));
-    out[6]  = in->tc.fps_code;
-    out[7]  = in->reserved;
-    tcj_wr_be32(out +  8u, in->seq);
-    out[12] = in->tc.hh;
-    out[13] = in->tc.mm;
-    out[14] = in->tc.ss;
-    out[15] = in->tc.ff;
-    tcj_wr_be32(out + 16u, in->subframe_us);
-    tcj_wr_be16(out + 20u, in->latency_comp_ms);
-    tcj_wr_be16(out + 22u, in->sender_id);
-    tcj_wr_be32(out + 24u, in->tx_epoch_s);
+    tcj_wr_be32(out28 +  0u, TCJ_PKT_MAGIC);
+    out28[4]  = TCJ_PKT_VERSION;
+    out28[5]  = (tcj_u8)((in->flags & (tcj_u8)(~TCJ_PKT_F_DROP_FRAME)) |
+                         (in->tc.drop_frame ? TCJ_PKT_F_DROP_FRAME : 0u));
+    out28[6]  = in->tc.fps_code;
+    out28[7]  = cmd;
+    tcj_wr_be32(out28 +  8u, in->seq);
+    out28[12] = in->tc.hh;
+    out28[13] = in->tc.mm;
+    out28[14] = in->tc.ss;
+    out28[15] = in->tc.ff;
+    tcj_wr_be32(out28 + 16u, in->subframe_us);
+    tcj_wr_be16(out28 + 20u, in->latency_comp_ms);
+    tcj_wr_be16(out28 + 22u, in->sender_id);
+    tcj_wr_be32(out28 + 24u, in->tx_epoch_s);
+    return TCJ_PKT_OK;
+}
+
+static inline tcj_u32 tcj_pkt_encode(tcj_u8 out[TCJ_PKT_BYTES], const struct tcj_beacon_pkt *in) {
+    tcj_u32 rc = tcj_pack_hdr28(out, in, TCJ_CMD_TC_BEACON);
+    if (rc != TCJ_PKT_OK) return rc;
     tcj_u32 crc = tcj_crc32(out, 28u);
     tcj_wr_be32(out + 28u, crc);
     return TCJ_PKT_OK;
 }
 
-static inline tcj_u32 tcj_pkt_decode(const tcj_u8 *in, tcj_u32 len,
-                                     struct tcj_beacon_pkt *out,
-                                     struct tcj_replay_state *replay) {
-    if (!in || !out || len != TCJ_PKT_BYTES) return TCJ_PKT_ERR_LEN;
+/* Wave 54: Encode 36-byte authenticated Multi-Cam Sync REC command (cmd=1 START, cmd=2 STOP). */
+static inline tcj_u32 tcj_sync_pkt_encode(tcj_u8 out[TCJ_SYNC_PKT_BYTES],
+                                          const struct tcj_beacon_pkt *in,
+                                          tcj_u32 pin) {
+    if (!out || !in) return TCJ_PKT_ERR_LEN;
+    if (pin < TCJ_SYNC_PIN_MIN || pin > TCJ_SYNC_PIN_MAX) return TCJ_PKT_ERR_AUTH;
+    tcj_u8 cmd = in->cmd;
+    if (cmd != TCJ_CMD_SYNC_REC_START && cmd != TCJ_CMD_SYNC_REC_STOP) return TCJ_PKT_ERR_CMD;
+    if (in->seq == 0u) return TCJ_PKT_ERR_REPLAY;
+    tcj_u32 rc = tcj_pack_hdr28(out, in, cmd);
+    if (rc != TCJ_PKT_OK) return rc;
+    tcj_u32 tag = tcj_compute_pin_tag(pin, out);
+    tcj_wr_be32(out + 28u, tag);
+    tcj_u32 crc = tcj_crc32(out, 32u);
+    tcj_wr_be32(out + 32u, crc);
+    return TCJ_PKT_OK;
+}
+
+/* Extended decoder supporting both legacy 32-byte TC beacons (cmd=0) AND
+ * 36-byte authenticated Multi-Cam Sync REC packets (cmd=1|2).
+ * Security: authenticates PIN tag BEFORE checking/updating replay state so
+ * unauthenticated spoofed packets can NEVER poison anti-replay seq tracking! */
+static inline tcj_u32 tcj_pkt_decode_ex(const tcj_u8 *in, tcj_u32 len,
+                                        struct tcj_beacon_pkt *out,
+                                        struct tcj_replay_state *replay,
+                                        tcj_u32 expected_pin) {
+    if (!in || !out) return TCJ_PKT_ERR_LEN;
+    tcj_u32 is_sync = 0u;
+    if (len == TCJ_PKT_BYTES) {
+        is_sync = 0u;
+    } else if (len == TCJ_SYNC_PKT_BYTES) {
+        is_sync = 1u;
+    } else {
+        return TCJ_PKT_ERR_LEN;
+    }
+
     if (tcj_rd_be32(in + 0u) != TCJ_PKT_MAGIC) return TCJ_PKT_ERR_MAGIC;
     if (in[4] != TCJ_PKT_VERSION) return TCJ_PKT_ERR_VERSION;
 
-    tcj_u32 got_crc = tcj_rd_be32(in + 28u);
-    tcj_u32 exp_crc = tcj_crc32(in, 28u);
+    tcj_u32 crc_off = is_sync ? 32u : 28u;
+    tcj_u32 got_crc = tcj_rd_be32(in + crc_off);
+    tcj_u32 exp_crc = tcj_crc32(in, crc_off);
     if (got_crc != exp_crc) return TCJ_PKT_ERR_CRC;
 
     tcj_u8 flags    = in[5];
     tcj_u8 fps_code = in[6];
+    tcj_u8 cmd      = in[7];
     if (fps_code >= TCJ_FPS_COUNT) return TCJ_PKT_ERR_FPS;
+    if (!is_sync) {
+        if (cmd != TCJ_CMD_TC_BEACON) return TCJ_PKT_ERR_CMD;
+    } else {
+        if (cmd != TCJ_CMD_SYNC_REC_START && cmd != TCJ_CMD_SYNC_REC_STOP) {
+            return TCJ_PKT_ERR_CMD;
+        }
+    }
 
     struct tcj_timecode tc;
     tc.hh         = in[12];
@@ -877,8 +1054,19 @@ static inline tcj_u32 tcj_pkt_decode(const tcj_u8 *in, tcj_u32 len,
     tcj_u16 lat_ms = tcj_rd_be16(in + 20u);
     if (sub_us >= 1000000u || lat_ms > TCJ_PKT_MAX_LATENCY_MS) return TCJ_PKT_ERR_LATENCY;
 
+    tcj_u32 pin_tag = 0u;
+    if (is_sync) {
+        if (expected_pin < TCJ_SYNC_PIN_MIN || expected_pin > TCJ_SYNC_PIN_MAX) {
+            return TCJ_PKT_ERR_AUTH;
+        }
+        pin_tag = tcj_rd_be32(in + 28u);
+        tcj_u32 exp_tag = tcj_compute_pin_tag(expected_pin, in);
+        if ((pin_tag ^ exp_tag) != 0u) return TCJ_PKT_ERR_AUTH;
+    }
+
     tcj_u32 seq       = tcj_rd_be32(in + 8u);
     tcj_u16 sender_id = tcj_rd_be16(in + 22u);
+    if (is_sync && seq == 0u) return TCJ_PKT_ERR_REPLAY;
     if (replay && replay->has_last != 0u && replay->last_sender_id == sender_id) {
         tcj_i32 diff = (tcj_i32)(seq - replay->last_seq);
         if (diff <= 0) return TCJ_PKT_ERR_REPLAY;
@@ -887,13 +1075,18 @@ static inline tcj_u32 tcj_pkt_decode(const tcj_u8 *in, tcj_u32 len,
     out->version         = in[4];
     out->flags           = flags;
     out->fps_code        = fps_code;
-    out->reserved        = in[7];
+    out->reserved        = cmd;
     out->seq             = seq;
     out->tc              = tc;
     out->subframe_us     = sub_us;
     out->latency_comp_ms = lat_ms;
     out->sender_id       = sender_id;
     out->tx_epoch_s      = tcj_rd_be32(in + 24u);
+    out->cmd             = cmd;
+    out->pad_cmd[0]      = 0u;
+    out->pad_cmd[1]      = 0u;
+    out->pad_cmd[2]      = 0u;
+    out->pin_tag         = pin_tag;
 
     if (replay) {
         replay->has_last       = 1u;
@@ -901,6 +1094,13 @@ static inline tcj_u32 tcj_pkt_decode(const tcj_u8 *in, tcj_u32 len,
         replay->last_sender_id = sender_id;
     }
     return TCJ_PKT_OK;
+}
+
+static inline tcj_u32 tcj_pkt_decode(const tcj_u8 *in, tcj_u32 len,
+                                     struct tcj_beacon_pkt *out,
+                                     struct tcj_replay_state *replay) {
+    if (len != TCJ_PKT_BYTES) return TCJ_PKT_ERR_LEN;
+    return tcj_pkt_decode_ex(in, len, out, replay, 0u);
 }
 
 /* Pure-integer one-way latency & subframe compensation:

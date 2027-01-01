@@ -383,8 +383,8 @@ data class SuitePlan(
         if (instaxPrint && mode == SuiteMode.SHUTTER_ONLY) {
             errors += "--instax-print is not valid with Shutter Only mode."
         }
-        if (anamorphicIbis && (afSpot || highfpsScope)) {
-            errors += "--anamorphic-ibis cannot be combined with --af-spot or --highfps-scope (shared CP cave 0x00C2FF40)."
+        if (anamorphicIbis && (labAllfps || lab58k50p || labOg1080Hfr)) {
+            errors += "--anamorphic-ibis cannot be combined with --lab-allfps, --lab-58k-50p, or --lab-og1080-hfr (shared CP cave 0x00C2FD00..0x00C2FD3F)."
         }
         if (unlockLang && forceEnglish) {
             errors += "Choose either --unlock-lang or --force-english, not both."
@@ -999,7 +999,7 @@ data class SuitePlan(
             steps += StepDescriptor(37, "wifi_gallery_c2_v1", "level3638", "Opt-In Wave 36 In-Camera Wi-Fi Instant Photo Gallery & Web Server")
         }
         if (appleLivePhoto) {
-            steps += StepDescriptor(37, "apple_live_photo_c2_v1", "level3638", "Opt-In Wave 37 Native Apple Live Photos (3 s MJPEG .MOV + UUID JPEG)")
+            steps += StepDescriptor(37, "apple_live_photo_c2_v1", "level3638", "Opt-In Wave 37 Live Photos (3 s MJPEG .MOV + UUID JPEG)")
         }
         if (faceAfBurst) {
             steps += StepDescriptor(37, "face_af_burst_c2_v1", "level3638", "Opt-In Wave 37 Face-Only Video AF Hold + Smart Burst Buffer Throttle")
@@ -1046,7 +1046,7 @@ data class SuitePlan(
     }
 
     companion object {
-        const val APP_VERSION = "46.0"
+        const val APP_VERSION = "47.0"
 
         private val DMM_STEP = StepDescriptor(13, "dmmwb4688_c2_v1", "level1314", "DMM raw write buffer height (4688)")
         private val SHUTTER_STEP = StepDescriptor(19, "shutter_dial_c2_v22", "level1920", "Shutter Angle v22 post-cpapp closed-loop sync")

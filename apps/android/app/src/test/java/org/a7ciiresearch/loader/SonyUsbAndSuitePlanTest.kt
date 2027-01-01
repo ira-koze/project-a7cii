@@ -275,7 +275,7 @@ class SonyUsbAndSuitePlanTest {
 
     @Test
     fun wave30FlagshipStepCountsAnd37ModuleToggles() {
-        assertEquals("46.0", SuitePlan.APP_VERSION)
+        assertEquals("47.0", SuitePlan.APP_VERSION)
         assertEquals(45, ModuleToggle.entries.size)
         assertEquals("--no-rec-mag", ModuleToggle.REC_MAG.cliFlag)
         assertEquals("--no-film-fx-live", ModuleToggle.FILM_FX_LIVE.cliFlag)
@@ -488,8 +488,12 @@ class SonyUsbAndSuitePlanTest {
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, freedVp = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, midiFiz = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, instaxPrint = true).validate().isNotEmpty())
-        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, anamorphicIbis = true, highfpsScope = true).validate().isNotEmpty())
-        assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, wakeHeal = false, anamorphicIbis = true, afSpot = true).validate().isNotEmpty())
+        // Wave 54 (0x00C2FD00..0x00C2FD3F): anamorphicIbis coexists with highfpsScope & afSpot; conflicts with labAllfps/lab58k50p/labOg1080Hfr
+        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, anamorphicIbis = true, highfpsScope = true).validate().isEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, labFf60p2f = true, wakeHeal = false, anamorphicIbis = true, afSpot = true).validate().isEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, anamorphicIbis = true, labAllfps = true, wakeHeal = false).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, family = TvFamily.PAL, anamorphicIbis = true, lab58k50p = true, wakeHeal = false).validate().isNotEmpty())
+        assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, anamorphicIbis = true, labOg1080Hfr = true, wakeHeal = false).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.OG_MULTI, lab58k50p = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.MENUS_ONLY, lab58k50p = true, labSq240p = true).validate().isNotEmpty())
         assertTrue(SuitePlan(mode = SuiteMode.SHUTTER_ONLY, afSpot = true).validate().isNotEmpty())

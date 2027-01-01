@@ -240,6 +240,72 @@ _DEMO_FILES: tuple[dict[str, str], ...] = (
 )
 
 
+_DEMO_CLIP_FLAGS_FILE: dict[str, str] = {
+    "name": "CLIP_FLAGS.CSV",
+    "content": (
+        "clip_name,rating,smpte_tc,scene,take,utc_epoch\n"
+        "C0001.MP4,KEEP,01:00:12:08,01,01,1776017400\n"
+        "C0002.MP4,OK,01:01:05:12,01,02,1776017660\n"
+        "C0003.MP4,NG,01:02:18:04,01,03,1776017890\n"
+    ),
+}
+
+_DEMO_NG_CLIP_FILES: tuple[dict[str, str], ...] = (
+    {
+        "name": "C0003_SLATE.JSON",
+        "content": json.dumps({
+            "schema": "a7cii.slate.v1",
+            "camera": "ILCE-7CM2",
+            "firmware": "2.01",
+            "clip": "C0003",
+            "roll": 1,
+            "scene": 1,
+            "take": 3,
+            "tc": "01:02:18:04",
+            "rec_time_s": 9,
+            "focal_mm": 50,
+            "aperture_x10": 28,
+            "shutter": "1/48",
+            "iso": 3200,
+            "wb_k": 3200,
+            "picture_profile": 8,
+            "log_shooting": True,
+            "crop": "FF",
+            "cmos_c": 42,
+            "board_c": 45,
+            "beep_sync": False,
+            "slate_seq": 3,
+            "mlut": "Kodak_2383_Neutral",
+            "comments": "Boom shadow in frame (NG)",
+        }),
+    },
+    {
+        "name": "C0003M01.XML",
+        "content": (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<NonRealTimeMeta xmlns="urn:schemas-professionalDisc:nonRealTimeMeta:ver.2.00">'
+            '<Duration value="216"/>'
+            '<CreationDate value="2026-04-12T18:18:10+00:00"/>'
+            '<LtcChangeTable tcFps="24" halfStep="false"><LtcChange frameCount="0" value="04180201" status="increment"/></LtcChangeTable>'
+            '<VideoFormat><VideoFrame videoCodec="AVC_3840_2560_HP@L52" captureFps="23.98p" formatFps="23.98p"/>'
+            '<VideoLayout pixel="3840" numOfVerticalLine="2560" aspectRatio="3:2"/></VideoFormat>'
+            '<AudioFormat numOfChannel="2"/><Device manufacturer="Sony" modelName="ILCE-7CM2"/>'
+            '<AcquisitionRecord>'
+            '<Group name="LensUnitMetadataSet"><Item name="LensModelName" value="50mm T2.0 1.5x Anamorphic"/></Group>'
+            '<Group name="StabilizerMetadataSet"><Item name="ImageStabilizerEnabled" value="Off"/><Item name="GyroDataPresent" value="true"/></Group>'
+            '</AcquisitionRecord></NonRealTimeMeta>'
+        ),
+    },
+)
+
+
+def _parse_selects_only(body: dict[str, Any]) -> bool:
+    raw = body.get("selects_only", False)
+    if not isinstance(raw, bool):
+        raise ValueError("Field 'selects_only' must be a boolean.")
+    return raw
+
+
 def _parse_common_options(body: dict[str, Any]) -> tuple[float, str, str, int, str]:
     raw_par = body.get("anamorphic_par", 1.0)
     if isinstance(raw_par, bool):
@@ -260,7 +326,11 @@ def _parse_common_options(body: dict[str, Any]) -> tuple[float, str, str, int, s
     return par, default_fps, cam_id, clap_off, title
 
 
-def _resolve_clips(body: dict[str, Any]) -> tuple[list[PB.ClipMetadata], list[str], tuple[float, str, str, int, str]]:
+def _resolve_clips(
+    body: dict[str, Any],
+    *,
+    selects_only: bool = False,
+) -> tuple[list[PB.ClipMetadata], list[str], tuple[float, str, str, int, str]]:
     opts = _parse_common_options(body)
     par, default_fps, cam_id, clap_off, _ = opts
 
@@ -286,6 +356,7 @@ def _resolve_clips(body: dict[str, Any]) -> tuple[list[PB.ClipMetadata], list[st
             default_fps=default_fps,
             camera_id=cam_id,
             clap_offset_frames=clap_off,
+            selects_only=selects_only,
         )
         return clips, warnings, opts
 
@@ -297,19 +368,21 @@ def _resolve_clips(body: dict[str, Any]) -> tuple[list[PB.ClipMetadata], list[st
             default_fps=default_fps,
             camera_id=cam_id,
             clap_offset_frames=clap_off,
+            selects_only=selects_only,
         )
         return clips, warnings, opts
 
     raise ValueError("Provide either 'files' (uploaded *_SLATE.JSON / *M01.XML) or 'sd_path'.")
 
 
-def demo_payload(fmt: str | None = None) -> tuple[int, dict[str, Any]]:
+def demo_payload(fmt: str | None = None, *, selects_only: bool = False) -> tuple[int, dict[str, Any]]:
     """Return an offline synthetic Open Gate shoot scan (or direct export when `fmt` is set)."""
     base = {
-        "files": list(_DEMO_FILES),
+        "files": [*_DEMO_FILES, *_DEMO_NG_CLIP_FILES, _DEMO_CLIP_FLAGS_FILE],
         "anamorphic_par": 1.5,
         "camera_id": "A",
         "title": "A7CII_DEMO_OPENGATE",
+        "selects_only": bool(selects_only),
     }
     if fmt:
         return export_payload({**base, "format": fmt})
@@ -320,26 +393,32 @@ def scan_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     if not isinstance(body, dict):
         return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": "JSON object expected."}
     try:
-        clips, warnings, (par, default_fps, cam_id, clap_off, title) = _resolve_clips(body)
+        selects_only = _parse_selects_only(body)
+        clips, warnings, (par, default_fps, cam_id, clap_off, title) = _resolve_clips(body, selects_only=selects_only)
     except (FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
         return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": _sanitize_error_no_pii(exc)}
 
-    gf = PB.build_gyroflow_report(clips)
+    gf = PB.build_gyroflow_report(clips, selects_only=selects_only)
     peak_c = max((c.sensor_temp_c for c in clips if c.sensor_temp_c is not None), default=None)
+    rc = gf["summary"].get("rating_counts", {})
     return int(HTTPStatus.OK), {
         "valid": True,
         "version": PB.BRIDGE_VERSION,
+        "selects_only": selects_only,
         "options": {
             "anamorphic_par": par,
             "default_fps": default_fps,
             "camera_id": cam_id,
             "clap_offset_frames": clap_off,
             "title": title,
+            "selects_only": selects_only,
         },
         "summary": {
             **gf["summary"],
             "slates_matched": sum(1 for c in clips if c.has_slate),
             "xmls_matched": sum(1 for c in clips if c.has_xml),
+            "selects_count": int(rc.get("KEEP", 0)) + int(rc.get("OK", 0)),
+            "ng_count": int(rc.get("NG", 0)),
             "peak_sensor_temp_c": peak_c,
         },
         "clips": [c.to_dict() for c in clips],
@@ -359,18 +438,20 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             "error": f"Unsupported export format '{fmt}'. Expected one of: {', '.join(sorted(allowed))}.",
         }
     try:
-        clips, warnings, (_, default_fps, _, _, title) = _resolve_clips(body)
+        selects_only = _parse_selects_only(body)
+        clips, warnings, (_, default_fps, _, _, title) = _resolve_clips(body, selects_only=selects_only)
     except (FileNotFoundError, ValueError, TypeError, OverflowError, OSError) as exc:
         return int(HTTPStatus.BAD_REQUEST), {"valid": False, "error": _sanitize_error_no_pii(exc)}
 
-    gf = PB.build_gyroflow_report(clips)
+    gf = PB.build_gyroflow_report(clips, selects_only=selects_only)
     if fmt == "csv":
         return int(HTTPStatus.OK), {
             "valid": True,
             "format": "csv",
+            "selects_only": selects_only,
             "filename": f"{title}_resolve.csv",
             "mime": "text/csv;charset=utf-8",
-            "content": PB.export_resolve_csv(clips),
+            "content": PB.export_resolve_csv(clips, selects_only=selects_only),
             "clip_count": len(clips),
             "warnings": warnings,
         }
@@ -378,9 +459,10 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return int(HTTPStatus.OK), {
             "valid": True,
             "format": "ale",
+            "selects_only": selects_only,
             "filename": f"{title}.ale",
             "mime": "text/plain;charset=utf-8",
-            "content": PB.export_avid_ale(clips, default_fps=default_fps),
+            "content": PB.export_avid_ale(clips, default_fps=default_fps, selects_only=selects_only),
             "clip_count": len(clips),
             "warnings": warnings,
         }
@@ -388,9 +470,10 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return int(HTTPStatus.OK), {
             "valid": True,
             "format": "edl",
+            "selects_only": selects_only,
             "filename": f"{title}.edl",
             "mime": "text/plain;charset=utf-8",
-            "content": PB.export_cmx3600_edl(clips, title=title),
+            "content": PB.export_cmx3600_edl(clips, title=title, selects_only=selects_only),
             "clip_count": len(clips),
             "warnings": warnings,
         }
@@ -398,9 +481,10 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return int(HTTPStatus.OK), {
             "valid": True,
             "format": "fcpxml",
+            "selects_only": selects_only,
             "filename": f"{title}.fcpxml",
             "mime": "application/xml;charset=utf-8",
-            "content": PB.export_fcpxml(clips, project_name=title),
+            "content": PB.export_fcpxml(clips, project_name=title, selects_only=selects_only),
             "clip_count": len(clips),
             "warnings": warnings,
         }
@@ -408,6 +492,7 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return int(HTTPStatus.OK), {
             "valid": True,
             "format": "gyroflow_json",
+            "selects_only": selects_only,
             "filename": f"{title}_gyroflow.json",
             "mime": "application/json;charset=utf-8",
             "content": json.dumps(gf, indent=2) + "\n",
@@ -418,6 +503,7 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         return int(HTTPStatus.OK), {
             "valid": True,
             "format": "gyroflow_txt",
+            "selects_only": selects_only,
             "filename": f"{title}_gyroflow.txt",
             "mime": "text/plain;charset=utf-8",
             "content": PB.format_gyroflow_summary(gf),
@@ -429,13 +515,14 @@ def export_payload(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     return int(HTTPStatus.OK), {
         "valid": True,
         "format": "all",
+        "selects_only": selects_only,
         "clip_count": len(clips),
         "warnings": warnings,
         "exports": {
-            "csv": {"filename": f"{title}_resolve.csv", "content": PB.export_resolve_csv(clips)},
-            "ale": {"filename": f"{title}.ale", "content": PB.export_avid_ale(clips, default_fps=default_fps)},
-            "edl": {"filename": f"{title}.edl", "content": PB.export_cmx3600_edl(clips, title=title)},
-            "fcpxml": {"filename": f"{title}.fcpxml", "content": PB.export_fcpxml(clips, project_name=title)},
+            "csv": {"filename": f"{title}_resolve.csv", "content": PB.export_resolve_csv(clips, selects_only=selects_only)},
+            "ale": {"filename": f"{title}.ale", "content": PB.export_avid_ale(clips, default_fps=default_fps, selects_only=selects_only)},
+            "edl": {"filename": f"{title}.edl", "content": PB.export_cmx3600_edl(clips, title=title, selects_only=selects_only)},
+            "fcpxml": {"filename": f"{title}.fcpxml", "content": PB.export_fcpxml(clips, project_name=title, selects_only=selects_only)},
             "gyroflow_json": {"filename": f"{title}_gyroflow.json", "content": json.dumps(gf, indent=2) + "\n"},
             "gyroflow_txt": {"filename": f"{title}_gyroflow.txt", "content": PB.format_gyroflow_summary(gf)},
         },

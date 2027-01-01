@@ -592,11 +592,13 @@ int main(int argc, char **argv) {
         R = P.R
         cig.install_identity_gate(R, c, service_required=False)
 
+        import apply_a7cii_suite as _suite  # noqa: E402
+
         P.R.LEVEL = 37
         P.R.DESIGN = "scope_osd_c2_v1"
-        name, pin = P.R.DESIGN_LIBS["scope_osd_c2_v1"][37]
+        name, _legacy_pin = P.R.DESIGN_LIBS["scope_osd_c2_v1"][37]
         P.R.LIB = P.R.HERE / "helper" / name
-        P.R.LIB_SHA256 = pin
+        P.R.LIB_SHA256 = _suite.CUSTOM_PINS[(37, "scope_osd_c2_v1")]
         lib = P.R.library()
 
         sim = R.make_sim(lib)

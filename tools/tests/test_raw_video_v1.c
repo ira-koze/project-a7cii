@@ -94,6 +94,14 @@ static void test_abi_and_stride(void) {
     CHECK(rawv_frame_bytes(2334u, 1314u, RAWV_ENC_12B_PACKED) == 3504u * 1314u, "2.3K 16:9 12b bytes");
     CHECK(rawv_frame_bytes(3504u, 1972u, RAWV_ENC_12B_PACKED) == 5256u * 1972u, "3.5K 16:9 12b bytes");
 
+    /* Mode slot counts & strides (all <= 48 MiB, auto-scaling cleanly down to 24 MiB inside 27 MiB 0x02ac!) */
+    CHECK(rawv_slot_count_for_mode(RAWV_MODE_PROBE_1F) == 1u, "PROBE_1F uses 1 slot");
+    CHECK(rawv_slot_stride_for_mode(RAWV_MODE_PROBE_1F) == 64u * 1024u * 1024u, "PROBE_1F uses 64 MiB stride");
+    CHECK(rawv_slot_count_for_mode(RAWV_MODE_23K_OG_24P) == 8u, "2.3K OG uses 8 slots");
+    CHECK(rawv_slot_stride_for_mode(RAWV_MODE_23K_OG_24P) == 8u * 1024u * 1024u, "2.3K OG uses 8 MiB stride");
+    CHECK(rawv_slot_count_for_mode(RAWV_MODE_35K_LJ92_24P) == 4u, "3.5K LJ92 uses 4 slots");
+    CHECK(rawv_slot_stride_for_mode(RAWV_MODE_35K_LJ92_24P) == 16u * 1024u * 1024u, "3.5K LJ92 uses 16 MiB stride");
+
     /* Exact IEEE 802.3 CRC-32 cross-check matching ARMv7-R Oracle & Python zlib.crc32 */
     rv_u32 crc_probe = rawv_mbox_desc_crc32(2334u, 1314u, 16u, 4668u, 0x80000000u, 1u);
     CHECK(crc_probe == 0xc32c36dau, "rawv_mbox_desc_crc32 matches IEEE 802.3 zlib 0xc32c36da");

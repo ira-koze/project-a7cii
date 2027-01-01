@@ -33,6 +33,7 @@ Examples:
 from __future__ import annotations
 
 import argparse
+import hmac
 import ipaddress
 import math
 import socket
@@ -52,9 +53,18 @@ sys.dont_write_bytecode = True
 
 TCJ_UDP_PORT = 9042
 TCJ_PKT_BYTES = 32
+TCJ_SYNC_PKT_BYTES = 36
 TCJ_PKT_MAGIC = b"TCJ1"
 TCJ_PKT_VERSION = 1
 TCJ_PKT_MAX_LATENCY_MS = 500
+
+# Wave 54: Backwards-compatible TCJ1 command byte (byte 7; legacy beacons use 0)
+TCJ_CMD_TC_BEACON = 0
+TCJ_CMD_SYNC_REC_START = 1
+TCJ_CMD_SYNC_REC_STOP = 2
+TCJ_DEFAULT_SYNC_PIN = 7201
+TCJ_SYNC_PIN_MIN = 1
+TCJ_SYNC_PIN_MAX = 99_999_999
 
 TCJ_PKT_F_DROP_FRAME = 1 << 0
 TCJ_PKT_F_FREE_RUN = 1 << 1
@@ -279,8 +289,69 @@ def tc_from_tod(
 
 _TCJ1_HDR_STRUCT = struct.Struct("!4sBBBBIBBBBIHHI")
 _TCJ1_FULL_STRUCT = struct.Struct("!4sBBBBIBBBBIHHII")
+_TCJ1_SYNC_FULL_STRUCT = struct.Struct("!4sBBBBIBBBBIHHIII")
 assert _TCJ1_HDR_STRUCT.size == 28
 assert _TCJ1_FULL_STRUCT.size == TCJ_PKT_BYTES
+assert _TCJ1_SYNC_FULL_STRUCT.size == TCJ_SYNC_PKT_BYTES
+
+
+def parse_sync_pin(pin: int | str) -> int:
+    """Validate and normalize a studio Multi-Cam Sync REC session PIN (1..99999999)."""
+    if isinstance(pin, bool):
+        raise ValueError("PIN must be a positive numeric integer or digit string")
+    if isinstance(pin, int):
+        val = pin
+    elif isinstance(pin, str):
+        s = pin.strip()
+        if not s or not s.isascii() or not s.isdigit() or len(s) > 8:
+            raise ValueError(f"Invalid session PIN {pin!r}: expected 1..8 ASCII digits")
+        val = int(s, 10)
+    else:
+        raise ValueError(f"Invalid session PIN type: {type(pin).__name__}")
+    if not (TCJ_SYNC_PIN_MIN <= val <= TCJ_SYNC_PIN_MAX):
+        raise ValueError(
+            f"Session PIN must be in {TCJ_SYNC_PIN_MIN}..{TCJ_SYNC_PIN_MAX}, got {val}"
+        )
+    return val
+
+
+def _rotl32(x: int, r: int) -> int:
+    x &= 0xFFFFFFFF
+    return ((x << r) | (x >> (32 - r))) & 0xFFFFFFFF
+
+
+def _arx_mix(s: List[int]) -> None:
+    s[0] = (s[0] + s[1]) & 0xFFFFFFFF
+    s[3] = _rotl32(s[3] ^ s[0], 16)
+    s[2] = (s[2] + s[3]) & 0xFFFFFFFF
+    s[1] = _rotl32(s[1] ^ s[2], 12)
+    s[0] = (s[0] + s[1]) & 0xFFFFFFFF
+    s[3] = _rotl32(s[3] ^ s[0], 8)
+    s[2] = (s[2] + s[3]) & 0xFFFFFFFF
+    s[1] = _rotl32(s[1] ^ s[2], 7)
+
+
+def compute_pin_tag(pin: int | str, hdr28: bytes) -> int:
+    """Compute deterministic 32-bit keyed ARX session PIN tag over hdr[0..27].
+    Byte-for-byte identical to tcj_compute_pin_tag() in tools/src/tc_jamsync_core.h."""
+    if len(hdr28) != 28:
+        raise ValueError(f"hdr28 must be exactly 28 bytes, got {len(hdr28)}")
+    pin_u32 = parse_sync_pin(pin)
+    s = [
+        (0x54434A31 ^ pin_u32) & 0xFFFFFFFF,
+        (0x9E3779B9 + ((pin_u32 * 0x85EBCA6B) & 0xFFFFFFFF)) & 0xFFFFFFFF,
+        (0x243F6A88 ^ _rotl32(pin_u32, 13)) & 0xFFFFFFFF,
+        (0xB7E15162 + (pin_u32 ^ 0xC2B2AE35)) & 0xFFFFFFFF,
+    ]
+    for off in range(0, 28, 4):
+        w = struct.unpack_from("!I", hdr28, off)[0]
+        s[0] = (s[0] ^ w) & 0xFFFFFFFF
+        _arx_mix(s)
+        _arx_mix(s)
+    s[2] = (s[2] ^ 0xA5A55A5A ^ pin_u32) & 0xFFFFFFFF
+    for _ in range(4):
+        _arx_mix(s)
+    return (s[0] ^ s[1] ^ s[2] ^ s[3]) & 0xFFFFFFFF
 
 
 def is_lan_ipv4(ip_str: str) -> bool:
@@ -363,31 +434,141 @@ def encode_tcj1(
     return hdr + struct.pack("!I", crc)
 
 
-def decode_tcj1(pkt: bytes) -> Dict[str, object]:
-    if len(pkt) != TCJ_PKT_BYTES:
-        raise ValueError(f"Invalid TCJ1 packet length: {len(pkt)} != {TCJ_PKT_BYTES}")
-    (
-        magic,
-        version,
-        flags,
-        fps_code,
-        reserved,
-        seq,
-        hh,
-        mm,
-        ss,
-        ff,
-        subframe_us,
-        latency_comp_ms,
-        sender_id,
-        tx_epoch_s,
-        got_crc,
-    ) = _TCJ1_FULL_STRUCT.unpack(pkt)
+def encode_sync_rec(
+    action: str,
+    pin: int | str,
+    seq: int,
+    *,
+    tc: Optional[Timecode] = None,
+    fps_code: int = TCJ_FPS_23976,
+    subframe_us: int = 0,
+    latency_comp_ms: int = 0,
+    sender_id: int = 0x5443,
+    tx_epoch_s: Optional[int] = None,
+    free_run: bool = True,
+    tone_beep: bool = True,
+    use_utc: bool = False,
+) -> bytes:
+    """Encode a 36-byte authenticated TCJ1 Multi-Cam Sync REC command packet."""
+    act = action.strip().lower()
+    if act == "start":
+        cmd = TCJ_CMD_SYNC_REC_START
+    elif act == "stop":
+        cmd = TCJ_CMD_SYNC_REC_STOP
+    else:
+        raise ValueError(f"Invalid sync REC action {action!r}: expected 'start' or 'stop'")
+    if not isinstance(seq, int) or isinstance(seq, bool) or not (1 <= seq <= 0xFFFFFFFF):
+        raise ValueError(f"seq must be a positive 32-bit integer (1..0xFFFFFFFF), got {seq!r}")
+
+    if tc is None:
+        use_tc, tod_sub_us, tod_epoch_s = tc_from_tod(fps_code, use_utc=use_utc)
+        if subframe_us == 0:
+            subframe_us = tod_sub_us
+        if tx_epoch_s is None:
+            tx_epoch_s = tod_epoch_s
+    else:
+        use_tc = tc
+        if tx_epoch_s is None:
+            tx_epoch_s = int(time.time())
+
+    if not tc_is_valid(use_tc):
+        raise ValueError(f"Invalid timecode for TCJ1 sync REC encode: {use_tc}")
+    if not (0 <= subframe_us < 1_000_000):
+        raise ValueError(f"subframe_us out of range: {subframe_us}")
+    if not (0 <= latency_comp_ms <= TCJ_PKT_MAX_LATENCY_MS):
+        raise ValueError(
+            f"latency_comp_ms must be 0..{TCJ_PKT_MAX_LATENCY_MS}, got {latency_comp_ms}"
+        )
+
+    is_df = use_tc.drop_frame or (use_tc.fps_code == TCJ_FPS_2997_DF)
+    flags = TCJ_PKT_F_FORCE_JAM
+    if is_df:
+        flags |= TCJ_PKT_F_DROP_FRAME
+    if free_run:
+        flags |= TCJ_PKT_F_FREE_RUN
+    if tone_beep:
+        flags |= TCJ_PKT_F_TONE_BEEP
+
+    hdr = _TCJ1_HDR_STRUCT.pack(
+        TCJ_PKT_MAGIC,
+        TCJ_PKT_VERSION,
+        flags & 0xFF,
+        use_tc.fps_code & 0xFF,
+        cmd & 0xFF,
+        seq & 0xFFFFFFFF,
+        use_tc.hh & 0xFF,
+        use_tc.mm & 0xFF,
+        use_tc.ss & 0xFF,
+        use_tc.ff & 0xFF,
+        subframe_us & 0xFFFFFFFF,
+        latency_comp_ms & 0xFFFF,
+        sender_id & 0xFFFF,
+        tx_epoch_s & 0xFFFFFFFF,
+    )
+    pin_tag = compute_pin_tag(pin, hdr)
+    body = hdr + struct.pack("!I", pin_tag)
+    crc = zlib.crc32(body) & 0xFFFFFFFF
+    return body + struct.pack("!I", crc)
+
+
+def decode_tcj1(pkt: bytes, *, pin: Optional[int | str] = None) -> Dict[str, object]:
+    """Decode either a 32-byte TCJ1 TC beacon (cmd=0) or 36-byte Sync REC packet (cmd=1|2)."""
+    pin_tag: Optional[int] = None
+    pin_valid: Optional[bool] = None
+    if len(pkt) == TCJ_PKT_BYTES:
+        (
+            magic,
+            version,
+            flags,
+            fps_code,
+            cmd,
+            seq,
+            hh,
+            mm,
+            ss,
+            ff,
+            subframe_us,
+            latency_comp_ms,
+            sender_id,
+            tx_epoch_s,
+            got_crc,
+        ) = _TCJ1_FULL_STRUCT.unpack(pkt)
+        if cmd != TCJ_CMD_TC_BEACON:
+            raise ValueError(f"32-byte TCJ1 packet must have cmd=0, got {cmd}")
+        exp_crc = zlib.crc32(pkt[:28]) & 0xFFFFFFFF
+    elif len(pkt) == TCJ_SYNC_PKT_BYTES:
+        (
+            magic,
+            version,
+            flags,
+            fps_code,
+            cmd,
+            seq,
+            hh,
+            mm,
+            ss,
+            ff,
+            subframe_us,
+            latency_comp_ms,
+            sender_id,
+            tx_epoch_s,
+            pin_tag,
+            got_crc,
+        ) = _TCJ1_SYNC_FULL_STRUCT.unpack(pkt)
+        if cmd not in (TCJ_CMD_SYNC_REC_START, TCJ_CMD_SYNC_REC_STOP):
+            raise ValueError(f"36-byte TCJ1 Sync REC packet has invalid cmd={cmd}")
+        if seq == 0:
+            raise ValueError("Sync REC packet requires strictly positive seq (>= 1)")
+        exp_crc = zlib.crc32(pkt[:32]) & 0xFFFFFFFF
+    else:
+        raise ValueError(
+            f"Invalid TCJ1 packet length: {len(pkt)} (expected {TCJ_PKT_BYTES} or {TCJ_SYNC_PKT_BYTES})"
+        )
+
     if magic != TCJ_PKT_MAGIC:
         raise ValueError(f"Invalid TCJ1 magic: {magic!r}")
     if version != TCJ_PKT_VERSION:
         raise ValueError(f"Unsupported TCJ1 version: {version}")
-    exp_crc = zlib.crc32(pkt[:28]) & 0xFFFFFFFF
     if got_crc != exp_crc:
         raise ValueError(f"CRC-32 mismatch: got 0x{got_crc:08X}, expected 0x{exp_crc:08X}")
     if fps_code not in FPS_SPECS:
@@ -400,17 +581,34 @@ def decode_tcj1(pkt: bytes) -> Dict[str, object]:
         raise ValueError(
             f"Invalid timing fields: subframe_us={subframe_us}, latency_comp_ms={latency_comp_ms}"
         )
+
+    if pin_tag is not None and pin is not None:
+        exp_tag = compute_pin_tag(pin, pkt[:28])
+        pin_valid = hmac.compare_digest(
+            struct.pack("!I", pin_tag),
+            struct.pack("!I", exp_tag),
+        )
+        if not pin_valid:
+            raise ValueError("Invalid session PIN tag in TCJ1 Sync REC packet")
+
+    action_name = (
+        "start" if cmd == TCJ_CMD_SYNC_REC_START else ("stop" if cmd == TCJ_CMD_SYNC_REC_STOP else "beacon")
+    )
     return {
         "version": version,
         "flags": flags,
         "fps_code": fps_code,
-        "reserved": reserved,
+        "reserved": cmd,
+        "cmd": cmd,
+        "action": action_name,
         "seq": seq,
         "tc": tc,
         "subframe_us": subframe_us,
         "latency_comp_ms": latency_comp_ms,
         "sender_id": sender_id,
         "tx_epoch_s": tx_epoch_s,
+        "pin_tag": pin_tag,
+        "pin_valid": pin_valid,
         "crc32": got_crc,
     }
 
@@ -871,6 +1069,114 @@ def run_udp_beacon(
     return sent_pkts
 
 
+
+
+def send_sync_rec(
+    targets: str | Sequence[str],
+    action: str,
+    pin: int | str,
+    seq: int,
+    *,
+    port: int = TCJ_UDP_PORT,
+    fps_code: int = TCJ_FPS_23976,
+    tc: Optional[Timecode] = None,
+    use_utc: bool = False,
+    latency_comp_ms: int = 0,
+    sender_id: int = 0x5443,
+    free_run: bool = True,
+    tone_beep: bool = True,
+    repeat: int = 1,
+    repeat_interval_s: float = 0.015,
+) -> Dict[str, object]:
+    """Send authenticated TCJ1 Multi-Cam LAN Sync REC START/STOP datagrams to LAN peers.
+
+    Enforces strict RFC1918 / link-local / loopback / LAN-broadcast IPv4 fence,
+    positive 32-bit monotonic seq, and keyed 32-bit ARX session PIN tag.
+    """
+    if isinstance(targets, str):
+        raw_targets = [targets]
+    else:
+        raw_targets = list(targets)
+    if not raw_targets:
+        raise ValueError("At least one LAN target IPv4 address is required")
+    if not (1 <= port <= 65535):
+        raise ValueError(f"Invalid UDP port: {port}")
+    if not (1 <= repeat <= 5):
+        raise ValueError(f"repeat must be 1..5, got {repeat}")
+    if fps_code not in FPS_SPECS:
+        raise ValueError(f"Unsupported fps_code: {fps_code}")
+
+    validated_targets: List[str] = []
+    need_bcast = False
+    for ip in raw_targets:
+        if not isinstance(ip, str) or not is_lan_ipv4(ip):
+            raise ValueError(
+                f"Refusing non-LAN destination {ip!r}. Only RFC1918, link-local "
+                "(169.254/16), loopback (127/8), or LAN broadcast are permitted."
+            )
+        clean_ip = ip.strip()
+        validated_targets.append(clean_ip)
+        if is_broadcast_ipv4(clean_ip):
+            need_bcast = True
+
+    act = action.strip().lower()
+    if act not in ("start", "stop"):
+        raise ValueError(f"Invalid sync REC action {action!r}: expected 'start' or 'stop'")
+    cmd = TCJ_CMD_SYNC_REC_START if act == "start" else TCJ_CMD_SYNC_REC_STOP
+
+    if tc is None:
+        use_tc, sub_us, epoch_s = tc_from_tod(fps_code, use_utc=use_utc)
+    else:
+        use_tc = tc
+        sub_us = 0
+        epoch_s = int(time.time())
+
+    pkt = encode_sync_rec(
+        act,
+        pin,
+        seq,
+        tc=use_tc,
+        fps_code=use_tc.fps_code,
+        subframe_us=sub_us,
+        latency_comp_ms=latency_comp_ms,
+        sender_id=sender_id,
+        tx_epoch_s=epoch_s,
+        free_run=free_run,
+        tone_beep=tone_beep,
+        use_utc=use_utc,
+    )
+    pin_tag = struct.unpack_from("!I", pkt, 28)[0]
+
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    total_sent = 0
+    try:
+        if need_bcast:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        for rep_idx in range(repeat):
+            for dst in validated_targets:
+                sock.sendto(pkt, (dst, port))
+                total_sent += 1
+            if rep_idx + 1 < repeat and repeat_interval_s > 0.0:
+                time.sleep(repeat_interval_s)
+    finally:
+        sock.close()
+
+    return {
+        "ok": True,
+        "action": act,
+        "cmd": cmd,
+        "seq": seq,
+        "tc": use_tc.formatted(),
+        "fps": FPS_SPECS[use_tc.fps_code].name,
+        "targets": validated_targets,
+        "port": port,
+        "packets_sent": total_sent,
+        "packet_bytes": TCJ_SYNC_PKT_BYTES,
+        "pin_tag_hex": f"{pin_tag:08x}",
+        "sender_id": sender_id,
+    }
+
+
 # =============================================================================
 # CLI Entry Point
 # =============================================================================
@@ -933,6 +1239,31 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--rec-run", action="store_true", help="Request Rec-Run instead of Free-Run.")
     p.add_argument("--force-jam", action="store_true", help="Set FORCE_JAM flag in TCJ1 beacons.")
     p.add_argument("--no-beep", action="store_true", help="Suppress camera confirmation beep.")
+
+    # Multi-Cam LAN Sync REC options (Wave 54)
+    p.add_argument(
+        "--sync-rec",
+        choices=("start", "stop"),
+        default=None,
+        help="Send authenticated Multi-Cam LAN Sync REC command (start or stop) over UDP :9042.",
+    )
+    p.add_argument(
+        "--pin",
+        default=None,
+        help="Session PIN (1..8 digits, camera default 7201) required for --sync-rec.",
+    )
+    p.add_argument(
+        "--seq",
+        type=int,
+        default=1,
+        help="Monotonic sequence number (>= 1) for --sync-rec anti-replay guard.",
+    )
+    p.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="Redundancy packet count (1..5) for --sync-rec (same seq; Followers dedupe).",
+    )
 
     # .WAV LTC Generator options
     p.add_argument(
@@ -1029,6 +1360,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         targets.append("255.255.255.255")
     if not targets:
         parser.error("Provide --target <LAN_IP> (or --broadcast) or --export-ltc-wav <file.wav>.")
+
+    if args.sync_rec is not None:
+        if args.pin is None:
+            parser.error("--sync-rec requires --pin <PIN> (e.g. --pin 7201).")
+        res = send_sync_rec(
+            targets,
+            args.sync_rec,
+            args.pin,
+            args.seq,
+            port=args.port,
+            fps_code=fps_code,
+            tc=start_tc,
+            use_utc=args.utc,
+            latency_comp_ms=args.latency_ms,
+            sender_id=args.sender_id,
+            free_run=not args.rec_run,
+            tone_beep=not args.no_beep,
+            repeat=args.repeat,
+        )
+        if not args.quiet:
+            print(
+                f"[TCJ1 SYNC_REC_{res['action'].upper()} seq={res['seq']}] "
+                f"{res['tc']} ({res['fps']}) tag=0x{res['pin_tag_hex']} "
+                f"-> {', '.join(res['targets'])}:{res['port']} ({res['packets_sent']} pkt)"
+            )
+        return 0
 
     run_udp_beacon(
         targets,

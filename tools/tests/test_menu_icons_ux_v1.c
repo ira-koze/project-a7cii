@@ -364,6 +364,8 @@ static int run_real_aarch64_cave_exec_test(void) {
     CHECK(fn_icon((void *)0x1234, 0x0132u) == 0x02003B43u); /* Split LUT Compare (mid=0x0132) */
     CHECK(fn_icon((void *)0x1234, 0x00BFu) == 0x020047BAu); /* Video Pre-Record (mid=0x00BF) */
     CHECK(fn_icon((void *)0x1234, 0x00B0u) == 0x02004AE8u); /* Step Crop Teleconv. (mid=0x00B0) */
+    CHECK(fn_icon((void *)0x1234, 0x029Bu) == 0x020046BBu); /* X-Half Diptych (mid=0x029B) */
+    CHECK(fn_icon((void *)0x1234, 0x01ABu) == 0x02002F6Au); /* Capture Provenance (mid=0x01AB) */
     /* 1b. Explicit Row 0 Off -> real cave falls straight through to stock stub (0x570C0001) */
     uxer_commit(UXER_ALIASES[0]); /* Off */
     CHECK(fn_icon((void *)0x1234, 0x009Au) == 0x570C0001u);
@@ -482,8 +484,8 @@ int main(void) {
     CHECK(uxer_get() == 1u);
     CHECK(g_mock_toasts == 1u && g_mock_toast_prio == UX_PRIO_ACTION && g_mock_redraws == 1u);
 
-    /* 2. Bespoke Cinema Lab Icon Mapper (all 48 curated 70x60 icons keyed by exact Ver. 2.01 MID!) */
-    CHECK(UXER_N_ICON_ENTRIES == 48u);
+    /* 2. Bespoke Cinema Lab Icon Mapper (all 50 curated 70x60 icons keyed by exact Ver. 2.01 MID!) */
+    CHECK(UXER_N_ICON_ENTRIES == 50u);
     CHECK(uxer_hook_get_item_icon(0x0415u) == 0x020023A3u); /* Cinema Scopes (didx=0x0422 -> mid=0x0415: Scope Curve) */
     CHECK(uxer_hook_get_item_icon(0x0415u) != 0x02000F8Du); /* Never Zebra 3-diagonal-lines box! */
     CHECK(uxer_hook_get_item_icon(0x0297u) == 0x02002F80u); /* Bad-Pixel DDX (didx=0x02A3 -> mid=0x0297) */
@@ -493,6 +495,8 @@ int main(void) {
     CHECK(uxer_hook_get_item_icon(0x0132u) == 0x02003B43u); /* Split LUT Compare (didx=0x0133 -> mid=0x0132) */
     CHECK(uxer_hook_get_item_icon(0x00BFu) == 0x020047BAu); /* Video Pre-Record (didx=0x00C0 -> mid=0x00BF) */
     CHECK(uxer_hook_get_item_icon(0x00B0u) == 0x02004AE8u); /* Step Crop Teleconv. (didx=0x00B1 -> mid=0x00B0) */
+    CHECK(uxer_hook_get_item_icon(0x029Bu) == 0x020046BBu); /* X-Half Diptych (didx=0x02A7 -> mid=0x029B) */
+    CHECK(uxer_hook_get_item_icon(0x01ABu) == 0x02002F6Au); /* Capture Provenance (didx=0x01B4 -> mid=0x01AB) */
     for (u32 i = 0u; i < UXER_N_ICON_ENTRIES; i++) {
         u32 m = k_uxer_cinema_icons[i].mid;
         u32 exp = k_uxer_cinema_icons[i].icon_id;

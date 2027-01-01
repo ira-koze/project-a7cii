@@ -255,6 +255,14 @@ struct scope_state {
     volatile u32 ettr_snap_req;      /* Wave 24: deferred 1-click Auto-ETTR Snap request when HW hist empty */
     volatile u32 ettr_pad;
 
+    /* Wave 54: Sony A7 V / Venice S-Log3 Highlight Clipping Blink + 18% Skin IRE Guard (sub-mode on EL Zone) */
+    volatile u32 slog3_clip_submode; /* 0 = standard 15-Stop EL Zone, 1 = S-Log3 Clip + 18% + Skin Guard */
+    volatile u32 slog3_frame_cnt;    /* monotonic frame counter driving 4-frame highlight blink cadence */
+    volatile u32 slog3_peak_ire;     /* 0..109 integer peak luma IRE% of published frame */
+    volatile u32 slog3_clip_px;      /* rendered pixels >= 94% IRE (full>=236 / video>=221) */
+    volatile u32 front_submode;      /* sub-mode of published front buffer (0 or 1) */
+    volatile u32 last_drawn_submode; /* UI-thread: last blitted sub-mode for 0-ghosting clean swap */
+
     /* Large scratch & double-buffered 640x240 ABGR8888/RGBA4444 render surfaces (total <= 1.5 MB) */
     u8  rows_buf[SCOPE_ROWS_BUF_BYTES];                 /* 286,720 B (224 x 1280 B full 640px UYVY rows) */
     u8  head_buf[SCOPE_HEAD_BYTES];                     /*  12,288 B */
@@ -1357,6 +1365,167 @@ static u32 read_og_dsq_regs(struct worker_io *io, struct scope_state *s) {
     return 0u;
 }
 
+/* ========================================================================
+ * Wave 54: Sony A7 V / Venice "S-Log3 Highlight Clipping Blink + 18% Skin IRE Guard"
+ *   100% pure integer (0 FP/ADRP/LSE/NVRAM), transparent viewfinder EXCEPT:
+ *     (a) Highlights >= 94% IRE (luma >= 236 full / >= 221 video): crisp 45-deg
+ *         red/magenta zebra pattern blinking every 4 frames!
+ *     (b) 18% Middle Grey (41% IRE +-2% -> full 99..110 / video 101..110):
+ *         subtle thin emerald micro-ticks (1/16 px = 93.75% transparent!)
+ *     (c) Skin-tone band (52..61% IRE -> full 133..156 / video 130..150):
+ *         subtle warm amber micro-ticks (1/16 px = 93.75% transparent!)
+ *     (d) Compact top-right "SLOG3 CLIP XX%" badge strictly inside HUD safe zone!
+ * ======================================================================== */
+
+#define SLOG3_CLIP_FULL_Y      236u /* >= 94% IRE S-Log3 clip ceiling (full 0..255) */
+#define SLOG3_CLIP_VIDEO_Y     221u /* >= 94% IRE S-Log3 clip ceiling (video 16..235) */
+#define SLOG3_GREY_FULL_LO      99u /* 39% IRE (41% - 2%) full */
+#define SLOG3_GREY_VIDEO_LO    101u /* 39% IRE (41% - 2%) video */
+#define SLOG3_GREY_HI          110u /* 43% IRE (41% + 2%) full & video */
+#define SLOG3_SKIN_FULL_LO     133u /* 52% IRE full */
+#define SLOG3_SKIN_FULL_HI     156u /* 61% IRE full */
+#define SLOG3_SKIN_VIDEO_LO    130u /* 52% IRE video */
+#define SLOG3_SKIN_VIDEO_HI    150u /* 61% IRE video */
+
+/* RGBA4444 (R@12, G@8, B@4, A@0) & ABGR8888 (A@24, B@16, G@8, R@0) crisp overlay colors */
+#define SLOG3_COL16_RED        0xF11Eu
+#define SLOG3_COL16_MAG        0xF1FEu
+#define SLOG3_COL16_EMERALD    0x2E7Du
+#define SLOG3_COL16_AMBER      0xFA2Du
+#define SLOG3_COL32_RED        0xEE1818FFu
+#define SLOG3_COL32_MAG        0xEEFF18FFu
+#define SLOG3_COL32_EMERALD    0xDD70EE20u
+#define SLOG3_COL32_AMBER      0xDD20AAFFu
+
+static inline u32 scope_slog3_luma_to_ire(u8 y, wf_range_t range) {
+    if (range == WF_RANGE_VIDEO) {
+        if (y <= 16u) return 0u;
+        u32 ire = (((u32)(y - 16u)) * 100u + 109u) / 219u;
+        return (ire > 109u) ? 109u : ire;
+    }
+    u32 ire = (((u32)y) * 100u + 127u) / 255u;
+    return (ire > 100u) ? 100u : ire;
+}
+
+static inline u32 scope_slog3_classify_px(
+    u8 y, u32 dx, u32 dy,
+    u32 clip_min, u32 grey_lo, u32 skin_lo, u32 skin_hi,
+    u32 blink_on, u32 *clip_px)
+{
+    if ((u32)y >= clip_min) {
+        (*clip_px)++;
+        if (!blink_on) return 0u;
+        return ((((dx + dy) >> 1u) & 1u) != 0u) ? 2u : 1u;
+    }
+    if ((u32)y >= grey_lo && (u32)y <= SLOG3_GREY_HI) {
+        return (((dx & 3u) == 0u) && ((dy & 3u) == 0u)) ? 3u : 0u;
+    }
+    if ((u32)y >= skin_lo && (u32)y <= skin_hi) {
+        return (((dx & 3u) == 2u) && ((dy & 3u) == 2u)) ? 4u : 0u;
+    }
+    return 0u;
+}
+
+static void scope_render_slog3_clip_skin_rgba4444(
+    const u8 *uyvy, u32 src_w, u32 src_h, u32 src_stride,
+    u32 dst_w, u32 dst_h, wf_range_t range, u32 frame_cnt,
+    u16 *dst16, u32 *out_peak_ire, u32 *out_clip_px)
+{
+    if (out_peak_ire) *out_peak_ire = 0u;
+    if (out_clip_px)  *out_clip_px  = 0u;
+    if (!uyvy || !dst16 || src_w == 0u || src_h == 0u || dst_w == 0u || dst_h == 0u || src_stride < src_w * 2u) {
+        return;
+    }
+    static const u16 pal16[5] = {
+        0x0000u, SLOG3_COL16_RED, SLOG3_COL16_MAG, SLOG3_COL16_EMERALD, SLOG3_COL16_AMBER
+    };
+    const u32 clip_min = (range == WF_RANGE_VIDEO) ? SLOG3_CLIP_VIDEO_Y : SLOG3_CLIP_FULL_Y;
+    const u32 grey_lo  = (range == WF_RANGE_VIDEO) ? SLOG3_GREY_VIDEO_LO : SLOG3_GREY_FULL_LO;
+    const u32 skin_lo  = (range == WF_RANGE_VIDEO) ? SLOG3_SKIN_VIDEO_LO : SLOG3_SKIN_FULL_LO;
+    const u32 skin_hi  = (range == WF_RANGE_VIDEO) ? SLOG3_SKIN_VIDEO_HI : SLOG3_SKIN_FULL_HI;
+    const u32 blink_on = (((frame_cnt >> 2u) & 1u) == 0u) ? 1u : 0u;
+    u32 max_y = 0u, clip_px = 0u;
+
+    for (u32 dy = 0u; dy < dst_h; dy++) {
+        u32 sy = (dy * src_h) / dst_h;
+        if (sy >= src_h) sy = src_h - 1u;
+        const u8 *srow = uyvy + sy * src_stride;
+        u16 *drow = dst16 + dy * dst_w;
+        for (u32 dx = 0u; dx < dst_w; dx++) {
+            u32 sx = (dx * src_w) / dst_w;
+            if (sx >= src_w) sx = src_w - 1u;
+            u8 y = srow[sx * 2u + 1u];
+            if ((u32)y > max_y) max_y = (u32)y;
+            u32 cls = scope_slog3_classify_px(y, dx, dy, clip_min, grey_lo, skin_lo, skin_hi, blink_on, &clip_px);
+            drow[dx] = pal16[cls];
+        }
+    }
+    if (out_peak_ire) *out_peak_ire = scope_slog3_luma_to_ire((u8)max_y, range);
+    if (out_clip_px)  *out_clip_px  = clip_px;
+}
+
+static void scope_render_slog3_clip_skin_abgr8888(
+    const u8 *uyvy, u32 src_w, u32 src_h, u32 src_stride,
+    u32 dst_w, u32 dst_h, wf_range_t range, u32 frame_cnt,
+    u32 *dst32, u32 *out_peak_ire, u32 *out_clip_px)
+{
+    if (out_peak_ire) *out_peak_ire = 0u;
+    if (out_clip_px)  *out_clip_px  = 0u;
+    if (!uyvy || !dst32 || src_w == 0u || src_h == 0u || dst_w == 0u || dst_h == 0u || src_stride < src_w * 2u) {
+        return;
+    }
+    static const u32 pal32[5] = {
+        0x00000000u, SLOG3_COL32_RED, SLOG3_COL32_MAG, SLOG3_COL32_EMERALD, SLOG3_COL32_AMBER
+    };
+    const u32 clip_min = (range == WF_RANGE_VIDEO) ? SLOG3_CLIP_VIDEO_Y : SLOG3_CLIP_FULL_Y;
+    const u32 grey_lo  = (range == WF_RANGE_VIDEO) ? SLOG3_GREY_VIDEO_LO : SLOG3_GREY_FULL_LO;
+    const u32 skin_lo  = (range == WF_RANGE_VIDEO) ? SLOG3_SKIN_VIDEO_LO : SLOG3_SKIN_FULL_LO;
+    const u32 skin_hi  = (range == WF_RANGE_VIDEO) ? SLOG3_SKIN_VIDEO_HI : SLOG3_SKIN_FULL_HI;
+    const u32 blink_on = (((frame_cnt >> 2u) & 1u) == 0u) ? 1u : 0u;
+    u32 max_y = 0u, clip_px = 0u;
+
+    for (u32 dy = 0u; dy < dst_h; dy++) {
+        u32 sy = (dy * src_h) / dst_h;
+        if (sy >= src_h) sy = src_h - 1u;
+        const u8 *srow = uyvy + sy * src_stride;
+        u32 *drow = dst32 + dy * dst_w;
+        for (u32 dx = 0u; dx < dst_w; dx++) {
+            u32 sx = (dx * src_w) / dst_w;
+            if (sx >= src_w) sx = src_w - 1u;
+            u8 y = srow[sx * 2u + 1u];
+            if ((u32)y > max_y) max_y = (u32)y;
+            u32 cls = scope_slog3_classify_px(y, dx, dy, clip_min, grey_lo, skin_lo, skin_hi, blink_on, &clip_px);
+            drow[dx] = pal32[cls];
+        }
+    }
+    if (out_peak_ire) *out_peak_ire = scope_slog3_luma_to_ire((u8)max_y, range);
+    if (out_clip_px)  *out_clip_px  = clip_px;
+}
+
+static u32 scope_get_slog3_clip_submode(void) {
+    struct scope_state *s = STATE();
+    return __atomic_load_n(&s->slog3_clip_submode, __ATOMIC_ACQUIRE);
+}
+
+static void scope_set_slog3_clip_submode(u32 on) {
+    struct scope_state *s = STATE();
+    u32 nv = on ? 1u : 0u;
+    __atomic_store_n(&s->slog3_clip_submode, nv, __ATOMIC_RELEASE);
+    __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
+    s->front_mode        = 0u;
+    s->front_submode     = 0u;
+    s->front_is_rgba4444 = 0u;
+    s->drawn_seq         = 0u;
+    s->last_cap_prc_cnt  = 0u;
+    s->has_adam_tok      = 0u;
+    s->slog3_frame_cnt   = 0u;
+    s->slog3_peak_ire    = 0u;
+    s->slog3_clip_px     = 0u;
+    if (s->scope_was_drawn && s->clear_ticks < 2u) {
+        s->clear_ticks = 2u;
+    }
+}
+
 /* Wave 23B Tier A: Release HW IPSX MLUT override atomically on exit / menu / playback / stills / Embed-LUT-ON */
 static void scope_release_tier_a(struct scope_state *s) {
     if (__atomic_load_n(&s->tier_a_active, __ATOMIC_ACQUIRE) == 0u) return;
@@ -1382,6 +1551,10 @@ static void scope_release_tier_a(struct scope_state *s) {
  * peer enter fails, OR live Display LUT (0x07E73340) != ON (0), immediately releases Tier A and falls
  * through to Tier B Direct NEON OSD (NEVER shows legend-bar-only!). */
 static u32 scope_sync_tier_a(struct scope_state *s, u32 cur_mode, u32 sm, u32 active, u32 rec_tr) {
+    if (cur_mode == WF_MODE_EL_ZONE && scope_get_slog3_clip_submode() != 0u) {
+        scope_release_tier_a(s);
+        return 0u;
+    }
     mlut_scope_override_fn_t fn = resolve_mlut_scope_override();
     u32 want_lut   = scope_mode_to_mlut_builtin(cur_mode);
     u32 log_shoot  = read_log_shoot_direct();
@@ -1453,8 +1626,12 @@ static int scope_worker_step(struct worker_io *io) {
     s->last_sysmode = sm;
     s->last_sid     = sid;
 
+    u32 cur_sub = (cur_mode == WF_MODE_EL_ZONE)
+                  ? __atomic_load_n(&s->slog3_clip_submode, __ATOMIC_ACQUIRE) : 0u;
+
     /* Release persistent DMM before Tier A check if Tier A preconditions may engage mlut_ram! */
     if (worker_dmm_is_held(io) &&
+        !(cur_mode == WF_MODE_EL_ZONE && cur_sub != 0u) &&
         scope_mode_to_mlut_builtin(cur_mode) != 0xFFFFFFFFu &&
         sm == 3u && active && !rec_tr &&
         read_log_shoot_direct() != 0u && read_embed_lut_direct() == MLSP_EMBED_LUT_OFF) {
@@ -1638,10 +1815,10 @@ static int scope_worker_step(struct worker_io *io) {
             src_kind = WF_SRC_PRC_ADAM;
             have_adam_tok = 1u;
             u32 has_hw_seq = (adam_tok.ring_count != 0u || adam_tok.frame_seq != 0u || adam_tok.frame_id != 0u) ? 1u : 0u;
-            if (sm == 3u && has_hw_seq && s->has_adam_tok &&
+            if (sm == 3u && !cur_sub && has_hw_seq && s->has_adam_tok &&
                 wf_adam_token_equal(&adam_tok, &s->last_adam_tok) &&
                 __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u &&
-                s->front_mode == cur_mode && s->src_kind != (u32)WF_SRC_NONE) {
+                s->front_mode == cur_mode && s->front_submode == cur_sub && s->src_kind != (u32)WF_SRC_NONE) {
                 u32 yreq = scope_yield_requested();
                 if (yreq || io->dmm_size < SCOPE_DMM_FAST_SIZE) {
                     worker_dmm_release(io, yreq);
@@ -1656,9 +1833,9 @@ static int scope_worker_step(struct worker_io *io) {
                 if (worker_cp_read_ro(io, CP_PRC_CNT_BASE, cnt_raw, CP_DIAG_WORD_LEN)) {
                     u32 pcnt = rd_u32(cnt_raw + CP_PRC_CNT_OFF);
                     s->prc_cnt = pcnt;
-                    if (pcnt != 0u && pcnt == s->last_cap_prc_cnt &&
+                    if (pcnt != 0u && !cur_sub && pcnt == s->last_cap_prc_cnt &&
                         __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE) != 0u &&
-                        s->front_mode == cur_mode && s->src_kind != (u32)WF_SRC_NONE) {
+                        s->front_mode == cur_mode && s->front_submode == cur_sub && s->src_kind != (u32)WF_SRC_NONE) {
                         u32 yreq = scope_yield_requested();
                         if (yreq || io->dmm_size < SCOPE_DMM_FAST_SIZE) {
                             worker_dmm_release(io, yreq);
@@ -2085,7 +2262,21 @@ static int scope_worker_step(struct worker_io *io) {
         u32 fc_h = (vp.h >= 2u) ? (vp.h >> 1u) : 1u;
         if (fc_h > SCOPE_FC_H) fc_h = SCOPE_FC_H;
         if (fc_h == 0u) fc_h = 1u;
-        if (direct16) {
+        if (cur_mode == WF_MODE_EL_ZONE && cur_sub != 0u) {
+            u32 fcnt = s->slog3_frame_cnt++;
+            u32 peak_ire = 0u, clip_px = 0u;
+            if (direct16) {
+                scope_render_slog3_clip_skin_rgba4444(
+                    s->rows_buf, vd.width, n_rows, render_stride,
+                    fc_w, fc_h, WF_RANGE_FULL, fcnt, fb16, &peak_ire, &clip_px);
+            } else {
+                scope_render_slog3_clip_skin_abgr8888(
+                    s->rows_buf, vd.width, n_rows, render_stride,
+                    fc_w, fc_h, WF_RANGE_FULL, fcnt, s->fb[back], &peak_ire, &clip_px);
+            }
+            s->slog3_peak_ire = peak_ire;
+            s->slog3_clip_px  = clip_px;
+        } else if (direct16) {
             fc_render_uyvy8_to_rgba4444_v4(
                 s->rows_buf, vd.width, n_rows, render_stride,
                 fc_w, fc_h, prof, fc_alpha, fb16);
@@ -2100,7 +2291,8 @@ static int scope_worker_step(struct worker_io *io) {
 
     u32 packed16 = direct16;
 
-    if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode) {
+    if (s->shutdown || __atomic_load_n(&s->mode, __ATOMIC_ACQUIRE) != cur_mode ||
+        (cur_mode == WF_MODE_EL_ZONE && __atomic_load_n(&s->slog3_clip_submode, __ATOMIC_ACQUIRE) != cur_sub)) {
         worker_dmm_release(io, 0u);
         return 1;
     }
@@ -2109,6 +2301,7 @@ static int scope_worker_step(struct worker_io *io) {
     s->front_w           = out_w;
     s->front_h           = out_h;
     s->front_mode        = cur_mode;
+    s->front_submode     = cur_sub;
     s->front_is_rgba4444 = packed16;
     s->last_n_rows       = n_rows;
     s->consec_fail       = 0u;
@@ -2388,9 +2581,13 @@ u32 scope_hook_is_dirty(void) {
         }
     }
 
-    /* If scope was drawn on a prior frame and is now Off/hidden, mode/viewport changed, or front invalidated -> 2-FB clean wipe */
+    u32 cur_sub = (cur_mode == WF_MODE_EL_ZONE)
+                  ? __atomic_load_n(&s->slog3_clip_submode, __ATOMIC_ACQUIRE) : 0u;
+
+    /* If scope was drawn on a prior frame and is now Off/hidden, mode/sub-mode/viewport changed, or front invalidated -> 2-FB clean wipe */
     if (s->scope_was_drawn &&
-        (!active || cur_mode != s->last_drawn_mode || rseq == 0u || s->front_mode != cur_mode || vp_changed)) {
+        (!active || cur_mode != s->last_drawn_mode || cur_sub != s->last_drawn_submode ||
+         rseq == 0u || s->front_mode != cur_mode || s->front_submode != cur_sub || vp_changed)) {
         if (s->clear_ticks < 2u) s->clear_ticks = 2u;
     }
     if (s->clear_ticks > 0u) {
@@ -2404,7 +2601,7 @@ u32 scope_hook_is_dirty(void) {
             gfxeng_prepare_full_clean_repaint(stock);
             return 1u;
         }
-        if (rseq != 0u && rseq != s->drawn_seq && s->front_mode == cur_mode) {
+        if (rseq != 0u && rseq != s->drawn_seq && s->front_mode == cur_mode && s->front_submode == cur_sub) {
             gfxeng_prepare_full_clean_repaint(stock);
             return 1u;
         }
@@ -2413,7 +2610,7 @@ u32 scope_hook_is_dirty(void) {
          * partial rect exists (`DirtyRegion[cur_i].count != 0`, `gx[0x32a] != 0`, `gx[0x2e0] & 1`,
          * or `stock != 0`), upgrade `DirtyRegion` to FULL 640x480 clean clear (`0x12e478`)!
          * On 100% idle frames (0 dirty widgets & rseq == drawn_seq), returns 0 for zero wasted redraws. */
-        if ((s->scope_was_drawn || (rseq != 0u && s->front_mode == cur_mode)) &&
+        if ((s->scope_was_drawn || (rseq != 0u && s->front_mode == cur_mode && s->front_submode == cur_sub)) &&
             (stock != 0u || gfxeng_drain_and_check_partial_dirty(stock) != 0u)) {
             s->partial_dirty_upgrades++;
             gfxeng_prepare_full_clean_repaint(stock);
@@ -2545,15 +2742,132 @@ static void blit_ire_legend_to_offbitmap(
     }
 }
 
+/* Wave 54: Compact top-right "SLOG3 CLIP XX%" badge rendered strictly inside HUD safe zone UNDER Sony HUD.
+ * Opaque dark pill (a=0xF/0xFF) keeps Sony HUD 100% on top AND prevents subsequent zebra underlay bleed! */
+static u8 slog3_glyph_row(char ch, u32 row) {
+    /* 4x5 uppercase+digit bitmaps (bits [3:0] = columns 0..3, MSB left) */
+    static const u8 g_digits[10][5] = {
+        { 0x6u, 0x9u, 0x9u, 0x9u, 0x6u }, /* 0 */
+        { 0x2u, 0x6u, 0x2u, 0x2u, 0x7u }, /* 1 */
+        { 0xEu, 0x1u, 0x6u, 0x8u, 0xFu }, /* 2 */
+        { 0xEu, 0x1u, 0x6u, 0x1u, 0xEu }, /* 3 */
+        { 0x9u, 0x9u, 0xFu, 0x1u, 0x1u }, /* 4 */
+        { 0xFu, 0x8u, 0xEu, 0x1u, 0xEu }, /* 5 */
+        { 0x7u, 0x8u, 0xEu, 0x9u, 0x6u }, /* 6 */
+        { 0xFu, 0x1u, 0x2u, 0x4u, 0x4u }, /* 7 */
+        { 0x6u, 0x9u, 0x6u, 0x9u, 0x6u }, /* 8 */
+        { 0x6u, 0x9u, 0x7u, 0x1u, 0xEu }, /* 9 */
+    };
+    if (row >= 5u) return 0u;
+    if (ch >= '0' && ch <= '9') return g_digits[(u32)(ch - '0')][row];
+    switch (ch) {
+        case 'S': { static const u8 g[5] = { 0x7u, 0x8u, 0x6u, 0x1u, 0xEu }; return g[row]; }
+        case 'L': { static const u8 g[5] = { 0x8u, 0x8u, 0x8u, 0x8u, 0xFu }; return g[row]; }
+        case 'O': { static const u8 g[5] = { 0x6u, 0x9u, 0x9u, 0x9u, 0x6u }; return g[row]; }
+        case 'G': { static const u8 g[5] = { 0x7u, 0x8u, 0xBu, 0x9u, 0x7u }; return g[row]; }
+        case 'C': { static const u8 g[5] = { 0x7u, 0x8u, 0x8u, 0x8u, 0x7u }; return g[row]; }
+        case 'I': { static const u8 g[5] = { 0xEu, 0x4u, 0x4u, 0x4u, 0xEu }; return g[row]; }
+        case 'P': { static const u8 g[5] = { 0xEu, 0x9u, 0xEu, 0x8u, 0x8u }; return g[row]; }
+        case '%': { static const u8 g[5] = { 0x9u, 0x1u, 0x2u, 0x4u, 0x9u }; return g[row]; }
+        default:  return 0u;
+    }
+}
+
+static void blit_slog3_badge_to_offbitmap(
+    void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+    u32 peak_ire, u32 clip_px, u32 frame_cnt)
+{
+    u32 scale = (bmp_h >= 700u) ? 2u : 1u;
+    u32 bw = 84u * scale;
+    u32 bh = 13u * scale;
+    u32 margin_r = 8u * scale;
+    u32 y0 = (bmp_h >= 700u) ? 72u : 46u; /* strictly inside HUD safe zone (below 42/68 top bar!) */
+    if (bmp_w < bw + margin_r || bmp_h < y0 + bh + 4u) return;
+    u32 x0 = bmp_w - bw - margin_r;
+
+    /* Format "SLOG3 CLIP XX%" (or "SLOG3 CLIP 100%") using 100% pure integer arithmetic */
+    char txt[16];
+    static const char pfx[] = "SLOG3 CLIP ";
+    u32 pos = 0u;
+    for (u32 i = 0u; pfx[i] != '\0'; i++) txt[pos++] = pfx[i];
+    u32 ire = (peak_ire > 109u) ? 109u : peak_ire;
+    if (ire >= 100u) {
+        txt[pos++] = '1';
+        txt[pos++] = (char)('0' + ((ire - 100u) / 10u));
+        txt[pos++] = (char)('0' + ((ire - 100u) % 10u));
+    } else {
+        if (ire >= 10u) txt[pos++] = (char)('0' + (ire / 10u));
+        txt[pos++] = (char)('0' + (ire % 10u));
+    }
+    txt[pos++] = '%';
+    txt[pos]   = '\0';
+
+    u32 is_clip  = (clip_px > 0u || peak_ire >= 94u) ? 1u : 0u;
+    u32 blink_on = (((frame_cnt >> 2u) & 1u) == 0u) ? 1u : 0u;
+    u16 bg16     = 0x111Fu;
+    u16 brd16    = is_clip ? (blink_on ? 0xF22Fu : 0xF1EFu) : 0x2D6Fu;
+    u16 fg16     = 0xFFFFu;
+    u16 pct16    = is_clip ? 0xFE6Fu : 0x9FEFu;
+    u32 bg32     = 0xFF181818u;
+    u32 brd32    = is_clip ? (blink_on ? 0xFF2828FFu : 0xFFEE18FFu) : 0xFF66DD22u;
+    u32 fg32     = 0xFFFFFFFFu;
+    u32 pct32    = is_clip ? 0xFF66EEFFu : 0xFFEEFF99u;
+
+    /* 1. Draw opaque dark pill + crisp 1px (scaled) border UNDER Sony HUD */
+    for (u32 ly = 0u; ly < bh; ly++) {
+        u32 by = ly / scale;
+        u32 is_yb = (by == 0u || by == 12u) ? 1u : 0u;
+        for (u32 lx = 0u; lx < bw; lx++) {
+            u32 bx = lx / scale;
+            u32 is_b = (is_yb || bx == 0u || bx == 83u) ? 1u : 0u;
+            if (fmt == 1u) {
+                u16 *d = (u16 *)dst_virt + (y0 + ly) * rowpx + (x0 + lx);
+                *d = wf_composite_under_hud_rgba4444(*d, is_b ? brd16 : bg16);
+            } else {
+                u32 *d = (u32 *)dst_virt + (y0 + ly) * rowpx + (x0 + lx);
+                *d = wf_composite_under_hud_abgr8888(*d, is_b ? brd32 : bg32);
+            }
+        }
+    }
+
+    /* 2. Stamp 4x5 glyphs centered vertically (by = 4..8, bx starts at 4) */
+    for (u32 ci = 0u; ci < pos; ci++) {
+        u32 is_num = (ci >= 11u) ? 1u : 0u;
+        for (u32 gy = 0u; gy < 5u; gy++) {
+            u8 bits = slog3_glyph_row(txt[ci], gy);
+            if (!bits) continue;
+            for (u32 gx = 0u; gx < 4u; gx++) {
+                if (((bits >> (3u - gx)) & 1u) == 0u) continue;
+                u32 bx = 4u + ci * 5u + gx;
+                u32 by = 4u + gy;
+                if (bx >= 83u || by >= 12u) continue;
+                for (u32 sy = 0u; sy < scale; sy++) {
+                    for (u32 sx = 0u; sx < scale; sx++) {
+                        u32 px_x = x0 + bx * scale + sx;
+                        u32 px_y = y0 + by * scale + sy;
+                        if (fmt == 1u) {
+                            u16 *d = (u16 *)dst_virt + px_y * rowpx + px_x;
+                            *d = wf_composite_under_hud_rgba4444(*d, is_num ? pct16 : fg16);
+                        } else {
+                            u32 *d = (u32 *)dst_virt + px_y * rowpx + px_x;
+                            *d = wf_composite_under_hud_abgr8888(*d, is_num ? pct32 : fg32);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /* Composite scope bitmap UNDER Sony's freshly-rendered OffBitmap HUD (`dst_hud OVER src_scope`):
  *   - fmt == 1u: 16-bit RGBA4444 (2 BPP, FormatInfo[7] @ libObj+0x27fab8: R:4@12, G:4@8, B:4@4, A:4@0; 614,400 B)
  *   - fmt == 2u: 32-bit ABGR8888 (4 BPP, FormatInfo[1] @ libObj+0x27fa40: R:8@0, G:8@8, B:8@16, A:8@24)
  *   - packed16 == 1u: src_px holds pre-packed u16 RGBA4444 from worker thread (zero UI-thread conversion!)
  *   - vp: exact active Open Gate / CinemaScope / Anamorphic De-Squeeze viewport matching Sony VDF geometry */
-static void blit_scope_to_offbitmap(
+static void blit_scope_to_offbitmap_ex(
     void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
-    const u32 *src_px, u32 sw, u32 sh, u32 fmode, u32 packed16,
-    const wf_rect_t *vp, u32 og_mode)
+    const u32 *src_px, u32 sw, u32 sh, u32 fmode, u32 fsub, u32 packed16,
+    const wf_rect_t *vp, u32 og_mode, u32 slog3_peak_ire, u32 slog3_clip_px, u32 slog3_frame_cnt)
 {
     if (!dst_virt || !src_px || (fmt != 1u && fmt != 2u) ||
         bmp_w == 0u || bmp_h == 0u || rowpx < bmp_w || sw == 0u || sh == 0u) {
@@ -2585,9 +2899,13 @@ static void blit_scope_to_offbitmap(
         else if (fmode == WF_MODE_EL_ZONE)     prof = FC_PROFILE_EL_ZONE;
         else if (fmode == WF_MODE_ASTRO_RED)   prof = FC_PROFILE_ASTRO_RED;
 
-        /* Step A: Stamp crisp 352x20 Reference Legend Bar UNDER Sony HUD FIRST (omitted in Astro Night Red
-           so zero bright white legend text ever compromises scotopic dark adaptation!). */
-        if (fmode != WF_MODE_ASTRO_RED) {
+        /* Step A: In S-Log3 Clip + Skin sub-mode, stamp ONLY the compact top-right "SLOG3 CLIP XX%" badge
+           inside the HUD safe zone (omitting the 352x20 bottom legend bar for an uncluttered viewfinder!).
+           In standard False Color / IRE Spectrum / EL Zone, stamp the 352x20 Reference Legend Bar. */
+        if (fmode == WF_MODE_EL_ZONE && fsub != 0u) {
+            blit_slog3_badge_to_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                          slog3_peak_ire, slog3_clip_px, slog3_frame_cnt);
+        } else if (fmode != WF_MODE_ASTRO_RED) {
             blit_ire_legend_to_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, &cvp, og_mode, prof);
         }
 
@@ -2785,6 +3103,17 @@ static void blit_scope_to_offbitmap(
     }
 }
 
+#ifdef HOST_TEST
+static inline void blit_scope_to_offbitmap(
+    void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 fmt,
+    const u32 *src_px, u32 sw, u32 sh, u32 fmode, u32 packed16,
+    const wf_rect_t *vp, u32 og_mode)
+{
+    blit_scope_to_offbitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                               src_px, sw, sh, fmode, 0u, packed16, vp, og_mode, 0u, 0u, 0u);
+}
+#endif
+
 /* ops[+0xc8] (stock libObj + 0x159d80): lazy LV-only spawn, wait GPERM, HUD-underlay blit, dsb sy, PrepareSwap! */
 void scope_hook_preswap(void) {
     struct scope_state *s = STATE();
@@ -2804,12 +3133,15 @@ void scope_hook_preswap(void) {
         s->last_sysmode = sm;
         s->last_sid     = sid;
     }
+    u32 cur_sub = (cur_mode == WF_MODE_EL_ZONE)
+                  ? __atomic_load_n(&s->slog3_clip_submode, __ATOMIC_ACQUIRE) : 0u;
     if (!active) {
         if (cur_mode != WF_MODE_OFF) s->preswap_inactive++;
-        s->scope_was_drawn  = 0u;
-        s->last_drawn_mode  = 0u;
-        s->last_drawn_vp_xy = 0u;
-        s->last_drawn_vp_wh = 0u;
+        s->scope_was_drawn    = 0u;
+        s->last_drawn_mode    = 0u;
+        s->last_drawn_submode = 0u;
+        s->last_drawn_vp_xy   = 0u;
+        s->last_drawn_vp_wh   = 0u;
         goto do_swap;
     }
 
@@ -2820,9 +3152,10 @@ void scope_hook_preswap(void) {
 
     u32 rseq  = __atomic_load_n(&s->ready_seq, __ATOMIC_ACQUIRE);
     u32 fmode = s->front_mode;
+    u32 fsub  = s->front_submode;
     u32 fw    = s->front_w;
     u32 fh    = s->front_h;
-    if (rseq == 0u || fmode != cur_mode || fw == 0u || fh == 0u || fw > FC_W || fh > FC_H) {
+    if (rseq == 0u || fmode != cur_mode || fsub != cur_sub || fw == 0u || fh == 0u || fw > FC_W || fh > FC_H) {
         s->preswap_rseq0++;
         s->scope_was_drawn = 0u;
         goto do_swap;
@@ -2958,8 +3291,9 @@ void scope_hook_preswap(void) {
                 }
             }
         } else {
-            blit_scope_to_offbitmap(
-                dst_virt, bmp_w, bmp_h, rowpx, fmt, s->fb[idx], fw, fh, fmode, packed16, &vp, og_mode);
+            blit_scope_to_offbitmap_ex(
+                dst_virt, bmp_w, bmp_h, rowpx, fmt, s->fb[idx], fw, fh, fmode, fsub, packed16,
+                &vp, og_mode, s->slog3_peak_ire, s->slog3_clip_px, s->slog3_frame_cnt);
         }
         DSB_SY(); /* Drain all non-cacheable O_SYNC OffBitmap stores before hardware swap! */
         __atomic_store_n(&s->ui_reading_idx, 0u, __ATOMIC_RELEASE);
@@ -2968,6 +3302,7 @@ void scope_hook_preswap(void) {
         s->drawn_seq          = rseq;
         s->scope_was_drawn    = 1u;
         s->last_drawn_mode    = fmode;
+        s->last_drawn_submode = fsub;
         s->last_drawn_vp_xy   = (vp.x << 16u) | (vp.y & 0xFFFFu);
         s->last_drawn_vp_wh   = (vp.w << 16u) | (vp.h & 0xFFFFu);
         s->frames_blitted++;
@@ -3042,7 +3377,23 @@ u32 scope_commit(u32 alias) {
      *   Snaps volatile exposure immediately if HW hist or live ETTR is available (else arms worker
      *   for 1-shot PRC snap on LV return) and keeps live ETTR monitoring active on confirmed row 12.
      *   If switching from a drawn visual scope, wipe prior OSD cleanly across both ping-pong FBs! */
+    /* Wave 54: Re-clicking EL Zone S-Log3 (alias 4734) toggles S-Log3 Highlight Clipping Blink + 18% Skin IRE Guard!
+     * First selection from any other mode enters standard 15-Stop EL Zone (slog3_clip_submode = 0).
+     * Switching to any other mode resets slog3_clip_submode = 0 cleanly. */
+    if (target == WF_MODE_EL_ZONE && prev == WF_MODE_EL_ZONE) {
+        u32 next_sub = (__atomic_load_n(&s->slog3_clip_submode, __ATOMIC_ACQUIRE) == 0u) ? 1u : 0u;
+        scope_set_slog3_clip_submode(next_sub);
+        scope_post_ettr_toast(
+            UX_PRIO_ACTION,
+            next_sub ? UX_ACCENT_WARN : UX_ACCENT_TEAL,
+            next_sub ? "SLOG3 CLIP - 18% + SKIN ON" : "EL ZONE - S-LOG3 15-STOP");
+        s->spawn_cooldown = 0u;
+        s->last = target;
+        return 1u;
+    }
+
     if (target == WF_MODE_ETTR_SNAP) {
+        __atomic_store_n(&s->slog3_clip_submode, 0u, __ATOMIC_RELEASE);
         if (prev != WF_MODE_ETTR_SNAP && prev != WF_MODE_ETTR_LIVE) {
             __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
             s->front_mode        = 0u;
@@ -3083,8 +3434,10 @@ u32 scope_commit(u32 alias) {
     }
 
     if (prev != target) {
+        __atomic_store_n(&s->slog3_clip_submode, 0u, __ATOMIC_RELEASE);
         __atomic_store_n(&s->ready_seq, 0u, __ATOMIC_RELEASE);
         s->front_mode        = 0u;
+        s->front_submode     = 0u;
         s->front_is_rgba4444 = 0u;
         s->drawn_seq         = 0u;
         s->consec_fail       = 0u;

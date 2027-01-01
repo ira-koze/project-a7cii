@@ -55,6 +55,10 @@ DEFAULT_PORT = 8765
 MAX_JSON_BODY_BYTES = 32 * 1024
 MAX_CUBE_BODY_BYTES = 4 * 1024 * 1024
 MAX_STILL_BODY_BYTES = 12 * 1024 * 1024
+MAX_PROVENANCE_BODY_BYTES = 24 * 1024 * 1024
+MAX_MAGIC_IMAGE_FILE_BYTES = 8 * 1024 * 1024
+MAX_PROVENANCE_MEDIA_UPLOAD_BYTES = 16 * 1024 * 1024
+MAX_PROVENANCE_SIDECAR_BYTES = 256 * 1024
 MAX_DOCTOR_BODY_BYTES = 2 * 1024 * 1024
 MAX_DOCTOR_FILES = 32
 MAX_LOG_LINES = 800
@@ -1711,6 +1715,124 @@ def _load_sooc_recipe_studio_module() -> Any | None:
     return None
 
 
+def _load_tc_beacon_sender_module() -> Any | None:
+    """Import tools/tc_beacon_sender.py (repo checkout or PyInstaller bundle)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if (cand / "tc_beacon_sender.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import tc_beacon_sender as TBS  # type: ignore[import-not-found]
+                return TBS
+            except Exception:
+                return None
+    return None
+
+
+def _load_verify_provenance_module() -> Any | None:
+    """Import tools/verify_provenance.py if present (returns None gracefully when absent)."""
+    for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools", HERE):
+        if (cand / "verify_provenance.py").is_file():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            try:
+                import verify_provenance as VP  # type: ignore[import-not-found]
+                return VP
+            except Exception:
+                return None
+    return None
+
+
+_LAN_IPV4_NETS: tuple[ipaddress.IPv4Network, ...] = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("169.254.0.0/16"),
+    ipaddress.IPv4Network("127.0.0.0/8"),
+)
+
+_MULTICAM_FPS_ALIASES: dict[str, int] = {
+    "23.976": 0,
+    "23.98": 0,
+    "23976": 0,
+    "24": 1,
+    "24.0": 1,
+    "24.00": 1,
+    "25": 2,
+    "25.0": 2,
+    "25.00": 2,
+    "29.97": 3,
+    "29.97ndf": 3,
+    "29.97-ndf": 3,
+    "2997ndf": 3,
+    "29.97df": 4,
+    "29.97-df": 4,
+    "2997df": 4,
+    "30": 5,
+    "30.0": 5,
+    "30.00": 5,
+}
+
+
+def _is_lan_ipv4(raw_ip: Any) -> bool:
+    """Strict RFC1918 + link-local + loopback + limited broadcast IPv4 fence."""
+    if not isinstance(raw_ip, str):
+        return False
+    s = raw_ip.strip()
+    if not s or any(ch.isspace() for ch in s):
+        return False
+    try:
+        addr = ipaddress.IPv4Address(s)
+    except ValueError:
+        return False
+    if str(addr) == "255.255.255.255":
+        return True
+    return any(addr in net for net in _LAN_IPV4_NETS)
+
+
+def _resolve_safe_local_file(
+    raw: Any,
+    *,
+    field_name: str = "path",
+    max_bytes: int | None = None,
+) -> Path:
+    """Validate and resolve an existing regular local file (no UNC, traversal, symlinks, or junctions)."""
+    cleaned = M.reject_unsafe_local_path(raw, field_name=field_name)
+    p = Path(cleaned).expanduser()
+    if M.is_symlink_or_junction(p):
+        raise ValueError(f"Symlink or junction rejected for {field_name}: {p.name or field_name}")
+    M.reject_symlink_or_junction_ancestors(p, context_label=field_name)
+    if not p.exists():
+        raise FileNotFoundError(f"File does not exist for {field_name}: {p.name or field_name}")
+    if not p.is_file():
+        raise ValueError(f"Path must be a regular file for {field_name}: {p.name or field_name}")
+    resolved = p.resolve(strict=True)
+    st_info = resolved.stat()
+    if not stat.S_ISREG(st_info.st_mode):
+        raise ValueError(f"Path must be a regular file for {field_name}: {resolved.name or field_name}")
+    if max_bytes is not None and st_info.st_size > max_bytes:
+        raise ValueError(f"File for {field_name} exceeds {max_bytes:,} byte limit.")
+    return resolved
+
+
+def _decode_bounded_b64(raw_b64: Any, *, field_name: str, max_bytes: int) -> bytes:
+    """Decode a bounded base64 (or data-URI) payload strictly without DoS."""
+    if not isinstance(raw_b64, str) or not raw_b64.strip():
+        raise ValueError(f"Field '{field_name}' must be a non-empty base64 string.")
+    s = raw_b64.strip()
+    if "," in s and s.lower().startswith("data:"):
+        s = s.split(",", 1)[1].strip()
+    if len(s) > (max_bytes * 4) // 3 + 64:
+        raise ValueError(f"Field '{field_name}' exceeds {max_bytes:,} byte decoded limit.")
+    try:
+        raw = base64.b64decode(s, validate=True)
+    except ValueError as exc:
+        raise ValueError(f"Invalid base64 encoding in '{field_name}'.") from exc
+    if not raw or len(raw) > max_bytes:
+        raise ValueError(f"Decoded '{field_name}' must be 1..{max_bytes:,} bytes.")
+    return raw
+
+
 def _dynamic_telemetry_total_steps(family: str) -> int:
     """Compute exact Level-36 telemetry step denominator from apply_a7cii_suite.build_telemetry_plan()."""
     for cand in (_FROZEN_ROOT / "tools", _FROZEN_ROOT, HERE.parent.parent / "tools"):
@@ -1724,7 +1846,7 @@ def _dynamic_telemetry_total_steps(family: str) -> int:
                     return len(plan)
             except Exception:
                 break
-    return 61
+    return 63
 
 
 def _dynamic_setup_total_steps(profile: str) -> int:
@@ -1740,7 +1862,7 @@ def _dynamic_setup_total_steps(profile: str) -> int:
                     return len(prof_list)
             except Exception:
                 break
-    return {"shutter-only": 1, "menus-only": 64, "flagship": 74, "all": 124}.get(profile, 74)
+    return {"shutter-only": 1, "menus-only": 64, "flagship": 74, "all": 126}.get(profile, 74)
 
 
 def _sooc_recipe_swatches(SRS: Any, spec: Any) -> list[str]:
@@ -3758,11 +3880,386 @@ class StudioHubRuntime:
             job_data["nand_writes"] = 0
         return job_st, job_data
 
-    def post_bridge_demo_payload(self, fmt: str | None = None) -> tuple[int, dict[str, Any]]:
+    # ── Wave 54: 1-Click Magic LUT -> Live EVF Push ──────────────────────────
+
+    def magic_lut_push_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "JSON object expected."}
+        LLA = _load_lut_lab_module()
+        if LLA is None:
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Still-to-LUT Cloner module not installed."}
+
+        slot = body.get("slot", 1)
+        if isinstance(slot, bool) or not isinstance(slot, int) or not (1 <= slot <= 16):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Slot must be an integer between 1 and 16."}
+
+        for bkey in ("push_live", "go", "disp_lut", "usb_send", "elevate_macos_usb"):
+            if bkey in body and not isinstance(body[bkey], bool):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": f"Field '{bkey}' must be a boolean."}
+        push_live = bool(body.get("push_live", False))
+
+        raw_elev_mode = str(body.get("macos_elevation_mode") or "auto").strip().lower()
+        if raw_elev_mode not in MACOS_USB_ELEVATION_MODES:
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "error": f"Invalid macos_elevation_mode {raw_elev_mode!r}. Expected one of {MACOS_USB_ELEVATION_MODES}.",
+            }
+
+        raw_name = body.get("lut_name") if body.get("lut_name") is not None else body.get("name", body.get("title"))
+        lut_name = str(raw_name or "Magic_LUT").strip()[:48] or "Magic_LUT"
+
+        image_b64 = body.get("image_b64")
+        image_path = body.get("image_path")
+        if image_b64 is None or (isinstance(image_b64, str) and not image_b64.strip()):
+            if image_path is not None and (not isinstance(image_path, str) or image_path.strip()):
+                try:
+                    safe_img = _resolve_safe_local_file(
+                        image_path, field_name="image_path", max_bytes=MAX_MAGIC_IMAGE_FILE_BYTES
+                    )
+                    raw_bytes = safe_img.read_bytes()
+                except (FileNotFoundError, ValueError, OSError) as exc:
+                    return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
+                if not raw_bytes:
+                    return HTTPStatus.BAD_REQUEST, {"valid": False, "error": "Reference image file is empty."}
+                image_b64 = base64.b64encode(raw_bytes).decode("ascii")
+            else:
+                return HTTPStatus.BAD_REQUEST, {
+                    "valid": False,
+                    "error": "Provide a reference image in 'image_b64' or local 'image_path' (PNG, PPM, or BMP).",
+                }
+
+        source_b64 = body.get("source_image_b64")
+        if (source_b64 is None or (isinstance(source_b64, str) and not source_b64.strip())) and body.get("source_image_path"):
+            try:
+                safe_src = _resolve_safe_local_file(
+                    body.get("source_image_path"), field_name="source_image_path", max_bytes=MAX_MAGIC_IMAGE_FILE_BYTES
+                )
+                source_b64 = base64.b64encode(safe_src.read_bytes()).decode("ascii")
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "error": _redact_error_paths(str(exc))}
+
+        still_req: dict[str, Any] = {
+            "image_b64": image_b64,
+            "title": lut_name,
+            "size": body.get("size", 33),
+            "input_space": body.get("input_space", "slog3_sgamut3cine"),
+            "strength": body.get("strength", 0.80),
+            "skin_protect": body.get("skin_protect", 0.90),
+        }
+        if source_b64:
+            still_req["source_image_b64"] = source_b64
+
+        st, cloned = LLA.still_to_lut_payload(still_req)
+        if st != int(HTTPStatus.OK) or not cloned.get("valid"):
+            if isinstance(cloned, dict) and cloned.get("error"):
+                cloned = {**cloned, "error": _redact_error_paths(str(cloned["error"]))}
+            return st, cloned
+
+        preview_meta: dict[str, Any] = {
+            "lut_name": lut_name,
+            "slot": slot,
+            "filename": cloned.get("filename"),
+            "ipsx_filename": cloned.get("ipsx_filename"),
+            "suggested_name": cloned.get("suggested_name"),
+            "size": cloned.get("size", 33),
+            "input_space": cloned.get("input_space"),
+            "strength": cloned.get("strength"),
+            "skin_protect": cloned.get("skin_protect"),
+            "cube_text": cloned.get("cube_text"),
+            "cube_sha256": cloned.get("cube_sha256"),
+            "ipsx_bytes": cloned.get("ipsx_bytes", 48128),
+            "ipsx_sha256": cloned.get("ipsx_sha256"),
+            "ipsx_b64": cloned.get("ipsx_b64"),
+            "ipsx_verified": bool(cloned.get("ipsx_verified", False)),
+            "usb_limit_bytes": cloned.get("usb_limit_bytes", 65520),
+            "palette": cloned.get("palette"),
+            "validation": cloned.get("validation"),
+            "inspection": cloned.get("inspection"),
+            "nand_writes": 0,
+            "nvram_writes": 0,
+        }
+        if not push_live:
+            return HTTPStatus.OK, {
+                "valid": True,
+                "push_live": False,
+                "pushed": False,
+                **preview_meta,
+            }
+
+        push_req = {
+            "cube_text": cloned["cube_text"],
+            "filename": cloned["filename"],
+            "slot": slot,
+            "name": str(lut_name or cloned.get("suggested_name") or "Magic_LUT")[:32],
+            "go": body.get("go", True),
+            "disp_lut": body.get("disp_lut", True),
+            "usb_send": body.get("usb_send", True),
+            "elevate_macos_usb": body.get("elevate_macos_usb", False),
+            "macos_elevation_mode": raw_elev_mode,
+        }
+        job_st, job_data = self.start_mlut_push_job(push_req)
+        if isinstance(job_data, dict) and job_st == int(HTTPStatus.ACCEPTED):
+            merged = {**preview_meta, **job_data}
+            merged["valid"] = True
+            merged["push_live"] = True
+            merged["pushed"] = True
+            merged["slot"] = slot
+            merged["nand_writes"] = 0
+            merged["nvram_writes"] = 0
+            return job_st, merged
+        return job_st, job_data
+
+    # ── Wave 54: RED / Multi-Cam LAN Sync REC Controls ───────────────────────
+
+    def multicam_sync_rec_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "JSON object expected."}
+
+        # Parse & validate target IPv4 list strictly against RFC1918 LAN fence
+        raw_targets: list[str] = []
+        if "targets" in body and body["targets"] is not None:
+            t_in = body["targets"]
+            if not isinstance(t_in, list) or not (1 <= len(t_in) <= 16):
+                return HTTPStatus.BAD_REQUEST, {
+                    "valid": False,
+                    "ok": False,
+                    "error": "Field 'targets' must be a list of 1..16 LAN IPv4 addresses.",
+                }
+            for item in t_in:
+                if not isinstance(item, str) or not item.strip():
+                    return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Each target must be a non-empty IPv4 string."}
+                raw_targets.append(item.strip())
+        elif "target" in body and body["target"] is not None:
+            t_str = body["target"]
+            if not isinstance(t_str, str) or not t_str.strip():
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'target' must be a non-empty IPv4 string."}
+            raw_targets = [tok.strip() for tok in re.split(r"[\s,;]+", t_str.strip()) if tok.strip()]
+            if not (1 <= len(raw_targets) <= 16):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Provide 1..16 LAN IPv4 target addresses."}
+        else:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Provide 'target' or 'targets' (LAN IPv4 address or broadcast)."}
+
+        for ip_tok in raw_targets:
+            if not _is_lan_ipv4(ip_tok):
+                return HTTPStatus.BAD_REQUEST, {
+                    "valid": False,
+                    "ok": False,
+                    "error": "Target IP rejected by RFC1918 LAN fence (only private LAN, link-local, loopback, or 255.255.255.255 IPv4 allowed).",
+                }
+
+        action = str(body.get("action") or "").strip().lower()
+        if action not in ("start", "stop"):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'action' must be 'start' or 'stop'."}
+
+        raw_pin = body.get("pin")
+        pin_val: int | None = None
+        if isinstance(raw_pin, bool):
+            pin_val = None
+        elif isinstance(raw_pin, int):
+            pin_val = raw_pin
+        elif isinstance(raw_pin, str) and re.fullmatch(r"\d{1,8}", raw_pin.strip()):
+            pin_val = int(raw_pin.strip())
+        if pin_val is None or not (1 <= pin_val <= 99_999_999):
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "ok": False,
+                "error": "Field 'pin' must be a numeric PIN between 1 and 99999999.",
+            }
+
+        raw_seq = body.get("seq")
+        if isinstance(raw_seq, bool) or not isinstance(raw_seq, int) or not (1 <= raw_seq <= 0xFFFFFFFF):
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "ok": False,
+                "error": "Field 'seq' must be an integer >= 1 (monotonic packet counter).",
+            }
+
+        port = body.get("port", 9042)
+        if isinstance(port, bool) or not isinstance(port, int) or not (1 <= port <= 65535):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'port' must be an integer between 1 and 65535."}
+
+        if "fps_code" in body and body["fps_code"] is not None:
+            fc = body["fps_code"]
+            if isinstance(fc, bool) or not isinstance(fc, int) or not (0 <= fc <= 5):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'fps_code' must be an integer 0..5."}
+            fps_code = fc
+        else:
+            fps_str = str(body.get("fps") or "23.976").strip().lower()
+            if fps_str not in _MULTICAM_FPS_ALIASES:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'fps' must be one of 23.976, 24, 25, 29.97, 29.97df, 30."}
+            fps_code = _MULTICAM_FPS_ALIASES[fps_str]
+
+        latency_ms = body.get("latency_comp_ms", 0)
+        if isinstance(latency_ms, bool) or not isinstance(latency_ms, int) or not (0 <= latency_ms <= 500):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'latency_comp_ms' must be an integer 0..500."}
+
+        repeat = body.get("repeat", 1)
+        if isinstance(repeat, bool) or not isinstance(repeat, int) or not (1 <= repeat <= 5):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": "Field 'repeat' must be an integer 1..5."}
+
+        for bkey in ("tone_beep", "use_utc"):
+            if bkey in body and not isinstance(body[bkey], bool):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": f"Field '{bkey}' must be a boolean."}
+        tone_beep = bool(body.get("tone_beep", True))
+        use_utc = bool(body.get("use_utc", False))
+
+        TBS = _load_tc_beacon_sender_module()
+        if TBS is None or not hasattr(TBS, "send_sync_rec"):
+            return HTTPStatus.SERVICE_UNAVAILABLE, {
+                "valid": False,
+                "ok": False,
+                "error": "Multi-Cam LAN Sync REC sender (tools/tc_beacon_sender.py send_sync_rec) is not installed.",
+            }
+
+        try:
+            res = TBS.send_sync_rec(
+                raw_targets,
+                action,
+                pin_val,
+                raw_seq,
+                port=port,
+                fps_code=fps_code,
+                use_utc=use_utc,
+                latency_comp_ms=latency_ms,
+                tone_beep=tone_beep,
+                repeat=repeat,
+            )
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "ok": False, "error": _redact_error_paths(str(exc))}
+        except OSError as exc:
+            return HTTPStatus.BAD_GATEWAY, {"valid": False, "ok": False, "error": f"LAN UDP send failed ({type(exc).__name__})."}
+
+        out = dict(res) if isinstance(res, Mapping) else {}
+        out.pop("pin", None)
+        out["valid"] = True
+        out.setdefault("ok", True)
+        out["nand_writes"] = 0
+        out["nvram_writes"] = 0
+        return HTTPStatus.OK, out
+
+    # ── Wave 54: Local Ed25519 Capture Provenance Verifier ───────────────────
+
+    def provenance_verify_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not isinstance(body, dict):
+            return HTTPStatus.BAD_REQUEST, {"valid": False, "verified": False, "error": "JSON object expected."}
+
+        raw_pub = body.get("pubkey_hex")
+        pubkey_hex: str | None = None
+        if raw_pub is not None:
+            if not isinstance(raw_pub, str):
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "verified": False, "error": "Field 'pubkey_hex' must be a 64-character hex string or null."}
+            cleaned_pub = raw_pub.strip()
+            if cleaned_pub:
+                if not M.HEX64_RE.fullmatch(cleaned_pub):
+                    return HTTPStatus.BAD_REQUEST, {"valid": False, "verified": False, "error": "Field 'pubkey_hex' must be exactly 64 hex characters (32-byte Ed25519 public key)."}
+                pubkey_hex = cleaned_pub.lower()
+
+        VP = _load_verify_provenance_module()
+        if VP is None or not hasattr(VP, "verify_media_provenance"):
+            return HTTPStatus.SERVICE_UNAVAILABLE, {
+                "valid": False,
+                "verified": False,
+                "status": "UNAVAILABLE",
+                "error": "Local Ed25519 Capture Provenance verifier (tools/verify_provenance.py) is not installed.",
+            }
+
+        media_path_in = body.get("media_path")
+        media_b64_in = body.get("media_b64")
+        media_label = "uploaded_media"
+        sidecar_label = "uploaded.prov.json"
+
+        if media_path_in is not None and (not isinstance(media_path_in, str) or media_path_in.strip()):
+            try:
+                safe_media = _resolve_safe_local_file(media_path_in, field_name="media_path")
+                raw_sidecar_path = body.get("sidecar_path")
+                if raw_sidecar_path is not None and (not isinstance(raw_sidecar_path, str) or raw_sidecar_path.strip()):
+                    safe_sidecar = _resolve_safe_local_file(
+                        raw_sidecar_path, field_name="sidecar_path", max_bytes=MAX_PROVENANCE_SIDECAR_BYTES
+                    )
+                else:
+                    safe_sidecar = _resolve_safe_local_file(
+                        f"{safe_media}.prov.json", field_name="sidecar_path", max_bytes=MAX_PROVENANCE_SIDECAR_BYTES
+                    )
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "verified": False, "error": _redact_error_paths(str(exc))}
+            media_label = safe_media.name
+            sidecar_label = safe_sidecar.name
+            res = VP.verify_media_provenance(str(safe_media), str(safe_sidecar), pubkey_hex=pubkey_hex)
+        elif media_b64_in is not None:
+            try:
+                media_bytes = _decode_bounded_b64(
+                    media_b64_in, field_name="media_b64", max_bytes=MAX_PROVENANCE_MEDIA_UPLOAD_BYTES
+                )
+            except ValueError as exc:
+                return HTTPStatus.BAD_REQUEST, {"valid": False, "verified": False, "error": _redact_error_paths(str(exc))}
+
+            sidecar_text: str | None = None
+            if isinstance(body.get("sidecar_text"), str) and body["sidecar_text"].strip():
+                sidecar_text = body["sidecar_text"]
+            elif isinstance(body.get("sidecar_json"), dict):
+                sidecar_text = json.dumps(body["sidecar_json"])
+            elif body.get("sidecar_b64") is not None:
+                try:
+                    sc_bytes = _decode_bounded_b64(
+                        body.get("sidecar_b64"), field_name="sidecar_b64", max_bytes=MAX_PROVENANCE_SIDECAR_BYTES
+                    )
+                    sidecar_text = sc_bytes.decode("utf-8")
+                except (ValueError, UnicodeDecodeError) as exc:
+                    return HTTPStatus.BAD_REQUEST, {"valid": False, "verified": False, "error": _redact_error_paths(str(exc))}
+
+            if not sidecar_text or len(sidecar_text.encode("utf-8")) > MAX_PROVENANCE_SIDECAR_BYTES:
+                return HTTPStatus.BAD_REQUEST, {
+                    "valid": False,
+                    "verified": False,
+                    "error": "Provide a valid .prov.json sidecar in 'sidecar_text' (<= 256 KiB).",
+                }
+
+            media_label = Path(str(body.get("media_name") or "capture.jpg")).name[:120]
+            sidecar_label = Path(str(body.get("sidecar_name") or f"{media_label}.prov.json")).name[:120]
+            if hasattr(VP, "verify_bytes_provenance"):
+                res = VP.verify_bytes_provenance(media_bytes, sidecar_text, pubkey_hex=pubkey_hex)
+            else:
+                with tempfile.TemporaryDirectory(prefix="a7cii_prov_") as td:
+                    tmp_media = Path(td) / "media.bin"
+                    tmp_sidecar = Path(td) / "media.bin.prov.json"
+                    tmp_media.write_bytes(media_bytes)
+                    tmp_sidecar.write_text(sidecar_text, encoding="utf-8")
+                    res = VP.verify_media_provenance(str(tmp_media), str(tmp_sidecar), pubkey_hex=pubkey_hex)
+        else:
+            return HTTPStatus.BAD_REQUEST, {
+                "valid": False,
+                "verified": False,
+                "error": "Provide either local 'media_path' (+ optional 'sidecar_path') or uploaded 'media_b64' + 'sidecar_text'.",
+            }
+
+        rdict = dict(res) if isinstance(res, Mapping) else {}
+        verified = bool(rdict.get("verified", False))
+        status_str = str(rdict.get("status") or ("VERIFIED AUTHENTIC" if verified else "TAMPERED"))
+        return HTTPStatus.OK, {
+            "valid": True,
+            "verified": verified,
+            "status": status_str,
+            "reason": _redact_error_paths(str(rdict.get("reason") or "")),
+            "claim": rdict.get("claim"),
+            "sha256_match": bool(rdict.get("sha256_match", False)),
+            "size_match": bool(rdict.get("size_match", False)),
+            "sig_valid": bool(rdict.get("sig_valid", False)),
+            "pubkey_match": bool(rdict.get("pubkey_match", False)),
+            "actual_sha256": rdict.get("actual_sha256"),
+            "actual_size": rdict.get("actual_size"),
+            "claimed_sha256": rdict.get("claimed_sha256"),
+            "pubkey": rdict.get("pubkey"),
+            "sig": rdict.get("sig"),
+            "media_name": media_label,
+            "sidecar_name": sidecar_label,
+            "nand_writes": 0,
+        }
+
+    def post_bridge_demo_payload(self, fmt: str | None = None, *, selects_only: bool = False) -> tuple[int, dict[str, Any]]:
         PBA = _load_post_bridge_module()
         if PBA is None:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"valid": False, "error": "Post Bridge module not installed."}
-        return PBA.demo_payload(fmt)
+        return PBA.demo_payload(fmt, selects_only=bool(selects_only))
 
     def post_bridge_scan_payload(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
         PBA = _load_post_bridge_module()
@@ -5367,7 +5864,9 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
             if path == "/api/post-bridge/demo":
                 qs = parse_qs(urlparse(self.path).query)
                 fmt = qs.get("format", [None])[0]
-                status, data = runtime.post_bridge_demo_payload(fmt)
+                raw_sel = (qs.get("selects_only", [""])[0] or "").strip().lower()
+                selects_only = raw_sel in ("1", "true", "yes", "on")
+                status, data = runtime.post_bridge_demo_payload(fmt, selects_only=selects_only)
                 self._send_json(status, data)
                 return
 
@@ -5620,6 +6119,39 @@ def make_handler(runtime: StudioHubRuntime) -> type[BaseHTTPRequestHandler]:
                     self._send_json(code, {"valid": False, "error": err})
                     return
                 status, data = runtime.still_to_lut_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path in ("/api/luts/magic-push", "/api/lut-lab/magic-push"):
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_STILL_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "error": err})
+                    return
+                status, data = runtime.magic_lut_push_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/multicam/sync-rec":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_JSON_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "ok": False, "error": err})
+                    return
+                status, data = runtime.multicam_sync_rec_payload(body)
+                self._send_json(status, data)
+                return
+
+            if path == "/api/provenance/verify":
+                if not self._check_mutating_auth():
+                    return
+                body, err, code = self._read_json(MAX_PROVENANCE_BODY_BYTES)
+                if err or body is None:
+                    self._send_json(code, {"valid": False, "verified": False, "error": err})
+                    return
+                status, data = runtime.provenance_verify_payload(body)
                 self._send_json(status, data)
                 return
 

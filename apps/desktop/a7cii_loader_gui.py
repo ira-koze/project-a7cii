@@ -458,7 +458,7 @@ class A7CIILoaderApp:
 
         self.apple_live_photo_cb = ttk.Checkbutton(
             tv_card,
-            text="--apple-live-photo  (Native Apple Live Photos: 3 s MJPEG .MOV + Paired UUID JPEG)",
+            text="--apple-live-photo  (Live Photos: 3 s MJPEG .MOV + Paired UUID JPEG)",
             variable=self.apple_live_photo_var,
             style="Card.TCheckbutton",
             command=self._refresh_plan_preview,

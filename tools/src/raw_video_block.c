@@ -170,6 +170,18 @@ static u32 rawv_format_probe_toast(const volatile struct rawv_data *d, char out[
         return rawv_app_str(out, 0u, 48u, "RAWV \xc2\xb7 RUN PROBE FIRST");
     }
     if (d->probe_err != 0u) {
+        if (d->probe_err == RAWV_ERR_POOL_BUSY) {
+            u32 mb_sz = d->last_mbox.pool_bytes >> 20;
+            u32 key   = d->last_mbox.dmm_key;
+            p = rawv_app_str(out, p, 48u, "RAWV \xc2\xb7 BUSY MAX ");
+            p = rawv_app_u32(out, p, 48u, mb_sz);
+            p = rawv_app_str(out, p, 48u, "M k=");
+            p = rawv_app_hex(out, p, 48u, key);
+            return p;
+        }
+        if (d->probe_err == RAWV_ERR_SENSOR_BIG) {
+            return rawv_app_str(out, 0u, 48u, "RAWV \xc2\xb7 SET HD 60p/120p");
+        }
         p = rawv_app_str(out, p, 48u, "RAWV \xc2\xb7 PROBE ERR ");
         p = rawv_app_u32(out, p, 48u, d->probe_err);
         return p;
@@ -196,14 +208,16 @@ static void rawv_prepare_mbox_cmd(struct rawv_cp_mbox *mb, u32 mode, u32 inhibit
     mb->magic       = RAWV_MAGIC;
     mb->version     = RAWV_VERSION;
     mb->mode        = (mode <= RAWV_MODE_35K_LJ92_24P) ? mode : RAWV_MODE_OFF;
-    mb->slot_count  = RAWV_RING_SLOTS;
+    mb->slot_count  = rawv_slot_count_for_mode(mb->mode);
     mb->slot_stride = rawv_slot_stride_for_mode(mb->mode);
     mb->active_slot = 0xFFFFFFFFu;
     if (inhibit_stills) mb->flags |= RAWV_FLAG_STILLS_INHIB;
     u32 w = 0u, h = 0u, enc = 0u, sens = 0u, lj92 = 0u;
     rawv_mode_defaults(mb->mode, &w, &h, &enc, &sens, &lj92);
-    mb->enc_type      = enc;
-    mb->target_sensor = sens;
+    mb->enc_type        = enc;
+    mb->target_sensor   = sens;
+    mb->cooldown        = 0u;
+    mb->cooldown_reload = (mb->mode >= RAWV_MODE_23K_OG_24P) ? 1u : 0u;
     (void)w; (void)h; (void)lj92;
 }
 
@@ -610,19 +624,32 @@ static int rawv_cp_mbox_io(volatile struct rawv_data *d, int write_cmd, struct r
     }
     volatile u8 *buf = (volatile u8 *)(u64)(mp + (i64)lead);
     int ok = 0;
-    if (write_cmd == 1 || write_cmd == 3) {
-        /* 64-byte aligned Cache Line 0 write (cmd=1: arm/disarm, cmd=3: restore 64 zero bytes). */
-        if (write_cmd == 3) {
-            for (u32 i = 0u; i < 64u; ++i) buf[i] = 0u;
-        } else {
-            const u8 *src = (const u8 *)mb;
-            for (u32 i = 0u; i < 64u; ++i) buf[i] = src[i];
+    if (write_cmd == 1) {
+        /* Fresh arm (CP mode==0): zero stale Cache Line 1 (+0x40..+0x7F) FIRST so prior Probe wr_seq/err cannot leak! */
+        for (u32 i = 0u; i < 64u; ++i) buf[i] = 0u;
+        __asm__ volatile("dsb sy" ::: "memory");
+        int ok1 = (io.xfer(1u, phys, (u64)(RAWV_CP_MBOX_VA + 64u), 64u) == 0u);
+        if (ok1) io.ccache(1, (u64)(RAWV_CP_MBOX_VA + 64u), 64u);
+        const u8 *src = (const u8 *)mb;
+        for (u32 i = 0u; i < 64u; ++i) buf[i] = src[i];
+        __asm__ volatile("dsb sy" ::: "memory");
+        ok = ok1 && (io.xfer(1u, phys, (u64)RAWV_CP_MBOX_VA, 64u) == 0u);
+        if (ok) {
+            io.ccache(1, (u64)RAWV_CP_MBOX_VA, 64u);
+            __atomic_store_n(&d->cp_armed, (mb && mb->mode != 0u) ? 1u : 0u, __ATOMIC_RELEASE);
         }
+    } else if (write_cmd == 3) {
+        /* Disarm / L38 cleanup: zero Cache Line 0 (magic=0, mode=0) FIRST, settle 25 ms, then zero Cache Line 1! */
+        for (u32 i = 0u; i < 64u; ++i) buf[i] = 0u;
         __asm__ volatile("dsb sy" ::: "memory");
         ok = (io.xfer(1u, phys, (u64)RAWV_CP_MBOX_VA, 64u) == 0u);
         if (ok) {
             io.ccache(1, (u64)RAWV_CP_MBOX_VA, 64u);
-            __atomic_store_n(&d->cp_armed, (write_cmd == 1 && mb && mb->mode != 0u) ? 1u : 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->cp_armed, 0u, __ATOMIC_RELEASE);
+            rv_sleep_ms(25u);
+            if (io.xfer(1u, phys, (u64)(RAWV_CP_MBOX_VA + 64u), 64u) == 0u) {
+                io.ccache(1, (u64)(RAWV_CP_MBOX_VA + 64u), 64u);
+            }
         }
     } else if (write_cmd == 2) {
         /* 64-byte aligned Cache Line 0 RMW updating ONLY rd_seq (+0x1C) so CP auto-disarm & telemetry survive. */
@@ -731,8 +758,9 @@ static int rawv_write_mlv_preamble(struct rawv_file_out *fo, u32 mode, u32 width
 
     n = rawv_mlv_write_mlvi(blk, guid, vclass, 0u, nframes, 0u, fps_n, fps_d);
     if (!rawv_file_write_all(fo, blk, n)) return 0;
-    n = rawv_mlv_write_rawi(blk, 0ULL, width, height, bpp, pitch, frame_size, 512u,
-                            (bpp <= 12u) ? 4095u : 16383u);
+    n = rawv_mlv_write_rawi(blk, 0ULL, width, height, bpp, pitch, frame_size,
+                            (bpp <= 12u) ? 32u : 512u,
+                            (bpp <= 12u) ? 4095u : 65535u);
     if (!rawv_file_write_all(fo, blk, n)) return 0;
     n = rawv_mlv_write_wavi(blk, 0ULL, 48000u, 16u, 2u);
     if (!rawv_file_write_all(fo, blk, n)) return 0;
@@ -752,13 +780,16 @@ static int rawv_write_mlv_preamble(struct rawv_file_out *fo, u32 mode, u32 width
 
 __attribute__((section(".text.6worker"), used, noinline))
 void *rawv_worker_main(void *arg) {
-    static const char s_pcidma[]    = "/dev/pcidma";
-    static const char s_probe_ok[]  = "RAWV \xc2\xb7 PROBE OK";
-    static const char s_probe_err[] = "RAWV \xc2\xb7 PROBE ERR";
-    static const char s_rec_og[]    = "RAWV \xc2\xb7 REC 2.3K OG 12b";
-    static const char s_rec_169[]   = "RAWV \xc2\xb7 REC 2.3K 16:9 12b";
-    static const char s_rec_35k[]   = "RAWV \xc2\xb7 REC 3.5K LJ92";
-    static const char s_sw_movie[]  = "RAWV \xc2\xb7 SWITCH TO MOVIE MODE";
+    static const char s_pcidma[]     = "/dev/pcidma";
+    static const char s_probe_err[]  = "RAWV \xc2\xb7 PROBE ERR";
+    static const char s_err_clash[]  = "RAWV \xc2\xb7 DUALREC CLASH";
+    static const char s_err_cfg[]    = "RAWV \xc2\xb7 CFG ERR";
+    static const char s_err_sensor[] = "RAWV \xc2\xb7 SET HD 60p/120p";
+    static const char s_rec_og[]     = "RAWV \xc2\xb7 REC 2.3K OG 12b";
+    static const char s_rec_169[]    = "RAWV \xc2\xb7 REC 2.3K 16:9 12b";
+    static const char s_rec_35k[]    = "RAWV \xc2\xb7 REC 3.5K LJ92";
+    static const char s_sw_movie[]   = "RAWV \xc2\xb7 SWITCH TO MOVIE MODE";
+    static const char s_sd_err[]     = "RAWV \xc2\xb7 SD WRITE ERR";
     (void)arg;
     volatile struct rawv_data *d = DATA();
     __atomic_store_n(&d->worker_state, RAWV_WORKER_RUNNING, __ATOMIC_RELEASE);
@@ -773,6 +804,7 @@ void *rawv_worker_main(void *arg) {
     u32  local_rd_seq = 0u;
     u32  clip_frames  = 0u;
 
+restart_worker:
     for (;;) {
         u32 shut = __atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE);
         u32 want = shut ? RAWV_MODE_OFF : __atomic_load_n(&d->req_mode, __ATOMIC_ACQUIRE);
@@ -780,7 +812,7 @@ void *rawv_worker_main(void *arg) {
         if (want != RAWV_MODE_OFF) {
             u32 sm = read_sysmode();
             u32 st = read_still_stat();
-            /* Strictly require Movie mode (sm == 3) AND idle Stills (st == 0) before borrowing DmmCfg 0x0047! */
+            /* Strictly require Movie mode (sm == 3) AND idle Stills (st == 0) before borrowing idle CP DMM pool! */
             if (sm != 3u || st != 0u) {
                 if (cur_mode != RAWV_MODE_OFF) {
                     struct rawv_cp_mbox stop_mb;
@@ -791,6 +823,8 @@ void *rawv_worker_main(void *arg) {
                 if (cur_mode == RAWV_MODE_OFF) {
                     rawv_emit_toast(s_sw_movie, UX_PRIO_WARN, UX_ACCENT_WARN, 2200u);
                     __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                    __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                    notify_leaf_sid();
                 }
                 want = RAWV_MODE_OFF;
             }
@@ -805,7 +839,16 @@ void *rawv_worker_main(void *arg) {
             if (file_open) {
                 rawv_file_close(&fout);
                 file_open = 0;
-                if (clip_frames > 0u) d->clips_written++;
+                if (clip_frames > 0u) {
+                    d->clips_written++;
+                    if (cur_mode != RAWV_MODE_PROBE_1F) {
+                        char smsg[48];
+                        u32 sp = rawv_app_str(smsg, 0u, 48u, "RAWV \xc2\xb7 SAVED ");
+                        sp = rawv_app_u32(smsg, sp, 48u, clip_frames);
+                        (void)rawv_app_str(smsg, sp, 48u, "F MLV");
+                        rawv_emit_toast(smsg, UX_PRIO_ACTION, UX_ACCENT_TEAL, 2600u);
+                    }
+                }
             }
             if (pcidma_fd >= 0) { (void)rv_sc(RV_NR_CLOSE, pcidma_fd, 0, 0, 0, 0, 0); pcidma_fd = -1; }
             if (lj92_out)   { rv_anon_munmap(d, lj92_out, lj92_out_sz);     lj92_out = 0;   lj92_out_sz = 0ULL; }
@@ -820,23 +863,26 @@ void *rawv_worker_main(void *arg) {
 
             u32 def_w = 0u, def_h = 0u, enc = 0u, sens = 0u, use_lj92 = 0u;
             rawv_mode_defaults(want, &def_w, &def_h, &enc, &sens, &use_lj92);
+            /* AP bounce stays 16 MiB max for PROBE_1F (full frame for HD 60p/120p; top 16 MiB slice for 7K!). */
             raw_bounce_sz = (want == RAWV_MODE_PROBE_1F)
                 ? (u64)rawv_slot_stride_for_mode(RAWV_MODE_35K_LJ92_24P)
                 : (u64)rawv_slot_stride_for_mode(want);
             raw_bounce = (u8 *)rv_anon_mmap(d, raw_bounce_sz);
             if (!raw_bounce) {
                 __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                notify_leaf_sid();
                 break;
             }
-            if (use_lj92 || want == RAWV_MODE_PROBE_1F) {
-                u64 u16_need = (want == RAWV_MODE_PROBE_1F)
-                    ? (3504ULL * 1972ULL * 2ULL)
-                    : ((u64)def_w * (u64)def_h * 2ULL);
+            {
+                u64 u16_need = (3648ULL * 2064ULL * 2ULL);
                 u16_bounce_sz = u16_need;
                 u16_bounce = (u16 *)rv_anon_mmap(d, u16_bounce_sz);
                 if (!u16_bounce) {
                     d->err = RAWV_ERR_BAD_CFG;
                     __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                    __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                    notify_leaf_sid();
                     break;
                 }
                 if (use_lj92) {
@@ -845,6 +891,8 @@ void *rawv_worker_main(void *arg) {
                     if (!lj92_out) {
                         d->err = RAWV_ERR_BAD_CFG;
                         __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                        __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                        notify_leaf_sid();
                         break;
                     }
                 }
@@ -853,18 +901,19 @@ void *rawv_worker_main(void *arg) {
             if (pcidma_fd < 0) {
                 d->err = RAWV_ERR_PCIDMA_FAIL;
                 __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                notify_leaf_sid();
                 break;
             }
-            if (!rawv_file_open_mlv(d, &fout)) {
-                __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
-                break;
-            }
-            file_open = 1;
+            /* Lazy .MLV open: file is opened ONLY after the first valid Bayer frame is pulled (0 empty .MLV files!). */
+            file_open = 0;
             struct rawv_cp_mbox arm_mb;
             rawv_prepare_mbox_cmd(&arm_mb, want, 0u);
             if (!rawv_cp_mbox_io(d, 1, &arm_mb)) {
                 d->err = RAWV_ERR_PCIDMA_FAIL;
                 __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                notify_leaf_sid();
                 break;
             }
             cur_mode = want;
@@ -883,12 +932,30 @@ void *rawv_worker_main(void *arg) {
 
         if (mb.err != 0u) {
             d->err = mb.err;
-            if (cur_mode == RAWV_MODE_PROBE_1F) {
-                d->probe_err = mb.err;
-                rawv_emit_toast(s_probe_err, UX_PRIO_WARN, UX_ACCENT_WARN, 2600u);
-                __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+            d->probe_err = mb.err;
+            char bmsg[48];
+            const char *emsg = s_probe_err;
+            if (mb.err == RAWV_ERR_POOL_BUSY) {
+                (void)rawv_format_probe_toast(d, bmsg);
+                emsg = bmsg;
+            } else if (mb.err == RAWV_ERR_MEMOUT_CLASH) {
+                emsg = s_err_clash;
+            } else if (mb.err == RAWV_ERR_BAD_CFG) {
+                emsg = s_err_cfg;
+            } else if (mb.err == RAWV_ERR_SENSOR_BIG) {
+                emsg = s_err_sensor;
             }
+            rawv_emit_toast(emsg, UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+            __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+            __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+            notify_leaf_sid();
             rv_sleep_ms(10u);
+            continue;
+        }
+
+        /* Wait until CP completes its first armed VSYNC & locks a Bank-1 DMM ring base! */
+        if (mb.ring_phys_lo == 0u || mb.ring_phys_hi != RAWV_CP_DRAM_PHYS_HI) {
+            rv_sleep_ms(4u);
             continue;
         }
 
@@ -901,87 +968,159 @@ void *rawv_worker_main(void *arg) {
             mb.height >= 64u && mb.height <= 6144u && (mb.height & 1u) == 0u &&
             mb.line_stride >= min_stride && mb.line_stride <= 16384u) {
             u32 slot_idx = 0u;
-            u32 nslots = (cur_mode == RAWV_MODE_PROBE_1F) ? 1u : RAWV_RING_SLOTS;
+            u32 nslots = mb.slot_count;
+            if (nslots < 1u || nslots > RAWV_RING_SLOTS || (nslots & (nslots - 1u)) != 0u) {
+                nslots = rawv_slot_count_for_mode(cur_mode);
+            }
             if (cur_mode == RAWV_MODE_PROBE_1F) {
+                /* Let hardware RawOut DMA finish full sensor frame scanout before /dev/pcidma pull. */
+                rv_sleep_ms(35u);
                 slot_idx = 0u;
                 local_rd_seq = mb.wr_seq;
-            } else if (!rawv_ring_try_consume(mb.wr_seq, &local_rd_seq, nslots, &slot_idx)) {
-                rv_sleep_ms(4u);
-                continue;
+            } else {
+                /* Tear-free ring lag: >=2 slots waits for next VSYNC; 1-slot waits 20ms for full sensor DMA scanout! */
+                if (nslots >= 2u && (u32)(mb.wr_seq - local_rd_seq) < 2u) {
+                    rv_sleep_ms(4u);
+                    continue;
+                }
+                if (nslots == 1u) {
+                    rv_sleep_ms(20u);
+                }
+                if (!rawv_ring_try_consume(mb.wr_seq, &local_rd_seq, nslots, &slot_idx)) {
+                    rv_sleep_ms(4u);
+                    continue;
+                }
             }
 
             u64 fbytes64 = (u64)mb.line_stride * (u64)mb.height;
             u64 slot_off = (u64)slot_idx * (u64)mb.slot_stride;
-            int geom_bad = (fbytes64 == 0ULL || fbytes64 > raw_bounce_sz ||
-                            mb.slot_stride < 65536u || fbytes64 > (u64)mb.slot_stride ||
+            int addr_bad = (fbytes64 == 0ULL || mb.slot_stride < 65536u ||
+                            fbytes64 > (u64)mb.slot_stride ||
                             mb.ring_phys_hi != RAWV_CP_DRAM_PHYS_HI || mb.ring_phys_lo == 0u ||
                             (mb.pool_bytes != 0u && (slot_off > (u64)mb.pool_bytes ||
                                                      fbytes64 > (u64)mb.pool_bytes - slot_off)));
-            if (geom_bad) {
+            if (addr_bad || (cur_mode != RAWV_MODE_PROBE_1F && fbytes64 > raw_bounce_sz)) {
                 mb.rd_seq = local_rd_seq;
                 (void)rawv_cp_mbox_io(d, 2, &mb);
-                d->err = RAWV_ERR_BAD_CFG;
+                d->probe_width  = mb.width;
+                d->probe_height = mb.height;
+                d->probe_bpp    = mb.bpp;
+                if (fbytes64 > raw_bounce_sz || fbytes64 > (u64)mb.slot_stride) {
+                    d->err = RAWV_ERR_SENSOR_BIG;
+                    rawv_emit_toast(s_err_sensor, UX_PRIO_WARN, UX_ACCENT_WARN, 3200u);
+                } else {
+                    d->err = RAWV_ERR_BAD_CFG;
+                    rawv_emit_toast(s_err_cfg, UX_PRIO_WARN, UX_ACCENT_WARN, 2600u);
+                }
+                __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                notify_leaf_sid();
                 continue;
             }
-            u32 fbytes = (u32)fbytes64;
-            u64 src_phys = (((u64)mb.ring_phys_hi) << 32) + (u64)mb.ring_phys_lo + slot_off;
+            /* In PROBE_1F on 7K sensor modes (fbytes > 16 MiB), pull top bounce-sized slice for live Bayer stats! */
+            int full_frame = (fbytes64 <= raw_bounce_sz) ? 1 : 0;
+            u32 pull_rows  = full_frame ? mb.height : (u32)(raw_bounce_sz / (u64)mb.line_stride);
+            if (pull_rows > mb.height) pull_rows = mb.height;
+            u32 pull_bytes = full_frame ? (u32)fbytes64 : (pull_rows * mb.line_stride);
+            u64 src_phys   = (((u64)mb.ring_phys_hi) << 32) + (u64)mb.ring_phys_lo + slot_off;
 
-            int pulled = rawv_pcidma_pull_frame(d, pcidma_fd, src_phys, raw_bounce, fbytes);
+            int pulled = (pull_bytes > 0u) ? rawv_pcidma_pull_frame(d, pcidma_fd, src_phys, raw_bounce, pull_bytes) : 0;
             mb.rd_seq = local_rd_seq;
             (void)rawv_cp_mbox_io(d, 2, &mb);
 
-            if (pulled && file_open) {
-                u32 use_lj92 = (cur_mode == RAWV_MODE_35K_LJ92_24P && u16_bounce && lj92_out &&
-                                (u64)mb.width * (u64)mb.height * 2ULL <= u16_bounce_sz) ? 1u : 0u;
-                if (clip_frames == 0u) {
-                    u64 guid = ((u64)RAWV_MAGIC << 32) | (u64)d->clip_seq;
-                    (void)rawv_write_mlv_preamble(&fout, cur_mode, mb.width, mb.height,
-                                                  mb.bpp, mb.line_stride, fbytes, use_lj92,
-                                                  read_is_pal(), (cur_mode == RAWV_MODE_PROBE_1F) ? 1u : 0u, guid);
+            if (pulled) {
+                /* Lazily open .MLV ONLY when we have a complete valid frame ready to write! */
+                if (!file_open && full_frame) {
+                    if (rawv_file_open_mlv(d, &fout)) {
+                        file_open = 1;
+                    } else if (cur_mode != RAWV_MODE_PROBE_1F) {
+                        __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                        __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                        notify_leaf_sid();
+                        continue;
+                    }
                 }
 
-                const u8 *payload = raw_bounce;
-                u32 payload_sz = fbytes;
-                int frame_ok = 1;
-                if (use_lj92) {
-                    if (mb.bpp == 12u) {
-                        for (u32 y = 0u; y < mb.height; ++y) {
-                            (void)rawv_unpack12_line_neon(raw_bounce + (u64)y * mb.line_stride,
-                                                          u16_bounce + (u64)y * mb.width, mb.width);
+                if (file_open && full_frame) {
+                    u32 fbytes = (u32)fbytes64;
+                    int can_u16 = (u16_bounce && (u64)mb.width * (u64)mb.height * 2ULL <= u16_bounce_sz) ? 1 : 0;
+                    u32 use_lj92 = (cur_mode == RAWV_MODE_35K_LJ92_24P && can_u16 && lj92_out) ? 1u : 0u;
+                    u32 pack_12b = (!use_lj92 && cur_mode != RAWV_MODE_PROBE_1F && mb.bpp == 16u && can_u16) ? 1u : 0u;
+                    u32 out_bpp    = (use_lj92 || pack_12b) ? 12u : mb.bpp;
+                    u32 out_stride = (use_lj92 || pack_12b) ? rawv_line_stride(mb.width, RAWV_ENC_12B_PACKED) : mb.line_stride;
+                    u32 out_fbytes = out_stride * mb.height;
+                    if (clip_frames == 0u) {
+                        u64 guid = ((u64)RAWV_MAGIC << 32) | (u64)d->clip_seq;
+                        (void)rawv_write_mlv_preamble(&fout, cur_mode, mb.width, mb.height,
+                                                      out_bpp, out_stride, out_fbytes, use_lj92,
+                                                      read_is_pal(), (cur_mode == RAWV_MODE_PROBE_1F) ? 1u : 0u, guid);
+                    }
+
+                    const u8 *payload = raw_bounce;
+                    u32 payload_sz = fbytes;
+                    int frame_ok = 1;
+                    if (use_lj92 || pack_12b) {
+                        /* Convert native 16-bit AIF30 linear RGGB (0..65535) -> clean 12-bit (0..4095) via >>4! */
+                        if (mb.bpp == 12u) {
+                            for (u32 y = 0u; y < mb.height; ++y) {
+                                (void)rawv_unpack12_line_neon(raw_bounce + (u64)y * mb.line_stride,
+                                                              u16_bounce + (u64)y * mb.width, mb.width);
+                            }
+                        } else {
+                            for (u32 y = 0u; y < mb.height; ++y) {
+                                const u16 *sr = (const u16 *)(raw_bounce + (u64)y * mb.line_stride);
+                                u16 *dr = u16_bounce + (u64)y * mb.width;
+                                for (u32 x = 0u; x < mb.width; ++x) dr[x] = (u16)(sr[x] >> 4);
+                            }
                         }
-                    } else {
-                        const u8 *sb = raw_bounce;
-                        u8 *db = (u8 *)u16_bounce;
-                        u32 row_b = mb.width * 2u;
-                        for (u32 y = 0u; y < mb.height; ++y) {
-                            for (u32 x = 0u; x < row_b; ++x) db[(u64)y * row_b + x] = sb[(u64)y * mb.line_stride + x];
+                        if (use_lj92) {
+                            u32 csz = rawv_lj92_encode_neon(u16_bounce, mb.width, mb.height, lj92_out, (u32)lj92_out_sz);
+                            if (csz > 0u) { payload = lj92_out; payload_sz = csz; d->lj92_frames++; }
+                            else { frame_ok = 0; }
+                        } else {
+                            /* In-place NEON 12-bit pack back into raw_bounce (out_stride <= mb.line_stride)! */
+                            for (u32 y = 0u; y < mb.height; ++y) {
+                                (void)rawv_pack12_line_neon(u16_bounce + (u64)y * mb.width,
+                                                            raw_bounce + (u64)y * out_stride, mb.width);
+                            }
+                            payload = raw_bounce;
+                            payload_sz = out_fbytes;
                         }
                     }
-                    u32 csz = rawv_lj92_encode_neon(u16_bounce, mb.width, mb.height, lj92_out, (u32)lj92_out_sz);
-                    if (csz > 0u) { payload = lj92_out; payload_sz = csz; d->lj92_frames++; }
-                    else { frame_ok = 0; }
-                }
 
-                if (frame_ok) {
-                    u8 vhdr[MLV_SIZE_VIDF_HDR];
-                    u32 pad = 0u;
-                    u64 ts_us = (u64)clip_frames * 41708ULL;
-                    (void)rawv_mlv_write_vidf_hdr(vhdr, ts_us, clip_frames, payload_sz, &pad);
-                    u8 zpad[4] = { 0u, 0u, 0u, 0u };
-                    if (rawv_file_write_all(&fout, vhdr, MLV_SIZE_VIDF_HDR) &&
-                        rawv_file_write_all(&fout, payload, payload_sz) &&
-                        (pad == 0u || rawv_file_write_all(&fout, zpad, pad))) {
-                        clip_frames++;
-                        d->frames_written++;
+                    if (frame_ok) {
+                        u8 vhdr[MLV_SIZE_VIDF_HDR];
+                        u32 pad = 0u;
+                        u64 ts_us = (u64)clip_frames * 41708ULL;
+                        (void)rawv_mlv_write_vidf_hdr(vhdr, ts_us, clip_frames, payload_sz, &pad);
+                        u8 zpad[4] = { 0u, 0u, 0u, 0u };
+                        if (rawv_file_write_all(&fout, vhdr, MLV_SIZE_VIDF_HDR) &&
+                            rawv_file_write_all(&fout, payload, payload_sz) &&
+                            (pad == 0u || rawv_file_write_all(&fout, zpad, pad))) {
+                            clip_frames++;
+                            d->frames_written++;
+                        } else {
+                            d->err = RAWV_ERR_SD_WRITE_FAIL;
+                            rawv_emit_toast(s_sd_err, UX_PRIO_WARN, UX_ACCENT_WARN, 2600u);
+                            __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                            __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                            notify_leaf_sid();
+                            continue;
+                        }
                     }
                 }
 
                 if (cur_mode == RAWV_MODE_PROBE_1F) {
                     struct rawv_bayer_stats st;
-                    u32 n_px = mb.width * mb.height;
-                    if (u16_bounce && (u64)n_px * 2ULL <= u16_bounce_sz) {
+                    u32 stat_rows = pull_rows;
+                    if (u16_bounce && mb.width > 0u) {
+                        u32 max_rows = (u32)((u16_bounce_sz / 2ULL) / (u64)mb.width);
+                        if (stat_rows > max_rows) stat_rows = max_rows;
+                    }
+                    u32 n_px = mb.width * stat_rows;
+                    if (u16_bounce && n_px > 0u && (u64)n_px * 2ULL <= u16_bounce_sz) {
                         if (mb.bpp == 12u) {
-                            for (u32 y = 0u; y < mb.height; ++y) {
+                            for (u32 y = 0u; y < stat_rows; ++y) {
                                 (void)rawv_unpack12_line_neon(raw_bounce + (u64)y * mb.line_stride,
                                                               u16_bounce + (u64)y * mb.width, mb.width);
                             }
@@ -991,7 +1130,7 @@ void *rawv_worker_main(void *arg) {
                         } else {
                             u8 *db = (u8 *)u16_bounce;
                             u32 row_b = mb.width * 2u;
-                            for (u32 y = 0u; y < mb.height; ++y) {
+                            for (u32 y = 0u; y < stat_rows; ++y) {
                                 const u8 *sb = raw_bounce + (u64)y * mb.line_stride;
                                 u8 *dst_row = db + (u64)y * row_b;
                                 for (u32 x = 0u; x < row_b; ++x) dst_row[x] = sb[x];
@@ -1012,10 +1151,14 @@ void *rawv_worker_main(void *arg) {
                     d->probe_otf_ok  = mb.otf_ok;
                     d->probe_err     = (mb.otf_ok && mb.crc32 == exp_crc) ? 0u : RAWV_ERR_PCIDMA_FAIL;
                     d->probe_ok      = (d->probe_err == 0u) ? 1u : 0u;
-                    rawv_emit_toast(d->probe_ok ? s_probe_ok : s_probe_err,
+                    char pmsg[48];
+                    (void)rawv_format_probe_toast(d, pmsg);
+                    rawv_emit_toast(pmsg,
                                     d->probe_ok ? UX_PRIO_ACTION : UX_PRIO_WARN,
-                                    d->probe_ok ? UX_ACCENT_TEAL : UX_ACCENT_WARN, 2600u);
+                                    d->probe_ok ? UX_ACCENT_TEAL : UX_ACCENT_WARN, 3200u);
                     __atomic_store_n(&d->req_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                    __atomic_store_n(&d->ui_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
+                    notify_leaf_sid();
                 }
             }
         } else {
@@ -1028,9 +1171,17 @@ void *rawv_worker_main(void *arg) {
     if (lj92_out)   rv_anon_munmap(d, lj92_out, lj92_out_sz);
     if (u16_bounce) rv_anon_munmap(d, u16_bounce, u16_bounce_sz);
     if (raw_bounce) rv_anon_munmap(d, raw_bounce, raw_bounce_sz);
+    __atomic_store_n(&d->active_mode, RAWV_MODE_OFF, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&d->worker_state, RAWV_WORKER_STOPPED, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
+        __atomic_load_n(&d->req_mode, __ATOMIC_SEQ_CST) != RAWV_MODE_OFF) {
+        u32 st_exp = RAWV_WORKER_STOPPED;
+        if (__atomic_compare_exchange_n(&d->worker_state, &st_exp, RAWV_WORKER_RUNNING,
+                                         0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            goto restart_worker;
+        }
+    }
     d->worker_exits++;
-    __atomic_store_n(&d->active_mode, RAWV_MODE_OFF, __ATOMIC_RELEASE);
-    __atomic_store_n(&d->worker_state, RAWV_WORKER_STOPPED, __ATOMIC_RELEASE);
     return (void *)0;
 }
 
@@ -1183,7 +1334,7 @@ u32 rawv_commit(u32 alias) {
     }
 
     d->err = RAWV_ERR_OK;
-    __atomic_store_n(&d->req_mode, idx, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->req_mode, idx, __ATOMIC_SEQ_CST);
 
     if (idx == RAWV_MODE_OFF) {
         /* Only disarm synchronously on UI thread if worker is stopped; active worker disarms on its own thread! */

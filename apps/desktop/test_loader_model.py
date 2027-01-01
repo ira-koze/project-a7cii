@@ -21,7 +21,7 @@ import loader_model as M  # noqa: E402
 
 class TestSuitePlanValidationAndCli(unittest.TestCase):
     def test_default_multi_ntsc_selftest_and_go(self) -> None:
-        self.assertEqual(M.APP_VERSION, "46.0")
+        self.assertEqual(M.APP_VERSION, "47.0")
         self.assertEqual(len(M.MODULE_TOGGLES), 53)
         plan = M.SuitePlan()
         self.assertEqual(plan.mode, "multi")
@@ -824,10 +824,17 @@ class TestResolveSuiteScript(unittest.TestCase):
 
 class TestDesktopSecurityHardening(unittest.TestCase):
     def test_anamorphic_ibis_rejects_af_spot_and_highfps_scope(self) -> None:
-        errs_af = M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, af_spot=True, wake_heal=False))
-        self.assertTrue(any("--anamorphic-ibis" in e and "--af-spot" in e for e in errs_af), msg=errs_af)
-        errs_hf = M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, highfps_scope=True, wake_heal=False))
-        self.assertTrue(any("--anamorphic-ibis" in e and "--highfps-scope" in e for e in errs_hf), msg=errs_hf)
+        # Wave 54 relocation (0x00C2FD00..0x00C2FD3F): anamorphic_ibis coexists with af_spot & highfps_scope,
+        # and rejects lab_allfps, lab_58k_50p, and lab_og1080_hfr.
+        self.assertEqual(M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, af_spot=True, wake_heal=False)), [])
+        self.assertEqual(M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, highfps_scope=True, wake_heal=False)), [])
+        for flag, kw in (
+            ("--lab-allfps", {"lab_allfps": True}),
+            ("--lab-58k-50p", {"pal": True, "lab_58k_50p": True}),
+            ("--lab-og1080-hfr", {"lab_og1080_hfr": True}),
+        ):
+            errs = M.validate_plan(M.SuitePlan(mode="menus-only", anamorphic_ibis=True, wake_heal=False, **kw))
+            self.assertTrue(any("--anamorphic-ibis" in e and flag in e for e in errs), msg=(flag, errs))
 
     def test_sony_service_pids_and_rec_mag_docstring(self) -> None:
         self.assertNotIn(0x02A9, M.SONY_SERVICE_PIDS)

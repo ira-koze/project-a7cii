@@ -40,7 +40,7 @@ OUT_DIR = _paths.work_dir("build_og_allfps_v1") / "out"
 
 
 def load_evffill_sites() -> list[tuple[int, bytes]]:
-    txt = _paths.find_file("expected_words_evffill_c2_v1.h", _paths.HELPER_DIR).read_text(encoding="utf-8")
+    txt = _paths.find_file("expected_words_evffill_c2_v1.h", [_paths.HELPER_DIR]).read_text(encoding="utf-8")
     m = re.search(r"ram_words\[\]\s*=\s*\{(.*?)\};", txt, re.S)
     assert m
     out = []
@@ -176,9 +176,36 @@ def main():
     sim.call(0x0098C806, r0=0, r1=23, r2=0)  # write_spi falls back to stock col 14 & restores ZPD=7 + EVF=0
     assert struct.unpack("<H", sim.read_bytes_raw(0x00117400 + 0xC4, 2))[0] == 7
     assert sim.read_u32(0x00115780) == 0
+    # Regression guard: CamCore_Head & CamCore_ZAF fallthrough MUST restore `ldr r1, [r0]` and match stock bit-for-bit!
+    sim_stock = co.ARMv7ROracleSim(bytearray(base_ram))
+    for mid, side in ((0x0821, 0x0E), (0x0821, 0x1A), (0x0B21, 0x0E), (0x0B21, 0x1A)):
+        pkt = struct.pack("<IIIHH", mid, 0, side, 0, 0)
+        sim_stock.write_bytes_raw(req_va, pkt); sim.write_bytes_raw(req_va, pkt)
+        exp_h = sim_stock.call(0x002731F8, r0=req_va)
+        got_h = sim.call(0x002731F8, r0=req_va)
+        assert exp_h != 0 and got_h == exp_h, f"CamCore_Head fallthrough mismatch 0x{mid:04x}/0x{side:02x}: 0x{got_h:x} != 0x{exp_h:x}"
+    for mid in (0x5002, 0x0B21, 0x0821):
+        for f10 in (0, 1):
+            pkt = struct.pack("<IIHBB", mid, 0, 0, f10, 0)
+            sim_stock.write_bytes_raw(req_va, pkt); sim.write_bytes_raw(req_va, pkt)
+            exp_z = sim_stock.call(0x002736B8, r0=req_va)
+            got_z = sim.call(0x002736B8, r0=req_va)
+            assert exp_z != 0 and got_z == exp_z, f"CamCore_ZAF fallthrough mismatch 0x{mid:04x}/f10={f10}: 0x{got_z:x} != 0x{exp_z:x}"
     sim.write_bytes_raw(0x00117140 + 0xB8, b"\x01")  # Restore in_5060p = 1
     assert sim.call(0x0098B072, r0=0x0821) == 0
-    print("  [PASS] 0x0821 APS-C/S35 24p/25p/30p isolation (in_5060p=0 -> is_apsc=1, ZPD=7, EVF=0)")
+    # Verify REG_OFF (0x46460000) restores stock CamCore across ALL managed + unmanaged modes!
+    sim.write_u32(0x00117000, 0x46460000)
+    for mid in (0x0880, 0x08C0, 0x0821, 0x0AE0, 0x0B21, 0x5002):
+        for side in (0x03, 0x0E, 0x1A):
+            pkt = struct.pack("<IIIHH", mid, 0, side, 0, 0)
+            sim_stock.write_bytes_raw(req_va, pkt); sim.write_bytes_raw(req_va, pkt)
+            assert sim.call(0x002731F8, r0=req_va) == sim_stock.call(0x002731F8, r0=req_va)
+        for f10 in (0, 1):
+            pkt = struct.pack("<IIHBB", mid, 0, 0, f10, 0)
+            sim_stock.write_bytes_raw(req_va, pkt); sim.write_bytes_raw(req_va, pkt)
+            assert sim.call(0x002736B8, r0=req_va) == sim_stock.call(0x002736B8, r0=req_va)
+    sim.write_u32(0x00117000, 0x41465053)
+    print("  [PASS] 0x0821 APS-C/S35 isolation + CamCore_Head/ZAF fallthrough (unmanaged + REG_OFF 100% stock!)")
 
     # 4. Verify Stage-2 SyncRCCalc + Aspect + EVF dynamic matrix via direct Thumb calls to afps_syncrc_eval & afps_aspect_eval!
     # Look up symbols from compiled code via direct hook simulation: call 0x004D442C / 0x004D4DB6? Even cleaner: check afps_syncrc_eval behavior via a small test harness at 0x02610A00!

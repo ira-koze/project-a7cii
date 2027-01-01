@@ -38,6 +38,8 @@ BRIDGE_VERSION = "v28.0"
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_SCAN_FILES = 5000
 VALID_ANAMORPHIC_PARS: tuple[float, ...] = (1.0, 1.33, 1.5, 1.6, 1.8, 2.0)
+VALID_CLIP_RATINGS: frozenset[str] = frozenset({"KEEP", "OK", "NG"})
+SELECT_CLIP_RATINGS: frozenset[str] = frozenset({"KEEP", "OK"})
 
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _TC_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})([:;])(\d{2})$")
@@ -259,6 +261,7 @@ class ClipMetadata:
     gyroflow_status: str = "CHECK_MP4_RTMD"
     gyroflow_crop_factor: float = 1.0
     gyroflow_notes: str = ""
+    rating: str = ""
     creation_date: str = ""
     comments: str = ""
 
@@ -333,6 +336,69 @@ def _assert_inside_root(candidate: Path, root: Path) -> Path:
     if resolved.stat().st_size > MAX_FILE_BYTES:
         raise ValueError(f"File exceeds {MAX_FILE_BYTES:,} byte safety limit: {candidate.name}")
     return resolved
+
+
+def normalize_clip_rating(raw: Any) -> str:
+    """Normalize Sony A1 II style clip flag ratings to KEEP, OK, NG, or empty string."""
+    tok = _sanitize_flat_text(raw).upper()
+    return tok if tok in VALID_CLIP_RATINGS else ""
+
+
+def filter_selects_clips(clips: Sequence[ClipMetadata], selects_only: bool = False) -> list[ClipMetadata]:
+    """Filter clips for Selects-Only NLE import (keeps KEEP + OK, skips NG and unflagged)."""
+    if not selects_only:
+        return list(clips)
+    return [c for c in clips if normalize_clip_rating(c.rating) in SELECT_CLIP_RATINGS]
+
+
+def parse_clip_flags_csv_text(text: str, filename: str = "CLIP_FLAGS.CSV") -> dict[str, dict[str, str]]:
+    """Parse `/PRIVATE/CINEMALAB/CLIP_FLAGS.CSV` (`clip_name,rating,smpte_tc,scene,take,utc_epoch`).
+
+    Returns a mapping `{CLIP_STEM_UPPER: {...}}`. Chronologically later rows win on re-flag.
+    """
+    if len(text.encode("utf-8", errors="ignore")) > MAX_FILE_BYTES:
+        raise ValueError(f"Clip flags CSV exceeds size limit: {filename}")
+    cleaned = text.lstrip("\ufeff")
+    lines = [ln for ln in cleaned.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    if not lines:
+        return {}
+    rows = list(csv.reader(lines))
+    if not rows:
+        return {}
+
+    first_lower = [c.strip().lower() for c in rows[0]]
+    has_header = any(h in ("clip_name", "clip", "rating", "flag") for h in first_lower)
+    if has_header:
+        header = first_lower
+        data_rows = rows[1:]
+    else:
+        header = ["clip_name", "rating", "smpte_tc", "scene", "take", "utc_epoch"]
+        data_rows = rows
+
+    flags: dict[str, dict[str, str]] = {}
+    for raw_row in data_rows:
+        if not raw_row:
+            continue
+        rec = {header[i]: raw_row[i].strip() for i in range(min(len(header), len(raw_row)))}
+        raw_clip = rec.get("clip_name") or rec.get("clip") or ""
+        rating = normalize_clip_rating(rec.get("rating") or rec.get("flag") or "")
+        if not raw_clip or not rating:
+            continue
+        base_name = Path(raw_clip.replace("\\", "/")).name
+        stem_no_ext = Path(base_name).stem if "." in base_name else base_name
+        stem_no_ext = re.sub(r"(?:_SLATE|M\d{2})$", "", stem_no_ext, flags=re.IGNORECASE)
+        stem_key = _sanitize_stem(stem_no_ext, fallback="").upper()
+        if not stem_key:
+            continue
+        flags[stem_key] = {
+            "clip_name": _sanitize_flat_text(base_name),
+            "rating": rating,
+            "smpte_tc": _sanitize_flat_text(rec.get("smpte_tc", "")),
+            "scene": _sanitize_flat_text(rec.get("scene", "")),
+            "take": _sanitize_flat_text(rec.get("take", "")),
+            "utc_epoch": _sanitize_flat_text(rec.get("utc_epoch", "")),
+        }
+    return flags
 
 
 def parse_slate_json_text(text: str, filename: str = "C0001_SLATE.JSON") -> dict[str, Any]:
@@ -597,13 +663,26 @@ def merge_clip_records(
     xmls: Sequence[Mapping[str, Any]],
     *,
     mp4_rtmd_by_stem: Mapping[str, bool] | None = None,
+    clip_flags_by_stem: Mapping[str, Any] | None = None,
+    selects_only: bool = False,
     anamorphic_par: float = 1.0,
     default_fps: float | str = 23.976,
     camera_id: str = "A",
     default_clap_offset_frames: int = 0,
 ) -> list[ClipMetadata]:
-    """Join matched *_SLATE.JSON and *M01.XML records into unified timeline ClipMetadata entries."""
+    """Join matched *_SLATE.JSON, *M01.XML, and CLIP_FLAGS.CSV records into unified timeline ClipMetadata entries."""
     mp4_map = mp4_rtmd_by_stem or {}
+    flags_map: dict[str, Mapping[str, Any] | str] = {}
+    for raw_k, raw_v in (clip_flags_by_stem or {}).items():
+        raw_s = str(raw_k).strip()
+        if not raw_s:
+            continue
+        bn = Path(raw_s.replace("\\", "/")).name
+        st = Path(bn).stem if "." in bn else bn
+        st = re.sub(r"(?:_SLATE|M\d{2})$", "", st, flags=re.IGNORECASE)
+        nk = _sanitize_stem(st, fallback="").upper()
+        if nk:
+            flags_map[nk] = raw_v
     xml_by_stem = {str(x["_stem"]).upper(): x for x in xmls}
     slate_by_stem = {str(s["_stem"]).upper(): s for s in slates}
 
@@ -689,8 +768,24 @@ def merge_clip_records(
                 return f"{int(txt):02d}"
             return txt[:16]
 
-        scene_str = _fmt_alnum_counter(s.get("scene")) if s else ""
-        take_str = _fmt_alnum_counter(s.get("take")) if s else ""
+        flag_entry = flags_map.get(key)
+        if isinstance(flag_entry, Mapping):
+            flag_rating = normalize_clip_rating(flag_entry.get("rating") or flag_entry.get("flag"))
+            flag_scene = flag_entry.get("scene")
+            flag_take = flag_entry.get("take")
+        elif isinstance(flag_entry, str):
+            flag_rating = normalize_clip_rating(flag_entry)
+            flag_scene = None
+            flag_take = None
+        else:
+            flag_rating = ""
+            flag_scene = None
+            flag_take = None
+        slate_rating = normalize_clip_rating((s.get("rating") or s.get("flag")) if s else "")
+        clip_rating = flag_rating or slate_rating
+
+        scene_str = _fmt_alnum_counter(s.get("scene")) if (s and s.get("scene") is not None) else _fmt_alnum_counter(flag_scene)
+        take_str = _fmt_alnum_counter(s.get("take")) if (s and s.get("take") is not None) else _fmt_alnum_counter(flag_take)
         shot_str = _sanitize_flat_text(s.get("shot", "")) if s else ""
 
         # Optics & exposure
@@ -794,12 +889,13 @@ def merge_clip_records(
                 gyroflow_status=gf_status,
                 gyroflow_crop_factor=gf_crop,
                 gyroflow_notes=gf_notes,
+                rating=clip_rating,
                 creation_date=str(x.get("creation_date") or "") if x else "",
                 comments=comments,
             )
         )
 
-    return clips
+    return filter_selects_clips(clips, selects_only=selects_only)
 
 
 def scan_sd_card(
@@ -809,13 +905,15 @@ def scan_sd_card(
     default_fps: float | str = 23.976,
     camera_id: str = "A",
     clap_offset_frames: int = 0,
+    selects_only: bool = False,
 ) -> tuple[list[ClipMetadata], list[str]]:
-    """Read-only scan of camera SD root for `/PRIVATE/CINEMALAB/*_SLATE.JSON` and `/PRIVATE/M4ROOT/CLIP/*M01.XML`."""
+    """Read-only scan of camera SD root for `/PRIVATE/CINEMALAB/*_SLATE.JSON`, `CLIP_FLAGS.CSV`, and `/PRIVATE/M4ROOT/CLIP/*M01.XML`."""
     root = validate_sd_root(sd_root)
     warnings: list[str] = []
     slates: list[dict[str, Any]] = []
     xmls: list[dict[str, Any]] = []
     mp4_rtmd: dict[str, bool] = {}
+    clip_flags: dict[str, dict[str, str]] = {}
 
     def _find_subdir(parts: tuple[str, ...]) -> Path | None:
         cur = root
@@ -839,7 +937,7 @@ def scan_sd_card(
             cur = found
         return cur
 
-    # 1. Scan /PRIVATE/CINEMALAB/*_SLATE.JSON
+    # 1. Scan /PRIVATE/CINEMALAB/*_SLATE.JSON and CLIP_FLAGS.CSV
     slate_dir = _find_subdir(("PRIVATE", "CINEMALAB"))
     scanned_count = 0
     if slate_dir is not None:
@@ -847,7 +945,16 @@ def scan_sd_card(
             if scanned_count >= MAX_SCAN_FILES:
                 warnings.append(f"Reached max scan file cap ({MAX_SCAN_FILES}).")
                 break
-            if not entry.name.upper().endswith("_SLATE.JSON"):
+            upper_name = entry.name.upper()
+            if upper_name == "CLIP_FLAGS.CSV":
+                scanned_count += 1
+                try:
+                    safe_p = _assert_inside_root(entry, root)
+                    clip_flags.update(parse_clip_flags_csv_text(safe_p.read_text(encoding="utf-8", errors="replace"), filename=safe_p.name))
+                except Exception as exc:
+                    warnings.append(f"Skipped clip flags '{entry.name}': {exc}")
+                continue
+            if not upper_name.endswith("_SLATE.JSON"):
                 continue
             scanned_count += 1
             try:
@@ -885,6 +992,8 @@ def scan_sd_card(
         slates,
         xmls,
         mp4_rtmd_by_stem=mp4_rtmd,
+        clip_flags_by_stem=clip_flags,
+        selects_only=selects_only,
         anamorphic_par=anamorphic_par,
         default_fps=default_fps,
         camera_id=camera_id,
@@ -900,10 +1009,12 @@ def scan_uploaded_files(
     default_fps: float | str = 23.976,
     camera_id: str = "A",
     clap_offset_frames: int = 0,
+    selects_only: bool = False,
 ) -> tuple[list[ClipMetadata], list[str]]:
-    """Parse in-memory uploaded *_SLATE.JSON and *M01.XML files (used by Studio Hub browser dropzone)."""
+    """Parse in-memory uploaded *_SLATE.JSON, *M01.XML, and CLIP_FLAGS.CSV files (Studio Hub dropzone)."""
     slates: list[dict[str, Any]] = []
     xmls: list[dict[str, Any]] = []
+    clip_flags: dict[str, dict[str, str]] = {}
     warnings: list[str] = []
     for idx, item in enumerate(files):
         name = Path(str(item.get("name") or f"file_{idx}")).name
@@ -917,13 +1028,17 @@ def scan_uploaded_files(
                 slates.append(parse_slate_json_text(content, filename=name))
             elif upper.endswith(".XML"):
                 xmls.append(parse_sony_m01_xml_text(content, filename=name))
+            elif upper.endswith(".CSV"):
+                clip_flags.update(parse_clip_flags_csv_text(content, filename=name))
             else:
-                warnings.append(f"Ignored unsupported file type '{name}' (expected *_SLATE.JSON or *M01.XML).")
+                warnings.append(f"Ignored unsupported file type '{name}' (expected *_SLATE.JSON, *M01.XML, or CLIP_FLAGS.CSV).")
         except Exception as exc:
             warnings.append(f"Skipped '{name}': {exc}")
     clips = merge_clip_records(
         slates,
         xmls,
+        clip_flags_by_stem=clip_flags,
+        selects_only=selects_only,
         anamorphic_par=anamorphic_par,
         default_fps=default_fps,
         camera_id=camera_id,
@@ -961,6 +1076,7 @@ RESOLVE_CSV_COLUMNS: tuple[str, ...] = (
     "Film Roll / MLUT",
     "Color Space",
     "Gyroflow Status",
+    "Rating",
     "Comments",
 )
 
@@ -973,12 +1089,13 @@ def _csv_safe_cell(val: Any) -> str:
     return s
 
 
-def export_resolve_csv(clips: Sequence[ClipMetadata]) -> str:
+def export_resolve_csv(clips: Sequence[ClipMetadata], *, selects_only: bool = False) -> str:
     """Export RFC 4180 DaVinci Resolve Clip Metadata CSV (formula-injection hardened)."""
+    active = filter_selects_clips(clips, selects_only=selects_only)
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_MINIMAL)
     writer.writerow(RESOLVE_CSV_COLUMNS)
-    for c in clips:
+    for c in active:
         raw_row = [
             c.file_name,
             c.clip_stem,
@@ -1005,6 +1122,7 @@ def export_resolve_csv(clips: Sequence[ClipMetadata]) -> str:
             c.film_roll_mlut,
             c.color_space,
             c.gyroflow_status,
+            c.rating,
             c.comments,
         ]
         writer.writerow([_csv_safe_cell(cell) for cell in raw_row])
@@ -1035,13 +1153,20 @@ ALE_COLUMNS: tuple[str, ...] = (
     "Sensor_Temp_C",
     "Film_Roll_MLUT",
     "Gyroflow_Status",
+    "Rating",
     "Comments",
 )
 
 
-def export_avid_ale(clips: Sequence[ClipMetadata], default_fps: float | str = 23.976) -> str:
+def export_avid_ale(
+    clips: Sequence[ClipMetadata],
+    default_fps: float | str = 23.976,
+    *,
+    selects_only: bool = False,
+) -> str:
     """Export Avid / DaVinci Resolve ALE (Avid Log Exchange) tab-delimited text."""
-    first = clips[0] if clips else None
+    active = filter_selects_clips(clips, selects_only=selects_only)
+    first = active[0] if active else None
     fps_label = first.fps_label if first else normalize_fps(default_fps)[3]
     tape = first.reel if first else "A001"
     vfmt = "2160" if (first and first.height >= 2160) else "1080"
@@ -1058,7 +1183,7 @@ def export_avid_ale(clips: Sequence[ClipMetadata], default_fps: float | str = 23
         "",
         "Data",
     ]
-    for c in clips:
+    for c in active:
         tracks = "V" + "".join(f"A{i}" for i in range(1, max(1, min(8, c.audio_channels)) + 1))
         row = [
             c.file_name,
@@ -1084,6 +1209,7 @@ def export_avid_ale(clips: Sequence[ClipMetadata], default_fps: float | str = 23
             f"{c.sensor_temp_c}" if c.sensor_temp_c is not None else "",
             c.film_roll_mlut,
             c.gyroflow_status,
+            c.rating,
             c.comments,
         ]
         lines.append("\t".join(_sanitize_flat_text(v) for v in row))
@@ -1094,9 +1220,12 @@ def export_cmx3600_edl(
     clips: Sequence[ClipMetadata],
     title: str = "A7CII_CINEMA_POST_BRIDGE",
     record_start_tc: str = "01:00:00:00",
+    *,
+    selects_only: bool = False,
 ) -> str:
     """Export CMX 3600 EDL timeline assembly + Digital Slate clap sync offset markers."""
-    first = clips[0] if clips else None
+    active = filter_selects_clips(clips, selects_only=selects_only)
+    first = active[0] if active else None
     tl_fps = first.fps if first else 23.976
     tl_df = first.drop_frame if first else False
     safe_title = re.sub(r"[^A-Za-z0-9_ -]+", "_", title)[:64].strip() or "A7CII_POST_BRIDGE"
@@ -1114,7 +1243,7 @@ def export_cmx3600_edl(
     )
     rec_cursor = tc_to_frames(eff_rec_start, fps=tl_fps, drop_frame=tl_df)
 
-    for idx, c in enumerate(clips, start=1):
+    for idx, c in enumerate(active, start=1):
         event_num = f"{idx:03d}"
         reel8 = _sanitize_stem(c.reel, fallback="A001")[:8].ljust(8)
         src_in = c.start_tc
@@ -1139,6 +1268,8 @@ def export_cmx3600_edl(
             meta_bits.append(f"PAR {c.anamorphic_par:.2f}x")
         if c.film_roll_mlut:
             meta_bits.append(f"LOOK {c.film_roll_mlut}")
+        if c.rating:
+            meta_bits.append(f"RATING {c.rating}")
         lines.append(f"* COMMENT: {' | '.join(meta_bits)}")
 
         # Digital Slate clap sync marker with exact source & record TC offset!
@@ -1191,6 +1322,8 @@ def _fcpxml_rational_time(frames: int, fd_num: int, fd_den: int) -> str:
 def export_fcpxml(
     clips: Sequence[ClipMetadata],
     project_name: str = "Project_a7CII_Reel",
+    *,
+    selects_only: bool = False,
 ) -> str:
     """Export valid Final Cut Pro XML v1.10 (`<fcpxml version="1.10">`) timeline.
 
@@ -1204,7 +1337,8 @@ def export_fcpxml(
     root = ET.Element("fcpxml", {"version": "1.10"})
     resources = ET.SubElement(root, "resources")
 
-    first = clips[0] if clips else None
+    active = filter_selects_clips(clips, selects_only=selects_only)
+    first = active[0] if active else None
     seq_fps = first.fps if first else 23.976
     seq_fd_num, seq_fd_den = _fcpxml_frame_duration(seq_fps)
     seq_tc_format = "DF" if (first and first.drop_frame) else "NDF"
@@ -1247,7 +1381,7 @@ def export_fcpxml(
         seq_fmt_id = _ensure_format(3840, 2560, "23.976", 1.0)
 
     asset_entries: list[tuple[ClipMetadata, str, str, int, int, int, int]] = []
-    for c in clips:
+    for c in active:
         fmt_id = _ensure_format(c.width, c.height, c.fps_label, c.anamorphic_par)
         aid = f"r{res_counter}"
         res_counter += 1
@@ -1287,7 +1421,7 @@ def export_fcpxml(
         )
         asset_entries.append((c, aid, fmt_id, start_frames, dur_frames, fd_n, fd_d))
 
-    total_seq_frames = sum(max(1, int(c.duration_frames)) for c in clips)
+    total_seq_frames = sum(max(1, int(c.duration_frames)) for c in active)
     total_dur_str = _fcpxml_rational_time(total_seq_frames, seq_fd_num, seq_fd_den)
 
     lib_el = ET.SubElement(root, "library")
@@ -1350,6 +1484,8 @@ def export_fcpxml(
             note_parts.append(f"ISO {c.iso}")
         if c.wb_k > 0:
             note_parts.append(f"{c.wb_k}K")
+        if c.rating:
+            note_parts.append(f"Rating: {c.rating}")
         if c.beep_sync:
             note_parts.append(f"1kHz Beep Sync (+{clap_off}f)")
         if c.comments:
@@ -1377,6 +1513,7 @@ def export_fcpxml(
             ("com.projecta7cii.anamorphicPAR", f"{c.anamorphic_par:.2f}"),
             ("com.projecta7cii.lens", _sanitize_flat_text(lens_txt)),
             ("com.projecta7cii.lut", _sanitize_flat_text(lut_txt)),
+            ("com.projecta7cii.rating", _sanitize_flat_text(c.rating)),
         ]
         for mk, mv in md_pairs:
             ET.SubElement(meta_el, "md", {"key": mk, "value": mv})
@@ -1387,14 +1524,18 @@ def export_fcpxml(
     return ET.tostring(root, encoding="unicode", xml_declaration=True) + "\n"
 
 
-def build_gyroflow_report(clips: Sequence[ClipMetadata]) -> dict[str, Any]:
+def build_gyroflow_report(clips: Sequence[ClipMetadata], *, selects_only: bool = False) -> dict[str, Any]:
     """Build structured Gyroflow Open Gate & Anamorphic Readiness Report."""
+    active = filter_selects_clips(clips, selects_only=selects_only)
     counts = {"READY": 0, "CHECK_MP4_RTMD": 0, "MISSING_GYRO": 0}
+    rating_counts = {"KEEP": 0, "OK": 0, "NG": 0, "UNRATED": 0}
     open_gate_count = 0
     anamorphic_count = 0
     clip_rows = []
 
-    for c in clips:
+    for c in active:
+        rk = normalize_clip_rating(c.rating) or "UNRATED"
+        rating_counts[rk] = rating_counts.get(rk, 0) + 1
         counts[c.gyroflow_status] = counts.get(c.gyroflow_status, 0) + 1
         if c.open_gate:
             open_gate_count += 1
@@ -1417,6 +1558,7 @@ def build_gyroflow_report(clips: Sequence[ClipMetadata]) -> dict[str, Any]:
             "recommended_crop_factor": c.gyroflow_crop_factor,
             "lens_model": c.lens_model,
             "focal_mm": c.focal_mm,
+            "rating": c.rating,
             "notes": c.gyroflow_notes,
         })
 
@@ -1424,12 +1566,14 @@ def build_gyroflow_report(clips: Sequence[ClipMetadata]) -> dict[str, Any]:
         "schema": "a7cii.gyroflow_readiness.v1",
         "version": BRIDGE_VERSION,
         "summary": {
-            "total_clips": len(clips),
+            "total_clips": len(active),
             "ready": counts["READY"],
             "check_mp4_rtmd": counts["CHECK_MP4_RTMD"],
             "missing_gyro": counts["MISSING_GYRO"],
             "open_gate_clips": open_gate_count,
             "anamorphic_clips": anamorphic_count,
+            "selects_only": bool(selects_only),
+            "rating_counts": rating_counts,
         },
         "clips": clip_rows,
     }
@@ -1473,6 +1617,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fps", default="23.976", help="Fallback nominal FPS if XML omits captureFps")
     ap.add_argument("--camera-id", default="A", help="Camera letter prefix (A..Z)")
     ap.add_argument("--clap-offset", type=int, default=0, help="Default Digital Slate clap offset in frames")
+    ap.add_argument("--selects-only", action="store_true", help="Keep only KEEP and OK flagged clips (skip NG/unflagged)")
     args = ap.parse_args(argv)
 
     clips, warnings = scan_sd_card(
@@ -1481,6 +1626,7 @@ def main(argv: list[str] | None = None) -> int:
         default_fps=args.fps,
         camera_id=args.camera_id,
         clap_offset_frames=args.clap_offset,
+        selects_only=args.selects_only,
     )
     args.out_dir.mkdir(parents=True, exist_ok=True)
     stem = _sanitize_stem(args.title, fallback="A7CII_SHOOT")

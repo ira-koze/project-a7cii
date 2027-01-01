@@ -94,6 +94,32 @@ static __attribute__((unused)) rv_u32 rawv_unpack12_line_scalar(const rv_u8 *src
     return x;
 }
 
+static __attribute__((unused)) rv_u32 rawv_pack12_line_neon(const rv_u16 *src, rv_u8 *dst, rv_u32 width) {
+#if RAWV_HAS_NEON
+    rv_u32 x = 0u, out_pos = 0u;
+    uint16x8_t mask0fff = vdupq_n_u16(0x0FFFu);
+    uint16x8_t mask000f = vdupq_n_u16(0x000Fu);
+    while (x + 16u <= width) {
+        uint16x8x2_t pair = vld2q_u16(src + x);
+        uint16x8_t p0 = vandq_u16(pair.val[0], mask0fff);
+        uint16x8_t p1 = vandq_u16(pair.val[1], mask0fff);
+        uint8x8x3_t tri;
+        tri.val[0] = vmovn_u16(p0);
+        tri.val[1] = vmovn_u16(vorrq_u16(vshrq_n_u16(p0, 8), vshlq_n_u16(vandq_u16(p1, mask000f), 4)));
+        tri.val[2] = vmovn_u16(vshrq_n_u16(p1, 4));
+        vst3_u8(dst + out_pos, tri);
+        x += 16u;
+        out_pos += 24u;
+    }
+    if (x < width) {
+        out_pos += rawv_pack12_line_scalar(src + x, dst + out_pos, width - x);
+    }
+    return out_pos;
+#else
+    return rawv_pack12_line_scalar(src, dst, width);
+#endif
+}
+
 static rv_u32 rawv_unpack12_line_neon(const rv_u8 *src, rv_u16 *dst, rv_u32 width) {
 #if RAWV_HAS_NEON
     rv_u32 x = 0u, in_pos = 0u;

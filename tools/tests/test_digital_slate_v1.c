@@ -79,6 +79,9 @@ static char g_last_toast[64];
 static char g_out_dir[256] = ".";
 static char g_render_dir[256] = "";
 static u32  g_worker_runs = 0u;
+static u64  g_mock_utc_epoch = 1798765432ULL;
+static u32  g_mock_sysmode = 3u;
+static char g_mock_sd_clip_override[SLATE_CLIP_NAME_MAX] = "";
 static u32  g_bench_total_bytes = 1024u * 1024u; /* 1 MiB in host/QEMU test (4 x 256 KiB sequential chunks) */
 
 u32 slate_host_is_menu_open(void)    { return g_mock_menu_open; }
@@ -201,6 +204,67 @@ int slate_host_run_sd_bench(volatile struct slate_data *d) {
     return 1;
 }
 
+int slate_host_write_clip_flag(volatile struct slate_data *d, u32 rating, const struct slate_snapshot *snap) {
+    char csv_path[SLATE_PATH_MAX];
+    char tmp_path[SLATE_PATH_MAX];
+    char row_buf[SLATE_CSV_ROW_MAX];
+    char clip_name[SLATE_CLIP_NAME_MAX];
+    (void)sl_format_flag_csv_path(csv_path, g_out_dir);
+    (void)sl_format_flag_tmp_path(tmp_path, g_out_dir);
+
+    u32 fseq = d->flag_seq + 1u;
+    d->flag_seq = fseq;
+    u32 fb_num = (snap && snap->take >= 1u) ? snap->take : fseq;
+    if (g_mock_sd_clip_override[0] != '\0') {
+        sl_sanitize_clip_filename(g_mock_sd_clip_override, fb_num, clip_name);
+    } else if (g_mock_clip[0] != '\0') {
+        sl_sanitize_clip_filename(g_mock_clip, fb_num, clip_name);
+    } else {
+        sl_sanitize_clip_filename(NULL, fb_num, clip_name);
+    }
+
+    char existing[16384];
+    char out_csv[16384];
+    u32 ex_len = 0u;
+    FILE *rfp = fopen(csv_path, "rb");
+    if (rfp) {
+        ex_len = (u32)fread(existing, 1, sizeof(existing) - 1u, rfp);
+        fclose(rfp);
+    }
+    existing[ex_len] = '\0';
+
+    u32 row_len = sl_format_flag_csv_row(row_buf, clip_name, rating, snap, g_mock_utc_epoch);
+    u32 out_len = sl_build_updated_flag_csv(out_csv, (u32)sizeof(out_csv), existing, ex_len, row_buf, row_len);
+    if (out_len == 0u) return 0;
+
+    FILE *wfp = fopen(tmp_path, "wb");
+    if (!wfp) return 0;
+    size_t nw = fwrite(out_csv, 1, out_len, wfp);
+    fflush(wfp);
+    fclose(wfp);
+    if (nw != out_len) {
+        (void)remove(tmp_path);
+        return 0;
+    }
+    (void)remove(csv_path);
+    if (rename(tmp_path, csv_path) != 0) {
+        (void)remove(tmp_path);
+        return 0;
+    }
+
+    for (u32 i = 0u; i < SLATE_CLIP_NAME_MAX; i++) d->flag_last_clip[i] = clip_name[i];
+    for (u32 i = 0u; i < SLATE_PATH_MAX; i++) d->flag_csv_path[i] = csv_path[i];
+    for (u32 i = 0u; i < SLATE_CSV_ROW_MAX; i++) d->flag_last_row[i] = row_buf[i];
+    d->flag_last_rating = rating;
+    d->last_io_errno = 0u;
+
+    char tbuf[48];
+    u32 accent = UX_ACCENT_TEAL;
+    (void)sl_format_flag_toast(tbuf, clip_name, rating, &accent);
+    slate_emit_toast(tbuf, accent, SLATE_TOAST_STD_MS);
+    return 1;
+}
+
 int slate_host_spawn_worker(void) {
     g_worker_runs++;
     slate_io_worker_main(NULL);
@@ -236,6 +300,9 @@ static void reset_env(void) {
     g_last_toast_acc = 0u;
     g_last_toast[0] = '\0';
     g_worker_runs = 0u;
+    g_mock_utc_epoch = 1798765432ULL;
+    g_mock_sysmode = 3u;
+    g_mock_sd_clip_override[0] = '\0';
 }
 
 static void test_tc_and_sanitization(void) {
@@ -711,6 +778,227 @@ static void test_wave40_fsys_mmcaa_and_zero_nand(void) {
     CHECK(slate_probe_sd_drive_slots(NULL, w40_mock_gmd, slots) == 0);
 }
 
+
+/* Mock Ver. 2.01 Fsys_FindFirst / Fsys_FindNext harness for Wave 54 Clip Resolver */
+struct mock_fsys_ent { const char *name; u8 is_dir; };
+static const struct mock_fsys_ent *g_mock_ff_list = NULL;
+static u32 g_mock_ff_cnt = 0u;
+static u32 g_mock_ff_idx = 0u;
+static int g_mock_ff_scenario = 0;
+
+static const struct mock_fsys_ent k_mock_clip_mp4s[] = {
+    { "C0040.MP4", 0u },
+    { "C0040M01.XML", 0u },
+    { "C0042.MP4", 0u },
+    { "C0041.MP4", 0u },
+    { ".hidden.MP4", 0u },
+};
+static const struct mock_fsys_ent k_mock_dcim_dirs[] = {
+    { "100MSDCF", 1u },
+    { "101MSDCF", 1u },
+    { "..", 1u },
+};
+static const struct mock_fsys_ent k_mock_dcim_jpgs[] = {
+    { "DSC00110.JPG", 0u },
+    { "DSC00125.JPG", 0u },
+    { "DSC00125.ARW", 0u },
+    { "DSC00119.JPEG", 0u },
+};
+
+static int mock_fsys_findfirst(const char *pat, fsys_u8 attr, void *fctx) {
+    (void)attr;
+    memset(fctx, 0, 0xC28u);
+    g_mock_ff_list = NULL;
+    g_mock_ff_cnt = 0u;
+    g_mock_ff_idx = 0u;
+    if (g_mock_ff_scenario == 1) {
+        if (strstr(pat, "M4ROOT/CLIP") != NULL) {
+            g_mock_ff_list = k_mock_clip_mp4s;
+            g_mock_ff_cnt = (u32)(sizeof(k_mock_clip_mp4s) / sizeof(k_mock_clip_mp4s[0]));
+        } else if (strcmp(pat, "C:/DCIM/*") == 0) {
+            g_mock_ff_list = k_mock_dcim_dirs;
+            g_mock_ff_cnt = (u32)(sizeof(k_mock_dcim_dirs) / sizeof(k_mock_dcim_dirs[0]));
+        } else if (strcmp(pat, "C:/DCIM/101MSDCF/*") == 0) {
+            g_mock_ff_list = k_mock_dcim_jpgs;
+            g_mock_ff_cnt = (u32)(sizeof(k_mock_dcim_jpgs) / sizeof(k_mock_dcim_jpgs[0]));
+        }
+    } else if (g_mock_ff_scenario == 2) {
+        if (strcmp(pat, "C:/DCIM/*") == 0) {
+            g_mock_ff_list = k_mock_dcim_dirs;
+            g_mock_ff_cnt = (u32)(sizeof(k_mock_dcim_dirs) / sizeof(k_mock_dcim_dirs[0]));
+        } else if (strcmp(pat, "C:/DCIM/101MSDCF/*") == 0) {
+            g_mock_ff_list = k_mock_dcim_jpgs;
+            g_mock_ff_cnt = (u32)(sizeof(k_mock_dcim_jpgs) / sizeof(k_mock_dcim_jpgs[0]));
+        }
+    }
+    if (!g_mock_ff_list || g_mock_ff_cnt == 0u) return -1;
+    u8 *p = (u8 *)fctx;
+    *(const char **)(void *)(p + 0x00u) = g_mock_ff_list[0].name;
+    p[0x26u] = g_mock_ff_list[0].is_dir ? 0x10u : 0x20u;
+    g_mock_ff_idx = 1u;
+    return 0;
+}
+
+static int mock_fsys_findnext(void *fctx) {
+    if (!g_mock_ff_list || g_mock_ff_idx >= g_mock_ff_cnt) return -1;
+    u8 *p = (u8 *)fctx;
+    *(const char **)(void *)(p + 0x00u) = g_mock_ff_list[g_mock_ff_idx].name;
+    p[0x26u] = g_mock_ff_list[g_mock_ff_idx].is_dir ? 0x10u : 0x20u;
+    g_mock_ff_idx++;
+    return 0;
+}
+
+static void test_wave54_clip_flagging(void) {
+    /* 1. Pure integer helpers: cycle, rating strings, accents, media classifier, sanitizer, CSV format */
+    CHECK(sl_flag_next_cycle(SLATE_FLAG_NONE) == SLATE_FLAG_KEEP);
+    CHECK(sl_flag_next_cycle(SLATE_FLAG_KEEP) == SLATE_FLAG_OK);
+    CHECK(sl_flag_next_cycle(SLATE_FLAG_OK)   == SLATE_FLAG_NG);
+    CHECK(sl_flag_next_cycle(SLATE_FLAG_NG)   == SLATE_FLAG_KEEP);
+    CHECK(strcmp(sl_flag_rating_str(SLATE_FLAG_KEEP), "KEEP") == 0);
+    CHECK(strcmp(sl_flag_rating_str(SLATE_FLAG_OK),   "OK")   == 0);
+    CHECK(strcmp(sl_flag_rating_str(SLATE_FLAG_NG),   "NG")   == 0);
+    CHECK(sl_flag_toast_accent(SLATE_FLAG_KEEP) == UX_ACCENT_TEAL);
+    CHECK(sl_flag_toast_accent(SLATE_FLAG_OK)   == UX_ACCENT_CYAN);
+    CHECK(sl_flag_toast_accent(SLATE_FLAG_NG)   == UX_ACCENT_WARN);
+
+    CHECK(sl_classify_media_ext("C0042.MP4") == 2u);
+    CHECK(sl_classify_media_ext("c0042.mp4") == 2u);
+    CHECK(sl_classify_media_ext("DSC00125.JPG") == 1u);
+    CHECK(sl_classify_media_ext("DSC00125.jpeg") == 1u);
+    CHECK(sl_classify_media_ext("C0042M01.XML") == 0u);
+    CHECK(sl_classify_media_ext("DATABASE.BIN") == 0u);
+    CHECK(sl_classify_media_ext("../C0042.MP4") == 0u);
+    CHECK(sl_classify_media_ext(".hidden.MP4") == 0u);
+
+    char fn[SLATE_CLIP_NAME_MAX];
+    sl_sanitize_clip_filename("/mnt/sd/PRIVATE/M4ROOT/CLIP/C0042.MP4", 7u, fn);
+    CHECK(strcmp(fn, "C0042.MP4") == 0);
+    sl_sanitize_clip_filename("..//", 7u, fn);
+    CHECK(strcmp(fn, "TAKE_0007") == 0);
+    sl_sanitize_clip_filename(NULL, 42u, fn);
+    CHECK(strcmp(fn, "TAKE_0042") == 0);
+
+    char scode[16];
+    scode[0] = '\0';
+    sl_format_scene_code(scode, 0u, sizeof(scode), 1u, 1u);
+    CHECK(strcmp(scode, "1A") == 0);
+    scode[0] = '\0';
+    sl_format_scene_code(scode, 0u, sizeof(scode), 2u, 12u);
+    CHECK(strcmp(scode, "12B") == 0);
+
+    /* CSV row format matches exact Wave 54 contract: clip_name,rating,smpte_tc,scene,take,utc_epoch */
+    struct slate_snapshot s;
+    memset(&s, 0, sizeof(s));
+    s.roll = 1u; s.scene = 1u; s.take = 3u;
+    s.tc_hh = 1u; s.tc_mm = 4u; s.tc_ss = 12u; s.tc_ff = 8u;
+    char row[SLATE_CSV_ROW_MAX];
+    u32 rlen = sl_format_flag_csv_row(row, "C0042.MP4", SLATE_FLAG_KEEP, &s, 1798765432ULL);
+    CHECK(rlen > 0u && strcmp(row, "C0042.MP4,KEEP,01:04:12:08,1A,3,1798765432\n") == 0);
+
+    /* Toast formatting preserves exact suffix even on long filenames */
+    char tbuf[48];
+    u32 acc = 99u;
+    sl_format_flag_toast(tbuf, "C0042.MP4", SLATE_FLAG_KEEP, &acc);
+    CHECK(strcmp(tbuf, "CLIP FLAG \xC2\xB7 C0042.MP4 -> KEEP") == 0 && acc == UX_ACCENT_TEAL);
+    sl_format_flag_toast(tbuf, "C0042.MP4", SLATE_FLAG_OK, &acc);
+    CHECK(strcmp(tbuf, "CLIP FLAG \xC2\xB7 C0042.MP4 -> OK") == 0 && acc == UX_ACCENT_CYAN);
+    sl_format_flag_toast(tbuf, "C0042.MP4", SLATE_FLAG_NG, &acc);
+    CHECK(strcmp(tbuf, "CLIP FLAG \xC2\xB7 C0042.MP4 -> NG") == 0 && acc == UX_ACCENT_WARN);
+    sl_format_flag_toast(tbuf, "VERY_LONG_PRODUCTION_CLIP_NAME_000123.MP4", SLATE_FLAG_KEEP, &acc);
+    CHECK(strlen(tbuf) <= 47u && strstr(tbuf, " -> KEEP") != NULL);
+
+    /* Bounded CSV ring-trimming keeps header intact when buffer is small */
+    char small_csv[140];
+    u32 clen = sl_build_updated_flag_csv(small_csv, sizeof(small_csv), "", 0u, row, rlen);
+    CHECK(clen == SLATE_CSV_HEADER_LEN + rlen);
+    CHECK(strncmp(small_csv, SLATE_CSV_HEADER, SLATE_CSV_HEADER_LEN) == 0);
+    char row2[SLATE_CSV_ROW_MAX];
+    u32 r2len = sl_format_flag_csv_row(row2, "C0043.MP4", SLATE_FLAG_NG, &s, 1798765440ULL);
+    char small_csv2[140];
+    u32 c2len = sl_build_updated_flag_csv(small_csv2, sizeof(small_csv2), small_csv, clen, row2, r2len);
+    CHECK(c2len > SLATE_CSV_HEADER_LEN && strncmp(small_csv2, SLATE_CSV_HEADER, SLATE_CSV_HEADER_LEN) == 0);
+    CHECK(strstr(small_csv2, "C0043.MP4,NG,") != NULL);
+
+    /* 2. Mock libInfraFsys.so Fsys_FindFirst/FindNext latest clip resolution (MP4, JPG, empty -> TAKE_####) */
+    struct slate_flag_scratch *sc = (struct slate_flag_scratch *)calloc(1u, sizeof(struct slate_flag_scratch));
+    CHECK(sc != NULL);
+    g_mock_ff_scenario = 1;
+    CHECK(slate_scan_latest_clip_fsys('C', mock_fsys_findfirst, mock_fsys_findnext, sc, 3u, 0u, NULL, 1u, fn) == 1);
+    CHECK(strcmp(fn, "C0042.MP4") == 0);
+    CHECK(slate_scan_latest_clip_fsys('C', mock_fsys_findfirst, mock_fsys_findnext, sc, 2u, 0u, NULL, 1u, fn) == 1);
+    CHECK(strcmp(fn, "DSC00125.JPG") == 0);
+    g_mock_ff_scenario = 2;
+    CHECK(slate_scan_latest_clip_fsys('C', mock_fsys_findfirst, mock_fsys_findnext, sc, 3u, 0u, NULL, 1u, fn) == 1);
+    CHECK(strcmp(fn, "DSC00125.JPG") == 0);
+    g_mock_ff_scenario = 0;
+    CHECK(slate_scan_latest_clip_fsys('C', mock_fsys_findfirst, mock_fsys_findnext, sc, 3u, 0u, NULL, 9u, fn) == 0);
+    CHECK(strcmp(fn, "TAKE_0009") == 0);
+    free(sc);
+
+    /* 3. End-to-End Menu Row 6 (Standby/Playback) + NATV [UP]/[DN]/[TRASH] writing real CLIP_FLAGS.CSV */
+    reset_env();
+    char clean_csv_path[SLATE_PATH_MAX];
+    sl_format_flag_csv_path(clean_csv_path, g_out_dir);
+    (void)remove(clean_csv_path);
+    slate_avail();
+    g_mock_tc[0] = 1u; g_mock_tc[1] = 4u; g_mock_tc[2] = 12u; g_mock_tc[3] = 8u;
+    g_slate_host_data.roll = 1u; g_slate_host_data.scene = 1u; g_slate_host_data.take = 3u;
+    strcpy(g_mock_clip, "C0042.MP4");
+
+    /* Tap 1 (Row 6 in Playback/Menu): flags KEEP (Emerald) */
+    g_mock_sysmode = 4u;
+    slate_set(SLATE_ROW_FLAG_CLIP);
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_FLAG_CLIP]) == 1u);
+    CHECK(g_slate_host_data.flag_ok == 1u && g_slate_host_data.flag_last_rating == SLATE_FLAG_KEEP);
+    CHECK(strcmp(g_last_toast, "CLIP FLAG \xC2\xB7 C0042.MP4 -> KEEP") == 0 && g_last_toast_acc == UX_ACCENT_TEAL);
+    CHECK(strcmp(g_slate_host_data.flag_last_row, "C0042.MP4,KEEP,01:04:12:08,1A,3,1798765432\n") == 0);
+
+    /* Tap 2 (same clip): cycles KEEP -> OK (Cyan) */
+    g_mock_utc_epoch = 1798765435ULL;
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_FLAG_CLIP]) == 1u);
+    CHECK(g_slate_host_data.flag_ok == 2u && g_slate_host_data.flag_last_rating == SLATE_FLAG_OK);
+    CHECK(strcmp(g_last_toast, "CLIP FLAG \xC2\xB7 C0042.MP4 -> OK") == 0 && g_last_toast_acc == UX_ACCENT_CYAN);
+
+    /* Tap 3 (same clip): cycles OK -> NG (Warn) */
+    g_mock_utc_epoch = 1798765439ULL;
+    CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_FLAG_CLIP]) == 1u);
+    CHECK(g_slate_host_data.flag_ok == 3u && g_slate_host_data.flag_last_rating == SLATE_FLAG_NG);
+    CHECK(strcmp(g_last_toast, "CLIP FLAG \xC2\xB7 C0042.MP4 -> NG") == 0 && g_last_toast_acc == UX_ACCENT_WARN);
+
+    /* New clip C0043.MP4 via NATV [UP]: resets cleanly to KEEP (Emerald)! */
+    strcpy(g_mock_clip, "C0043.MP4");
+    g_slate_host_data.take = 4u;
+    g_mock_utc_epoch = 1798765500ULL;
+    CHECK(natv_push_action(&g_slate_natv_bus, NATV_SRC_SLATE, NATV_KEY_UP) > 0u);
+    CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+    CHECK(g_slate_host_data.flag_ok == 4u && g_slate_host_data.flag_last_rating == SLATE_FLAG_KEEP);
+    CHECK(strcmp(g_last_toast, "CLIP FLAG \xC2\xB7 C0043.MP4 -> KEEP") == 0 && g_last_toast_acc == UX_ACCENT_TEAL);
+
+    /* Direct NG via NATV [TRASH] on C0043.MP4 -> appends NG (Warn) */
+    g_mock_utc_epoch = 1798765510ULL;
+    CHECK(natv_push_action(&g_slate_natv_bus, NATV_SRC_SLATE, NATV_KEY_TRASH) > 0u);
+    CHECK(slate_render_offbitmap(NULL, 640u, 480u, 640u, 1u, 3u) == 0u);
+    CHECK(g_slate_host_data.flag_ok == 5u && g_slate_host_data.flag_last_rating == SLATE_FLAG_NG);
+    CHECK(strcmp(g_last_toast, "CLIP FLAG \xC2\xB7 C0043.MP4 -> NG") == 0 && g_last_toast_acc == UX_ACCENT_WARN);
+
+    /* Verify CLIP_FLAGS.CSV on disk has exact header + all 5 rows and 0 leftover .TMP */
+    FILE *cfp = fopen(clean_csv_path, "rb");
+    CHECK(cfp != NULL);
+    char csv_disk[4096];
+    size_t cnr = fread(csv_disk, 1, sizeof(csv_disk) - 1u, cfp);
+    fclose(cfp);
+    csv_disk[cnr] = '\0';
+    CHECK(strncmp(csv_disk, SLATE_CSV_HEADER, SLATE_CSV_HEADER_LEN) == 0);
+    CHECK(strstr(csv_disk, "C0042.MP4,KEEP,01:04:12:08,1A,3,1798765432\n") != NULL);
+    CHECK(strstr(csv_disk, "C0042.MP4,OK,01:04:12:08,1A,3,1798765435\n") != NULL);
+    CHECK(strstr(csv_disk, "C0042.MP4,NG,01:04:12:08,1A,3,1798765439\n") != NULL);
+    CHECK(strstr(csv_disk, "C0043.MP4,KEEP,01:04:12:08,1A,4,1798765500\n") != NULL);
+    CHECK(strstr(csv_disk, "C0043.MP4,NG,01:04:12:08,1A,4,1798765510\n") != NULL);
+    char tmp_chk[SLATE_PATH_MAX];
+    sl_format_flag_tmp_path(tmp_chk, g_out_dir);
+    CHECK(fopen(tmp_chk, "rb") == NULL);
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && argv[1][0] != '\0') {
         snprintf(g_out_dir, sizeof(g_out_dir), "%s", argv[1]);
@@ -726,6 +1014,7 @@ int main(int argc, char **argv) {
     test_roll_scene_take_and_rec_autolog();
     test_wave25_sd_bench();
     test_wave40_fsys_mmcaa_and_zero_nand();
+    test_wave54_clip_flagging();
     /* Wave 41: Native Interactive Clapper Card + Key Routing + Pill + Off/L38 Cleanup */
     {
         reset_env();
@@ -734,10 +1023,10 @@ int main(int argc, char **argv) {
         CHECK(slate_commit(SLATE_ALIASES[SLATE_ROW_AUTOLOG]) == 1u);
         CHECK(g_slate_natv_bus.card.seq > 0u && g_slate_natv_bus.card.src_id == NATV_SRC_SLATE);
         CHECK(g_slate_natv_bus.card.kind == NATV_KIND_CARD_CENTER && g_slate_natv_bus.card.accent == NATV_ACCENT_GOLD);
-        CHECK(g_slate_natv_bus.card.flags == (NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN));
+        CHECK(g_slate_natv_bus.card.flags == (NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_CAPTURE_UD | NATV_F_CAPTURE_TRASH | NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN));
         CHECK(strcmp(g_slate_natv_bus.card.line1, "ROLL R01 * SC 01 * TK 01") == 0);
         CHECK(strstr(g_slate_natv_bus.card.line2, "TC 01:12:34:08") != NULL && strstr(g_slate_natv_bus.card.line2, "AUTO-LOG ON") != NULL);
-        CHECK(strcmp(g_slate_natv_bus.card.hints, "[CTR] CLAP  [R] TK+1  [L] SC+1  [MENU] HIDE") == 0);
+        CHECK(strcmp(g_slate_natv_bus.card.hints, "[CTR]CLAP [U]FLAG [D]NG [R]TK+ [L]SC+") == 0);
         CHECK(g_slate_natv_bus.pills[0].seq > 0u && g_slate_natv_bus.pills[0].src_id == NATV_SRC_SLATE);
         CHECK((g_slate_natv_bus.pills[0].flags & NATV_PF_SHOW_REC) != 0u);
         CHECK(strcmp(g_slate_natv_bus.pills[0].text, "SLATE R01 S01 T01") == 0);

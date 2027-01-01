@@ -1886,7 +1886,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertIn((lv, des), specs, f"missing readback expectation for L{lv}:{des}")
 
         # Validate every entry strictly for structural clean-room schema, uniqueness & 64-hex SHA-256 digests
-        self.assertEqual(len(specs), 78, f"expected 78 designs (70 L36 + 8 L18), got {len(specs)}")
+        self.assertEqual(len(specs), 81, f"expected 81 designs (73 L36 + 8 L18), got {len(specs)}")
         base_36_keys = {"level", "design", "library", "guards", "sites", "labels", "pointers", "relptrs", "trees", "pointer_count", "tree_count"}
         opt_36_keys = {"libobj_hooks", "libobj_guards"}
         allowed_18_keys = {"level", "design", "library", "guards", "sites", "section_counts"}
@@ -2184,7 +2184,7 @@ class TestCameraIdentityGate(unittest.TestCase):
                 self.assertTrue(ok_syn18, f"72-design L18 self-consistency failed for {des}: {msg_syn18}")
                 verified_69 += 1
 
-        self.assertEqual(verified_69, 78)
+        self.assertEqual(verified_69, 81)
 
         # Real saved L36 midi_fiz_c2_v1 result cross-check (if present locally)
         real_midi = ct6_dir.parents[2] / "camera_private" / "CT6_20261226T182712Z_level36_run_midi_fiz_c2_v1" / "readcheck_result.txt"
@@ -3074,9 +3074,14 @@ class TestCameraIdentityGate(unittest.TestCase):
 
         ap = SUITE.build_arg_parser()
         # 1. All 4 new conflict guards MUST reject cleanly
+        # Wave 54 (0x00C2FD00): --anamorphic-ibis now coexists cleanly with --af-spot and --highfps-scope
+        SUITE.validate_cli_args(ap.parse_args(["--mode", "multi", "--lab-ff60p-2f", "--af-spot", "--no-wake-heal", "--anamorphic-ibis"]))
+        SUITE.validate_cli_args(ap.parse_args(["--mode", "menus-only", "--highfps-scope", "--anamorphic-ibis"]))
         for bad_argv in (
-            ["--mode", "multi", "--lab-ff60p-2f", "--af-spot", "--no-wake-heal", "--anamorphic-ibis"],
-            ["--mode", "menus-only", "--highfps-scope", "--anamorphic-ibis"],
+            ["--mode", "menus-only", "--lab-allfps", "--anamorphic-ibis"],
+            ["--mode", "menus-only", "--pal", "--lab-58k-50p", "--anamorphic-ibis"],
+            ["--mode", "menus-only", "--lab-og1080-hfr", "--anamorphic-ibis"],
+            ["--mode", "menus-only", "--lab-lowrs", "--anamorphic-ibis"],
             ["--mode", "menus-only", "--highfps-scope", "--lab-ff60p-2f"],
             ["--mode", "multi", "--no-ff60p", "--lab-ff60p-2f"],
             ["--mode", "multi", "--pal", "--no-ff60p", "--lab-pal50-ff"],

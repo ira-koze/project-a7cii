@@ -971,23 +971,31 @@ static void test_frameline_and_safe_zone(void) {
 
     CHKEQ(scrp_draw_frameline_offbitmap(g_h_fb4444, 640u, 480u, 640u, 1u, 1u, SCRP_MODE_20X, 35u, 1), 1u);
 
-    /* Full-bleed 3:2 dark matte extends to y=0..41 & y=432..479 UNDER Sony HUD while opaque HUD stays verbatim! */
+    /* Strict [42..431] HUD safe zone: ZERO modified pixels in y < 42 or y > 431 (Sony HUD untouched)! */
     CHKEQ(g_h_fb4444[10u * 640u + 10u], 0x123Fu);
     CHKEQ(g_h_fb4444[440u * 640u + 320u], 0x456Fu);
-    CHKEQ(g_h_fb4444[10u * 640u + 20u], 0x0007u);
-    CHKEQ(g_h_fb4444[450u * 640u + 20u], 0x0007u);
+    CHKEQ(g_h_fb4444[10u * 640u + 20u], 0x0000u);
+    CHKEQ(g_h_fb4444[41u * 640u + 320u], 0x0000u);
+    CHKEQ(g_h_fb4444[432u * 640u + 320u], 0x0000u);
+    CHKEQ(g_h_fb4444[450u * 640u + 20u], 0x0000u);
 
-    /* Opaque Sony HUD pixels preserved verbatim via Porter-Duff UNDER! */
+    /* Opaque Sony HUD pixels inside safe zone preserved verbatim via Porter-Duff UNDER! */
     CHKEQ(g_h_fb4444[50u * 640u + 10u], 0xF00Fu);
     CHKEQ(g_h_fb4444[120u * 640u + 160u], 0x0F0Fu);
-    /* Matte surround outside box is darkened (~0x0007), interior of box is 100% clear (0x0000)! */
-    CHKEQ(g_h_fb4444[50u * 640u + 11u], 0x0007u);
+    /* GFX100RF Surround View outer scrim inside [42..431] is semi-transparent 0x0007, interior is 100% transparent! */
+    CHKEQ(g_h_fb4444[42u * 640u + 320u], SCRP_SURROUND_RGBA4444);
+    CHKEQ(g_h_fb4444[431u * 640u + 320u], SCRP_SURROUND_RGBA4444);
+    CHKEQ(g_h_fb4444[50u * 640u + 11u], SCRP_SURROUND_RGBA4444);
+    CHKEQ(g_h_fb4444[240u * 640u + 50u], SCRP_SURROUND_RGBA4444);
+    CHKEQ(g_h_fb4444[240u * 640u + 590u], SCRP_SURROUND_RGBA4444);
     CHKEQ(g_h_fb4444[240u * 640u + 320u], 0x0000u);
+    CHKEQ(g_h_fb4444[150u * 640u + 200u], 0x0000u);
+    CHKEQ(g_h_fb4444[330u * 640u + 420u], 0x0000u);
     /* Precision frameline: gold L-bracket at corner (161, 120), white line at midpoint (320, 120)! */
     CHKEQ(g_h_fb4444[120u * 640u + 161u], 0xFA2Fu);
     CHKEQ(g_h_fb4444[120u * 640u + 320u], 0xFFFEu);
-    /* Verify ZERO bulky top-left pill box outside crop rect (pure matte 0x0007 above fr.ry0!) */
-    CHKEQ(g_h_fb4444[110u * 640u + 165u], 0x0007u);
+    /* Verify ZERO bulky top-left pill box outside crop rect (pure scrim 0x0007 above fr.ry0!) */
+    CHKEQ(g_h_fb4444[110u * 640u + 165u], SCRP_SURROUND_RGBA4444);
     /* Verify subtle focal tag ("70MM") is rendered neatly INSIDE top-right corner of crop box [445..475, 124..134]! */
     sc_u32 tag_lit = 0u;
     for (sc_u32 y = 124u; y <= 134u; y++) {
@@ -996,16 +1004,34 @@ static void test_frameline_and_safe_zone(void) {
         }
     }
     CHK(tag_lit >= 20u);
+    /* Verify idempotency: second draw over scrim MUST NOT darken alpha past 0x0007! */
+    CHKEQ(scrp_draw_frameline_offbitmap_ex(g_h_fb4444, 640u, 480u, 640u, 1u, 1u, SCRP_MODE_20X, 35u, 1, 1), 1u);
+    CHKEQ(g_h_fb4444[50u * 640u + 11u], SCRP_SURROUND_RGBA4444);
+    CHKEQ(g_h_fb4444[10u * 640u + 20u], 0x0000u);
 
-    /* 1024x768 EVF ABGR8888 (fmt=2) full-bleed matte UNDER opaque EVF HUD check */
+    /* Surround View OFF (surround_view=0): outer region stays 100% transparent, framelines stay crisp! */
+    memset(g_h_fb4444, 0, sizeof(g_h_fb4444));
+    CHKEQ(scrp_draw_frameline_offbitmap_ex(g_h_fb4444, 640u, 480u, 640u, 1u, 1u, SCRP_MODE_20X, 35u, 1, 0), 1u);
+    CHKEQ(g_h_fb4444[50u * 640u + 11u], 0x0000u);
+    CHKEQ(g_h_fb4444[240u * 640u + 50u], 0x0000u);
+    CHKEQ(g_h_fb4444[240u * 640u + 320u], 0x0000u);
+    CHKEQ(g_h_fb4444[120u * 640u + 161u], 0xFA2Fu);
+    CHKEQ(g_h_fb4444[120u * 640u + 320u], 0xFFFEu);
+
+    /* 1024x768 EVF ABGR8888 (fmt=2): strict safe-zone [68..689] + 0x78000000 outer scrim + 0x00000000 interior! */
     memset(g_h_fb8888, 0, sizeof(g_h_fb8888));
     g_h_fb8888[12u * 1024u + 12u]  = 0xFF112233u; /* Opaque EVF top HUD */
     g_h_fb8888[720u * 1024u + 50u] = 0xFF445566u; /* Opaque EVF bottom HUD */
-    CHKEQ(scrp_draw_frameline_offbitmap(g_h_fb8888, 1024u, 768u, 1024u, 2u, 2u, SCRP_MODE_14X, 50u, 1), 1u);
+    g_h_fb8888[80u * 1024u + 20u]  = 0xFFAA5511u; /* Opaque EVF HUD inside safe zone */
+    CHKEQ(scrp_draw_frameline_offbitmap_ex(g_h_fb8888, 1024u, 768u, 1024u, 2u, 2u, SCRP_MODE_14X, 50u, 1, 1), 1u);
     CHKEQ(g_h_fb8888[12u * 1024u + 12u], 0xFF112233u);
     CHKEQ(g_h_fb8888[720u * 1024u + 50u], 0xFF445566u);
-    CHKEQ(g_h_fb8888[12u * 1024u + 100u], 0x77000000u);
-    CHKEQ(g_h_fb8888[720u * 1024u + 100u], 0x77000000u);
+    CHKEQ(g_h_fb8888[12u * 1024u + 100u], 0x00000000u);  /* Outside safe zone top -> untouched! */
+    CHKEQ(g_h_fb8888[720u * 1024u + 100u], 0x00000000u); /* Outside safe zone bottom -> untouched! */
+    CHKEQ(g_h_fb8888[80u * 1024u + 20u], 0xFFAA5511u);   /* Opaque HUD preserved verbatim */
+    CHKEQ(g_h_fb8888[80u * 1024u + 100u], SCRP_SURROUND_ABGR8888);  /* Outer safe-zone dark scrim */
+    CHKEQ(g_h_fb8888[680u * 1024u + 100u], SCRP_SURROUND_ABGR8888); /* Outer safe-zone dark scrim */
+    CHKEQ(g_h_fb8888[384u * 1024u + 512u], 0x00000000u); /* Interior crop 100% transparent! */
 }
 
 /* =========================================================================
@@ -1075,9 +1101,19 @@ static void test_runtime_state_machine(void) {
     CHKEQ(g_host_scrp_data.open_fds, 0u);
     CHK(g_host_scrp_data.peak_open_fds <= SCRP_MAX_OPEN_FDS);
 
-    /* 6B. Physical C2/Delete 600 ms hold live cycle (zero overlap with menu_icons_ux 350 ms double-tap!) */
+    /* 6B. Physical C2/Delete gestures: quick double-tap -> Surround View ON/OFF; 600 ms hold -> 1.4x <-> 2.0x! */
     {
-        /* Quick double-tap (100 ms down -> 100 ms up -> 100 ms down -> up) MUST NOT trigger! */
+        /* Single quick tap + 500 ms idle MUST NOT trigger either action! */
+        CHKEQ(g_host_scrp_data.surround_off, 0u); /* Default-friendly: Surround View ON */
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        g_h_c2_held = 0u;
+        for (int k = 0; k < 10; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        CHKEQ(g_host_scrp_data.surround_off, 0u);
+        CHKEQ(g_host_scrp_data.surround_toggles, 0u);
+        CHKEQ(g_host_scrp_data.key_cycles, 0u);
+
+        /* Quick double-tap (100 ms down -> 100 ms up -> 100 ms down -> up) toggles Surround View OFF (NOT 1.4x/2.0x)! */
         g_h_c2_held = 1u;
         for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 100 ms */
         g_h_c2_held = 0u;
@@ -1088,8 +1124,40 @@ static void test_runtime_state_machine(void) {
         CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
         CHKEQ(g_host_scrp_data.mode, (sc_u32)SCRP_MODE_14X);
         CHKEQ(g_host_scrp_data.key_cycles, 0u);
+        CHKEQ(g_host_scrp_data.surround_off, 1u);
+        CHKEQ(g_host_scrp_data.surround_toggles, 1u);
+        CHKEQ(g_host_scrp_data.clear_ticks, 2u);
+        CHK(strcmp(g_h_last_toast, "STEP CROP \xC2\xB7 SURROUND VIEW OFF") == 0);
+        /* Verify OffBitmap redraw with Surround View OFF clears outer scrim! */
+        memset(g_h_fb4444, 0, sizeof(g_h_fb4444));
+        CHKEQ(step_crop_hook_is_dirty(), 1u);
+        step_crop_hook_preswap();
+        CHKEQ(g_h_fb4444[50u * 640u + 11u], 0x0000u);
+        CHKEQ(g_host_scrp_data.last_drawn_surround, 1u);
 
-        /* Continuous 600 ms hold in Stills LiveView -> cycles ONCE: 1.4x -> 2.0x! */
+        /* Wait past 350 ms cooldown and double-tap again -> Surround View ON! */
+        for (int k = 0; k < 8; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        g_h_c2_held = 0u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        g_h_c2_held = 1u;
+        for (int k = 0; k < 2; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        g_h_c2_held = 0u;
+        CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
+        CHKEQ(g_host_scrp_data.surround_off, 0u);
+        CHKEQ(g_host_scrp_data.surround_toggles, 2u);
+        CHK(strcmp(g_h_last_toast, "STEP CROP \xC2\xB7 SURROUND VIEW ON") == 0);
+        memset(g_h_fb4444, 0, sizeof(g_h_fb4444));
+        CHKEQ(step_crop_hook_is_dirty(), 1u);
+        step_crop_hook_preswap();
+        CHKEQ(g_h_fb4444[50u * 640u + 11u], SCRP_SURROUND_RGBA4444);
+        CHKEQ(g_h_fb4444[10u * 640u + 20u], 0x0000u);  /* Outside safe zone untouched! */
+        CHKEQ(g_h_fb4444[240u * 640u + 320u], 0x0000u); /* Interior crop 100% transparent! */
+        CHKEQ(g_host_scrp_data.last_drawn_surround, 0u);
+
+        /* Wait past cooldown, then continuous 600 ms hold in Stills LiveView -> cycles ONCE: 1.4x -> 2.0x! */
+        for (int k = 0; k < 8; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1);
         g_h_c2_held = 1u;
         for (int k = 0; k < 16; k++) CHKEQ(scrp_worker_step(&g_host_scrp_data), 1); /* 800 ms */
         CHKEQ(g_host_scrp_data.mode, (sc_u32)SCRP_MODE_20X);

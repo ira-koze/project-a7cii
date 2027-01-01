@@ -173,6 +173,7 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     (1, "build_hw_cinema_ctrl_v1.py", ["hw_cinema_ctrl_c2_v1"]),
     (1, "build_vertical_ntsc_v1.py", ["vertical_ntsc_c2_v1"]),
     (1, "build_sq240p_v1.py", ["sq240p_cp_c2_v1", "sq240p_file_c2_v1"]),
+    (1, "build_sq240p_menu_v1.py", ["sq240p_menu_c2_v1"]),
     (1, "build_proxy_autogate_v1.py", ["proxy_autogate_c2_v1"]),
     # Wave 32.3 — Smart Progressive Touch-Swipe Clean UI & Custom Electronic Shutter Sounds
     (1, "build_swipe_clean_ui_v1.py", ["swipe_clean_ui_c2_v1"]),
@@ -228,6 +229,9 @@ BUILDER_SPECS: list[tuple[int, str, list[str]]] = [
     # Wave 50 — Opt-In Video Pre-Record / Cache Rec 3s/5s/10s (cache_rec_c2_v1) & RX1R III / Leica Q3 Digital Teleconverter 1.0x/1.4x/2.0x (step_crop_c2_v1)
     (1, "build_cache_rec_v1.py", ["cache_rec_c2_v1"]),
     (1, "build_step_crop_v1.py", ["step_crop_c2_v1"]),
+    # Wave 54 — Opt-In Fujifilm X-Half 2-in-1 Diptych & Analog Film Roll (xhalf_diptych_c2_v1) + Ed25519 Capture Provenance Signing (provenance_sign_c2_v1)
+    (1, "build_xhalf_diptych_v1.py", ["xhalf_diptych_c2_v1"]),
+    (1, "build_provenance_sign_v1.py", ["provenance_sign_c2_v1"]),
     # Stage 2 — Consumers of Stage 0/1 headers
     (2, "build_big6_pro_v1.py", ["big6_pro_c2_v1"]),
     (2, "build_ogfile57_69_safe_v2.py", [

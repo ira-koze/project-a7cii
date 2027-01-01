@@ -2,13 +2,24 @@
 
 # Feature guide
 
-**[Search all 77 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
+**[Search all 79 features](https://ira-koze.github.io/project-a7cii/#capabilities)** or open a topic below. Select a feature to see its details. Each label describes the specific function tested. Related modes, lenses and frame rates can have different results.
 
 | Label | What the project checked |
 | --- | --- |
 | **Camera tested** | A physical a7C II running 2.01, in the documented configuration. |
 | **Software tested** | Code, firmware analysis or emulation. Camera performance still needs confirmation. |
 | **Experimental** | A research mode. Do not depend on it for a shoot. |
+
+## New in Wave 54 (Software tested)
+
+Two new opt-in modules (`--xhalf`, `--provenance`) plus viewfinder, workflow, Studio Hub, and RAM headroom upgrades, alongside five newly **Camera tested** Lab modes (`--lab-sq240p` true 239.76p slow-motion, `--lab-raw-video` continuous 12-bit & lossless LJ92 `.MLV` RAW video, `--lab-allfps`, `--lab-og30p-4k`, and `--lab-og1080-120p`) proven on physical ILCE-7CM2 Ver. 2.01 hardware (**52 Camera tested / 22 Software tested / 5 Experimental = 79 total**):
+
+- **[X-Half 2-in-1 Diptych & Analog Film Roll](https://ira-koze.github.io/project-a7cii/#feature-xhalf-diptych-analog-film-roll)** (`--xhalf`, Cinema Lab Pro Lab G03 #14) · Stitches consecutive stills into 1920×1280 side-by-side white/matte-black diptychs (`DCIM/105DIPT/`) or tracks 24/36-exposure film rolls (`ROLL_###.TXT`).
+- **[Ed25519 Capture Provenance Signing](https://ira-koze.github.io/project-a7cii/#feature-ed25519-capture-provenance)** (`--provenance`, Cinema Lab Pro Lab G03 #15) · Independent clean-room RFC 8032 Ed25519 sidecar signing (`<media>.prov.json`) with offline Python & Studio Hub tamper verification (zero paid Sony licenses touched).
+- **Surround View OVF Mask** (`step_crop_c2_v1`, `xpan_stills_c2_v1`) · 50% translucent outer framing scrim toggleable via `C2/Delete` alongside solid blackout.
+- **S-Log3 Highlight Clipping Blink & 18% Skin IRE Guard** (`scope_osd_c2_v1`) · Sub-mode toggle on EL Zone S-Log3 highlighting >=94% clip blink, 18% middle grey, and 52–61% skin tones.
+- **Instant Clip Flagging (`KEEP`/`OK`/`NG`) & Multi-Cam LAN Sync REC** (`digital_slate_c2_v1`, `tc_jamsync_c2_v1`, `cinema_post_bridge.py`, `tc_beacon_sender.py`) · Atomic `CLIP_FLAGS.CSV` selects-only export across DaVinci/Avid/EDL/FCPXML/Gyroflow, plus PIN-authenticated LAN UDP `:9042` Multi-Cam Sync REC.
+- **Studio Hub Magic LUT -> Live EVF & Core Reliability** · One-click photo-to-live-EVF LUT push in Studio Hub, Anamorphic IBIS relocated cleanly to coexist with `--af-spot` and `--highfps-scope`, lazy Session Snapshot worker, packed L37 tables adding 3.5–4.7 KB headroom across 4 large modules, and `50/50` native Ver. 2.01 70×60 Cinema Lab menu icons.
 
 ## New in v46.0 (Wave 53)
 
@@ -52,15 +63,15 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | --- | --- |
 | [Full-frame 4K 50p and 60p](https://ira-koze.github.io/project-a7cii/#feature-full-frame-4k-50p-60p) | Camera tested |
 | [Six Open Gate modes](https://ira-koze.github.io/project-a7cii/#feature-live-6-mode-open-gate-playback) | Camera tested |
-| [Open Gate across frame rates](https://ira-koze.github.io/project-a7cii/#feature-unified-allfps-open-gate) | Experimental |
-| [High-speed Open Gate](https://ira-koze.github.io/project-a7cii/#feature-silicon-lab-120p-hfr-pal50) | Experimental |
-| [4K Open Gate at 30p](https://ira-koze.github.io/project-a7cii/#feature-ff-4k-30p-og-and-12b-scope) | Experimental |
+| [Open Gate across frame rates](https://ira-koze.github.io/project-a7cii/#feature-unified-allfps-open-gate) | Camera tested |
+| [High-speed Open Gate](https://ira-koze.github.io/project-a7cii/#feature-silicon-lab-120p-hfr-pal50) | Camera tested |
+| [4K Open Gate at 30p](https://ira-koze.github.io/project-a7cii/#feature-ff-4k-30p-og-and-12b-scope) | Camera tested |
 | [6K widescreen at 30p](https://ira-koze.github.io/project-a7cii/#feature-6k-30p-12bit-cinemascope) | Experimental |
 | [5.8K widescreen at 50p](https://ira-koze.github.io/project-a7cii/#feature-oversampled-58k-4k50p-and-35k-hd) | Experimental |
-| [Slow motion up to 240p](https://ira-koze.github.io/project-a7cii/#feature-sq-240p-200p-vroi-slowmo) | Experimental |
+| [Slow motion up to 240p](https://ira-koze.github.io/project-a7cii/#feature-sq-240p-200p-vroi-slowmo) | Camera tested |
 | [10-bit 4K and USB webcam](https://ira-koze.github.io/project-a7cii/#feature-pro-4k-bitrates-hevc-webcam) | Camera tested |
 | [Automatic proxy control](https://ira-koze.github.io/project-a7cii/#feature-smart-proxy-autogate-and-resume-guard) | Camera tested |
-| [Internal RAW video](https://ira-koze.github.io/project-a7cii/#feature-continuous-24p-internal-raw-video-lab) | Experimental |
+| [Internal RAW video](https://ira-koze.github.io/project-a7cii/#feature-continuous-24p-internal-raw-video-lab) | Camera tested |
 | [HEVC texture controls](https://ira-koze.github.io/project-a7cii/#feature-imola2-cinema-mastering) | Software tested |
 | [Anamorphic stabilization](https://ira-koze.github.io/project-a7cii/#feature-true-anamorphic-ibis-scaling) | Software tested |
 | [Low rolling shutter & gyro skew control](https://ira-koze.github.io/project-a7cii/#feature-rolling-shutter-lab-lowrs-gyro) | Software tested |
@@ -123,7 +134,7 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 </details>
 
 <details>
-<summary><strong>Stills and RAW files</strong> (10)</summary>
+<summary><strong>Stills and RAW files</strong> (12)</summary>
 
 | Feature | Testing |
 | --- | --- |
@@ -134,9 +145,11 @@ These four have software tests. See the [test plan](FEATURE_TEST_PIPELINE.md) fo
 | [Macro and night photography](https://ira-koze.github.io/project-a7cii/#feature-astro-and-macro-lab) | Software tested |
 | [Time-lapse and long exposures](https://ira-koze.github.io/project-a7cii/#feature-motion-and-time-lab) | Camera tested |
 | [Automatic photo triggers](https://ira-koze.github.io/project-a7cii/#feature-field-auto-triggers) | Software tested |
-| [Apple Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Camera tested |
+| [Live Photos](https://ira-koze.github.io/project-a7cii/#feature-full-frame-apple-live-photo) | Camera tested |
 | [Electronic shutter in AUTO mode](https://ira-koze.github.io/project-a7cii/#feature-auto-mode-electronic-shutter) | Camera tested |
 | [Digital teleconverter (1.4× / 2.0× Step Crop)](https://ira-koze.github.io/project-a7cii/#feature-step-crop-digital-teleconverter) | Camera tested |
+| [X-Half 2-in-1 Diptych & Analog Film Roll](https://ira-koze.github.io/project-a7cii/#feature-xhalf-diptych-analog-film-roll) | Software tested |
+| [Ed25519 Capture Provenance Signing](https://ira-koze.github.io/project-a7cii/#feature-ed25519-capture-provenance) | Software tested |
 
 </details>
 

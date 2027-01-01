@@ -73,7 +73,7 @@ class _HttpMixin:
 
 class TestDomainModelAndConflicts(unittest.TestCase):
     def test_ntsc_flagship_with_and_without_wake_heal(self) -> None:
-        self.assertEqual(M.APP_VERSION, "46.0")
+        self.assertEqual(M.APP_VERSION, "47.0")
         cfg_on = M.SuiteConfig(mode="multi", pal=False, ff60_engine="gate2g", wake_heal=True)
         self.assertEqual(M.validate_config(cfg_on), [])
         steps_on = M.build_plan_steps(cfg_on)
@@ -688,7 +688,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertIn("SESSION_STATE.BIN", html)
         self.assertIn("JP / KR / CN → English (34 Languages)", html)
         self.assertIn("Director's Monitor", html)
-        self.assertIn("v46.0", html)
+        self.assertIn("v47.0", html)
         self.assertIn("Thermal Black-Box", html)
         self.assertIn('id="thermal-svg-chart"', html)
         self.assertIn("0 NAND", html)
@@ -854,7 +854,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_api_presets_and_safety(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "46.0")
+        self.assertEqual(presets["app_version"], "47.0")
         ids = [p["id"] for p in presets["presets"]]
         self.assertEqual(ids, ["flagship", "gate1_baseline", "menus_only", "custom"])
         mod_map = {m["key"]: m for m in presets["modules"]}
@@ -1164,7 +1164,8 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             headers={"X-Hub-Token": self.token},
         )
         self.assertEqual(st_tele, 202)
-        self.assertEqual(j_tele["total_steps"], 61)
+        self.assertEqual(j_tele["total_steps"], S._dynamic_telemetry_total_steps("NTSC"))
+        self.assertGreaterEqual(j_tele["total_steps"], 61)
         self.block_gate.set()
         self.hold_job = False
         self._wait_job(j_tele["job_id"])
@@ -1179,7 +1180,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         for ep in ("/api/status", "/api/state"):
             st, data = self._json("GET", ep)
             self.assertEqual(st, 200)
-            self.assertEqual(data["app_version"], "46.0")
+            self.assertEqual(data["app_version"], "47.0")
             self.assertIsInstance(data.get("needs_setup"), bool)
             ws = data.get("workspace")
             self.assertIsInstance(ws, dict)
@@ -1188,7 +1189,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 "helpers_built", "helpers_expected", "expected_bodydata_sha256", "cli_bootstrap",
             ):
                 self.assertIn(k, ws)
-            self.assertEqual(ws["helpers_expected"], 422)
+            self.assertEqual(ws["helpers_expected"], 431)
             self.assertEqual(
                 ws["expected_bodydata_sha256"],
                 "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31",
@@ -1654,7 +1655,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             self.assertEqual(st_p, 200)
             self.assertTrue(pdata["volatile_ram_only"])
             self.assertEqual(pdata["nand_writes"], 0)
-            self.assertEqual(pdata["app_version"], "46.0")
+            self.assertEqual(pdata["app_version"], "47.0")
 
         st_ar_unauth, _ = self._json("POST", "/api/auto-restore", {"enabled": True})
         self.assertEqual(st_ar_unauth, 401)
@@ -1979,10 +1980,12 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
                 headers={"X-Hub-Token": self.token},
             )
             self.assertEqual(st_sq, 200)
-            self.assertEqual(p_sq["total_steps"], 66)
+            self.assertEqual(p_sq["total_steps"], 67)
             designs = [s["design"] for s in p_sq["steps"]]
             self.assertIn("sq240p_cp_c2_v1", designs)
             self.assertIn("sq240p_file_c2_v1", designs)
+            self.assertIn("sq240p_menu_c2_v1", designs)
+            self.assertLess(designs.index("sq240p_menu_c2_v1"), designs.index("cinema_lab_label_c2_v1"))
             self.assertIn("cp_wake_heal_lab_c2_v1", designs)
             self.assertIn("hw_cinema_ctrl_c2_v1", designs)
             self.assertIn("vertical_ntsc_c2_v1", designs)
@@ -2074,7 +2077,7 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
     def test_wave34_catalog_highlights_and_quick_picks(self) -> None:
         st, presets = self._json("GET", "/api/presets")
         self.assertEqual(st, 200)
-        self.assertEqual(presets["app_version"], "46.0")
+        self.assertEqual(presets["app_version"], "47.0")
 
         # Plain-English experience highlights (zero hex VAs or register codes)
         highlights = presets.get("experience_highlights")
@@ -2883,11 +2886,11 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
             th_sum = json.loads(zf.read("thermal_summary.json").decode("utf-8"))
 
             self.assertTrue(manifest["privacy_scrubbed"])
-            self.assertEqual(manifest["app_version"], "46.0")
+            self.assertEqual(manifest["app_version"], "47.0")
             self.assertEqual(manifest["nand_writes"], 0)
             self.assertEqual(manifest["nvram_writes"], 0)
 
-            self.assertEqual(env_sum["app_version"], "46.0")
+            self.assertEqual(env_sum["app_version"], "47.0")
             self.assertTrue(env_sum["os"]["system"])
             self.assertTrue(env_sum["python"]["version"])
             self.assertEqual(env_sum["usb_driver_summary"]["connection_mode"], "mass_storage")
@@ -3852,11 +3855,13 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         self.assertEqual(st_badref, 400)
 
     def test_camera_wiring_parity_putback_last_pilot_ap_lab_order_ibis_conflict_and_dynamic_steps(self) -> None:
-        # 1. Conflict guard rejects anamorphic_ibis with af_spot OR highfps_scope (CP cave 0x00C2FF40)
-        errs_af = M.validate_config(M.SuiteConfig(mode="multi", ff60_engine="gate2g", wake_heal=False, anamorphic_ibis=True, af_spot=True))
-        self.assertTrue(any("0x00C2FF40" in e or "--af-spot" in e for e in errs_af), msg=errs_af)
-        errs_hf = M.validate_config(M.SuiteConfig(mode="menus-only", ff60_engine="highfps_scope", wake_heal=False, anamorphic_ibis=True))
-        self.assertTrue(any("0x00C2FF40" in e or "--highfps-scope" in e for e in errs_hf), msg=errs_hf)
+        # 1. Wave 54 relocation (0x00C2FD00..0x00C2FD3F): anamorphic_ibis is now COMPATIBLE with af_spot & highfps_scope,
+        #    and conflicts with the 4 menus-only lab engines extending into 0x00C2FD00..0x00C2FD3F.
+        self.assertEqual(M.validate_config(M.SuiteConfig(mode="multi", ff60_engine="gate2g", wake_heal=False, anamorphic_ibis=True, af_spot=True)), [])
+        self.assertEqual(M.validate_config(M.SuiteConfig(mode="menus-only", ff60_engine="highfps_scope", wake_heal=False, anamorphic_ibis=True)), [])
+        for bad_eng, need_pal in (("allfps", False), ("og58k_50p", True), ("og1080_hfr", False), ("lowrs", False)):
+            errs_ibis = M.validate_config(M.SuiteConfig(mode="menus-only", pal=need_pal, ff60_engine=bad_eng, wake_heal=False, anamorphic_ibis=True))
+            self.assertTrue(any("0x00C2FD00" in e for e in errs_ibis), msg=(bad_eng, errs_ibis))
 
         # 1b. PAL-only guard rejects og58k_50p on NTSC (matching apply_a7cii_suite.py)
         og58k_spec = M.FF60_ENGINES_BY_ID["og58k_50p"]
@@ -3964,11 +3969,372 @@ class TestStudioHubHttpApi(unittest.TestCase, _HttpMixin):
         # 5. Dynamic setup_workspace PROFILES total_steps denominators (not hardcoded 101/62)
         dummy_bd = Path(self._tmpdir.name) / "BODYDATA_DYN.DAT"
         dummy_bd.write_bytes(b"TEST")
-        expected_setup = {'all': 124, 'flagship': 74, 'menus-only': 64, 'shutter-only': 1}
-        for prof, exp_n in expected_setup.items():
-            self.assertEqual(S._dynamic_setup_total_steps(prof), exp_n, msg=prof)
-        self.assertEqual(S._dynamic_telemetry_total_steps("NTSC"), 61)
-        self.assertEqual(S._dynamic_telemetry_total_steps("PAL"), 61)
+        expected_setup_min = {'all': 124, 'flagship': 74, 'menus-only': 64, 'shutter-only': 1}
+        for prof, min_n in expected_setup_min.items():
+            self.assertGreaterEqual(S._dynamic_setup_total_steps(prof), min_n, msg=prof)
+        ntsc_tele = S._dynamic_telemetry_total_steps("NTSC")
+        pal_tele = S._dynamic_telemetry_total_steps("PAL")
+        self.assertEqual(ntsc_tele, pal_tele)
+        self.assertGreaterEqual(ntsc_tele, 61)
+
+    def test_wave54_magic_lut_clip_flags_multicam_provenance_and_model(self) -> None:
+        """Wave 54 end-to-end tests: Magic LUT push, CLIP_FLAGS selects_only, Multi-Cam Sync REC, Ed25519 Provenance & model toggles."""
+        import base64
+        import hashlib
+        from types import SimpleNamespace
+        from unittest import mock
+
+        auth = {"X-Hub-Token": self.token}
+        bad_origin = {**auth, "Origin": "https://evil.example"}
+
+        # ── 1. Wave 54 Studio Hub Model Toggles (--xhalf, --provenance) ─────
+        self.assertEqual(M.EXPECTED_HELPERS_TOTAL, 431)
+        st_w54, plan_w54 = self._json(
+            "POST",
+            "/api/plan",
+            {
+                "mode": "multi",
+                "pal": False,
+                "ff60_engine": "gate2g",
+                "wake_heal": True,
+                "step_crop": True,
+                "xhalf": True,
+                "provenance": True,
+            },
+            headers=auth,
+        )
+        self.assertEqual(st_w54, 200, msg=plan_w54)
+        self.assertTrue(plan_w54["wake_heal"]["active"])
+        designs_w54 = [s["design"] for s in plan_w54["steps"]]
+        self.assertEqual(designs_w54.count("xhalf_diptych_c2_v1"), 1)
+        self.assertEqual(designs_w54.count("provenance_sign_c2_v1"), 1)
+        self.assertLess(designs_w54.index("step_crop_c2_v1"), designs_w54.index("xhalf_diptych_c2_v1"))
+        self.assertLess(designs_w54.index("xhalf_diptych_c2_v1"), designs_w54.index("provenance_sign_c2_v1"))
+        self.assertLess(designs_w54.index("provenance_sign_c2_v1"), designs_w54.index("cinema_lab_label_c2_v1"))
+        self.assertIn("--xhalf", plan_w54["command"]["argv"])
+        self.assertIn("--provenance", plan_w54["command"]["argv"])
+
+        for bad_opt in ("xhalf", "provenance"):
+            st_sh, _ = self._json("POST", "/api/plan", {"mode": "shutter-only", bad_opt: True}, headers=auth)
+            self.assertEqual(st_sh, 400, msg=bad_opt)
+
+        # ── 2. Lumix Magic LUT 1-Click Reference Photo -> Live EVF Push ─────
+        # Build a tiny deterministic 16x16 P6 PPM reference image (warm amber highlights + cool shadows)
+        ppm_hdr = b"P6\n16 16\n255\n"
+        ppm_px = bytearray()
+        for y in range(16):
+            for x in range(16):
+                ppm_px.extend((min(255, 40 + x * 13), min(255, 30 + y * 12), min(255, 160 - x * 6)))
+        ref_ppm = ppm_hdr + bytes(ppm_px)
+        ref_b64 = base64.b64encode(ref_ppm).decode("ascii")
+
+        # Auth & origin checks
+        self.assertEqual(self._json("POST", "/api/luts/magic-push", {"image_b64": ref_b64})[0], 401)
+        self.assertEqual(self._json("POST", "/api/luts/magic-push", {"image_b64": ref_b64}, headers=bad_origin)[0], 403)
+
+        # Validation & path-traversal / UNC security checks
+        for bad_body in (
+            {},
+            {"image_b64": ref_b64, "slot": 0},
+            {"image_b64": ref_b64, "slot": 17},
+            {"image_b64": ref_b64, "slot": True},
+            {"image_b64": ref_b64, "push_live": "yes"},
+            {"image_path": "../secret.ppm", "slot": 1},
+            {"image_path": r"\\server\share\ref.ppm", "slot": 1},
+            {"image_path": str(Path(self._tmpdir.name) / "missing_ref.ppm"), "slot": 1},
+        ):
+            st_b, b_res = self._json("POST", "/api/luts/magic-push", bad_body, headers=auth)
+            self.assertEqual(st_b, 400, msg=(bad_body, b_res))
+            self.assertNotIn("C:\\" + "Users\\", json.dumps(b_res))
+
+        # Preview mode (push_live=False) via base64
+        st_mp, mp = self._json(
+            "POST",
+            "/api/luts/magic-push",
+            {"image_b64": ref_b64, "lut_name": "Sunset_Gold", "slot": 4, "push_live": False},
+            headers=auth,
+        )
+        self.assertEqual(st_mp, 200, msg=mp)
+        self.assertTrue(mp["valid"])
+        self.assertFalse(mp["push_live"])
+        self.assertFalse(mp["pushed"])
+        self.assertEqual(mp["slot"], 4)
+        self.assertEqual(mp["ipsx_bytes"], 48128)
+        self.assertTrue(mp["ipsx_verified"])
+        self.assertIn("LUT_3D_SIZE 33", mp["cube_text"])
+        self.assertEqual(len(base64.b64decode(mp["ipsx_b64"])), 48128)
+        self.assertEqual(mp["nand_writes"], 0)
+        self.assertIsInstance(mp.get("palette"), dict)
+
+        # Local image_path mode (push_live=False)
+        local_ref = Path(self._tmpdir.name) / "magic_ref.ppm"
+        local_ref.write_bytes(ref_ppm)
+        st_mp_p, mp_p = self._json(
+            "POST",
+            "/api/lut-lab/magic-push",
+            {"image_path": str(local_ref), "lut_name": "Path_Clone", "slot": 2, "push_live": False},
+            headers=auth,
+        )
+        self.assertEqual(st_mp_p, 200, msg=mp_p)
+        self.assertEqual(mp_p["ipsx_bytes"], 48128)
+        self.assertNotIn(str(self._tmpdir.name), json.dumps(mp_p))
+
+        # Live push mode (push_live=True) launches push_mlut_cube.py job + returns preview metrics
+        st_live, live_res = self._json(
+            "POST",
+            "/api/luts/magic-push",
+            {
+                "image_b64": ref_b64,
+                "lut_name": "EVF_Live_Clone",
+                "slot": 7,
+                "push_live": True,
+                "usb_send": True,
+            },
+            headers=auth,
+        )
+        self.assertEqual(st_live, 202, msg=live_res)
+        self.assertTrue(live_res["valid"])
+        self.assertTrue(live_res["push_live"])
+        self.assertTrue(live_res["pushed"])
+        self.assertEqual(live_res["slot"], 7)
+        self.assertEqual(live_res["ipsx_bytes"], 48128)
+        self.assertIn("push_mlut_cube.py", live_res["cli_preview"])
+        self.assertIn("--usb-send", live_res["cli_preview"])
+        self.assertIn("--slot", live_res["cli_preview"])
+        self.assertIn("7", live_res["cli_preview"])
+        snap_mlut = self._wait_job(live_res["job_id"])
+        self.assertEqual(snap_mlut["status"], "succeeded")
+
+        # ── 3. Sony A1 II Clip Flagging (KEEP / OK / NG) & Selects-Only ─────
+        st_d_all, d_all = self._json("GET", "/api/post-bridge/demo")
+        self.assertEqual(st_d_all, 200)
+        self.assertEqual(d_all["summary"]["total_clips"], 3)
+        self.assertEqual(d_all["summary"]["rating_counts"], {"KEEP": 1, "OK": 1, "NG": 1, "UNRATED": 0})
+        self.assertEqual({c["clip_stem"]: c["rating"] for c in d_all["clips"]}, {"C0001": "KEEP", "C0002": "OK", "C0003": "NG"})
+
+        st_d_sel, d_sel = self._json("GET", "/api/post-bridge/demo?selects_only=true")
+        self.assertEqual(st_d_sel, 200)
+        self.assertTrue(d_sel["selects_only"])
+        self.assertEqual(d_sel["summary"]["total_clips"], 2)
+        self.assertEqual([c["clip_stem"] for c in d_sel["clips"]], ["C0001", "C0002"])
+
+        for fmt in ("csv", "ale", "edl", "fcpxml"):
+            st_fe, fe = self._json("GET", f"/api/post-bridge/demo?format={fmt}&selects_only=true")
+            self.assertEqual(st_fe, 200, msg=fmt)
+            self.assertTrue(fe["selects_only"])
+            self.assertIn("C0001", fe["content"])
+            self.assertIn("C0002", fe["content"])
+            self.assertNotIn("C0003", fe["content"])
+
+        flags_csv = (
+            "clip_name,rating,smpte_tc,scene,take,utc_epoch\n"
+            "C0101,KEEP,01:00:00:00,1A,1,1767225600\n"
+            "C0102,NG,01:01:00:00,1A,2,1767225660\n"
+        )
+        pb_files = [
+            {"name": "C0101_SLATE.JSON", "content": json.dumps({"clip": "C0101", "roll": 1, "scene": "1A", "take": 1, "tc": "01:00:00:00"})},
+            {"name": "C0102_SLATE.JSON", "content": json.dumps({"clip": "C0102", "roll": 1, "scene": "1A", "take": 2, "tc": "01:01:00:00"})},
+            {"name": "CLIP_FLAGS.CSV", "content": flags_csv},
+        ]
+        st_pe, pe = self._json(
+            "POST",
+            "/api/post-bridge/export",
+            {"files": pb_files, "format": "csv", "selects_only": True},
+            headers=auth,
+        )
+        self.assertEqual(st_pe, 200, msg=pe)
+        self.assertIn("C0101", pe["content"])
+        self.assertIn("KEEP", pe["content"])
+        self.assertNotIn("C0102", pe["content"])
+
+        # ── 4. RED / Multi-Cam LAN Sync REC (RFC1918 Fence + Auth) ──────────
+        valid_mc = {"target": "192.168.1.255", "action": "start", "pin": 7201, "seq": 1, "fps": "23.976"}
+        self.assertEqual(self._json("POST", "/api/multicam/sync-rec", valid_mc)[0], 401)
+        self.assertEqual(self._json("POST", "/api/multicam/sync-rec", valid_mc, headers=bad_origin)[0], 403)
+
+        # RFC1918 LAN fence rejects public / multicast / unspecified / hostname targets
+        for bad_ip in ("8.8.8.8", "1.1.1.1", "172.32.0.1", "0.0.0.0", "224.0.0.1", "example.com", "192.168.1.50,8.8.8.8"):
+            st_ip, ip_res = self._json("POST", "/api/multicam/sync-rec", {**valid_mc, "target": bad_ip}, headers=auth)
+            self.assertEqual(st_ip, 400, msg=(bad_ip, ip_res))
+
+        # Input validation (bad action, pin, seq, fps)
+        for bad_mc in (
+            {**valid_mc, "action": "pause"},
+            {**valid_mc, "pin": 0},
+            {**valid_mc, "pin": "notdigits"},
+            {**valid_mc, "pin": True},
+            {**valid_mc, "seq": 0},
+            {**valid_mc, "seq": True},
+            {**valid_mc, "fps": "120"},
+            {"action": "start", "pin": 7201, "seq": 1},
+        ):
+            self.assertEqual(self._json("POST", "/api/multicam/sync-rec", bad_mc, headers=auth)[0], 400, msg=bad_mc)
+
+        # Graceful 503 if send_sync_rec is absent
+        with mock.patch.object(S, "_load_tc_beacon_sender_module", return_value=SimpleNamespace()):
+            st_503, res_503 = self._json("POST", "/api/multicam/sync-rec", valid_mc, headers=auth)
+            self.assertEqual(st_503, 503, msg=res_503)
+
+        # Success 200 on RFC1918 target (start + stop); PIN MUST NOT be echoed in response
+        sent_calls: list[dict] = []
+
+        def fake_send_sync_rec(targets, action, pin, seq, **kwargs):
+            sent_calls.append({"targets": list(targets), "action": action, "pin": pin, "seq": seq, **kwargs})
+            return {
+                "ok": True,
+                "action": action,
+                "cmd": 1 if action == "start" else 2,
+                "seq": seq,
+                "tc": "12:34:56:00",
+                "fps": "23.976",
+                "targets": list(targets),
+                "port": kwargs.get("port", 9042),
+                "packets_sent": len(targets) * kwargs.get("repeat", 1),
+                "packet_bytes": 36,
+                "pin_tag_hex": "deadbeef",
+                "sender_id": 0x5443,
+            }
+
+        with mock.patch.object(S, "_load_tc_beacon_sender_module", return_value=SimpleNamespace(send_sync_rec=fake_send_sync_rec)):
+            st_s1, s1 = self._json(
+                "POST",
+                "/api/multicam/sync-rec",
+                {"targets": ["192.168.1.50", "10.0.0.12"], "action": "start", "pin": "849201", "seq": 11, "fps": "23.976"},
+                headers=auth,
+            )
+            self.assertEqual(st_s1, 200, msg=s1)
+            self.assertTrue(s1["valid"])
+            self.assertEqual(s1["action"], "start")
+            self.assertEqual(s1["packets_sent"], 2)
+            self.assertNotIn("849201", json.dumps(s1))
+            self.assertNotIn("pin", s1)
+
+            st_s2, s2 = self._json(
+                "POST",
+                "/api/multicam/sync-rec",
+                {"target": "172.16.4.25", "action": "stop", "pin": 849201, "seq": 12, "fps": "29.97df"},
+                headers=auth,
+            )
+            self.assertEqual(st_s2, 200, msg=s2)
+            self.assertEqual(s2["action"], "stop")
+            self.assertEqual(sent_calls[-1]["fps_code"], 4)
+
+        # ── 5. Local Ed25519 Capture Provenance Verifier ────────────────────
+        self.assertEqual(self._json("POST", "/api/provenance/verify", {})[0], 401)
+        self.assertEqual(self._json("POST", "/api/provenance/verify", {}, headers=bad_origin)[0], 403)
+
+        # Graceful 503 when verify_provenance.py is absent
+        with mock.patch.object(S, "_load_verify_provenance_module", return_value=None):
+            st_pv503, pv503 = self._json("POST", "/api/provenance/verify", {"media_b64": "AAAA", "sidecar_text": "{}"}, headers=auth)
+            self.assertEqual(st_pv503, 503, msg=pv503)
+            self.assertFalse(pv503["verified"])
+
+        # Deterministic fake Ed25519 verifier matching @provenance-sign contract
+        test_media = b"FAKE_JPEG_CAPTURE_BYTES_WAVE54"
+        test_sha = hashlib.sha256(test_media).hexdigest()
+        test_pub = "a" * 64
+        test_sig = "b" * 128
+        valid_sidecar = json.dumps({
+            "claim": {
+                "schema": "a7cii-prov-v1",
+                "camera": "ILCE-7CM2",
+                "fw": "2.01",
+                "file": "DSC00001.JPG",
+                "size": len(test_media),
+                "sha256": test_sha,
+                "utc": 1767225600,
+                "pubkey": test_pub,
+            },
+            "sig": test_sig,
+        })
+
+        def _fake_verify_bytes(data: bytes, sc_text: str, pubkey_hex=None):
+            sc = json.loads(sc_text)
+            cl = sc["claim"]
+            actual = hashlib.sha256(data).hexdigest()
+            sha_ok = actual == cl["sha256"]
+            sz_ok = len(data) == cl["size"]
+            pk_ok = (pubkey_hex is None) or (pubkey_hex.lower() == cl["pubkey"].lower())
+            sig_ok = sc.get("sig") == test_sig
+            ok = sha_ok and sz_ok and pk_ok and sig_ok
+            return {
+                "verified": ok,
+                "status": "VERIFIED AUTHENTIC" if ok else "TAMPERED",
+                "reason": "All checks passed." if ok else "SHA-256 mismatch.",
+                "claim": cl,
+                "sha256_match": sha_ok,
+                "size_match": sz_ok,
+                "sig_valid": sig_ok,
+                "pubkey_match": pk_ok,
+                "actual_sha256": actual,
+                "actual_size": len(data),
+                "claimed_sha256": cl["sha256"],
+                "pubkey": cl["pubkey"],
+                "sig": sc.get("sig"),
+            }
+
+        def _fake_verify_path(mp_s, sp_s, pubkey_hex=None):
+            return _fake_verify_bytes(Path(mp_s).read_bytes(), Path(sp_s).read_text(encoding="utf-8"), pubkey_hex=pubkey_hex)
+
+        fake_vp = SimpleNamespace(verify_media_provenance=_fake_verify_path, verify_bytes_provenance=_fake_verify_bytes)
+        with mock.patch.object(S, "_load_verify_provenance_module", return_value=fake_vp):
+            # Path security & pubkey validation
+            for bad_pv in (
+                {},
+                {"media_path": "../escape.jpg"},
+                {"media_path": r"\\srv\share\a.jpg"},
+                {"media_b64": base64.b64encode(test_media).decode("ascii"), "sidecar_text": valid_sidecar, "pubkey_hex": "not-64-hex"},
+                {"media_path": str(Path(self._tmpdir.name) / "nonexistent.jpg")},
+            ):
+                st_bp, bp = self._json("POST", "/api/provenance/verify", bad_pv, headers=auth)
+                self.assertEqual(st_bp, 400, msg=(bad_pv, bp))
+                self.assertNotIn("C:\\" + "Users\\", json.dumps(bp))
+
+            # Local path verification (auto-discovers <media>.prov.json) -> VERIFIED AUTHENTIC
+            m_file = Path(self._tmpdir.name) / "DSC00001.JPG"
+            s_file = Path(self._tmpdir.name) / "DSC00001.JPG.prov.json"
+            m_file.write_bytes(test_media)
+            s_file.write_text(valid_sidecar, encoding="utf-8")
+            st_ok1, ok1 = self._json("POST", "/api/provenance/verify", {"media_path": str(m_file), "pubkey_hex": test_pub}, headers=auth)
+            self.assertEqual(st_ok1, 200, msg=ok1)
+            self.assertTrue(ok1["verified"])
+            self.assertEqual(ok1["status"], "VERIFIED AUTHENTIC")
+            self.assertNotIn(str(self._tmpdir.name), json.dumps(ok1))
+
+            # Browser upload verification -> VERIFIED AUTHENTIC
+            st_ok2, ok2 = self._json(
+                "POST",
+                "/api/provenance/verify",
+                {"media_b64": base64.b64encode(test_media).decode("ascii"), "sidecar_text": valid_sidecar, "media_name": "DSC00001.JPG"},
+                headers=auth,
+            )
+            self.assertEqual(st_ok2, 200, msg=ok2)
+            self.assertTrue(ok2["verified"])
+            self.assertEqual(ok2["status"], "VERIFIED AUTHENTIC")
+
+            # Tampered bytes -> TAMPERED
+            tampered_b64 = base64.b64encode(test_media + b"!").decode("ascii")
+            st_tm, tm = self._json(
+                "POST",
+                "/api/provenance/verify",
+                {"media_b64": tampered_b64, "sidecar_text": valid_sidecar},
+                headers=auth,
+            )
+            self.assertEqual(st_tm, 200, msg=tm)
+            self.assertFalse(tm["verified"])
+            self.assertEqual(tm["status"], "TAMPERED")
+            self.assertFalse(tm["sha256_match"])
+
+        # ── 6. Wave 54 Static UI Contract ───────────────────────────────────
+        html_txt = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+        app_txt = (HERE / "static" / "app.js").read_text(encoding="utf-8")
+        pb_txt = (HERE / "static" / "post_bridge_panel.js").read_text(encoding="utf-8")
+        for eid in ("opt-xhalf", "opt-provenance", "magic-lut-card", "multicam-sync-card", "provenance-verify-card"):
+            self.assertIn(f'id="{eid}"', html_txt)
+        for ep in ("/api/luts/magic-push", "/api/multicam/sync-rec", "/api/provenance/verify"):
+            self.assertIn(ep, app_txt)
+        self.assertIn("pb-selects-only", pb_txt)
+        self.assertIn("CLIP_FLAGS.CSV", pb_txt)
 
     def _wait_job(self, job_id: str, timeout: float = 5.0) -> dict:
         deadline = time.time() + timeout

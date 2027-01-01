@@ -21,7 +21,7 @@
  *   - CP RAM     : Ephemeral 4096 B DMM via sen_dma_transfer + _Z20sen_control_cache_cpimj
  *                  (DMYL yield-aware!) + strict whitelist fence on:
  *                    0x001158C0..0x001158FF (64 B pure-data volatile per-axis mailbox)
- *                    0x00C2FF40..0x00C2FF7F (52 B executable SOLID .text Thumb-2 hook)
+ *                    0x00C2FD00..0x00C2FD3F (56 B executable SOLID .text Thumb-2 hook)
  *                    0x00AB7AC0..0x00AB7AFF (4 B b.w @ 0x00ab7afa via 64 B RMW)
  *                  Strict rec_status == 0 guard, volatile RAM snapshot before first write,
  *                  readback verification + automatic rollback on fault, and 100% bit-exact
@@ -157,7 +157,7 @@ struct anib_data {
     /* +0x0240+: label records + exact stock 64 B CP RAM snapshots for bit-exact restore! */
     u64 rec_labels[2u * ANIBIS_NLABELS];
     u8  snap_mailbox[64];   /* stock 0x001158C0..0x001158FF */
-    u8  snap_cave[64];      /* stock 0x00C2FF40..0x00C2FF7F */
+    u8  snap_cave[64];      /* stock 0x00C2FD00..0x00C2FD3F */
     u8  snap_site_line[64]; /* stock 0x00AB7AC0..0x00AB7AFF */
     u32 natv_pill_sig;      /* cached NATV pill signature to avoid redundant bus churn */
 };
@@ -1073,7 +1073,7 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
         return ANIBIS_ERR_DMA_RD;
     }
 
-    /* Pre-flight Guard 1: mailbox 0x001158C0 (+64B) & executable cave 0x00C2FF40 (+64B) MUST be 100% zero stock */
+    /* Pre-flight Guard 1: mailbox 0x001158C0 (+64B) & executable cave 0x00C2FD00 (+64B) MUST be 100% zero stock */
     if (!an_eq(cur_mb, zeros, 64u) || !an_eq(cur_cave, zeros, 64u)) {
         an_cp_close(&io);
         return ANIBIS_ERR_GUARD_CAVE;
@@ -1095,10 +1095,10 @@ static u32 an_apply_plan_cp(volatile struct anib_data *d, u32 mode,
 
     /* Ordered crash-proof install (ZERO stale-L1I window!):
      *   Step 1: Write & verify 64 B pure-data mailbox (0x001158C0)
-     *   Step 2: Write & verify 56 B zero-clobber executable Thumb-2 hook (0x00C2FF40)
-     *   Step 3: Pre-branch CP L1 I-cache flush -> guarantees 0x00C2FF40 is live in L1I
+     *   Step 2: Write & verify 56 B zero-clobber executable Thumb-2 hook (0x00C2FD00)
+     *   Step 3: Pre-branch CP L1 I-cache flush -> guarantees 0x00C2FD00 is live in L1I
      *           BEFORE 0x00ab7afa ever jumps to it (0 stale-zero execution risk!)
-     *   Step 4: Write & verify 4 B b.w #0x00C2FF40 at 0x00ab7afa (via 64 B line RMW)
+     *   Step 4: Write & verify 4 B b.w #0x00C2FD00 at 0x00ab7afa (via 64 B line RMW)
      *   Step 5: Post-branch CP L1 I-cache flush -> activates 0x00ab7afa immediately!
      * Any failure rolls back ALL cache lines cleanly from snapshot! */
     u8 mb64[64], cave64[64], patched_site[64];

@@ -104,6 +104,10 @@ struct wh_hook_spec {
 #define WH_PEER_XPAN_MAGIC      0x4E415058u /* 'XPAN' */
 #define WH_PEER_XPAN_ERR_RELOAD 12u
 
+#define WH_PEER_SQ2M_LEAF       0x059E3C88UL
+#define WH_PEER_SQ2M_MAGIC      0x4D325153u /* 'SQ2M' */
+#define WH_CP_SQ24_EN_REG       0x00117004UL
+
 #define WH_PEER_FILM_LEAF       0x05A22440UL
 #define WH_PEER_FILM_MAGIC      0x4D4C4946u /* 'FILM' */
 #define WH_FILM_TOAST_CAP       0x544D4232u /* '2BMT' */
@@ -1468,6 +1472,12 @@ __attribute__((noinline)) static u32 do_wake_heal_inner(struct wh_io *io, u32 sm
             !cp_write32(io, WH_CP_XPAN_REG, WH_XPAN_WORDS[xpan_mode])) {
             err = WH_ERR_DMA_WR;
             goto fail;
+        }
+        if (snap->lab_magic == 0x53513234u) {
+            volatile u32 *sq2m_dw = resolve_peer_data(WH_PEER_SQ2M_LEAF, 0xa8UL, WH_PEER_SQ2M_MAGIC, WH_PEER_SQ2M_MAGIC);
+            if (sq2m_dw && sq2m_dw[9] == 1u) {
+                (void)cp_write32(io, WH_CP_SQ24_EN_REG, 0x53513234u);
+            }
         }
         if (xpan_dw && xpan_dw[6] == WH_PEER_XPAN_ERR_RELOAD) {
             xpan_dw[6]  = 0u;

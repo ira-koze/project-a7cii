@@ -20,7 +20,7 @@ import subprocess
 import sys
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
-APP_VERSION = "46.0"
+APP_VERSION = "47.0"
 SONY_VID = 0x054C
 A7CII_MSC_PID = 0x0E8A
 SONY_SERVICE_PIDS = (0x0336,)
@@ -71,7 +71,7 @@ class ModuleToggleSpec:
 MODES: tuple[ModeSpec, ...] = (
     ModeSpec(
         id="multi",
-        title="Cinema Lab v46.0 Flagship + 6-Mode Live Open Gate (Recommended)",
+        title="Cinema Lab v47.0 Flagship + 6-Mode Live Open Gate (Recommended)",
         raster="Off 16:9 / 4K 3:2 / 4K 2.4:1 / 5.7K 3:2 / 5.7K 2.4:1 / 6.9K 2.4:1",
         aspect="Live Menu",
         pal_only=False,
@@ -476,16 +476,17 @@ def validate_plan(plan: SuitePlan) -> list[str]:
     if plan.arcade and plan.mode == "shutter-only":
         errors.append("--arcade is not valid with mode 'shutter-only'.")
 
-    if plan.anamorphic_ibis and plan.af_spot:
-        errors.append(
-            "--anamorphic-ibis cannot be combined with --af-spot "
-            "(both use CP RX cave 0x00C2FF40)."
-        )
-    if plan.anamorphic_ibis and plan.highfps_scope:
-        errors.append(
-            "--anamorphic-ibis cannot be combined with --highfps-scope "
-            "(both use CP RX cave 0x00C2FF40)."
-        )
+    if plan.anamorphic_ibis:
+        for lab_flag, lab_active in (
+            ("--lab-allfps", plan.lab_allfps),
+            ("--lab-58k-50p", plan.lab_58k_50p),
+            ("--lab-og1080-hfr", plan.lab_og1080_hfr),
+        ):
+            if lab_active:
+                errors.append(
+                    f"--anamorphic-ibis cannot be combined with {lab_flag} "
+                    "(both touch CP RX cave 0x00C2FD00..0x00C2FD3F)."
+                )
 
     if plan.af_spot:
         if plan.mode == "shutter-only":
@@ -774,7 +775,7 @@ def plan_warnings(plan: SuitePlan) -> list[str]:
     if plan.wifi_gallery:
         warnings.append("INFO: --wifi-gallery enables In-Camera Wi-Fi Instant Photo Gallery & Web Server (read-only SD, 0 NAND/NVRAM).")
     if plan.apple_live_photo:
-        warnings.append("INFO: --apple-live-photo enables Native Apple Live Photos (3 s MJPEG QuickTime .MOV + UUID JPEG on SD, 0 NAND/NVRAM).")
+        warnings.append("INFO: --apple-live-photo enables Live Photos (3 s MJPEG QuickTime .MOV + UUID JPEG on SD, 0 NAND/NVRAM).")
     if plan.face_af_burst:
         warnings.append("INFO: --face-af-burst enables Face-Only Video AF Hold + Smart Burst Buffer Throttle & Gauge (0 NAND/NVRAM).")
     if plan.melanin_lab:

@@ -30,13 +30,13 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import zlib
 
 APP_NAME = "Project a7C II — Cinema Lab Studio Hub"
-APP_VERSION = "46.0"
+APP_VERSION = "47.0"
 TARGET_MODEL = "ILCE-7CM2"
 TARGET_FIRMWARE = "2.01"
 
 EXPECTED_BODYDATA_SIZE = 1_139_929_560
 EXPECTED_BODYDATA_SHA256 = "eb4943e6099754d64deaef5047942e9bfe258f232d0b7bc39fa23b3cd10e1e31"
-EXPECTED_HELPERS_TOTAL = 422  # Wave 51 unified pin set (422 SHA-256 verified .so helpers)
+EXPECTED_HELPERS_TOTAL = 431  # Wave 54 unified pin set (431 SHA-256 verified .so helpers)
 MIN_FLAGSHIP_HELPERS = 253
 LAB_WAKE_HEAL_ENGINES = frozenset({
     "allfps",
@@ -446,11 +446,11 @@ FF60_ENGINES: tuple[Ff60EngineSpec, ...] = (
         id="sq240p",
         cli_flag="--lab-sq240p",
         label="True 239.76p 10× / 200p 8× V-ROI S&Q Slow-Mo",
-        badge="Wave 32 · 0 Overclock · 10-Bit 4:2:2 · Lab Wake-Heal",
-        target_cpu="CP + DSP",
+        badge="Wave 54.4 · Live Toggle · 0 Overclock · 10-Bit 4:2:2 · Lab Wake-Heal",
+        target_cpu="CP + DSP + AP",
         summary=(
-            "True 239.76p 10× NTSC (1280×544) & 200.00p 8× PAL (1280×720) V-ROI S&Q + Normal slow motion at 0 overclock "
-            "+ S&Q 10-bit 4:2:2 (requires Menus-Only, Proxy=Off, supports Universal Lab Wake-Heal)."
+            "Live-toggleable 239.76p 10× NTSC (1280×544) & 200.00p 8× PAL (1280×720) V-ROI S&Q + Normal slow motion at 0 overclock. "
+            "Starts Off (keeps stock 1920×1080 120p/100p intact) — flip Cinema Lab: Video -> 240p Slow-Mo live (Menus-Only, Proxy=Off, Wake-Heal)."
         ),
         requires_mode=("menus-only",),
         pal_only=False,
@@ -694,9 +694,9 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="cinema_lab",
         cli_flag="--no-cinema-lab",
         category="ergonomics",
-        label="4-Group 'Cinema Lab' Top-Level Hub (66 Tools)",
+        label="4-Group 'Cinema Lab' Top-Level Hub (68 Tools)",
         short_label="Cinema Lab Hub",
-        description="Overflow-safe Tab 0 Cinema Lab hub split into 4 groups (every group <= 18): G01 Video (17 incl. REC Focus Mag), G02 Tools (18), G03 Pro Lab (13 incl. Rolling Shutter Lab, USB-C SSD, Split LUT, Video Pre-Record & Step Crop), and auto-hiding G04 Frontier (up to 18 opt-ins incl. Timecode Jam-Sync, FreeD VP & USB-C MIDI FIZ).",
+        description="Overflow-safe Tab 0 Cinema Lab hub split into 4 groups (every group <= 18): G01 Video (17 incl. REC Focus Mag), G02 Tools (18), G03 Pro Lab (15 incl. Rolling Shutter Lab, USB-C SSD, Split LUT, Video Pre-Record, Step Crop, X-Half Diptych & Ed25519 Provenance), and auto-hiding G04 Frontier (up to 18 opt-ins incl. Timecode Jam-Sync, FreeD VP & USB-C MIDI FIZ).",
         hw_tag="AP / L19+L37",
         ram_impact="+2 steps · ~29 KB",
         step_weight=2,
@@ -1173,11 +1173,11 @@ MODULE_TOGGLES: tuple[ModuleToggleSpec, ...] = (
         key="menu_icons_ux",
         cli_flag="--no-menu-icons",
         category="ergonomics",
-        label="6-Tile Cinema Command Deck (2× C2) + NATV Controls + 48 Icons",
+        label="6-Tile Cinema Command Deck (2× C2) + NATV Controls + 50 Icons",
         short_label="Command Deck & UX",
         description=(
             "Native 6-Tile LiveView Cinema Command Deck (2x C2/Trash on Main UI Thread cycling Scopes, Guides, De-Squeeze, all 9 Film Recipes LIVE, Digital Slate & Clean Glass), "
-            "plus NATV interactive controls across 19+ modules, 48 native 70x60 Sony UXC icons (incl. all 5 G03 Pro Lab additions), Playback Roll ID, Dual-DISP & 2xISO (menu_icons_ux_c2_v1, 0 NVRAM)."
+            "plus NATV interactive controls across 19+ modules, 50 native 70x60 Sony UXC icons (incl. all G03 Pro Lab additions), Playback Roll ID, Dual-DISP & 2xISO (menu_icons_ux_c2_v1, 0 NVRAM)."
         ),
         hw_tag="AP / L37",
         ram_impact="+1 step · ~27 KB",
@@ -1253,6 +1253,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "split_lut": False,
             "cache_rec": False,
             "step_crop": False,
+            "xhalf": False,
+            "provenance": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1302,6 +1304,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "split_lut": False,
             "cache_rec": False,
             "step_crop": False,
+            "xhalf": False,
+            "provenance": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1351,6 +1355,8 @@ PRESETS: tuple[PresetSpec, ...] = (
             "split_lut": False,
             "cache_rec": False,
             "step_crop": False,
+            "xhalf": False,
+            "provenance": False,
             "unlock_lang": False,
             "force_english": False,
             "unfilter_lens": False,
@@ -1481,6 +1487,8 @@ class SuiteConfig:
     split_lut: bool = False
     cache_rec: bool = False
     step_crop: bool = False
+    xhalf: bool = False
+    provenance: bool = False
     unlock_lang: bool = False
     force_english: bool = False
     unfilter_lens: bool = False
@@ -1682,15 +1690,10 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
     if cfg.anamorphic_ibis:
         if cfg.mode == "shutter-only":
             errors.append("--anamorphic-ibis is not valid with mode 'shutter-only'.")
-        if cfg.af_spot:
+        if cfg.ff60_engine in ("allfps", "og58k_50p", "og1080_hfr", "lowrs"):
             errors.append(
-                "--anamorphic-ibis cannot be combined with --af-spot: "
-                "both occupy CP executable cave 0x00C2FF40."
-            )
-        if cfg.ff60_engine == "highfps_scope":
-            errors.append(
-                "--anamorphic-ibis cannot be combined with --highfps-scope: "
-                "both occupy CP executable cave 0x00C2FF40."
+                f"--anamorphic-ibis cannot be combined with '{cfg.ff60_engine}': "
+                "both occupy CP executable cave 0x00C2FD00..0x00C2FD3F."
             )
     if cfg.tc_jamsync and cfg.mode == "shutter-only":
         errors.append("--tc-jamsync is not valid with mode 'shutter-only'.")
@@ -1710,6 +1713,10 @@ def validate_config(cfg: SuiteConfig) -> list[str]:
         errors.append("--cache-rec is not valid with mode 'shutter-only'.")
     if cfg.step_crop and cfg.mode == "shutter-only":
         errors.append("--step-crop is not valid with mode 'shutter-only'.")
+    if cfg.xhalf and cfg.mode == "shutter-only":
+        errors.append("--xhalf is not valid with mode 'shutter-only'.")
+    if cfg.provenance and cfg.mode == "shutter-only":
+        errors.append("--provenance is not valid with mode 'shutter-only'.")
     if cfg.unlock_lang and cfg.force_english:
         errors.append(
             "Choose either --unlock-lang (unlock all 34 languages in Setup menu) or "
@@ -1849,7 +1856,7 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
         )
     if cfg.apple_live_photo:
         warnings.append(
-            "Opt-in Wave 37 --apple-live-photo enables Native Apple Live Photos (3 s MJPEG QuickTime .MOV + Paired UUID JPEG on SD, 0 NAND / 0 NVRAM)."
+            "Opt-in Wave 37 --apple-live-photo enables Live Photos (3 s MJPEG QuickTime .MOV + Paired UUID JPEG on SD, 0 NAND / 0 NVRAM)."
         )
     if cfg.face_af_burst:
         warnings.append(
@@ -1906,6 +1913,14 @@ def plan_warnings(cfg: SuiteConfig) -> list[str]:
     if cfg.usb_ssd:
         warnings.append(
             "Opt-in Wave 47 --usb-ssd enables Direct External USB-C SSD Movie Recording + Live USB-C/PD Probe + exFAT Benchmark + Safe Eject via Setup -> Setup Option -> USB-C SSD Rec (movie-only M4ROOT routing; stills/SD untouched; 0 B RX cave; 0 NAND / 0 NVRAM)."
+        )
+    if cfg.xhalf:
+        warnings.append(
+            "Opt-in Wave 54 --xhalf enables X-Half 2-in-1 Diptych & Analog Film Roll (12/24/36-exposure film roll counter + side-by-side half-frame JPEG pairing on SD, G03 #14, 0 B CP cave, 0 NAND / 0 NVRAM, 100% Wake-Heal compatible)."
+        )
+    if cfg.provenance:
+        warnings.append(
+            "Opt-in Wave 54 --provenance enables Local Ed25519 Capture Provenance (.prov.json SHA-256 + Ed25519 authenticity sidecars on SD, G03 #15, 0 B CP cave, 0 NAND / 0 NVRAM, 100% Wake-Heal compatible)."
         )
     if cfg.force_english:
         warnings.append(
@@ -2424,7 +2439,7 @@ def _append_cinema_lab_tail(
     if cfg.bt_mic:
         raw.append((37, "bt_mic_c2_v1", "AP", "ergonomics", "Opt-In Wave 27 Camera-Side BT Wireless Mic (libbsa + BTAB Mailbox, Slot #24)"))
     if "cinema_lab" not in d:
-        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Wave 51 4-Group 'Cinema Lab' Hub Static Menu Tables (G01=17 Video + G02=18 Tools + G03=13 Pro Lab + G04=18 Frontier = 66)"))
+        raw.append((19, "cinema_lab_c2_v1", "AP", "ergonomics", "Wave 54 4-Group 'Cinema Lab' Hub Static Menu Tables (G01=17 Video + G02=18 Tools + G03=15 Pro Lab + G04=18 Frontier = 68)"))
     if "ddx_badpixel" not in d:
         raw.append((37, "ddx_badpixel_c2_v1", "CP+AP", "sensor_video", "Wave 33.0 Bad-Pixel DDX Defective-Pixel Remapper (G03 #1, 0x02A3, 0 B cave)"))
     if "auto_recog" not in d:
@@ -2436,7 +2451,7 @@ def _append_cinema_lab_tail(
     if "ibis_assist" not in d:
         raw.append((37, "ibis_assist_c2_v1", "CP+AP", "monitoring_optics", "Wave 33.0 IBIS Stability Box (<=1/15s) & Zoom Focal Pill (G03 #5, 0x02A6, 0 B cave)"))
     if "menu_icons_ux" not in d:
-        raw.append((37, "menu_icons_ux_c2_v1", "AP", "ergonomics", "Wave 51 Native 6-Tile Cinema Command Deck (2x C2) + Unified NATV Engine + 48 Native 70x60 Sony UXC Icons (G03 #6, 384 B cave)"))
+        raw.append((37, "menu_icons_ux_c2_v1", "AP", "ergonomics", "Wave 54 Native 6-Tile Cinema Command Deck (2x C2) + Unified NATV Engine + 50 Native 70x60 Sony UXC Icons (G03 #6, 384 B cave)"))
     if "rec_mag" not in d:
         raw.append((37, "rec_mag_c2_v1", "AP", "ergonomics", "Wave 43 Live Focus Magnifier During Movie REC (G01 #17, avail_697 200 B cave, S&Q hard-refused)"))
     if cfg.unfilter_lens:
@@ -2454,7 +2469,7 @@ def _append_cinema_lab_tail(
     if cfg.wifi_gallery:
         raw.append((37, "wifi_gallery_c2_v1", "AP", "ergonomics", "Opt-In Wave 36 In-Camera Wi-Fi Instant Photo Gallery & Web Server (Read-Only SD)"))
     if cfg.apple_live_photo:
-        raw.append((37, "apple_live_photo_c2_v1", "AP", "color_stills", "Opt-In Wave 37 Native Apple Live Photos (3 s MJPEG QuickTime .MOV + UUID JPEG)"))
+        raw.append((37, "apple_live_photo_c2_v1", "AP", "color_stills", "Opt-In Wave 37 Live Photos (3 s MJPEG QuickTime .MOV + UUID JPEG)"))
     if cfg.face_af_burst:
         raw.append((37, "face_af_burst_c2_v1", "AP", "monitoring_optics", "Opt-In Wave 37 Face-Only Video AF Hold + Smart Burst Buffer Throttle & Gauge"))
     if cfg.melanin_lab:
@@ -2477,6 +2492,8 @@ def _append_cinema_lab_tail(
         raw.append((37, "midi_fiz_c2_v1", "AP", "ergonomics", "Opt-In Wave 43 Zero-Motor USB-C MIDI / HID Cinema FIZ Deck (snd-usbmidi-lib + usbhid, G04 #17)"))
     if cfg.instax_print:
         raw.append((37, "instax_print_c2_v1", "AP", "color_stills", "Opt-In Wave 44 Direct Bluetooth Instax Link Instant Printer (Mini / Square / Wide, libbsa.so BLE GATT, G04 #18)"))
+    if cfg.ff60_engine == "sq240p":
+        raw.append((37, "sq240p_menu_c2_v1", "AP", "sensor_video", "Wave 54.4 Live 240p/200p Slow-Mo Switcher (Cinema Lab: Video #18 — Stock 120p <-> 239.76p/200p, Default-Off)"))
     if cfg.ff60_engine == "lowrs" or cfg.rs_gyro:
         raw.append((37, "rs_lab_menu_c2_v1", "AP", "sensor_video", "Opt-In Wave 46/49/51 Rolling Shutter Lab & HW Horizon Lock (+-10/15°) + zero-NVRAM auto-Active Movie SteadyShot & auto-restore (Cinema Lab G03 #9 & Tab 2 G10)"))
     if cfg.usb_ssd:
@@ -2487,6 +2504,10 @@ def _append_cinema_lab_tail(
         raw.append((37, "cache_rec_c2_v1", "NEON", "sensor_video", "Opt-In Wave 50/51 Video Pre-Record / Cache Rec 3s/5s/10s Rolling MJPEG + 48 kHz PCM + SMPTE TC .MOV + Cinema Line PRE indicator (Cinema Lab G03 #12 & Tab 2 G01)"))
     if cfg.step_crop:
         raw.append((37, "step_crop_c2_v1", "AP", "color_stills", "Opt-In Wave 50/51 Digital Teleconverter / Step Crop 1.0x/1.4x (16.8MP)/2.0x (8.3MP) — Leica/RX1R optical framelines & C2/Delete hold cycle (Cinema Lab G03 #13 & Tab 2 G00)"))
+    if cfg.xhalf:
+        raw.append((37, "xhalf_diptych_c2_v1", "AP", "color_stills", "Opt-In Wave 54 X-Half 2-in-1 Diptych & Analog Film Roll (12/24/36-Exp Roll + Half-Frame Side-by-Side JPEG, Cinema Lab G03 #14, 0 NAND/NVRAM)"))
+    if cfg.provenance:
+        raw.append((37, "provenance_sign_c2_v1", "AP", "ergonomics", "Opt-In Wave 54 Local Ed25519 Capture Provenance (.prov.json SHA-256 + Ed25519 Sidecar Signer, Cinema Lab G03 #15, 0 NAND/NVRAM)"))
     if "cinema_lab" not in d:
         raw.append((37, "cinema_lab_label_c2_v1", "AP", "ergonomics", "4-Group 'Cinema Lab' Hub ASLR Child Pointers & Runtime Labels (G01..G04, n_groups 1->5 LAST)"))
     if "film_recipes" not in d:
@@ -2595,6 +2616,10 @@ def build_cli_args(cfg: SuiteConfig, action: str = "go", include_wake_heal_flag:
             argv.append("--cache-rec")
         if cfg.step_crop:
             argv.append("--step-crop")
+        if cfg.xhalf:
+            argv.append("--xhalf")
+        if cfg.provenance:
+            argv.append("--provenance")
         if cfg.force_english:
             argv.append("--force-english")
         elif cfg.unlock_lang:
@@ -2713,6 +2738,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "split_lut",
         "cache_rec",
         "step_crop",
+        "xhalf",
+        "provenance",
         "unlock_lang",
         "force_english",
         "unfilter_lens",
@@ -2774,6 +2801,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         "split_lut": False,
         "cache_rec": False,
         "step_crop": False,
+        "xhalf": False,
+        "provenance": False,
         "unlock_lang": False,
         "force_english": False,
         "unfilter_lens": False,
@@ -2840,6 +2869,8 @@ def config_from_dict(payload: Mapping[str, Any]) -> tuple[SuiteConfig | None, st
         split_lut=bool_vals["split_lut"],
         cache_rec=bool_vals["cache_rec"],
         step_crop=bool_vals["step_crop"],
+        xhalf=bool_vals["xhalf"],
+        provenance=bool_vals["provenance"],
         unlock_lang=bool_vals["unlock_lang"],
         force_english=bool_vals["force_english"],
         unfilter_lens=bool_vals["unfilter_lens"],

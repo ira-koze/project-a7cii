@@ -258,6 +258,147 @@ class TestSmpte12mLtcWav(unittest.TestCase):
             self.assertGreater(max(abs(v) for v in right), 1000)
 
 
+
+class TestMultiCamSyncRec(unittest.TestCase):
+    def test_sync_rec_36b_codec_pin_auth_and_tamper(self) -> None:
+        tc = tbs.Timecode(14, 22, 8, 11, tbs.TCJ_FPS_23976, False)
+        pkt_start = tbs.encode_sync_rec(
+            "start",
+            pin="7201",
+            seq=42,
+            tc=tc,
+            subframe_us=5000,
+            latency_comp_ms=12,
+            sender_id=0xA7C2,
+            tx_epoch_s=1798765432,
+        )
+        self.assertEqual(len(pkt_start), 36)
+        self.assertEqual(pkt_start[0:4], b"TCJ1")
+        self.assertEqual(pkt_start[7], tbs.TCJ_CMD_SYNC_REC_START)
+        exp_tag = tbs.compute_pin_tag(7201, pkt_start[:28])
+        self.assertEqual(struct.unpack("!I", pkt_start[28:32])[0], exp_tag)
+        self.assertEqual(struct.unpack("!I", pkt_start[32:36])[0], zlib.crc32(pkt_start[:32]) & 0xFFFFFFFF)
+
+        dec = tbs.decode_tcj1(pkt_start, pin=7201)
+        self.assertEqual(dec["cmd"], tbs.TCJ_CMD_SYNC_REC_START)
+        self.assertEqual(dec["action"], "start")
+        self.assertEqual(dec["seq"], 42)
+        self.assertTrue(dec["pin_valid"])
+
+        # Wrong PIN must fail closed!
+        with self.assertRaises(ValueError):
+            tbs.decode_tcj1(pkt_start, pin=9999)
+
+        # Forging cmd START->STOP without knowing PIN must fail even if CRC is recomputed!
+        forged = bytearray(pkt_start)
+        forged[7] = tbs.TCJ_CMD_SYNC_REC_STOP
+        forged[32:36] = struct.pack("!I", zlib.crc32(forged[:32]) & 0xFFFFFFFF)
+        with self.assertRaises(ValueError):
+            tbs.decode_tcj1(bytes(forged), pin=7201)
+
+        # STOP packet roundtrip
+        pkt_stop = tbs.encode_sync_rec("stop", pin=7201, seq=43, tc=tc)
+        dec_stop = tbs.decode_tcj1(pkt_stop, pin="7201")
+        self.assertEqual(dec_stop["cmd"], tbs.TCJ_CMD_SYNC_REC_STOP)
+        self.assertEqual(dec_stop["action"], "stop")
+        self.assertTrue(dec_stop["pin_valid"])
+
+        # Invalid PIN / seq / action rejected
+        for bad_pin in ("", "0", 0, -1, "abcd", "123456789", True):
+            with self.assertRaises(ValueError):
+                tbs.parse_sync_pin(bad_pin)  # type: ignore[arg-type]
+        with self.assertRaises(ValueError):
+            tbs.encode_sync_rec("pause", pin=7201, seq=1, tc=tc)
+        with self.assertRaises(ValueError):
+            tbs.encode_sync_rec("start", pin=7201, seq=0, tc=tc)
+
+    def test_c_python_known_vector_interop(self) -> None:
+        # Exact cross-language vector pinned identically in tools/tests/test_tc_jamsync_v1.c:
+        tc = tbs.Timecode(14, 22, 8, 11, tbs.TCJ_FPS_23976, False)
+        pkt = tbs.encode_sync_rec(
+            "start",
+            pin=7201,
+            seq=100,
+            tc=tc,
+            subframe_us=20000,
+            latency_comp_ms=65,
+            sender_id=0x5443,
+            tx_epoch_s=1735215728,
+            free_run=True,
+            tone_beep=True,
+        )
+        self.assertEqual(len(pkt), tbs.TCJ_SYNC_PKT_BYTES)
+        self.assertEqual(tbs.decode_tcj1(pkt, pin=7201)["pin_tag"], 0xB1B2F5DD)
+        self.assertEqual(
+            pkt.hex(),
+            "54434a31010e0001000000640e16080b00004e2000415443676d4a70b1b2f5dd05c475e4",
+        )
+
+    def test_send_sync_rec_lan_fence_and_loopback_cli(self) -> None:
+        # Strict RFC1918 / LAN fence blocks public IPs
+        for bad_ip in ("8.8.8.8", "1.1.1.1", "172.32.0.1", "224.0.0.1"):
+            with self.assertRaises(ValueError):
+                tbs.send_sync_rec(bad_ip, "start", pin=7201, seq=1)
+
+        rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            rx.bind(("127.0.0.1", 0))
+            port = rx.getsockname()[1]
+            rx.settimeout(2.0)
+
+            res = tbs.send_sync_rec(
+                "127.0.0.1",
+                "start",
+                pin="7201",
+                seq=10,
+                port=port,
+                fps_code=tbs.TCJ_FPS_24,
+                tc=tbs.Timecode(1, 2, 3, 4, tbs.TCJ_FPS_24, False),
+                repeat=2,
+                repeat_interval_s=0.0,
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["action"], "start")
+            self.assertEqual(res["cmd"], tbs.TCJ_CMD_SYNC_REC_START)
+            self.assertEqual(res["seq"], 10)
+            self.assertEqual(res["packets_sent"], 2)
+            self.assertEqual(res["packet_bytes"], 36)
+            for _ in range(2):
+                raw, addr = rx.recvfrom(64)
+                self.assertEqual(addr[0], "127.0.0.1")
+                dec = tbs.decode_tcj1(raw, pin=7201)
+                self.assertEqual(dec["action"], "start")
+                self.assertEqual(dec["seq"], 10)
+
+            # CLI --sync-rec stop --pin 7201 --seq 11 end-to-end
+            rc = tbs.main(
+                [
+                    "--target",
+                    "127.0.0.1",
+                    "--port",
+                    str(port),
+                    "--sync-rec",
+                    "stop",
+                    "--pin",
+                    "7201",
+                    "--seq",
+                    "11",
+                    "--fps",
+                    "24",
+                    "--start-tc",
+                    "01:02:04:00",
+                    "--quiet",
+                ]
+            )
+            self.assertEqual(rc, 0)
+            raw_stop, _ = rx.recvfrom(64)
+            dec_stop = tbs.decode_tcj1(raw_stop, pin=7201)
+            self.assertEqual(dec_stop["action"], "stop")
+            self.assertEqual(dec_stop["seq"], 11)
+        finally:
+            rx.close()
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     runner = unittest.TextTestRunner(verbosity=2)

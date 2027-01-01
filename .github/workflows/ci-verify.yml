@@ -112,6 +112,9 @@ jobs:
       - name: Verify Wave 45.2 Freestanding Builder Compiler Flags (-fno-builtin / -ffreestanding)
         run: python3 -B tools/tests/test_freestanding_builder_flags.py
 
+      - name: Verify Wave 54 Ed25519 Capture Provenance Pure-Python Verifier Suite
+        run: python3 -B tools/tests/test_verify_provenance.py
+
       - name: Verify Wave 45 Clean-Room Ver. 2.01 Multi-Build Relocation Engine
         run: python3 -B tests/test_relocate_build_profile.py
 
@@ -893,6 +896,13 @@ jobs:
           compile_and_run test_step_crop_v1 \
             "${REPO_ROOT}/tools/tests/test_step_crop_v1.c"
 
+          # Wave 54 Native Clean-Room C Test Suites (+2 -> 75/75 total incl. 2 pilot-ap C suites)
+          compile_and_run test_xhalf_diptych_v1 \
+            "${REPO_ROOT}/tools/tests/test_xhalf_diptych_v1.c"
+
+          compile_and_run test_provenance_sign_v1 \
+            "${REPO_ROOT}/tools/tests/test_provenance_sign_v1.c"
+
           # Additional Verified Clean-Room Core, Resolver, Playback & Utility C Suites (+12 -> 64/64 total)
           compile_and_run test_cineei_stubs_v4 \
             "${REPO_ROOT}/tools/src/cineei_logic.c" \
@@ -971,7 +981,7 @@ jobs:
 
           python3 -B -c 'import json, pathlib, sys; c = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")); assert "cp" not in c and c.get("cp_patching_allowed") is False; print("PASS: pilot-ap strict AP-only policy guard")' "${REPO_ROOT}/pilot-ap/targets/a7c2/patch.ap-only.json"
 
-          echo "ALL 73/73 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
+          echo "ALL 75/75 STANDALONE CLEAN-ROOM C UNIT TEST SUITES PASSED!"
 
       - name: Verify clean working tree after C test execution
         run: |

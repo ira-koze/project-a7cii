@@ -3,8 +3,12 @@
  * Target: Sony ILCE-7CM2 (a7C II, Ver. 2.01), AArch64 im.elf (euid 0)
  *
  * Implements the exact CT6 readcheck.c Level 36/37/38 output contract while adding:
- *   - 1 MB anonymous RW state_mem (double-buffered ABGR8888 scope render surfaces + telemetry)
+ *   - 1.5 MB anonymous RW state_mem (double-buffered scope render surfaces + telemetry + DMYL)
  *   - Dual-library support: appFw.so (menu leaf/rows/RB-trees/Custom Key) + libObj.so (ops[+0x20]/[+0xc8])
+ *   - Wave 54 Packed L37 site tables (`-DPB_PK_H=...`: pb_s0_pk/pb_ds_pk/10B pb_ptr/12B pb_treev),
+ *     keeping `pb_block` 100% uncompressed verbatim with AArch64 dc cvau / ic ivau cache sync!
+ *   - Header-authenticated L36/L38 block discovery (`magic=='SCOP'`, `version==2`, bases match) so
+ *     `--gc-sections` drops `pb_block` from L36 & L38 while keeping full L36 telemetry verbatim!
  *   - Strict Level 36 compile-time read-only guarantee (ZERO pwrite64 syscalls when LEVEL == 36!)
  *   - Graceful Level 38 worker shutdown + 2-FB clean OSD wipe + grace delay BEFORE restoring libObj/appFw!
  *   - Atomic reverse-order rollback on any write failure; leaves code_mem/state_mem mapped on Level 38!
@@ -16,8 +20,8 @@
 #if LEVEL < 36 || LEVEL > 38
 #error "LEVEL must be 36, 37, or 38"
 #endif
-#ifndef PB_H
-#error "define -DPB_H pointing to expected_pb_scope_osd_c2_v1.h"
+#if !defined(PB_H) && !defined(PB_PK_H)
+#error "define -DPB_H or -DPB_PK_H pointing to expected_pb_scope_osd_c2_v1[_pk].h"
 #endif
 
 typedef unsigned char      u8;
@@ -27,10 +31,17 @@ typedef unsigned long long u64;
 typedef long long          i64;
 
 struct pb_site  { u32 off; u8 len, kind; u8 stock[16], changed[16]; };
+#ifdef PB_PK_H
+struct __attribute__((packed)) pb_ptr   { u32 va, old_target; u16 new_off; };
+struct __attribute__((packed)) pb_treev { u32 va; int key; u16 old, new; };
+#define PB_PTR_FOFF(p) ((u64)(p)->va - PB_RW_DELTA)
+#include PB_PK_H
+#else
 struct pb_ptr   { u32 va, foff, old_target, new_off; };
 struct pb_treev { u32 va; int key, old, new; };
-
+#define PB_PTR_FOFF(p) ((u64)(p)->foff)
 #include PB_H
+#endif
 
 #ifndef PB_MAX
 #define PB_MAX 96
@@ -40,6 +51,8 @@ _Static_assert(PB_BLOCK_BYTES >= 80, "scope block header");
 
 #define RESULT_PATH      "/tmp_wbshd/readcheck_result.txt"
 #define STATE_MEM_BYTES  0x180000ULL /* 1.5 MB RW double-buffered 640px scope state */
+#define SCOPE_MAGIC_U32  0x504F4353u /* 'SCOP' */
+#define SCOPE_VER_U32    2u
 
 #define LIBOBJ_OPS_PTR_OFF     0x002EC900ULL
 #define LIBOBJ_FBRM_PTR_OFF    0x002EBDE0ULL
@@ -84,7 +97,7 @@ _Static_assert(PB_BLOCK_BYTES >= 80, "scope block header");
 
 enum { PB_STOCK = 0, PB_TARGET = 1, PB_OTHER = 2, PB_UNREAD = 3 };
 
-static inline i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
+__attribute__((noinline)) static i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     register i64 x8 __asm__("x8") = nr;
     register i64 x0 __asm__("x0") = a0;
     register i64 x1 __asm__("x1") = a1;
@@ -95,7 +108,7 @@ static inline i64 sc(i64 nr, i64 a0, i64 a1, i64 a2, i64 a3, i64 a4, i64 a5) {
     __asm__ volatile("svc #0"
                      : "+r"(x0)
                      : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
-                     : "memory");
+                     : "memory", "cc");
     return x0;
 }
 
@@ -126,13 +139,13 @@ static void out_raw(const void *b, u64 n) {
     if (r > 0) out_total += (u64)r;
 }
 
-static void puts_(const char *s) {
+__attribute__((noinline)) static void puts_(const char *s) {
     u64 n = 0;
     while (s[n]) n++;
     out_raw(s, n);
 }
 
-static void putnum(i64 v) {
+__attribute__((noinline)) static void putnum(i64 v) {
     char tmp[24], rev[24];
     u64 u;
     if (v < 0) { puts_("-"); u = (u64)(-v); } else { u = (u64)v; }
@@ -143,7 +156,7 @@ static void putnum(i64 v) {
     out_raw(rev, n);
 }
 
-static void puthex(const u8 *b, u64 n) {
+__attribute__((noinline)) static void puthex(const u8 *b, u64 n) {
     static const char H[] = "0123456789abcdef";
     char tmp[64];
     u32 pos = 0;
@@ -155,7 +168,7 @@ static void puthex(const u8 *b, u64 n) {
     if (pos) out_raw(tmp, pos);
 }
 
-static void pb_x(u64 v) {
+__attribute__((noinline)) static void pb_x(u64 v) {
     u8 be[8];
     int k = 0;
     for (int i = 0; i < 8; i++) be[i] = (u8)(v >> (8 * (7 - i)));
@@ -273,26 +286,55 @@ static int pb_mapped(u64 va, u64 len, u64 foff_want) {
            perms[0] == 'r' && foff == foff_want;
 }
 
+#ifdef PB_PK_H
+/* Compact packed site stream: <u32 off, u8 ((kind << 5) | len), u8 stock[len], (if kind==1: u8 changed[len])> */
+static const u8 *pb_unpack_site(const u8 *p, struct pb_site *e) {
+    e->off = (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+    u8 meta = p[4];
+    e->len  = (u8)(meta & 0x1fu);
+    e->kind = (u8)(meta >> 5);
+    p += 5;
+    for (u8 k = 0; k < e->len; k++) e->stock[k] = *p++;
+    if (e->kind == 1) {
+        for (u8 k = 0; k < e->len; k++) e->changed[k] = *p++;
+    } else {
+        for (u8 k = 0; k < e->len; k++) e->changed[k] = e->stock[k];
+    }
+    return p;
+}
+#endif
+
 static int pb_site_chk(const char *tag, const struct pb_site *e, int mapped, u8 *got) {
-    puts_("  "); puts_(tag); puts_(e->kind == 2 ? " label " : e->kind ? " site " : " guard ");
-    pb_x(e->off); puts_(" "); putnum(e->len);
-    if (!mapped) { puts_(" !! not in a readable mapping of " PB_LIB " at its file offset\n"); return PB_UNREAD; }
-    if (e->len > 16 || !pb_rd(pb_lo + e->off, got, e->len)) { puts_(" !! not readable\n"); return PB_UNREAD; }
     int st;
+    if (!mapped || e->len > 16 || !pb_rd(pb_lo + e->off, got, e->len)) {
+        puts_("  "); puts_(tag); puts_(" "); pb_x(e->off);
+        puts_(!mapped ? " !! unmapped\n" : " !! unreadable\n");
+        return PB_UNREAD;
+    }
     if (e->kind == 2) {
         st = pb_eq(got, e->stock, e->len) ? PB_STOCK : (e->len == 4 && got[3] == 1) ? PB_TARGET : PB_OTHER;
     } else {
         st = pb_eq(got, e->stock, e->len) ? PB_STOCK : (e->kind && pb_eq(got, e->changed, e->len)) ? PB_TARGET : PB_OTHER;
     }
+#if LEVEL == 36
+    puts_("  "); puts_(tag); puts_(e->kind == 2 ? " label " : e->kind ? " site " : " guard ");
+    pb_x(e->off); puts_(" "); putnum(e->len);
     puts_(st == PB_STOCK ? (e->kind == 2 ? " FILE " : e->kind ? " STOCK " : " SAME ") :
           st == PB_TARGET ? (e->kind == 2 ? " RUNTIME " : " TARGET ") :
           e->kind ? " OTHER " : " DIFFERS ");
     puthex(got, e->len); puts_("\n");
+#else
+    if (st >= PB_OTHER) {
+        puts_("  "); puts_(tag); puts_(" "); pb_x(e->off);
+        puts_(e->kind ? " OTHER " : " DIFFERS ");
+        puthex(got, e->len); puts_("\n");
+    }
+#endif
     return st;
 }
 
-/* Block at b is ours iff every byte except the 4 header pointers [8..40) matches pb_block,
-   and [8..40) hold (appfw_lo, readable state_mem, libobj_lo, sencore_lo)! */
+#if LEVEL == 37
+/* Level 37: Full byte-for-byte verification against verbatim pb_block + 4 header pointers [8..40). */
 __attribute__((noinline)) static int pb_block_ok(u64 b) {
     static u8 got[256];
     u64 words[4] = { 0, 0, 0, 0 };
@@ -312,89 +354,138 @@ __attribute__((noinline)) static int pb_block_ok(u64 b) {
     if (!pb_rd(words[1], &w, 4u)) return 0;
     return 1;
 }
+#else
+/* Levels 36 & 38: Header-authenticated block discovery (drops 47 KB pb_block via --gc-sections!). */
+__attribute__((noinline)) static int pb_block_ok(u64 b) {
+    u32 mv[2] = { 0, 0 };
+    u64 words[4] = { 0, 0, 0, 0 };
+    u32 w = 0;
+    if (b < 0x10000ULL || (b & 0xfffULL)) return 0;
+    if (!pb_rd(b, mv, 8u) || mv[0] != SCOPE_MAGIC_U32 || mv[1] != SCOPE_VER_U32) return 0;
+    if (!pb_rd(b + 8u, words, 32u)) return 0;
+    if (words[0] != pb_lo || words[2] != lo_libobj || words[3] != lo_sencore) return 0;
+    if (words[1] < 0x10000ULL || (words[1] & 0xfffULL) || !pb_rd(words[1], &w, 4u)) return 0;
+    return 1;
+}
+#endif
 
 static int pb_ptr_state(const struct pb_ptr *p) {
     u64 v = 0;
-    puts_("  ptr "); pb_x(p->va); puts_(" ");
-    if (!pb_mapped(p->va, 8u, p->foff)) {
-        puts_("!! not in a readable mapping of " PB_LIB " at its file offset\n");
+    if (!pb_mapped(p->va, 8u, PB_PTR_FOFF(p))) {
+        puts_("  ptr "); pb_x(p->va); puts_(" !! unmapped\n");
         return PB_UNREAD;
     }
-    if (!pb_rd(pb_lo + p->va, &v, 8u)) { puts_("!! not readable\n"); return PB_UNREAD; }
-    pb_x(v);
-    if (v == pb_lo + p->old_target) { puts_(" STOCK\n"); return PB_STOCK; }
-    u64 b = v - p->new_off;
-    if (pb_block_at ? (b == pb_block_at) : pb_block_ok(b)) {
-        pb_block_at = b;
-        puts_(" TARGET (the block)\n");
-        return PB_TARGET;
+    if (!pb_rd(pb_lo + p->va, &v, 8u)) {
+        puts_("  ptr "); pb_x(p->va); puts_(" !! unreadable\n");
+        return PB_UNREAD;
     }
-    puts_(" OTHER\n");
-    return PB_OTHER;
+    u64 stock_v = p->old_target ? (pb_lo + (u64)p->old_target) : 0ULL;
+    int st;
+    if (v == stock_v) {
+        st = PB_STOCK;
+    } else {
+        u64 b = v - (u64)p->new_off;
+        if (pb_block_at ? (b == pb_block_at) : pb_block_ok(b)) {
+            pb_block_at = b;
+            st = PB_TARGET;
+        } else {
+            st = PB_OTHER;
+        }
+    }
+#if LEVEL == 36
+    puts_("  ptr "); pb_x(p->va); puts_(" "); pb_x(v);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
+#else
+    if (st >= PB_OTHER) { puts_("  ptr "); pb_x(p->va); puts_(" "); pb_x(v); puts_(" OTHER\n"); }
+#endif
+    return st;
 }
 
 static int pb_libobj_hook_state(const char *tag, u64 slot_addr, u64 stock_fn, u32 block_off) {
     u64 v = 0;
-    puts_("  libObj "); puts_(tag); puts_(" "); pb_x(slot_addr); puts_(" ");
-    if (!pb_rd(slot_addr, &v, 8u)) { puts_("!! not readable\n"); return PB_UNREAD; }
-    pb_x(v);
-    if (v == stock_fn) { puts_(" STOCK\n"); return PB_STOCK; }
-    u64 b = v - (u64)block_off;
-    if (pb_block_at ? (b == pb_block_at) : pb_block_ok(b)) {
-        pb_block_at = b;
-        puts_(" TARGET (the block)\n");
-        return PB_TARGET;
+    if (!pb_rd(slot_addr, &v, 8u)) {
+        puts_("  libObj "); puts_(tag); puts_(" !! unreadable\n");
+        return PB_UNREAD;
     }
-    puts_(" OTHER\n");
-    return PB_OTHER;
+    int st;
+    if (v == stock_fn) {
+        st = PB_STOCK;
+    } else {
+        u64 b = v - (u64)block_off;
+        if (pb_block_at ? (b == pb_block_at) : pb_block_ok(b)) {
+            pb_block_at = b;
+            st = PB_TARGET;
+        } else {
+            st = PB_OTHER;
+        }
+    }
+#if LEVEL == 36
+    puts_("  libObj "); puts_(tag); puts_(" "); pb_x(slot_addr); puts_(" "); pb_x(v);
+    puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET (the block)\n" : " OTHER\n");
+#else
+    if (st >= PB_OTHER) { puts_("  libObj "); puts_(tag); puts_(" "); pb_x(v); puts_(" OTHER\n"); }
+#endif
+    return st;
 }
 
 static int pb_tree(u64 i) {
     const volatile struct pb_treev *t = &pb_trees[i];
     u64 n = 0;
     int k = 0, v = 0;
-    puts_("  tree "); pb_x(t->va); puts_(" key "); putnum(t->key);
-    if (!pb_rd(pb_lo + t->va + 0x10u, &n, 8u)) { puts_(" !! the container is not readable\n"); return PB_UNREAD; }
+    if (!pb_rd(pb_lo + t->va + 0x10u, &n, 8u)) {
+        puts_("  tree "); pb_x(t->va); puts_(" !! container unreadable\n");
+        return PB_UNREAD;
+    }
     for (u32 steps = 0; n && steps < 64u; steps++) {
-        if (!pb_rd(n + 0x20u, &k, 4u)) { puts_(" !! a node is not readable\n"); return PB_UNREAD; }
+        if (!pb_rd(n + 0x20u, &k, 4u)) { puts_("  tree !! node unreadable\n"); return PB_UNREAD; }
         if (k == t->key) {
-            if (!pb_rd(n + 0x24u, &v, 4u)) { puts_(" !! the node is not readable\n"); return PB_UNREAD; }
+            if (!pb_rd(n + 0x24u, &v, 4u)) { puts_("  tree !! node unreadable\n"); return PB_UNREAD; }
             pb_node[i] = n;
+            int st = (v == (int)t->old) ? PB_STOCK : (v == (int)t->new) ? PB_TARGET : PB_OTHER;
+#if LEVEL == 36
+            puts_("  tree "); pb_x(t->va); puts_(" key "); putnum(t->key);
             puts_(" node "); pb_x(n); puts_(" value "); putnum(v);
-            int st = (v == t->old) ? PB_STOCK : (v == t->new) ? PB_TARGET : PB_OTHER;
             puts_(st == PB_STOCK ? " STOCK\n" : st == PB_TARGET ? " TARGET\n" : " OTHER\n");
+#else
+            if (st >= PB_OTHER) {
+                puts_("  tree key "); putnum(t->key); puts_(" val "); putnum(v); puts_(" OTHER\n");
+            }
+#endif
             return st;
         }
-        if (!pb_rd(n + ((t->key < k) ? 0x10u : 0x18u), &n, 8u)) { puts_(" !! a node is not readable\n"); return PB_UNREAD; }
+        if (!pb_rd(n + ((t->key < k) ? 0x10u : 0x18u), &n, 8u)) { puts_("  tree !! node unreadable\n"); return PB_UNREAD; }
     }
-    puts_(" !! not found\n");
+    puts_("  tree key "); putnum(t->key); puts_(" !! not found\n");
     return PB_UNREAD;
 }
 
-#if LEVEL == 36
-static int l36_libobj_guard(const char *name, u64 off, const u32 *exp, u32 nwords) {
+static int chk_libobj_guard(const char *name, u64 off, const u32 *exp, u32 nwords) {
     u32 got[8];
     u64 nbytes = (u64)nwords * 4ULL;
-    puts_("  libObj guard "); puts_(name); puts_(" "); pb_x(off); puts_(" "); putnum((i64)nbytes);
     if (!pb_rd(lo_libobj + off, got, nbytes)) {
-        puts_(" !! unreadable\n");
+        puts_("  libObj guard "); puts_(name); puts_(" !! unreadable\n");
         return 0;
     }
     int same = 1;
     for (u32 i = 0; i < nwords; i++) if (got[i] != exp[i]) { same = 0; break; }
+#if LEVEL == 36
+    puts_("  libObj guard "); puts_(name); puts_(" "); pb_x(off); puts_(" "); putnum((i64)nbytes);
     puts_(same ? " SAME " : " DIFFERS ");
     puthex((const u8 *)got, nbytes);
     puts_("\n");
+#else
+    if (!same) { puts_("  libObj guard "); puts_(name); puts_(" DIFFERS\n"); }
+#endif
     return same;
 }
 
 static int verify_libobj_guards(void) {
     int ok = 1;
-    ok &= l36_libobj_guard("is_dirty", LIBOBJ_IS_DIRTY_OFF, PB_G_IS_DIRTY, 6u);
-    ok &= l36_libobj_guard("preswap", LIBOBJ_PRESWAP_OFF, PB_G_PRESWAP, 6u);
-    ok &= l36_libobj_guard("gperm", LIBOBJ_GPERM_OFF, PB_G_GPERM, 8u);
-    ok &= l36_libobj_guard("gfxeng", LIBOBJ_GFXENG_INST_OFF, PB_G_GFXENG_INST, 4u);
-    ok &= l36_libobj_guard("drain_wgt", LIBOBJ_DRAIN_WGT_OFF, PB_G_DRAIN_WGT, 8u);
+    ok &= chk_libobj_guard("is_dirty",  LIBOBJ_IS_DIRTY_OFF,    PB_G_IS_DIRTY,    6u);
+    ok &= chk_libobj_guard("preswap",   LIBOBJ_PRESWAP_OFF,     PB_G_PRESWAP,     6u);
+    ok &= chk_libobj_guard("gperm",     LIBOBJ_GPERM_OFF,       PB_G_GPERM,       8u);
+    ok &= chk_libobj_guard("gfxeng",    LIBOBJ_GFXENG_INST_OFF, PB_G_GFXENG_INST, 4u);
+    ok &= chk_libobj_guard("drain_wgt", LIBOBJ_DRAIN_WGT_OFF,   PB_G_DRAIN_WGT,   8u);
     if (!ok) return 0;
     if (!pb_rd(lo_libobj + LIBOBJ_OPS_PTR_OFF, &libobj_ops_ptr, 8u) || libobj_ops_ptr < 0x10000ULL) {
         puts_("  libObj ops_ptr !! unreadable\n");
@@ -403,27 +494,6 @@ static int verify_libobj_guards(void) {
     puts_("  libObj guards SAME, ops_ptr="); pb_x(libobj_ops_ptr); puts_("\n");
     return 1;
 }
-#else
-static int verify_libobj_guards(void) {
-    u32 got[8];
-    if (!pb_rd(lo_libobj + LIBOBJ_IS_DIRTY_OFF, got, 24u)) { puts_("  libObj guard is_dirty !! unreadable\n"); return 0; }
-    for (u32 i = 0; i < 6u; i++) if (got[i] != PB_G_IS_DIRTY[i]) { puts_("  libObj guard is_dirty DIFFERS\n"); return 0; }
-    if (!pb_rd(lo_libobj + LIBOBJ_PRESWAP_OFF, got, 24u)) { puts_("  libObj guard preswap !! unreadable\n"); return 0; }
-    for (u32 i = 0; i < 6u; i++) if (got[i] != PB_G_PRESWAP[i]) { puts_("  libObj guard preswap DIFFERS\n"); return 0; }
-    if (!pb_rd(lo_libobj + LIBOBJ_GPERM_OFF, got, 32u)) { puts_("  libObj guard gperm !! unreadable\n"); return 0; }
-    for (u32 i = 0; i < 8u; i++) if (got[i] != PB_G_GPERM[i]) { puts_("  libObj guard gperm DIFFERS\n"); return 0; }
-    if (!pb_rd(lo_libobj + LIBOBJ_GFXENG_INST_OFF, got, 16u)) { puts_("  libObj guard gfxeng !! unreadable\n"); return 0; }
-    for (u32 i = 0; i < 4u; i++) if (got[i] != PB_G_GFXENG_INST[i]) { puts_("  libObj guard gfxeng DIFFERS\n"); return 0; }
-    if (!pb_rd(lo_libobj + LIBOBJ_DRAIN_WGT_OFF, got, 32u)) { puts_("  libObj guard drain_wgt !! unreadable\n"); return 0; }
-    for (u32 i = 0; i < 8u; i++) if (got[i] != PB_G_DRAIN_WGT[i]) { puts_("  libObj guard drain_wgt DIFFERS\n"); return 0; }
-    if (!pb_rd(lo_libobj + LIBOBJ_OPS_PTR_OFF, &libobj_ops_ptr, 8u) || libobj_ops_ptr < 0x10000ULL) {
-        puts_("  libObj ops_ptr !! unreadable\n");
-        return 0;
-    }
-    puts_("  libObj guards SAME, ops_ptr="); pb_x(libobj_ops_ptr); puts_("\n");
-    return 1;
-}
-#endif
 
 #if LEVEL != 36
 __attribute__((noinline)) static int pb_put(const char *what, u64 shown, u64 at, const void *bytes, u64 n, int undo) {
@@ -431,16 +501,29 @@ __attribute__((noinline)) static int pb_put(const char *what, u64 shown, u64 at,
     int ok = n <= sizeof back &&
              ((undo && pb_rd(at, back, n) && pb_eq(back, (const u8 *)bytes, n)) ||
               (pb_wr(at, bytes, n) && pb_rd(at, back, n) && pb_eq(back, (const u8 *)bytes, n)));
-    if (!ok) puts_("!! ");
-    if (undo) puts_("undo ");
-    puts_(what); pb_x(shown);
-    puts_(ok ? (undo ? ": put back\n" : ": written and read back\n") :
-               (undo ? ": NOT put back\n" : ": the write through /proc/self/mem did not hold\n"));
+    if (!ok) {
+        puts_("!! ");
+        if (undo) puts_("undo ");
+        puts_(what); pb_x(shown);
+        puts_(undo ? ": NOT put back\n" : ": write did not hold\n");
+    }
     return ok;
 }
 #endif
 
 #if LEVEL == 37
+static void pb_flush_icache(u64 start, u64 len) {
+    u64 end = start + len;
+    for (u64 p = start & ~63ULL; p < end; p += 64ULL) {
+        __asm__ volatile("dc cvau, %0" :: "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb ish" ::: "memory");
+    for (u64 p = start & ~63ULL; p < end; p += 64ULL) {
+        __asm__ volatile("ic ivau, %0" :: "r"(p) : "memory");
+    }
+    __asm__ volatile("dsb ish\nisb" ::: "memory");
+}
+
 static int pb_make_block(void) {
     u64 len = (PB_BLOCK_BYTES + 0xfffULL) & ~0xfffULL;
     u64 words[4];
@@ -458,11 +541,11 @@ static int pb_make_block(void) {
             pb_wr((u64)code, pb_block, PB_BLOCK_BYTES) &&
             pb_wr((u64)code + 8u, words, 32u) &&
             pb_block_ok((u64)code)) {
+            pb_flush_icache((u64)code, PB_BLOCK_BYTES);
             pb_block_at = (u64)code;
             puts_("block made at "); pb_x((u64)code);
-            puts_(" (code, read+execute, "); putnum((i64)len);
-            puts_(" bytes), state_mem "); pb_x((u64)data);
-            puts_(" (1.5 MB read+write); written and read back\n");
+            puts_(" ("); putnum((i64)len);
+            puts_(" B), state_mem "); pb_x((u64)data); puts_("\n");
             return 1;
         }
     }
@@ -501,24 +584,69 @@ static void stop_scope_worker_cleanly(void) {
 
 static void pb_run(void) {
     static u8 st_s0[PB_MAX], st_ds[PB_MAX], st_p[PB_MAX], st_t[PB_MAX], tmp[16];
+#if LEVEL == 38
     static u8 pb_got_ds[PB_MAX][16];
+#endif
     u64 n_s0 = PB_N_S0, n_ds = PB_N_DS, n_p = PB_N_PTR, n_t = PB_N_TREE;
     int bad = 0, n_stock = 0, n_target = 0, n_runtime = 0, n_file = 0;
 
     if (!verify_libobj_guards()) bad = 1;
 
+#ifdef PB_PK_H
+    {
+        const u8 *pk = pb_s0_pk;
+        for (u64 i = 0; i < n_s0; i++) {
+            struct pb_site e;
+            pk = pb_unpack_site(pk, &e);
+            st_s0[i] = (u8)pb_site_chk("seg0", &e, e.off < pb_hi - pb_lo && e.len <= pb_hi - pb_lo - e.off, tmp);
+            if (st_s0[i] >= PB_OTHER) bad = 1;
+            else if (e.kind == 2) { if (st_s0[i]) n_runtime++; else n_file++; }
+            else if (e.kind) { if (st_s0[i]) n_target++; else n_stock++; }
+        }
+        pk = pb_ds_pk;
+        for (u64 i = 0; i < n_ds; i++) {
+            struct pb_site e;
+            pk = pb_unpack_site(pk, &e);
+            st_ds[i] = (u8)pb_site_chk("data", &e, pb_mapped(e.off, e.len, (u64)e.off - PB_RW_DELTA), tmp);
+            if (st_ds[i] >= PB_OTHER) bad = 1;
+            else if (e.kind == 2) { if (st_ds[i]) n_runtime++; else n_file++; }
+            else if (e.kind) { if (st_ds[i]) n_target++; else n_stock++; }
+        }
+    }
+#else
     for (u64 i = 0; i < n_s0; i++) {
         const struct pb_site *e = &pb_s0[i];
         st_s0[i] = (u8)pb_site_chk("seg0", e, e->off < pb_hi - pb_lo && e->len <= pb_hi - pb_lo - e->off, tmp);
+        if (st_s0[i] >= PB_OTHER) bad = 1;
+        else if (e->kind == 2) { if (st_s0[i]) n_runtime++; else n_file++; }
+        else if (e->kind) { if (st_s0[i]) n_target++; else n_stock++; }
     }
     for (u64 i = 0; i < n_ds; i++) {
-        st_ds[i] = (u8)pb_site_chk("data", &pb_ds[i], pb_mapped(pb_ds[i].off, pb_ds[i].len, pb_ds_foff[i]), pb_got_ds[i]);
+        u8 *gotp =
+#if LEVEL == 38
+            pb_got_ds[i];
+#else
+            tmp;
+#endif
+        st_ds[i] = (u8)pb_site_chk("data", &pb_ds[i], pb_mapped(pb_ds[i].off, pb_ds[i].len, pb_ds_foff[i]), gotp);
+        if (st_ds[i] >= PB_OTHER) bad = 1;
+        else if (pb_ds[i].kind == 2) { if (st_ds[i]) n_runtime++; else n_file++; }
+        else if (pb_ds[i].kind) { if (st_ds[i]) n_target++; else n_stock++; }
     }
+#endif
+
+    int p_stock = 0;
     for (u64 i = 0; i < n_p; i++) {
         st_p[i] = (u8)pb_ptr_state(&pb_ptr[i]);
+        if (st_p[i] >= PB_OTHER) bad = 1;
+        else if (st_p[i]) n_target++;
+        else { n_stock++; p_stock++; }
     }
     for (u64 i = 0; i < n_t; i++) {
         st_t[i] = (u8)pb_tree(i);
+        if (st_t[i] >= PB_OTHER) bad = 1;
+        else if (st_t[i]) n_target++;
+        else n_stock++;
     }
 
     int st_h_dirty = PB_UNREAD, st_h_swap = PB_UNREAD;
@@ -527,28 +655,6 @@ static void pb_run(void) {
                                           lo_libobj + LIBOBJ_IS_DIRTY_OFF, PB_OFF_IS_DIRTY);
         st_h_swap  = pb_libobj_hook_state("ops[+0xc8] preswap ", libobj_ops_ptr + 0xC8ULL,
                                           lo_libobj + LIBOBJ_PRESWAP_OFF,  PB_OFF_PRESWAP);
-    }
-
-    for (u64 i = 0; i < n_s0; i++) {
-        if (st_s0[i] >= PB_OTHER) bad = 1;
-        else if (pb_s0[i].kind == 2) { if (st_s0[i]) n_runtime++; else n_file++; }
-        else if (pb_s0[i].kind) { if (st_s0[i]) n_target++; else n_stock++; }
-    }
-    for (u64 i = 0; i < n_ds; i++) {
-        if (st_ds[i] >= PB_OTHER) bad = 1;
-        else if (pb_ds[i].kind == 2) { if (st_ds[i]) n_runtime++; else n_file++; }
-        else if (pb_ds[i].kind) { if (st_ds[i]) n_target++; else n_stock++; }
-    }
-    int p_stock = 0;
-    for (u64 i = 0; i < n_p; i++) {
-        if (st_p[i] >= PB_OTHER) bad = 1;
-        else if (st_p[i]) n_target++;
-        else { n_stock++; p_stock++; }
-    }
-    for (u64 i = 0; i < n_t; i++) {
-        if (st_t[i] >= PB_OTHER) bad = 1;
-        else if (st_t[i]) n_target++;
-        else n_stock++;
     }
     if (st_h_dirty >= PB_OTHER) bad = 1;
     else if (st_h_dirty) n_target++;
@@ -559,9 +665,10 @@ static void pb_run(void) {
     (void)p_stock;
 
     if (pb_block_at) {
+        puts_("block in place at "); pb_x(pb_block_at);
+#if LEVEL == 36
         u64 dp = 0;
         u32 dw[64];
-        puts_("block in place at "); pb_x(pb_block_at);
         if (pb_rd(pb_block_at + 16u, &dp, 8u) && pb_rd(dp, dw, sizeof dw)) {
             puts_(", state_mem "); pb_x(dp);
             puts_(": staged "); putnum(dw[0]); puts_(" gets "); putnum(dw[1]);
@@ -615,6 +722,7 @@ static void pb_run(void) {
             puts_(" wipes="); putnum(dw[62]);
             puts_(" rows="); putnum(dw[63]);
         }
+#endif
         puts_("\n");
     } else {
         puts_("no block in place\n");
@@ -644,42 +752,70 @@ static void pb_run(void) {
     int failed = 0, tv;
 
 #if LEVEL == 37
+#ifdef PB_PK_H
+    {
+        const u8 *pk = pb_s0_pk;
+        for (u64 i = 0; i < n_s0 && !failed; i++) {
+            struct pb_site e;
+            pk = pb_unpack_site(pk, &e);
+            if (e.kind == 1 && st_s0[i] == PB_STOCK) {
+                done_s0[i] = 1;
+                failed = !pb_put("seg0 ", e.off, pb_lo + e.off, e.changed, e.len, 0);
+            }
+        }
+    }
+#else
     for (u64 i = 0; i < n_s0 && !failed; i++) {
         if (pb_s0[i].kind == 1 && st_s0[i] == PB_STOCK) {
             done_s0[i] = 1;
-            failed = !pb_put("seg0 site ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].changed, pb_s0[i].len, 0);
+            failed = !pb_put("seg0 ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].changed, pb_s0[i].len, 0);
         }
     }
+#endif
     for (u64 i = 0; i < n_t && !failed; i++) {
         if (st_t[i] == PB_STOCK) {
-            tv = pb_trees[i].new;
+            tv = (int)pb_trees[i].new;
             done_t[i] = 1;
-            failed = !pb_put("tree node ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 0);
+            failed = !pb_put("tree ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 0);
         }
     }
     if (!failed && p_stock && !pb_block_at) failed = !pb_make_block();
     for (u64 i = 0; i < n_p && !failed; i++) {
         if (st_p[i] == PB_STOCK) {
-            u64 v = pb_block_at + pb_ptr[i].new_off;
+            u64 v = pb_block_at + (u64)pb_ptr[i].new_off;
             done_p[i] = 1;
             failed = !pb_put("ptr ", pb_ptr[i].va, pb_lo + pb_ptr[i].va, &v, 8u, 0);
         }
     }
+#ifdef PB_PK_H
+    {
+        const u8 *pk = pb_ds_pk;
+        for (u64 i = 0; i < n_ds && !failed; i++) {
+            struct pb_site e;
+            pk = pb_unpack_site(pk, &e);
+            if (e.kind == 1 && st_ds[i] == PB_STOCK) {
+                done_ds[i] = 1;
+                failed = !pb_put("data ", e.off, pb_lo + e.off, e.changed, e.len, 0);
+            }
+        }
+    }
+#else
     for (u64 i = 0; i < n_ds && !failed; i++) {
         if (pb_ds[i].kind == 1 && st_ds[i] == PB_STOCK) {
             done_ds[i] = 1;
-            failed = !pb_put("data site ", pb_ds[i].off, pb_lo + pb_ds[i].off, pb_ds[i].changed, pb_ds[i].len, 0);
+            failed = !pb_put("data ", pb_ds[i].off, pb_lo + pb_ds[i].off, pb_ds[i].changed, pb_ds[i].len, 0);
         }
     }
+#endif
     if (!failed && st_h_dirty == PB_STOCK) {
         u64 v = pb_block_at + (u64)PB_OFF_IS_DIRTY;
         done_h_dirty = 1;
-        failed = !pb_put("libObj ops+0x20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 0);
+        failed = !pb_put("ops20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 0);
     }
     if (!failed && st_h_swap == PB_STOCK) {
         u64 v = pb_block_at + (u64)PB_OFF_PRESWAP;
         done_h_swap = 1;
-        failed = !pb_put("libObj ops+0xc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 0);
+        failed = !pb_put("opsc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 0);
     }
     if (!failed) { puts_("DONE: every site holds the target bytes (apply)\n"); return; }
 #else
@@ -689,12 +825,12 @@ static void pb_run(void) {
     if (!failed && st_h_swap == PB_TARGET) {
         u64 v = lo_libobj + LIBOBJ_PRESWAP_OFF;
         done_h_swap = 1;
-        failed = !pb_put("libObj ops+0xc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 0);
+        failed = !pb_put("opsc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 0);
     }
     if (!failed && st_h_dirty == PB_TARGET) {
         u64 v = lo_libobj + LIBOBJ_IS_DIRTY_OFF;
         done_h_dirty = 1;
-        failed = !pb_put("libObj ops+0x20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 0);
+        failed = !pb_put("ops20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 0);
     }
     if (done_h_swap || done_h_dirty) {
         sys_sleep_ms(50u); /* let any in-flight UI hook invocation finish cleanly */
@@ -704,13 +840,12 @@ static void pb_run(void) {
         u64 i = n_ds - 1u - k;
         if (pb_ds[i].kind && st_ds[i] == PB_TARGET) {
             done_ds[i] = 1;
-            failed = !pb_put(pb_ds[i].kind == 2 ? "data label " : "data site ",
-                             pb_ds[i].off, pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 0);
+            failed = !pb_put("data ", pb_ds[i].off, pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 0);
         }
     }
     for (u64 k = 0; k < n_p && !failed; k++) {
         u64 i = n_p - 1u - k;
-        u64 v = pb_lo + pb_ptr[i].old_target;
+        u64 v = pb_ptr[i].old_target ? (pb_lo + (u64)pb_ptr[i].old_target) : 0ULL;
         if (st_p[i] == PB_TARGET) {
             done_p[i] = 1;
             failed = !pb_put("ptr ", pb_ptr[i].va, pb_lo + pb_ptr[i].va, &v, 8u, 0);
@@ -719,16 +854,16 @@ static void pb_run(void) {
     for (u64 k = 0; k < n_t && !failed; k++) {
         u64 i = n_t - 1u - k;
         if (st_t[i] == PB_TARGET) {
-            tv = pb_trees[i].old;
+            tv = (int)pb_trees[i].old;
             done_t[i] = 1;
-            failed = !pb_put("tree node ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 0);
+            failed = !pb_put("tree ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 0);
         }
     }
     for (u64 k = 0; k < n_s0 && !failed; k++) {
         u64 i = n_s0 - 1u - k;
         if (pb_s0[i].kind && st_s0[i] == PB_TARGET) {
             done_s0[i] = 1;
-            failed = !pb_put("seg0 site ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 0);
+            failed = !pb_put("seg0 ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 0);
         }
     }
     if (!failed) { puts_("DONE: every site holds the target bytes (put back)\n"); return; }
@@ -739,54 +874,88 @@ static void pb_run(void) {
 #if LEVEL == 37
     if (done_h_swap) {
         u64 v = lo_libobj + LIBOBJ_PRESWAP_OFF;
-        undo_bad |= !pb_put("libObj ops+0xc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 1);
+        undo_bad |= !pb_put("opsc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 1);
     }
     if (done_h_dirty) {
         u64 v = lo_libobj + LIBOBJ_IS_DIRTY_OFF;
-        undo_bad |= !pb_put("libObj ops+0x20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 1);
+        undo_bad |= !pb_put("ops20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 1);
     }
+#ifdef PB_PK_H
+    {
+        static const u8 *ds_rec[PB_MAX], *s0_rec[PB_MAX];
+        const u8 *pk = pb_ds_pk;
+        for (u64 i = 0; i < n_ds; i++) { struct pb_site e; ds_rec[i] = pk; pk = pb_unpack_site(pk, &e); }
+        for (u64 k = 0; k < n_ds; k++) {
+            u64 i = n_ds - 1u - k;
+            if (done_ds[i]) {
+                struct pb_site e;
+                (void)pb_unpack_site(ds_rec[i], &e);
+                undo_bad |= !pb_put("data ", e.off, pb_lo + e.off, e.stock, e.len, 1);
+            }
+        }
+        for (u64 k = 0; k < n_p; k++) {
+            u64 i = n_p - 1u - k;
+            u64 v = pb_ptr[i].old_target ? (pb_lo + (u64)pb_ptr[i].old_target) : 0ULL;
+            if (done_p[i]) undo_bad |= !pb_put("ptr ", pb_ptr[i].va, pb_lo + pb_ptr[i].va, &v, 8u, 1);
+        }
+        for (u64 k = 0; k < n_t; k++) {
+            u64 i = n_t - 1u - k;
+            if (done_t[i]) { tv = (int)pb_trees[i].old; undo_bad |= !pb_put("tree ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 1); }
+        }
+        pk = pb_s0_pk;
+        for (u64 i = 0; i < n_s0; i++) { struct pb_site e; s0_rec[i] = pk; pk = pb_unpack_site(pk, &e); }
+        for (u64 k = 0; k < n_s0; k++) {
+            u64 i = n_s0 - 1u - k;
+            if (done_s0[i]) {
+                struct pb_site e;
+                (void)pb_unpack_site(s0_rec[i], &e);
+                undo_bad |= !pb_put("seg0 ", e.off, pb_lo + e.off, e.stock, e.len, 1);
+            }
+        }
+    }
+#else
     for (u64 k = 0; k < n_ds; k++) {
         u64 i = n_ds - 1u - k;
-        if (done_ds[i]) undo_bad |= !pb_put("data site ", pb_ds[i].off, pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 1);
+        if (done_ds[i]) undo_bad |= !pb_put("data ", pb_ds[i].off, pb_lo + pb_ds[i].off, pb_ds[i].stock, pb_ds[i].len, 1);
     }
     for (u64 k = 0; k < n_p; k++) {
         u64 i = n_p - 1u - k;
-        u64 v = pb_lo + pb_ptr[i].old_target;
+        u64 v = pb_ptr[i].old_target ? (pb_lo + (u64)pb_ptr[i].old_target) : 0ULL;
         if (done_p[i]) undo_bad |= !pb_put("ptr ", pb_ptr[i].va, pb_lo + pb_ptr[i].va, &v, 8u, 1);
     }
     for (u64 k = 0; k < n_t; k++) {
         u64 i = n_t - 1u - k;
-        if (done_t[i]) { tv = pb_trees[i].old; undo_bad |= !pb_put("tree node ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 1); }
+        if (done_t[i]) { tv = (int)pb_trees[i].old; undo_bad |= !pb_put("tree ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 1); }
     }
     for (u64 k = 0; k < n_s0; k++) {
         u64 i = n_s0 - 1u - k;
-        if (done_s0[i]) undo_bad |= !pb_put("seg0 site ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 1);
+        if (done_s0[i]) undo_bad |= !pb_put("seg0 ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].stock, pb_s0[i].len, 1);
     }
+#endif
 #else
     for (u64 i = 0; i < n_s0; i++) {
-        if (done_s0[i]) undo_bad |= !pb_put("seg0 site ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].changed, pb_s0[i].len, 1);
+        if (done_s0[i]) undo_bad |= !pb_put("seg0 ", pb_s0[i].off, pb_lo + pb_s0[i].off, pb_s0[i].changed, pb_s0[i].len, 1);
     }
     for (u64 i = 0; i < n_t; i++) {
-        if (done_t[i]) { tv = pb_trees[i].new; undo_bad |= !pb_put("tree node ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 1); }
+        if (done_t[i]) { tv = (int)pb_trees[i].new; undo_bad |= !pb_put("tree ", pb_node[i], pb_node[i] + 0x24u, &tv, 4u, 1); }
     }
     for (u64 i = 0; i < n_p; i++) {
-        u64 v = pb_block_at + pb_ptr[i].new_off;
+        u64 v = pb_block_at + (u64)pb_ptr[i].new_off;
         if (done_p[i]) undo_bad |= !pb_put("ptr ", pb_ptr[i].va, pb_lo + pb_ptr[i].va, &v, 8u, 1);
     }
     for (u64 i = 0; i < n_ds; i++) {
         if (done_ds[i]) {
-            undo_bad |= !pb_put(pb_ds[i].kind == 2 ? "data label " : "data site ",
-                                pb_ds[i].off, pb_lo + pb_ds[i].off,
+            undo_bad |= !pb_put("data ", pb_ds[i].off, pb_lo + pb_ds[i].off,
                                 pb_ds[i].kind == 2 ? pb_got_ds[i] : pb_ds[i].changed, pb_ds[i].len, 1);
         }
     }
     if (done_h_dirty && pb_block_at) {
         u64 v = pb_block_at + (u64)PB_OFF_IS_DIRTY;
-        undo_bad |= !pb_put("libObj ops+0x20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 1);
+        undo_bad |= !pb_put("ops20 ", libobj_ops_ptr + 0x20ULL, libobj_ops_ptr + 0x20ULL, &v, 8u, 1);
     }
     if (done_h_swap && pb_block_at) {
         u64 v = pb_block_at + (u64)PB_OFF_PRESWAP;
-        undo_bad |= !pb_put("libObj ops+0xc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 1);
+        undo_bad |= !pb_put("opsc8 ", libobj_ops_ptr + 0xC8ULL, libobj_ops_ptr + 0xC8ULL, &v, 8u, 1);
     }
 #endif
     puts_(undo_bad ? "UNDO INCOMPLETE: main-processor memory may be partly changed; cold boot the camera (battery out) before anything else\n"

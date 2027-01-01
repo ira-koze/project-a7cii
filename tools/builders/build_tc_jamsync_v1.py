@@ -82,7 +82,7 @@ ROW_OWNER_VA    = 0x05A7F340
 LEAF_RBTREE_OLD = 1513
 ROW_BASE_VA     = 0x05A09C58
 ROW_BYTES       = 0xB8
-ALIASES         = [5213, 5214, 5215, 5216, 5217, 5218]
+ALIASES         = [5213, 5214, 5215, 5216, 5217, 5218, 5219, 5220]
 
 LABELS_TXT = [
     "Timecode Jam-Sync",     # Leaf title (+0x00 / +0x0C)
@@ -92,6 +92,8 @@ LABELS_TXT = [
     "Auto-Jam + Drift Mon",  # Row 3 (5216)
     "Jam System Clock TOD",  # Row 4 (5217)
     "LTC Signal Monitor",    # Row 5 (5218)
+    "Sync REC Follower",     # Row 6 (5219) — Wave 54 Multi-Cam LAN Sync REC
+    "Sync REC Leader",       # Row 7 (5220) — Wave 54 Multi-Cam LAN Sync REC
 ]
 
 # Ver. 2.01 appFw.so hijacked/special-cased didx blacklist
@@ -107,7 +109,18 @@ FORBIDDEN_HIJACK_DIDX = (
 # Disassembly-verified Ver. 2.01 appFw.so & libObj.so VAs
 APPFW_DLSYM            = 0x0165E810
 APPFW_DLSYM_GOT        = 0x05BC1C10
+APPFW_OSAL_VALLOC      = 0x01660060
+APPFW_OSAL_VALLOC_GOT  = 0x05BC2838
+APPFW_OSAL_SND         = 0x0165EAD0
+APPFW_OSAL_SND_GOT     = 0x05BC1D70
+APPFW_OSAL_FREE        = 0x01660350
+APPFW_OSAL_FREE_GOT    = 0x05BC29B0
+APPFW_SEND_KEY_VA      = 0x01794860
 APPFW_SCRMGR_PTR       = 0x075B1BB0
+APPFW_SCRMGR_GETID     = 0x01E4BA34
+APPFW_SCRMGR_TOPID     = 0x01E4BD4C
+APPFW_GETTER_SYSMODE   = 0x0285F040
+APPFW_SYSMODE_OFF      = 0x07E5D428
 APPFW_DRAW_STATE_B_FN  = 0x01E4C4DC
 APPFW_DRAW_STATE_B_GOT = 0x05B884E0
 APPFW_DRAW_STATE_B_OFF = 0x05C1EFE0
@@ -274,6 +287,7 @@ def verify_ver201_tc_abis(appfw: Elf64Img):
 
     # 3. Verify 5-word PRM getters resolve to their exact Ver. 2.01 RAM offsets
     prm_checks = [
+        ("SYSMODE",     APPFW_GETTER_SYSMODE,     APPFW_SYSMODE_OFF),
         ("REC_MASTER",  APPFW_REC_MASTER_FN,      APPFW_REC_MASTER_OFF),
         ("REC_STATUS",  APPFW_REC_STATUS_FN,      APPFW_REC_STATUS_OFF),
         ("REC_SLOT1",   APPFW_REC_SLOT1_FN,       APPFW_REC_SLOT1_OFF),
@@ -314,9 +328,42 @@ def verify_ver201_tc_abis(appfw: Elf64Img):
     beep_ins = list(md.disasm(appfw.at(APPFW_BEEP_SYNC_FN, 32), APPFW_BEEP_SYNC_FN))
     assert len(beep_ins) == 8 and beep_ins[0].mnemonic == "stp", "BEEP_SYNC prologue mismatch"
 
+    # 5. Verify Wave 54 OSAL Key Mailbox PLT->GOTs & key_status::send_key 4-arg Movie REC ABI
+    for nm, plt_va, got_va in (
+        ("osal_valloc_msg_wait", APPFW_OSAL_VALLOC, APPFW_OSAL_VALLOC_GOT),
+        ("osal_snd_msg",         APPFW_OSAL_SND,    APPFW_OSAL_SND_GOT),
+        ("osal_free_msg",        APPFW_OSAL_FREE,   APPFW_OSAL_FREE_GOT),
+    ):
+        p_ins = list(md.disasm(appfw.at(plt_va, 16), plt_va))
+        assert len(p_ins) == 4 and p_ins[0].mnemonic == "adrp" and p_ins[3].mnemonic == "br", f"Bad PLT {nm}"
+        p_base = int(p_ins[0].op_str.split("#")[1], 16)
+        p_off  = int(p_ins[1].op_str.split("#")[1].rstrip("]"), 16)
+        assert p_base + p_off == got_va, f"PLT {nm} GOT mismatch: 0x{p_base+p_off:x} != 0x{got_va:x}"
+
+    sk_insns = list(md.disasm(appfw.at(0x01794898, 0x24), 0x01794898))
+    sk_regs, saw_bl_valloc = {}, False
+    for ins in sk_insns:
+        mn, op = ins.mnemonic, ins.op_str
+        if mn == "mov":
+            m = re.match(r"^(w\d+),\s*#(0x[0-9a-fA-F]+|\d+)$", op)
+            if m:
+                sk_regs[m.group(1)] = int(m.group(2), 0)
+        elif mn == "movk":
+            m = re.match(r"^(w\d+),\s*#(0x[0-9a-fA-F]+|\d+),\s*lsl\s*#(0x[0-9a-fA-F]+|\d+)$", op)
+            if m:
+                sh = int(m.group(3), 0)
+                sk_regs[m.group(1)] = (sk_regs.get(m.group(1), 0) & ~(0xFFFF << sh)) | (int(m.group(2), 0) << sh)
+        elif mn == "bl" and int(op.lstrip("#"), 16) == APPFW_OSAL_VALLOC:
+            saw_bl_valloc = True
+    assert saw_bl_valloc and sk_regs.get("w0") == 0x005503E0 and sk_regs.get("w2") == 0x20 and sk_regs.get("w3") == 1, (
+        f"key_status::send_key 4-arg ABI mismatch: saw={saw_bl_valloc} regs={sk_regs}"
+    )
+    snd_ins = list(md.disasm(appfw.at(0x01794984, 4), 0x01794984))[0]
+    assert snd_ins.mnemonic == "bl" and int(snd_ins.op_str.lstrip("#"), 16) == APPFW_OSAL_SND
+
     print(
         f"  [VER 2.01 TC ABI] Verified 4 BB TC IPCs (0x200D/0x0400..0x0404 @ 0x{APPFW_TC_SET_PRESET:x}..0x{APPFW_TC_SET_TCMODE:x}), "
-        f"{len(prm_checks)} PRM getters, & confirm beep 0x{APPFW_BEEP_SYNC_FN:x} (0 NVRAM)!"
+        f"{len(prm_checks)} PRM getters, OSAL Key MBX 0x005503E0 4-arg REC ABI, & confirm beep 0x{APPFW_BEEP_SYNC_FN:x} (0 NVRAM)!"
     )
 
 
@@ -401,7 +448,7 @@ def audit_dead_donor_leaf(appfw: Elf64Img):
     print(
         f"  [DEAD-OWNER AUDIT] leaf 0x{LEAF_MID:04x} (0x{LEAF_VA:08x}, grp={LEAF_GRP}, np={len(leaf_parents)} dead parents "
         f"vis4c=0/vis4e=0, cond=0x{LEAF_COND_EXP:x}, sub_link=0x{LEAF_SUBLINK:04x}) + {len(ALIASES)} orphan rows "
-        f"0x{ROW_OWNER_MID:04x}[12..17] (RB-tree {LEAF_RBTREE_OLD}->{LEAF_GRP}): 100% PASS!"
+        f"0x{ROW_OWNER_MID:04x}[12..19] (RB-tree {LEAF_RBTREE_OLD}->{LEAF_GRP}): 100% PASS!"
     )
 
 
@@ -427,7 +474,17 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, label_slots
         f"#define TCJ_NLABELS             {len(label_slots)}u",
         f"#define APPFW_DLSYM             0x{APPFW_DLSYM:x}UL",
         f"#define APPFW_DLSYM_GOT         0x{APPFW_DLSYM_GOT:x}UL",
+        f"#define APPFW_OSAL_VALLOC       0x{APPFW_OSAL_VALLOC:x}UL",
+        f"#define APPFW_OSAL_VALLOC_GOT   0x{APPFW_OSAL_VALLOC_GOT:x}UL",
+        f"#define APPFW_OSAL_SND          0x{APPFW_OSAL_SND:x}UL",
+        f"#define APPFW_OSAL_SND_GOT      0x{APPFW_OSAL_SND_GOT:x}UL",
+        f"#define APPFW_OSAL_FREE         0x{APPFW_OSAL_FREE:x}UL",
+        f"#define APPFW_OSAL_FREE_GOT     0x{APPFW_OSAL_FREE_GOT:x}UL",
         f"#define APPFW_SCRMGR_PTR        0x{APPFW_SCRMGR_PTR:x}UL",
+        f"#define APPFW_SCRMGR_GETID      0x{APPFW_SCRMGR_GETID:x}UL",
+        f"#define APPFW_SCRMGR_TOPID      0x{APPFW_SCRMGR_TOPID:x}UL",
+        f"#define APPFW_GETTER_SYSMODE    0x{APPFW_GETTER_SYSMODE:x}UL",
+        f"#define APPFW_SYSMODE_OFF       0x{APPFW_SYSMODE_OFF:x}UL",
         f"#define APPFW_DRAW_STATE_B_FN   0x{APPFW_DRAW_STATE_B_FN:x}UL",
         f"#define APPFW_DRAW_STATE_B_GOT  0x{APPFW_DRAW_STATE_B_GOT:x}UL",
         f"#define APPFW_DRAW_STATE_B_OFF  0x{APPFW_DRAW_STATE_B_OFF:x}UL",
@@ -460,6 +517,12 @@ def build_pool_header(path: Path, appfw: Elf64Img, libobj: Elf64Img, label_slots
         f"#define LIBOBJ_IMPL             0x{LIBOBJ_IMPL:x}UL",
         f"static const u32 TCJ_ALIASES[{len(ALIASES)}] = {{ " + ", ".join(f"{a}u" for a in ALIASES) + " };",
         f"static const u32 G_DLSYM[4]         = {{ {fmt_u32(appfw.words(APPFW_DLSYM, 4))} }};",
+        f"static const u32 G_OSAL_VALLOC[4]   = {{ {fmt_u32(appfw.words(APPFW_OSAL_VALLOC, 4))} }};",
+        f"static const u32 G_OSAL_SND[4]      = {{ {fmt_u32(appfw.words(APPFW_OSAL_SND, 4))} }};",
+        f"static const u32 G_OSAL_FREE[4]     = {{ {fmt_u32(appfw.words(APPFW_OSAL_FREE, 4))} }};",
+        f"static const u32 G_SCRMGR_GET[8]    = {{ {fmt_u32(appfw.words(APPFW_SCRMGR_GETID, 8))} }};",
+        f"static const u32 G_SCRMGR_TOP[8]    = {{ {fmt_u32(appfw.words(APPFW_SCRMGR_TOPID, 8))} }};",
+        f"static const u32 G_SYSMODE[5]       = {{ {fmt_u32(appfw.words(APPFW_GETTER_SYSMODE, 5))} }};",
         f"static const u32 G_DRAW_STATE_B[7]  = {{ {fmt_u32(appfw.words(APPFW_DRAW_STATE_B_FN, 7))} }};",
         f"static const u32 G_REC_MASTER[5]    = {{ {fmt_u32(appfw.words(APPFW_REC_MASTER_FN, 5))} }};",
         f"static const u32 G_REC_STATUS[5]    = {{ {fmt_u32(appfw.words(APPFW_REC_STATUS_FN, 5))} }};",
@@ -551,7 +614,7 @@ def build_sites(appfw: Elf64Img, label_slots):
     writes_d.append((LEAF_VA + 0x3E, 1, struct.pack("<H", 0), struct.pack("<H", 1), LEAF_VA + 0x3E - rw_delta))
 
     pb_ds = guards_d + labels_d + writes_d
-    assert len(pb_ds) <= 64, f"PB_N_DS overflow: {len(pb_ds)}"
+    assert len(pb_ds) <= 96, f"PB_N_DS overflow: {len(pb_ds)}"
     for va, k, ob, nb, foff in pb_ds:
         assert appfw.at(va, len(ob)) == ob and va - rw_delta == foff
         assert not (appfw.relocated & set(range(va, va + len(ob))))
@@ -958,7 +1021,7 @@ def main():
         f"/* Generated by tools/builders/build_tc_jamsync_v1.py: {DESIGN}. Volatile RAM-only. */",
         f'#define PB_DESIGN "{DESIGN}"',
         '#define PB_LIB "appFw.so"',
-        "#define PB_MAX 64",
+        "#define PB_MAX 96",
         f"#define PB_N_S0 {len(pb_s0)}",
         f"#define PB_N_DS {len(pb_ds)}",
         f"#define PB_N_PTR {len(pb_ptr)}",

@@ -10,12 +10,12 @@
 
 .thumb_func
 vt_common:
-    push    {r0, r1, r2, r12, lr}
+    push    {r0, r1, r2, r3, r12, lr}
     bl      afps_vt_dispatch
     cmp     r0, #0
     it      ne
     strne   r0, [sp, #0]
-    pop     {r0, r1, r2, r12, pc}
+    pop     {r0, r1, r2, r3, r12, pc}
 
 .global tramp_vt18
 .thumb_func
@@ -72,11 +72,11 @@ tramp_vt24:
 .global tramp_otp_hv
 .thumb_func
 tramp_otp_hv:
-    push    {r0, r1, r2, r3, lr}
+    push    {r0, r1, r2, r3, ip, lr}
     mov     r0, r1
     bl      afps_otp_skip
     cmp     r0, #0
-    pop     {r0, r1, r2, r3, lr}
+    pop     {r0, r1, r2, r3, ip, lr}
     it      ne
     bxne    lr
     push    {r4, r5, r6, r7, lr}
@@ -86,11 +86,11 @@ tramp_otp_hv:
 .global tramp_write_spi
 .thumb_func
 tramp_write_spi:
-    push    {r0, r1, r2, r3, lr}
+    push    {r0, r1, r2, r3, ip, lr}
     mov     r0, r1
     bl      afps_write_spi_dispatch
     cmp     r0, #0
-    pop     {r0, r1, r2, r3, lr}
+    pop     {r0, r1, r2, r3, ip, lr}
     it      ne
     bxne    lr
     movw    r0, #0xdcb0
@@ -118,12 +118,12 @@ tramp_is_apsc:
 
 .thumb_func
 cc_common:
-    push    {r0, r1, r2, r12, lr}
+    push    {r0, r1, r2, r3, r12, lr}
     bl      afps_get_cc
     cmp     r0, #0
     it      ne
     strne   r0, [sp, #0]
-    pop     {r0, r1, r2, r12, pc}
+    pop     {r0, r1, r2, r3, r12, pc}
 
 .global tramp_cc_head
 .thumb_func
@@ -134,6 +134,7 @@ tramp_cc_head:
     mov     lr, r12
     it      ne
     bxne    lr
+    ldr     r1, [r0]            /* Restore stock 0x002731f8 `ldr r1, [r0]` before cmp r1, r2! */
     movw    r2, #0x5020
     b.w     sym_cc_head_cont
 
@@ -146,6 +147,7 @@ tramp_cc_zaf:
     mov     lr, r12
     it      ne
     bxne    lr
+    ldr     r1, [r0]            /* Restore stock 0x002736b8 `ldr r1, [r0]` before cmp r1, r2! */
     movw    r2, #0x501f
     b.w     sym_cc_zaf_cont
 
@@ -153,10 +155,10 @@ tramp_cc_zaf:
 .thumb_func
 tramp_dfe_get:
     cbz     r3, 1f
-    push    {r0, r1, r2, r3, lr}
+    push    {r0, r1, r2, r3, ip, lr}
     bl      afps_dfe_common
     cmp     r0, #0
-    pop     {r0, r1, r2, r3, lr}
+    pop     {r0, r1, r2, r3, ip, lr}
     beq     1f
     movs    r0, #0
     bx      lr
@@ -168,13 +170,13 @@ tramp_dfe_get:
 .global tramp_dfe_ptr
 .thumb_func
 tramp_dfe_ptr:
-    push    {r0, r1, r2, r3, lr}
+    push    {r0, r1, r2, r3, ip, lr}
     movs    r3, #0
     bl      afps_dfe_common
     cmp     r0, #0
     it      ne
     strne   r0, [sp, #0]
-    pop     {r0, r1, r2, r3, lr}
+    pop     {r0, r1, r2, r3, ip, lr}
     it      ne
     bxne    lr
     push    {r7, lr}
@@ -185,10 +187,10 @@ tramp_dfe_ptr:
 
 .thumb_func
 sel_common:
-    push    {r0, r2, r3, ip, lr}
+    push    {r0, r2, r3, r4, ip, lr}
     mov     r0, r1
     bl      afps_set_in_5060p
-    pop     {r0, r2, r3, ip, lr}
+    pop     {r0, r2, r3, r4, ip, lr}
     movw    r1, #0x0821
     movw    r6, #0x0821
     bx      lr
@@ -225,12 +227,12 @@ tramp_sel_25p_b:
 .global tramp_syncrc_allfps
 .thumb_func
 tramp_syncrc_allfps:
-    push    {r1, r2, r3, ip, lr}
+    push    {r1, r2, r3, r4, ip, lr}
     mov     r2, r0
     mov     r0, r6
     mov     r1, r8
     bl      afps_syncrc_eval
-    pop     {r1, r2, r3, ip, lr}
+    pop     {r1, r2, r3, r4, ip, lr}
     strh.w  r0, [sl, #0x48]
     b.w     sym_syncrc_cont
 
@@ -238,12 +240,12 @@ tramp_syncrc_allfps:
 .global tramp_aspect_allfps
 .thumb_func
 tramp_aspect_allfps:
-    push    {r0, r1, r2, r3, lr}
+    push    {r0, r1, r2, r3, ip, lr}
     mov     r0, fp
-    ldr.w   r1, [sp, #0x30]     /* orig [sp,#0x1c] + 20 B push */
-    add.w   r2, sp, #0xdc       /* orig [sp,#0xc8] + 20 B push */
+    ldr.w   r1, [sp, #0x34]     /* orig [sp,#0x1c] + 24 B push */
+    add.w   r2, sp, #0xe0       /* orig [sp,#0xc8] + 24 B push */
     bl      afps_aspect_eval
-    pop     {r0, r1, r2, r3, lr}
+    pop     {r0, r1, r2, r3, ip, lr}
     b.w     sym_aspect_call
 
 /* YC DMM Pool Safety hook @ 0x004be75c: HD 100p/119.88p -> native HD pool 0x295 */
@@ -254,11 +256,11 @@ tramp_yc_allfps:
     subs    r1, #5
     cmp     r1, #1
     bhi     1f
-    push    {r0, r2, r3, ip, lr}
-    ldr     r0, [sp, #0x1c]     /* orig [sp,#8] + 20 B push */
+    push    {r0, r2, r3, r4, ip, lr}
+    ldr     r0, [sp, #0x20]     /* orig [sp,#8] + 24 B push */
     bl      afps_stage2_ok
     cmp     r0, #0
-    pop     {r0, r2, r3, ip, lr}
+    pop     {r0, r2, r3, r4, ip, lr}
     bne.w   sym_yc_295_case
 1:
     movw    r0, #0x3130

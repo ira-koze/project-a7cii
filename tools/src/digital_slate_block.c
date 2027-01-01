@@ -31,6 +31,11 @@ typedef int   (*fsys_open_t)(const char *path, void **out_hdl, u32 flags);
 typedef int   (*fsys_write_t)(void *hdl, const void *buf, int size);
 typedef int   (*fsys_close_t)(void *hdl);
 typedef int   (*fsys_remove_t)(const char *path);
+typedef int   (*fsys_read_t)(void *hdl, void *buf, int size);
+typedef int   (*fsys_rename_t)(const char *old_path, const char *new_basename);
+typedef int   (*fsys_findnext_t)(void *find_ctx);
+typedef int   (*fsys_flush_t)(void *hdl);
+typedef int   (*fsys_flushvol_t)(char drv);
 
 /* Verified Ver. 2.01 appFw 0x034c7d98 Hardware Speaker Sync Beep IPC (0 NVRAM!) */
 struct ipc_beep_in {
@@ -41,7 +46,7 @@ struct ipc_beep_in {
 };
 typedef void (*ipc_beep_fn_t)(const struct ipc_beep_in *in, u32 *out_err);
 
-struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[16]; };
+struct slate_label_slot { u32 va_a, va_b, exp_a, exp_b; char text[24]; };
 
 #include "digital_slate_pool.h"
 #include "ux_toast_bus.h"
@@ -149,6 +154,18 @@ struct slate_data {
     u32  natv_card_open;
     u32  natv_last_seq;
     u32  natv_tc_div;
+
+    /* Wave 54: Sony A1 II v3.00 Instant Clip Flagging (KEEP / OK / NG) state */
+    u32  flag_pending;
+    u32  flag_req_rating;
+    u32  flag_last_rating;
+    u32  flag_ok;
+    u32  flag_fail;
+    u32  flag_seq;
+    char flag_last_clip[SLATE_CLIP_NAME_MAX];
+    char flag_csv_path[SLATE_PATH_MAX];
+    char flag_last_row[SLATE_CSV_ROW_MAX];
+    struct slate_snapshot flag_snap;
 };
 
 _Static_assert(__builtin_offsetof(struct slate_data, shutdown)     == 0x1cu, "dw[7] shutdown");
@@ -158,6 +175,7 @@ _Static_assert(__builtin_offsetof(struct slate_data, roll)         == 0x28u, "pe
 _Static_assert(__builtin_offsetof(struct slate_data, scene)        == 0x2cu, "peer ABI scene");
 _Static_assert(__builtin_offsetof(struct slate_data, take)         == 0x30u, "peer ABI take");
 _Static_assert(__builtin_offsetof(struct slate_data, auto_log)     == 0x34u, "peer ABI auto_log");
+_Static_assert(__builtin_offsetof(struct slate_data, card_snap) == 0xa0u, "peer ABI card_snap");
 _Static_assert(sizeof(struct slate_data) <= 4096u, "slate_data must fit in 4 KB page");
 
 /* Strict 0-NAND Sony-native media_slots (0x07E5D0F8, mtype 3=SD/MS or 9=CFexpress) +
@@ -173,6 +191,118 @@ char slate_probe_sd_drive_slots(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd,
 static __attribute__((used, noinline))
 char slate_probe_sd_drive(fsys_getdrv_t fn_gdl, fsys_getmnt_t fn_gmd) {
     return slate_probe_sd_drive_slots(fn_gdl, fn_gmd, (const volatile u8 *)0);
+}
+
+
+/* Wave 54: Shared Fsys_FindFirst / Fsys_FindNext read-only latest clip scanner
+ * (strictly read-only on M4ROOT/CLIP and DCIM; zero writes to M4ROOT/DATABASE.BIN!). */
+struct slate_flag_scratch {
+    u64  fctx_u64[400];       /* 3,200 B (> 0xC28 B memset by Ver. 2.01 Fsys_FindFirst!) */
+    u8   dirent_buf[4096u];   /* POSIX fallback getdents64 buffer */
+    char best_mp4[SLATE_CLIP_NAME_MAX];
+    char best_jpg[SLATE_CLIP_NAME_MAX];
+    char best_dir[SLATE_CLIP_NAME_MAX];
+    char existing_csv[16384u];
+    char out_csv[16384u];
+};
+#define SLATE_FLAG_SCRATCH_BYTES (((sizeof(struct slate_flag_scratch)) + 4095ULL) & ~4095ULL)
+
+static __attribute__((used, noinline))
+int slate_scan_latest_clip_fsys(char drv,
+                                fsys_cmn_findfirst_fn_t fn_ff,
+                                fsys_findnext_t fn_fn,
+                                struct slate_flag_scratch *sc,
+                                u32 sysmode,
+                                u32 has_rec_out,
+                                const char *hint_stem,
+                                u32 fallback_num,
+                                char out_clip[SLATE_CLIP_NAME_MAX]) {
+    if (!sc || !out_clip) return 0;
+    sc->best_mp4[0] = '\0';
+    sc->best_jpg[0] = '\0';
+    sc->best_dir[0] = '\0';
+
+    if (drv >= 'A' && drv <= 'Z' && fn_ff && fn_fn) {
+        u8 *fctx = (u8 *)(void *)sc->fctx_u64;
+        char pat[80];
+        u32 p;
+
+        /* 1. Read-only scan of <drv>:/PRIVATE/M4ROOT/CLIP for newest .MP4 */
+        for (u32 i = 0u; i < 400u; i++) sc->fctx_u64[i] = 0ULL;
+        p = 0u;
+        pat[p++] = drv;
+        p = sl_append_str(pat, p, sizeof(pat), ":/PRIVATE/M4ROOT/CLIP/*");
+        if (fn_ff(pat, FSYS_CMN_ATTR_ALL, fctx) == 0) {
+            for (u32 g = 0u; g < 2048u; g++) {
+                const char *nm = *(const char * const *)(const void *)(fctx + 0x00u);
+                u8 is_dir = ((fctx[0x26u] & 0x10u) != 0u) ? 1u : 0u;
+                if (!is_dir && nm && sl_classify_media_ext(nm) == 2u) {
+                    if (sl_name_is_newer(nm, sc->best_mp4)) {
+                        (void)sl_append_str(sc->best_mp4, 0u, SLATE_CLIP_NAME_MAX, nm);
+                    }
+                }
+                if (fn_fn(fctx) != 0) break;
+            }
+        }
+
+        /* 2. Read-only scan of <drv>:/DCIM -> newest camera folder -> newest .JPG/.JPEG */
+        for (u32 i = 0u; i < 400u; i++) sc->fctx_u64[i] = 0ULL;
+        p = 0u;
+        pat[p++] = drv;
+        p = sl_append_str(pat, p, sizeof(pat), ":/DCIM/*");
+        if (fn_ff(pat, FSYS_CMN_ATTR_ALL, fctx) == 0) {
+            for (u32 g = 0u; g < 512u; g++) {
+                const char *nm = *(const char * const *)(const void *)(fctx + 0x00u);
+                u8 is_dir = ((fctx[0x26u] & 0x10u) != 0u) ? 1u : 0u;
+                if (is_dir && nm && sl_is_dcim_camera_dir(nm)) {
+                    if (sl_name_is_newer(nm, sc->best_dir)) {
+                        (void)sl_append_str(sc->best_dir, 0u, SLATE_CLIP_NAME_MAX, nm);
+                    }
+                }
+                if (fn_fn(fctx) != 0) break;
+            }
+        }
+        if (sc->best_dir[0] != '\0') {
+            for (u32 i = 0u; i < 400u; i++) sc->fctx_u64[i] = 0ULL;
+            p = 0u;
+            pat[p++] = drv;
+            p = sl_append_str(pat, p, sizeof(pat), ":/DCIM/");
+            p = sl_append_str(pat, p, sizeof(pat), sc->best_dir);
+            p = sl_append_str(pat, p, sizeof(pat), "/*");
+            if (fn_ff(pat, FSYS_CMN_ATTR_ALL, fctx) == 0) {
+                for (u32 g = 0u; g < 2048u; g++) {
+                    const char *nm = *(const char * const *)(const void *)(fctx + 0x00u);
+                    u8 is_dir = ((fctx[0x26u] & 0x10u) != 0u) ? 1u : 0u;
+                    if (!is_dir && nm && sl_classify_media_ext(nm) == 1u) {
+                        if (sl_name_is_newer(nm, sc->best_jpg)) {
+                            (void)sl_append_str(sc->best_jpg, 0u, SLATE_CLIP_NAME_MAX, nm);
+                        }
+                    }
+                    if (fn_fn(fctx) != 0) break;
+                }
+            }
+        }
+    }
+
+    const char *chosen = (const char *)0;
+    if (sc->best_mp4[0] != '\0' && hint_stem && sl_fname_matches_stem_ci(sc->best_mp4, hint_stem)) {
+        chosen = sc->best_mp4;
+    } else if (sc->best_jpg[0] != '\0' && hint_stem && sl_fname_matches_stem_ci(sc->best_jpg, hint_stem)) {
+        chosen = sc->best_jpg;
+    } else if (sc->best_mp4[0] != '\0' && (sc->best_jpg[0] == '\0' || sysmode == 3u || has_rec_out != 0u)) {
+        chosen = sc->best_mp4;
+    } else if (sc->best_jpg[0] != '\0') {
+        chosen = sc->best_jpg;
+    } else if (sc->best_mp4[0] != '\0') {
+        chosen = sc->best_mp4;
+    }
+
+    if (chosen) {
+        sl_sanitize_clip_filename(chosen, fallback_num, out_clip);
+        return 1;
+    }
+    sl_sanitize_clip_filename((const char *)0, fallback_num, out_clip);
+    return 0;
 }
 
 #ifndef HOST_TEST
@@ -299,6 +429,22 @@ static u32 read_rec_status_direct(void) {
     if (H.base < 0x10000ULL) return 0u;
     if (!prologue_ok(H.base, APPFW_GETTER_REC_STAT, G_REC_STAT, 5u)) return 0u;
     return *(const volatile u32 *)(H.base + APPFW_REC_STATUS_OFF);
+}
+
+static u32 read_sysmode_direct(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (!prologue_ok(H.base, APPFW_GETTER_SYSMODE, G_SYSMODE, 5u)) return 0u;
+    return *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
+}
+
+static u64 read_utc_epoch_direct(void) {
+    struct { long tv_sec; long tv_nsec; } ts;
+    ts.tv_sec = 0L;
+    ts.tv_nsec = 0L;
+    if (sc2(113 /* SYS_clock_gettime */, 0L /* CLOCK_REALTIME */, (long)&ts) == 0 && ts.tv_sec > 0L) {
+        return (u64)ts.tv_sec;
+    }
+    return 0ULL;
 }
 
 static void capture_live_telemetry(struct slate_snapshot *out,
@@ -727,6 +873,259 @@ static int slate_run_sd_bench(volatile struct slate_data *d) {
     return 1;
 }
 
+
+/* Linux AArch64 dirent64 layout for POSIX fallback (used ONLY when libInfraFsys.so absent!) */
+struct slate_linux_dirent64 {
+    u64 d_ino;
+    i64 d_off;
+    u16 d_reclen;
+    u8  d_type;
+    char d_name[];
+};
+
+static void slate_scan_posix_dir(const char *dir_path, u8 *dbuf, u32 dbuf_cap,
+                                 int want_dirs, u32 want_ext_kind, char best[SLATE_CLIP_NAME_MAX]) {
+    long fd = sc4(56 /* SYS_openat */, -100, (long)dir_path, 0x4000L /* O_RDONLY|O_DIRECTORY */, 0);
+    if (fd < 0) return;
+    for (;;) {
+        long nr = sc3(61 /* SYS_getdents64 */, fd, (long)dbuf, (long)dbuf_cap);
+        if (nr <= 0) break;
+        long pos = 0;
+        while (pos < nr) {
+            const struct slate_linux_dirent64 *de = (const struct slate_linux_dirent64 *)(dbuf + pos);
+            if (de->d_reclen == 0u) break;
+            if (de->d_type != 10u) {
+                if (want_dirs) {
+                    if ((de->d_type == 4u || de->d_type == 0u) && sl_is_dcim_camera_dir(de->d_name)) {
+                        if (sl_name_is_newer(de->d_name, best)) {
+                            (void)sl_append_str(best, 0u, SLATE_CLIP_NAME_MAX, de->d_name);
+                        }
+                    }
+                } else {
+                    if ((de->d_type == 8u || de->d_type == 0u) && sl_classify_media_ext(de->d_name) == want_ext_kind) {
+                        if (sl_name_is_newer(de->d_name, best)) {
+                            (void)sl_append_str(best, 0u, SLATE_CLIP_NAME_MAX, de->d_name);
+                        }
+                    }
+                }
+            }
+            pos += (long)de->d_reclen;
+        }
+    }
+    (void)sc1(57 /* SYS_close */, fd);
+}
+
+/* Wave 54: Atomic 0-NAND CLIP_FLAGS.CSV writer via libInfraFsys.so (fsys_sd_common.h!) */
+__attribute__((noinline))
+static int slate_write_clip_flag(volatile struct slate_data *d, u32 rating, const struct slate_snapshot *snap) {
+    static const char d_priv[] = "/mnt/sd/PRIVATE";
+    static const char d_lab[]  = "/mnt/sd/PRIVATE/CINEMALAB";
+
+    long map_r = sc6(222 /* SYS_mmap */, 0, (long)SLATE_FLAG_SCRATCH_BYTES,
+                     3 /* PROT_RW */, 0x22 /* PRIV|ANON */, -1, 0);
+    if (map_r < 0 || (u64)map_r < 0x10000ULL) {
+        d->last_io_errno = 12u;
+        return 0;
+    }
+    struct slate_flag_scratch *sc = (struct slate_flag_scratch *)map_r;
+    u32 fseq = d->flag_seq + 1u;
+    d->flag_seq = fseq;
+    u32 fb_num = (snap && snap->take >= 1u) ? snap->take : fseq;
+    u32 sysmode = read_sysmode_direct();
+    u64 utc_ep = read_utc_epoch_direct();
+
+    char clip_name[SLATE_CLIP_NAME_MAX];
+    char csv_path[SLATE_PATH_MAX];
+    char tmp_path[SLATE_PATH_MAX];
+    char row_buf[SLATE_CSV_ROW_MAX];
+    int ok = 0;
+    int fsys_live = 0;
+
+    if (H.base >= 0x10000ULL &&
+        plt_ready(APPFW_FSYS_GETDRV, APPFW_FSYS_GETDRV_GOT, G_FSYS_GETDRV) &&
+        plt_ready(APPFW_FSYS_MKDIR,  APPFW_FSYS_MKDIR_GOT,  G_FSYS_MKDIR)  &&
+        plt_ready(APPFW_FSYS_OPEN,   APPFW_FSYS_OPEN_GOT,   G_FSYS_OPEN)   &&
+        plt_ready(APPFW_FSYS_WRITE,  APPFW_FSYS_WRITE_GOT,  G_FSYS_WRITE)  &&
+        plt_ready(APPFW_FSYS_CLOSE,  APPFW_FSYS_CLOSE_GOT,  G_FSYS_CLOSE)) {
+        fsys_live = 1;
+        int drv = resolve_sd_drive_letter();
+        if (drv != 0) {
+            dlsym_t dl = (*(const volatile u64 *)(H.base + APPFW_DLSYM_GOT) >= 0x10000ULL)
+                       ? APPFW_FN(dlsym_t, APPFW_DLSYM) : (dlsym_t)0;
+            fsys_cmn_findfirst_fn_t fn_ff = (fsys_cmn_findfirst_fn_t)0;
+            fsys_findnext_t         fn_fn = (fsys_findnext_t)0;
+            fsys_read_t             fn_rd = (fsys_read_t)0;
+            fsys_rename_t           fn_rn = (fsys_rename_t)0;
+            fsys_flush_t            fn_fl = (fsys_flush_t)0;
+            fsys_flushvol_t         fn_fv = (fsys_flushvol_t)0;
+            if (dl) {
+                static const char s_ff[] = "Fsys_FindFirst";
+                static const char s_fn[] = "Fsys_FindNext";
+                static const char s_rd[] = "Fsys_Read";
+                static const char s_rn[] = "Fsys_Rename";
+                static const char s_fl[] = "Fsys_Flush";
+                static const char s_fv[] = "Fsys_FlushVolume";
+                fn_ff = (fsys_cmn_findfirst_fn_t)dl((void *)0, s_ff);
+                fn_fn = (fsys_findnext_t)dl((void *)0, s_fn);
+                fn_rd = (fsys_read_t)dl((void *)0, s_rd);
+                fn_rn = (fsys_rename_t)dl((void *)0, s_rn);
+                fn_fl = (fsys_flush_t)dl((void *)0, s_fl);
+                fn_fv = (fsys_flushvol_t)dl((void *)0, s_fv);
+            }
+            if (!fn_ff) fn_ff = (fsys_cmn_findfirst_fn_t)fsys_cmn_plt_fallback(H.base, 1, FSYS_V201_PLT_FIND_FIRST, FSYS_V201_GOT_FIND_FIRST);
+            if (!fn_fn) fn_fn = (fsys_findnext_t)fsys_cmn_plt_fallback(H.base, 1, FSYS_V201_PLT_FIND_NEXT, FSYS_V201_GOT_FIND_NEXT);
+            if (!fn_rd) fn_rd = (fsys_read_t)fsys_cmn_plt_fallback(H.base, 1, FSYS_V201_PLT_READ, FSYS_V201_GOT_READ);
+            if (!fn_rn) fn_rn = (fsys_rename_t)fsys_cmn_plt_fallback(H.base, 1, FSYS_V201_PLT_RENAME, FSYS_V201_GOT_RENAME);
+
+            (void)slate_scan_latest_clip_fsys((char)drv, fn_ff, fn_fn, sc, sysmode, d->rec_edge_out,
+                                              snap ? snap->clip_stem : (const char *)0, fb_num, clip_name);
+
+            char fpriv[20], flab[32];
+            u32 p = 0u;
+            fpriv[p++] = (char)drv; p = sl_append_str(fpriv, p, sizeof(fpriv), ":/PRIVATE");
+            p = 0u; flab[p++] = (char)drv; p = sl_append_str(flab, p, sizeof(flab), ":/PRIVATE/CINEMALAB");
+            (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(fpriv);
+            (void)APPFW_FN(fsys_mkdir_t, APPFW_FSYS_MKDIR)(flab);
+            (void)sl_format_flag_csv_path(csv_path, flab);
+            (void)sl_format_flag_tmp_path(tmp_path, flab);
+
+            u32 ex_len = 0u;
+            if (fn_rd) {
+                void *rh = 0;
+                if (APPFW_FN(fsys_open_t, APPFW_FSYS_OPEN)(csv_path, &rh, FSYS_CMN_O_RDONLY) == 0 && rh != 0) {
+                    while (ex_len + 1u < (u32)sizeof(sc->existing_csv)) {
+                        int nr = fn_rd(rh, sc->existing_csv + ex_len, (int)(sizeof(sc->existing_csv) - 1u - ex_len));
+                        if (nr <= 0) break;
+                        ex_len += (u32)nr;
+                    }
+                    (void)APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE)(rh);
+                }
+            }
+            sc->existing_csv[ex_len] = '\0';
+
+            u32 row_len = sl_format_flag_csv_row(row_buf, clip_name, rating, snap, utc_ep);
+            u32 out_len = sl_build_updated_flag_csv(sc->out_csv, (u32)sizeof(sc->out_csv),
+                                                    sc->existing_csv, ex_len, row_buf, row_len);
+            if (out_len > 0u) {
+                void *wh = 0;
+                if (APPFW_FN(fsys_open_t, APPFW_FSYS_OPEN)(tmp_path, &wh, FSYS_CMN_O_WR_NEW) == 0 && wh != 0) {
+                    int wr_ok = (APPFW_FN(fsys_write_t, APPFW_FSYS_WRITE)(wh, sc->out_csv, (int)out_len) == (int)out_len);
+                    if (wr_ok && fn_fl) (void)fn_fl(wh);
+                    (void)APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE)(wh);
+                    if (wr_ok) {
+                        /* CRITICAL Ver. 2.01 contract: Fsys_Rename takes BASENAME ONLY as arg 2! */
+                        static const char s_base[] = "CLIP_FLAGS.CSV";
+                        if (fn_rn && fn_rn(tmp_path, s_base) == 0) {
+                            ok = 1;
+                        } else if (fn_rn && plt_ready(APPFW_FSYS_REMOVE, APPFW_FSYS_REMOVE_GOT, G_FSYS_REMOVE)) {
+                            (void)APPFW_FN(fsys_remove_t, APPFW_FSYS_REMOVE)(csv_path);
+                            if (fn_rn(tmp_path, s_base) == 0) ok = 1;
+                        }
+                        if (!ok) {
+                            void *dh = 0;
+                            if (APPFW_FN(fsys_open_t, APPFW_FSYS_OPEN)(csv_path, &dh, FSYS_CMN_O_WR_NEW) == 0 && dh != 0) {
+                                ok = (APPFW_FN(fsys_write_t, APPFW_FSYS_WRITE)(dh, sc->out_csv, (int)out_len) == (int)out_len);
+                                if (ok && fn_fl) (void)fn_fl(dh);
+                                (void)APPFW_FN(fsys_close_t, APPFW_FSYS_CLOSE)(dh);
+                            }
+                            if (plt_ready(APPFW_FSYS_REMOVE, APPFW_FSYS_REMOVE_GOT, G_FSYS_REMOVE)) {
+                                (void)APPFW_FN(fsys_remove_t, APPFW_FSYS_REMOVE)(tmp_path);
+                            }
+                        }
+                        if (ok && fn_fv) (void)fn_fv((char)drv);
+                    }
+                }
+            }
+            if (!ok) d->last_io_errno = 5u;
+        } else {
+            d->last_io_errno = 19u; /* ENODEV: no removable SD mounted (0 NAND!) */
+        }
+    }
+
+    /* POSIX VFS fallback ONLY when libInfraFsys.so is absent (QEMU / Linux host) */
+    if (!fsys_live) {
+        sc->best_mp4[0] = '\0';
+        sc->best_jpg[0] = '\0';
+        sc->best_dir[0] = '\0';
+        static const char d_clip[] = "/mnt/sd/PRIVATE/M4ROOT/CLIP";
+        static const char d_dcim[] = "/mnt/sd/DCIM";
+        slate_scan_posix_dir(d_clip, sc->dirent_buf, (u32)sizeof(sc->dirent_buf), 0, 2u, sc->best_mp4);
+        slate_scan_posix_dir(d_dcim, sc->dirent_buf, (u32)sizeof(sc->dirent_buf), 1, 0u, sc->best_dir);
+        if (sc->best_dir[0] != '\0') {
+            char sub[80];
+            u32 sp = sl_append_str(sub, 0u, sizeof(sub), d_dcim);
+            sp = sl_append_ch(sub, sp, sizeof(sub), '/');
+            (void)sl_append_str(sub, sp, sizeof(sub), sc->best_dir);
+            slate_scan_posix_dir(sub, sc->dirent_buf, (u32)sizeof(sc->dirent_buf), 0, 1u, sc->best_jpg);
+        }
+        const char *chosen = (const char *)0;
+        if (sc->best_mp4[0] != '\0' && (sc->best_jpg[0] == '\0' || sysmode == 3u || d->rec_edge_out != 0u)) {
+            chosen = sc->best_mp4;
+        } else if (sc->best_jpg[0] != '\0') {
+            chosen = sc->best_jpg;
+        } else if (sc->best_mp4[0] != '\0') {
+            chosen = sc->best_mp4;
+        }
+        sl_sanitize_clip_filename(chosen, fb_num, clip_name);
+
+        (void)sc3(34, -100, (long)d_priv, 0755);
+        long mr = sc3(34, -100, (long)d_lab, 0755);
+        if (mr == 0 || mr == -17) {
+            (void)sl_format_flag_csv_path(csv_path, d_lab);
+            (void)sl_format_flag_tmp_path(tmp_path, d_lab);
+            u32 ex_len = 0u;
+            long rfd = sc4(56, -100, (long)csv_path, 0 /* O_RDONLY */, 0);
+            if (rfd >= 0) {
+                while (ex_len + 1u < (u32)sizeof(sc->existing_csv)) {
+                    long nr = sc3(63 /* SYS_read */, rfd, (long)(sc->existing_csv + ex_len),
+                                  (long)(sizeof(sc->existing_csv) - 1u - ex_len));
+                    if (nr <= 0) break;
+                    ex_len += (u32)nr;
+                }
+                (void)sc1(57, rfd);
+            }
+            sc->existing_csv[ex_len] = '\0';
+
+            u32 row_len = sl_format_flag_csv_row(row_buf, clip_name, rating, snap, utc_ep);
+            u32 out_len = sl_build_updated_flag_csv(sc->out_csv, (u32)sizeof(sc->out_csv),
+                                                    sc->existing_csv, ex_len, row_buf, row_len);
+            if (out_len > 0u) {
+                long wfd = sc4(56, -100, (long)tmp_path, 0x241 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644);
+                if (wfd >= 0) {
+                    u32 off = 0u;
+                    int wr_ok = 1;
+                    while (off < out_len) {
+                        long w = sc3(64, wfd, (long)(sc->out_csv + off), (long)(out_len - off));
+                        if (w <= 0) { wr_ok = 0; break; }
+                        off += (u32)w;
+                    }
+                    if (wr_ok) (void)sc1(82 /* SYS_fsync */, wfd);
+                    (void)sc1(57, wfd);
+                    if (wr_ok && sc4(38 /* SYS_renameat */, -100, (long)tmp_path, -100, (long)csv_path) == 0) {
+                        ok = 1;
+                    } else {
+                        (void)sc4(35 /* SYS_unlinkat */, -100, (long)tmp_path, 0, 0);
+                    }
+                }
+            }
+        }
+    }
+
+    if (ok) {
+        for (u32 i = 0u; i < SLATE_CLIP_NAME_MAX; i++) d->flag_last_clip[i] = clip_name[i];
+        for (u32 i = 0u; i < SLATE_PATH_MAX; i++) d->flag_csv_path[i] = csv_path[i];
+        for (u32 i = 0u; i < SLATE_CSV_ROW_MAX; i++) d->flag_last_row[i] = row_buf[i];
+        d->flag_last_rating = rating;
+        d->last_io_errno = 0u;
+        char tbuf[48];
+        u32 accent = UX_ACCENT_TEAL;
+        (void)sl_format_flag_toast(tbuf, clip_name, rating, &accent);
+        slate_emit_toast(tbuf, accent, SLATE_TOAST_STD_MS);
+    }
+    (void)sc2(215 /* SYS_munmap */, map_r, (long)SLATE_FLAG_SCRATCH_BYTES);
+    return ok;
+}
+
 void *slate_io_worker_main(void *arg);
 
 __attribute__((noinline))
@@ -820,6 +1219,7 @@ extern void slate_host_set_cp_hidden(u32 hide);
 extern void slate_host_emit_toast(const char *msg, u32 prio, u32 accent, u32 dur_ms);
 extern int  slate_host_write_sidecar(volatile struct slate_data *d, const struct slate_snapshot *snap);
 extern int  slate_host_run_sd_bench(volatile struct slate_data *d);
+extern int  slate_host_write_clip_flag(volatile struct slate_data *d, u32 rating, const struct slate_snapshot *snap);
 extern int  slate_host_spawn_worker(void);
 extern u32  slate_host_label_make(void);
 
@@ -843,6 +1243,9 @@ static int  posix_write_sidecar(volatile struct slate_data *d, const struct slat
 }
 static int  slate_run_sd_bench(volatile struct slate_data *d) {
     return slate_host_run_sd_bench(d);
+}
+static int  slate_write_clip_flag(volatile struct slate_data *d, u32 rating, const struct slate_snapshot *snap) {
+    return slate_host_write_clip_flag(d, rating, snap);
 }
 static int  spawn_io_worker(void) { return slate_host_spawn_worker(); }
 static u32  label_make(void) { return slate_host_label_make(); }
@@ -909,6 +1312,30 @@ static void queue_sd_bench(volatile struct slate_data *d) {
     wake_io_worker(d);
 }
 
+static u32 next_flag_rating_for_snap(volatile struct slate_data *d, const struct slate_snapshot *snap) {
+    u32 prev_r = d->flag_last_rating;
+    if (prev_r == SLATE_FLAG_NONE || d->flag_last_clip[0] == '\0') {
+        return SLATE_FLAG_KEEP;
+    }
+    char last_clip[SLATE_CLIP_NAME_MAX];
+    for (u32 i = 0u; i < SLATE_CLIP_NAME_MAX; i++) last_clip[i] = d->flag_last_clip[i];
+    last_clip[SLATE_CLIP_NAME_MAX - 1u] = '\0';
+    if (snap && snap->clip_stem[0] != '\0' && !sl_fname_matches_stem_ci(last_clip, snap->clip_stem)) {
+        if (!(snap->clip_stem[0] == 'R' && snap->clip_stem[3] == '_' && snap->clip_stem[4] == 'S')) {
+            return SLATE_FLAG_KEEP;
+        }
+    }
+    return sl_flag_next_cycle(prev_r);
+}
+
+static void queue_clip_flag(volatile struct slate_data *d, u32 rating, const struct slate_snapshot *snap) {
+    if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) return;
+    copy_snap_to_vol(&d->flag_snap, snap);
+    __atomic_store_n(&d->flag_req_rating, rating, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->flag_pending, 1u, __ATOMIC_SEQ_CST);
+    wake_io_worker(d);
+}
+
 /* Detached background POSIX JSON sidecar writer & SD speed benchmark worker (never blocks GUI!) */
 void *slate_io_worker_main(void *arg) {
     (void)arg;
@@ -935,6 +1362,18 @@ void *slate_io_worker_main(void *arg) {
             }
             continue;
         }
+        if (__atomic_exchange_n(&d->flag_pending, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            struct slate_snapshot f_snap;
+            copy_vol_to_snap(&f_snap, &d->flag_snap);
+            u32 req_r = __atomic_load_n(&d->flag_req_rating, __ATOMIC_ACQUIRE);
+            if (slate_write_clip_flag(d, req_r, &f_snap)) {
+                d->flag_ok++;
+            } else {
+                d->flag_fail++;
+                slate_emit_toast("CLIP FLAG \xC2\xB7 NO SD CARD", UX_ACCENT_WARN, SLATE_TOAST_STD_MS);
+            }
+            continue;
+        }
         if (__atomic_exchange_n(&d->bench_pending, 0u, __ATOMIC_ACQ_REL) != 0u) {
             if (slate_run_sd_bench(d)) {
                 d->bench_ok++;
@@ -948,6 +1387,7 @@ void *slate_io_worker_main(void *arg) {
         __atomic_store_n(&d->worker_state, SLATE_WORKER_STOPPED, __ATOMIC_SEQ_CST);
         if (__atomic_load_n(&d->shutdown, __ATOMIC_SEQ_CST) == 0u &&
             (__atomic_load_n(&d->io_pending, __ATOMIC_SEQ_CST) != 0u ||
+             __atomic_load_n(&d->flag_pending, __ATOMIC_SEQ_CST) != 0u ||
              __atomic_load_n(&d->bench_pending, __ATOMIC_SEQ_CST) != 0u)) {
             u32 exp = SLATE_WORKER_STOPPED;
             if (__atomic_compare_exchange_n(&d->worker_state, &exp, SLATE_WORKER_RUNNING, 0,
@@ -1329,7 +1769,8 @@ static void slate_publish_natv_card(volatile struct slate_data *d) {
     c.src_id = NATV_SRC_SLATE;
     c.kind   = NATV_KIND_CARD_CENTER;
     c.accent = NATV_ACCENT_GOLD;
-    c.flags  = NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_DISMISS_MENU |
+    c.flags  = NATV_F_CAPTURE_CENTER | NATV_F_CAPTURE_LR | NATV_F_CAPTURE_UD |
+               NATV_F_CAPTURE_TRASH | NATV_F_DISMISS_MENU |
                NATV_F_AUTO_HIDE_REC | NATV_F_HOLD_IN_CLEAN;
     c.ttl_ms = 0u;
     natv_copy_str(c.title, sizeof(c.title), "DIGITAL SLATE");
@@ -1355,11 +1796,16 @@ static void slate_publish_natv_card(volatile struct slate_data *d) {
         u32 p = 0u;
         p = sl_append_str(c.line3, p, sizeof(c.line3), "CLIP ");
         p = sl_append_str(c.line3, p, sizeof(c.line3), snap.clip_stem);
-        p = sl_append_str(c.line3, p, sizeof(c.line3), " * CLAP #");
-        p = sl_append_u32(c.line3, p, sizeof(c.line3), d->slate_seq);
+        if (d->flag_last_rating != SLATE_FLAG_NONE) {
+            p = sl_append_str(c.line3, p, sizeof(c.line3), " * FLAG ");
+            p = sl_append_str(c.line3, p, sizeof(c.line3), sl_flag_rating_str(d->flag_last_rating));
+        } else {
+            p = sl_append_str(c.line3, p, sizeof(c.line3), " * CLAP #");
+            p = sl_append_u32(c.line3, p, sizeof(c.line3), d->slate_seq);
+        }
         c.line3[p] = '\0';
     }
-    natv_copy_str(c.hints, sizeof(c.hints), "[CTR] CLAP  [R] TK+1  [L] SC+1  [MENU] HIDE");
+    natv_copy_str(c.hints, sizeof(c.hints), "[CTR]CLAP [U]FLAG [D]NG [R]TK+ [L]SC+");
     (void)natv_publish_card(nb, &c);
     slate_sync_natv_pill(d);
 }
@@ -1490,16 +1936,16 @@ static void execute_menu_row(volatile struct slate_data *d, u32 row) {
         return;
     }
 
-    if (row == SLATE_ROW_DUMP_JSON) {
+    if (row == SLATE_ROW_FLAG_CLIP) {
         u32 seq = d->slate_seq + 1u;
         d->slate_seq = seq;
         struct slate_snapshot snap;
         capture_live_telemetry(&snap, d->roll, d->scene, d->take, seq, 0u, 0u);
+        u32 rating = next_flag_rating_for_snap(d, &snap);
         queue_sidecar_dump(d, &snap);
+        queue_clip_flag(d, rating, &snap);
         d->natv_card_open = 1u;
         slate_publish_natv_card(d);
-        format_rst_toast(tbuf, "SLATE JSON: ", snap.roll, snap.scene, snap.take, "");
-        slate_emit_toast(tbuf, UX_ACCENT_TEAL, SLATE_TOAST_SHORT_MS);
         return;
     }
 
@@ -1589,6 +2035,19 @@ u32 slate_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, u32 
             } else if (act == NATV_KEY_LEFT) {
                 d->scene = (d->scene < SLATE_MAX_SCENE) ? (d->scene + 1u) : 1u;
                 d->take  = 1u;
+                d->natv_card_open = 1u;
+                slate_publish_natv_card(d);
+            } else if (act == NATV_KEY_UP) {
+                struct slate_snapshot fsnap;
+                capture_live_telemetry(&fsnap, d->roll, d->scene, d->take, d->slate_seq, 0u, 0u);
+                u32 rating = next_flag_rating_for_snap(d, &fsnap);
+                queue_clip_flag(d, rating, &fsnap);
+                d->natv_card_open = 1u;
+                slate_publish_natv_card(d);
+            } else if (act == NATV_KEY_DOWN || act == NATV_KEY_TRASH) {
+                struct slate_snapshot fsnap;
+                capture_live_telemetry(&fsnap, d->roll, d->scene, d->take, d->slate_seq, 0u, 0u);
+                queue_clip_flag(d, SLATE_FLAG_NG, &fsnap);
                 d->natv_card_open = 1u;
                 slate_publish_natv_card(d);
             } else if (act == NATV_KEY_MENU) {

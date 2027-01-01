@@ -596,7 +596,7 @@ def audit_pb_block_zero_internal_str_ptrs(code_bytes: bytes, label: str):
 
 
 def compile_and_test(td: Path, pool_h: Path, block_rows: list[bytes]):
-    for fn in ("cache_rec_core.h", "cache_rec_neon.c", "cache_rec_block.c", "cache_rec_loader.c",
+    for fn in ("cache_rec_core.h", "cache_rec_neon.c", "cache_rec_block.c", "cache_rec_loader.c", "pb_loader_packed_common.h",
                "fsys_sd_common.h", "bt_audio_bridge_abi.h", "ux_toast_bus.h", "natv_card_bus.h",
                "scope_dmm_yield.h", "test_cache_rec_v1.c"):
         txt = _paths.find_file(fn).read_text(encoding="utf-8")
@@ -854,6 +854,7 @@ def audit_built_so(so_path: Path, level: int, embedded_block: bytes):
     insns = list(md.disasm(raw[text_sec[1] : text_sec[1] + text_sec[2]], text_sec[0]))
     for idx, ins in enumerate(insns):
         mn = ins.mnemonic.lower()
+        assert mn != "adrp", f"L{level} loader forbidden ADRP @ 0x{ins.address:x}"
         assert not mn.startswith(LSE_PREFIXES)
         assert not mn.startswith(FP_ARITH_PREFIXES) and not FP_SIMD_REG_RE.search(ins.op_str.lower())
         if level == 36 and mn == "svc":
@@ -1036,28 +1037,82 @@ def main():
     else:
         print(f"  [STAGED HEADER] {hdr_path.name}: SHA256={hdr_sha}")
 
+    # Internal packed site-table header for Level 37 only (keeps expected_pb_*.h 100% standard
+    # for L36/L38 & readback_expectations, and keeps pb_block 100% uncompressed verbatim!)
+    assert all(fo == va - RW_DELTA for va, _, _, _, fo in pb_ds), "pb_ds foff != va - RW_DELTA"
+    assert all(foff == va - RW_DELTA and role_off[role] <= 0xFFFF for va, foff, _, role in pb_ptr)
+    assert all(0 <= old_g <= 0xFFFF and 0 <= new_g <= 0xFFFF for _, _, old_g, new_g in pb_trees)
+    def pack_sites(items):
+        buf = bytearray()
+        for va, k, ob, nb in items:
+            assert 1 <= len(ob) <= 16
+            buf += struct.pack("<IBB", va, len(ob), k) + ob
+            if k == 1:
+                assert len(nb) == len(ob)
+                buf += nb
+        return bytes(buf)
+    s0_pk = pack_sites(pb_s0)
+    ds_pk = pack_sites([(va, k, ob, nb) for va, k, ob, nb, _ in pb_ds])
+    pk_lines = [
+        f"/* Internal packed-site L37 header for {DESIGN} (pb_block stays 100% uncompressed!). */",
+        f'#define PB_DESIGN "{DESIGN}"',
+        '#define PB_LIB "appFw.so"',
+        f"#define PB_RW_DELTA 0x{RW_DELTA:x}ULL",
+        "#define PB_MAX 96",
+        f"#define PB_N_S0 {len(pb_s0)}",
+        f"#define PB_N_DS {len(pb_ds)}",
+        f"#define PB_N_PTR {len(pb_ptr)}",
+        f"#define PB_N_TREE {len(pb_trees)}",
+        f"#define PB_BLOCK_BYTES {len(blk_img)}UL",
+        f"static const u8 pb_s0_pk[{len(s0_pk)}] = {{",
+    ]
+    for i in range(0, len(s0_pk), 16):
+        pk_lines.append("    " + hx(s0_pk[i : i + 16]) + ",")
+    pk_lines += ["};", f"static const u8 pb_ds_pk[{len(ds_pk)}] = {{"]
+    for i in range(0, len(ds_pk), 16):
+        pk_lines.append("    " + hx(ds_pk[i : i + 16]) + ",")
+    pk_lines += ["};", "static const struct pb_ptr pb_ptr[PB_N_PTR] = {"]
+    for va, foff, old_t, role in pb_ptr:
+        pk_lines.append(f"    {{ 0x{va:x}, 0x{old_t:x}, 0x{role_off[role]:x} }},")
+    pk_lines += ["};", "static const volatile struct pb_treev pb_trees[PB_N_TREE] = {"]
+    for c_va, alias, old_g, new_g in pb_trees:
+        pk_lines.append(f"    {{ 0x{c_va:08x}u, {alias}, {old_g}, {new_g} }},")
+    pk_lines += ["};", f"static const u8 pb_block[{len(blk_img)}] = {{ /* sha256 {blk_sha[:16]} */"]
+    for i in range(0, len(blk_img), 16):
+        pk_lines.append("    " + hx(blk_img[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_hdr_path = STAGE_ROOT / f"expected_pb_{DESIGN}_pk.h"
+    pk_hdr_path.write_text("\n".join(pk_lines) + "\n", encoding="ascii", newline="\n")
+
     loader_c = _paths.find_file("cache_rec_loader.c")
     cc_so = [
         str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-implicit-float", "-fno-ident",
-        "-fno-vectorize", "-fno-slp-vectorize", "-mno-outline-atomics",
-        "-shared", "-fPIC", "-Os", "-nostdlib",
+        "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-implicit-float",
+        "-mcmodel=tiny", "-std=gnu11", "-Oz", "-fno-ident",
+        "-fno-vectorize", "-fno-slp-vectorize", "-fno-tree-vectorize", "-mno-outline-atomics",
+        "-ffunction-sections", "-fdata-sections", "-fmerge-all-constants",
+        "-fno-jump-tables", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+        "-shared", "-fPIC", "-nostdlib",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
-        "-fno-asynchronous-unwind-tables", "-Wall", "-Wextra", "-Werror",
-        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,-z,now", "-Wl,--build-id=none", "-g0", "-s",
+        "-Wall", "-Wextra", "-Werror", f"-I{SRC_DIR}",
+        "-Wl,-soname,libJit.so", "-Wl,--no-undefined", "-Wl,--gc-sections",
+        "-Wl,-z,norelro", "-Wl,--build-id=none", "-g0", "-s",
         "-Wl,-z,max-page-size=4096",
     ]
     pins = {}
     for lv in (36, 37, 38):
         out_so = STAGE_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
+        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else ([f'-DPB_PK_H="{pk_hdr_path.resolve().as_posix()}"'] if lv == 37 else [])
         run(cc_so + [f"-I{STAGE_PP}", f"-DLEVEL={lv}", f'-DPB_H="{hdr_path.name}"'] + extra + [str(loader_c), "-o", str(out_so)])
         audit_built_so(out_so, lv, blk_img)
         raw = out_so.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
+        free_b = SO_SIZE_CAP - len(raw)
+        if lv == 37:
+            assert free_b >= 1500, f"L37 headroom below 1500 B target: {free_b} B ({len(raw)} B)"
         if args.deploy:
             deploy_and_verify_parity(out_so, MIRROR_C2, f"L{lv} SO")
-        print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {SO_SIZE_CAP - len(raw):5d} B) SHA256={sha}")
+        print(f"  [L{lv} SO] {out_so.name}: {len(raw):5d} B (free {free_b:5d} B) SHA256={sha}")
         pins[lv] = {"sha256": sha, "bytes": len(raw), "path": str(out_so)}
 
     run_selftests(pins)

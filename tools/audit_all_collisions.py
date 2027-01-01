@@ -248,7 +248,7 @@ PROFILES = {
     "menus-only-lab-sq240p": (
         ["sq240p_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
         ["sq240p_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
-        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+        W10_PB_DSQ + ["cp_wake_heal_lab_c2_v1", "bt_mic_c2_v1", "sq240p_menu_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
     "menus-only-lab-6k30p-scope": (
         ["og6k30p_scope_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play57proxy_c2_v2", "play_cinema_compat_c2_v1", "hevc25_c2_v1", "bitrate_4k_pro_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"] + COMMON_UI,
@@ -486,7 +486,7 @@ PROFILES = {
             "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
             "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
             "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
-            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1",
             "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
         ] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
     ),
@@ -536,7 +536,7 @@ PROFILES = {
             "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
             "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
             "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
-            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1",
             "tc_jamsync_c2_v1", "freed_vp_c2_v1", "midi_fiz_c2_v1", "instax_print_c2_v1",
             "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
         ] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
@@ -656,6 +656,42 @@ PROFILES = {
             "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
         ],
     ),
+    # Wave 54 Unified Frontier + X-Half Diptych (--xhalf) + Ed25519 Provenance (--provenance) + Relocated Anamorphic IBIS (0x00C2FD00)
+    "multi-all-frontier-v54": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1"],
+        [
+            "og_menu_c2_v1", "cp_wake_heal_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "tc_jamsync_c2_v1", "freed_vp_c2_v1", "midi_fiz_c2_v1", "instax_print_c2_v1",
+            "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1",
+            "cache_rec_c2_v1", "step_crop_c2_v1", "xhalf_diptych_c2_v1", "provenance_sign_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "multi-all-frontier-v54-af-spot-anamorphic-ibis": og_profile(
+        ["og_multi_file_w15_c2_v1"] + PLAY + ["hevc25_c2_v1", "imola_cinema_master_c2_v1", "avcam_bt_audio_c2_v1", "af_spot_custom_reticle_c2_v1"],
+        ["og_multi_cp_w15_c2_v1", "ff60p_2f_8lane_c2_v1", "rs_gyro_rtmd_cp_c2_v1", "af_spot_custom_cp_c2_v1"],
+        [
+            "og_menu_c2_v1", "af_spot_custom_c2_v1", "bt_mic_c2_v1", "bt_a2dp_mon_c2_v1",
+            "bt_earbud_mic_c2_v1", "field_triggers_c2_v1", "vintage_lens_c2_v1",
+            "wifi_gallery_c2_v1", "apple_live_photo_c2_v1", "face_af_burst_c2_v1",
+            "melanin_tone_c2_v1", "af_pro_tune_c2_v1",
+            "usb_audio_mic_c2_v1", "qr_labs_c2_v1", "srt_stream_c2_v1", "anamorphic_ibis_c2_v1",
+            "tc_jamsync_c2_v1", "freed_vp_c2_v1", "midi_fiz_c2_v1", "instax_print_c2_v1",
+            "rs_lab_menu_c2_v1", "usb_ssd_rec_c2_v1", "split_lut_c2_v1",
+            "cache_rec_c2_v1", "step_crop_c2_v1", "xhalf_diptych_c2_v1", "provenance_sign_c2_v1",
+            "lens_burst_unfilter_c2_v1", "arcade_optin_c2_v1",
+        ],
+    ),
+    "menus-only-highfps-scope-anamorphic-ibis-v54": (
+        ["highfps_scope_file_c2_v1", "play2560_c2_v2", "avdec_og_c2_v2", "avcam_aspect_compat_c2_v1", "play_cinema_compat_c2_v1"] + COMMON_UI,
+        ["highfps_scope_cp_c2_v1"] + W10_CP_DSQ + W13_CP_FOCUSMAP + ["cineei_cp_c2_v1"] + W10_CP_STILLS,
+        W10_PB_DSQ + ["anamorphic_ibis_c2_v1", "xhalf_diptych_c2_v1", "provenance_sign_c2_v1"] + [p for p in W15_PB_TAIL if p != "ff60p_menu_c2_v1"],
+    ),
 }
 
 # Runtime (post-apply) cpapp-b.bin RAM regions written by Level 37 menus via sen_dma_transfer(1, ...).
@@ -693,17 +729,20 @@ RUNTIME_CP_DMA = {
     ],
     # Wave 34.0 Path A: Continuous 24p RAW Video 128 B Strongly-Ordered CP mailbox
     "raw_video_c2_v1": [(0x00116900, 128)],
-    # Wave 41.0: True Anamorphic IBIS Directional Scaling (64 B mailbox @ 0x001158C0 + 52 B Thumb-2 hook @ executable 0x00C2FF40 + 64 B RMW site line @ 0x00AB7AFA)
-    "anamorphic_ibis_c2_v1": [(0x001158C0, 64), (0x00C2FF40, 64), (0x00AB7AC0, 64)],
+    # Wave 54.0: True Anamorphic IBIS Directional Scaling (64 B mailbox @ 0x001158C0 + 56 B Thumb-2 hook relocated to 64 B aligned 0x00C2FD00..0x00C2FD3F + 64 B RMW site line @ 0x00AB7AFA)
+    "anamorphic_ibis_c2_v1": [(0x001158C0, 64), (0x00C2FD00, 64), (0x00AB7AC0, 64)],
     # Wave 42.0 Target B: 1/12800 s IMX710 Silicon-Safe E-Shutter (4 strictly fenced volatile CP RAM u16 slots: 0x01AA4B4A, 0x01AA4BE2, 0x01AA4BEC, 0x01AA4E00 across 3 64 B lines; 0 B CP cave)
     "motion_lab_c2_v1": [(0x01AA4B40, 64), (0x01AA4BC0, 64), (0x01AA4E00, 64)],
     # Wave 46.0: Rolling Shutter Lab Menu writes 0x00115980 ('RSG'-sentinel guarded) and 0x00117000 ('LRS'-sentinel guarded; strictly RO on Flagship 0x46460000)
     "rs_lab_menu_c2_v1": [(0x00115980, 64), (0x00117000, 64)],
+    # Wave 54.4: 240p Slow-Mo Switcher writes 0x00117004 inside 0x00117000 cache line (guarded by 'SQ24' + cfg [11,2,11,1])
+    "sq240p_menu_c2_v1": [(0x00117000, 64)],
 }
 
 # Sentinel-guarded runtime DMA slots that are strictly read-only unless their paired CP engine is loaded in the profile.
 SENTINEL_GUARDED_CP_DMA = {
     ("rs_lab_menu_c2_v1", 0x00117000): "low_rs_cp_c2_v1",
+    ("sq240p_menu_c2_v1", 0x00117000): "sq240p_cp_c2_v1",
 }
 
 # Intentional L16 default-state initialization of an L37 menu's own shared CP control register.
@@ -717,6 +756,7 @@ SHARED_CP_CONTROL_INIT = {
     ("ff60p_menu_c2_v1", "ff60p_2f_8lane_c2_v1", 0x00117000, 4),
     ("rs_lab_menu_c2_v1", "low_rs_cp_c2_v1", 0x00117000, 4),
     ("rs_lab_menu_c2_v1", "rs_gyro_rtmd_cp_c2_v1", 0x00115980, 4),
+    ("sq240p_menu_c2_v1", "sq240p_cp_c2_v1", 0x00117000, 4),
 }
 
 # Runtime (post-apply) libmpr.so .bss tail state registers (must never overlap any static libmpr.so write/guard or .rela.dyn)
@@ -730,7 +770,8 @@ RUNTIME_LIBMPR_BSS = {
         (0x00459F10, 16),                                   # PB_ASPECT_BRIDGE {magic, fn}
         (0x00459F20, 12),                                   # open_fmt (+0x20), reopen_flag (+0x24), reopen_open_pending (+0x28)
     ],
-    "play_cinema_compat_c2_v1": [(0x00459F30, 8)],          # Wave 19 cinema aspect + proxy codec scratch
+    "play_cinema_compat_c2_v1": [(0x00459F30, 8)],
+    "sq240p_file_c2_v1": [(0x00459F08, 4)],                 # Wave 54.4 SQ24 live toggle flag          # Wave 19 cinema aspect + proxy codec scratch
 }
 
 # Dual-library MP modules compiling two expected_mp_*.h headers into one L19/20 .so

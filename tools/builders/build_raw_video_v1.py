@@ -97,7 +97,7 @@ EXP_LIBOBJ_SHA = "c0897d72a40bf0a161fa7f89e9a34eef4d19e0506c7817a5c11a6f53897cdb
 # =========================================================================
 CP_BASE        = 0x00108000
 CP_RX_BASE     = 0x00C2F5C0
-CP_RX_LIMIT    = 0x00C2F7A0  # 480 B hard ceiling (actual 464 B)
+CP_RX_LIMIT    = 0x00C2F8C0  # 768 B hard ceiling (well below og_multi_cp_w15 @ 0x00C2FC40)
 CP_MBOX_BASE   = 0x00116900  # 128 B Strongly-Ordered RW scratch (0x00116900..0x0011697F)
 CP_MBOX_BYTES  = 128
 
@@ -346,12 +346,17 @@ def verify_cp_oracle(cp_buf: bytes, cave_bin: bytes, syms: dict[str, int]):
         sim.write_u32(0x01A8C0CC, 0x01C01000)
         sim.write_u32(0x01C01000 + 0x47 * 8, 0x01C00000)
         sim.write_bytes_raw(0x01C00000 + 0x02, struct.pack("<H", 0x0000))  # flags: undivided
-        sim.write_u32(0x01C00000 + 0x10, 0x30000000)  # phys_lo in CP LPDDR4
+        sim.write_u32(0x01C00000 + 0x04, 0x00000001)  # mask: CP LPDDR4 Bank 1
+        sim.write_u32(0x01C00000 + 0x08, 0x00000000)  # base_lo
+        sim.write_u32(0x01C00000 + 0x0C, 0x00000008)  # base_hi (0x08_xxxxxxxx)
+        sim.write_u32(0x01C00000 + 0x10, 0x30000000)  # rel_offset -> phys_lo=0x30000000
         sim.write_u32(0x01C00000 + 0x14, 0x14D00000)  # 333 MiB
         sim.write_u32(0x01C00000 + 0x24, 0x00000047)  # key 0x0047
         sim.write_u32(0x01C00000 + 0x28, 0x00000000)  # owner = 0 (idle)
+        sim.write_u32(0x01C00000 + 0x44, 0x00000000)  # next = NULL
         sim.write_u32(0x01A6A7E0, 0x12345678)         # CP monotonic timer
         sim.write_u32(0x01D00070, 0xFFFFFFFF)         # [sb+0x70] = 0xFFFFFFFF (no stock rawOut)
+        sim.write_u32(0xF3411380, 0x00000000)         # aif[30] HW reg idle (bit 0 == 0)
         return sim
 
     def init_mbox(sim, mode, enc=0, slot_count=8, slot_stride=0x800000):
@@ -375,7 +380,7 @@ def verify_cp_oracle(cp_buf: bytes, cave_bin: bytes, syms: dict[str, int]):
         sim.thumb = True
         sim.it_conds = []
         sim.write_u32(sp + 0x20, 0)
-        pc = run_until(sim, {0x004E2C7E, 0x004E2CE0}, max_steps=600)
+        pc = run_until(sim, {0x004E2C7E, 0x004E2CE0}, max_steps=40000)
         return pc, sp
 
     def run_hook2(sim, sp, ee_ret, width, height):
@@ -448,9 +453,15 @@ def verify_cp_oracle(cp_buf: bytes, cave_bin: bytes, syms: dict[str, int]):
     assert sim.read_u32(CP_MBOX_BASE + 0x08) == 0          # auto-disarmed!
     assert sim.read_u32(CP_MBOX_BASE + 0x6C) == 0x80000005 # err recorded
 
-    # Test 6: Pool capacity OOB (8 * 48 MiB = 384 MiB > 333 MiB DmmCfg 0x0047) -> ERR_BAD_CFG + passthrough!
+    # Test 6: Auto-scaling when 8 * 48 MiB > 333 MiB (shrinks cleanly 8 -> 4 slots = 192 MiB <= 333 MiB!)
+    #         AND single-slot OOB (350 MiB > 333 MiB) -> ERR_BAD_CFG + passthrough!
     sim = make_sim()
     init_mbox(sim, mode=2, enc=7, slot_count=8, slot_stride=0x03000000)
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2CE0 and sim.read_u32(CP_MBOX_BASE + 0x14) == 4  # auto-scaled 8 -> 4 slots!
+
+    sim = make_sim()
+    init_mbox(sim, mode=2, enc=7, slot_count=8, slot_stride=0x15E00000)  # 350 MiB > 333 MiB
     pc, _ = run_hook1(sim)
     assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x6C) == 2  # RAWV_ERR_BAD_CFG
 
@@ -465,7 +476,124 @@ def verify_cp_oracle(cp_buf: bytes, cave_bin: bytes, syms: dict[str, int]):
     init_mbox(sim, mode=1, enc=0, slot_count=1, slot_stride=0x15000000)
     pc, _ = run_hook1(sim)
     assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x6C) == 2  # RAWV_ERR_BAD_CFG
-    print(f"  [CP ORACLE] 8/8 ARMv7-R concrete tests PASSED (CRC-32=0x{exp_crc:08x}, 8-slot ring + drop + Stills/OTF/pool-OOB/u32-wrap fail-closed)!")
+
+    # Test 9: EXACT live CXD90057 Ver. 2.01 Movie DMM layout!
+    # 0x0047 subdivided; 0x0039 hop0 subdivided -> hop1 owned -> hop2 IDLE @ 0x28200000+0x06600000=0x2E800000 (102 MiB).
+    # Then mid-recording Sony allocates hop2 (owner=1) -> next VSYNC MUST fail closed with ERR_POOL_BUSY!
+    sim = make_sim()
+    sim.write_bytes_raw(0x01C00000 + 0x02, struct.pack("<H", 0x0001))
+    sim.write_u32(0x01C00000 + 0x08, 0x21C00000)
+    sim.write_u32(0x01C00000 + 0x10, 0x00000000)
+    sim.write_u32(0x01C01000 + 0x39 * 8, 0x01C00100)
+    for va, fl, own, blo, roff, nxt in (
+        (0x01C00100, 1, 0,      0x21C00000, 0x00000000, 0x01C00180),
+        (0x01C00180, 0, 0x1234, 0x28200000, 0x00000000, 0x01C00200),
+        (0x01C00200, 0, 0,      0x28200000, 0x06600000, 0x00000000),
+    ):
+        sim.write_bytes_raw(va + 0x02, struct.pack("<H", fl))
+        sim.write_u32(va + 0x04, 0x00000001)
+        sim.write_u32(va + 0x08, blo)
+        sim.write_u32(va + 0x0C, 0x00000008)
+        sim.write_u32(va + 0x10, roff)
+        sim.write_u32(va + 0x14, 0x06600000)
+        sim.write_u32(va + 0x24, 0x00000039)
+        sim.write_u32(va + 0x28, own)
+        sim.write_u32(va + 0x44, nxt)
+    init_mbox(sim, mode=2, enc=7, slot_count=8, slot_stride=0x600000)
+    pc, sp = run_hook1(sim)
+    assert pc == 0x004E2CE0
+    assert sim.read_u32(CP_MBOX_BASE + 0x20) == 0x2E800000
+    assert sim.read_u32(CP_MBOX_BASE + 0x24) == 0x00000008
+    assert sim.read_u32(CP_MBOX_BASE + 0x28) == 0x06600000
+    assert sim.read_u32(CP_MBOX_BASE + 0x78) == 0x01C00200
+    assert sim.read_u32(CP_MBOX_BASE + 0x7C) == 0x00000039
+    assert sim.read_u32(sp + 0x298) == 0x2E800000
+    run_hook2(sim, sp, ee_ret=0, width=2334, height=1314)
+    sim.write_u32(0x01C00200 + 0x28, 0x00000001)  # live Stills allocation!
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x6C) == 1  # live re-check fails closed!
+
+    # Test 10: Full 0x900 scanner finds silicon-proven 0x02ac (27 MiB @ 0x08_36900000) when 0x47/0x39/0x0f busy,
+    #          and auto-scales 2.3K 8x6 MiB -> 4x6 MiB (24 MiB <= 27 MiB)!
+    sim = make_sim()
+    sim.write_bytes_raw(0x01C00000 + 0x02, struct.pack("<H", 0x0001))
+    sim.write_u32(0x01C01000 + 0x02AC * 8, 0x01C00300)
+    sim.write_bytes_raw(0x01C00300 + 0x02, struct.pack("<H", 0x0000))
+    sim.write_u32(0x01C00300 + 0x04, 0x00000001)
+    sim.write_u32(0x01C00300 + 0x08, 0x21C00000)
+    sim.write_u32(0x01C00300 + 0x0C, 0x00000008)
+    sim.write_u32(0x01C00300 + 0x10, 0x14D00000)  # -> 0x08_36900000!
+    sim.write_u32(0x01C00300 + 0x14, 0x01B00000)  # 27 MiB!
+    sim.write_u32(0x01C00300 + 0x24, 0x000002AC)
+    sim.write_u32(0x01C00300 + 0x28, 0x00000000)
+    sim.write_u32(0x01C00300 + 0x44, 0x00000000)
+    init_mbox(sim, mode=2, enc=7, slot_count=8, slot_stride=0x600000)
+    for f in range(4):
+        pc, sp = run_hook1(sim)
+        assert pc == 0x004E2CE0 and sim.read_u32(sp + 0x298) == 0x36900000 + f * 0x600000
+        run_hook2(sim, sp, ee_ret=0, width=2334, height=1314)
+    assert sim.read_u32(CP_MBOX_BASE + 0x7C) == 0x000002AC
+    assert sim.read_u32(CP_MBOX_BASE + 0x14) == 4  # auto-scaled 8 -> 4 slots!
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x44) == 1  # 5th frame drops cleanly!
+
+    # Test 11: PROBE_1F on 27 MiB 0x02ac clamps 64M->27M and SUCCEEDS on 2.3K (0x0ae0),
+    #          but REFUSES 7K (0x0880) with ERR_SENSOR_BIG (8) to prevent DMA overrun!
+    sim.write_u32(0x018AEB8C, 0x01C00800)
+    sim.write_u32(0x01C00800 + 0x534, 0x0880)  # 7K active!
+    init_mbox(sim, mode=1, enc=7, slot_count=1, slot_stride=0x04000000)
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x6C) == 8  # ERR_SENSOR_BIG!
+    sim.write_u32(0x01C00800 + 0x534, 0x0AE0)  # 2.3K 120p active!
+    init_mbox(sim, mode=1, enc=7, slot_count=1, slot_stride=0x04000000)
+    pc, sp = run_hook1(sim)
+    assert pc == 0x004E2CE0 and sim.read_u32(CP_MBOX_BASE + 0x18) == 0x01B00000  # clamped cleanly to 27 MiB!
+
+    # Test 12: Tiny 4 MiB pool -> ERR_POOL_BUSY (1) WITH pool_bytes=4 MiB & dmm_key=0x3c2 diagnostics!
+    sim = make_sim()
+    sim.write_bytes_raw(0x01C00000 + 0x02, struct.pack("<H", 0x0001))
+    sim.write_u32(0x01C01000 + 0x03C2 * 8, 0x01C00300)
+    sim.write_bytes_raw(0x01C00300 + 0x02, struct.pack("<H", 0x0000))
+    sim.write_u32(0x01C00300 + 0x04, 0x00000001)
+    sim.write_u32(0x01C00300 + 0x08, 0x00000000)
+    sim.write_u32(0x01C00300 + 0x0C, 0x00000008)
+    sim.write_u32(0x01C00300 + 0x10, 0x14200000)
+    sim.write_u32(0x01C00300 + 0x14, 0x00400000)  # 4 MiB < 6 MiB minimum
+    sim.write_u32(0x01C00300 + 0x24, 0x000003C2)
+    sim.write_u32(0x01C00300 + 0x28, 0x00000000)
+    sim.write_u32(0x01C00300 + 0x44, 0x00000000)
+    init_mbox(sim, mode=2, enc=7, slot_count=8, slot_stride=0x600000)
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x6C) == 1
+    assert sim.read_u32(CP_MBOX_BASE + 0x28) == 0x00400000 and sim.read_u32(CP_MBOX_BASE + 0x7C) == 0x03C2
+
+    # Test 13: Wave 54.5 Continuous RawOut anti-0x2a06 suite:
+    #   (a) cooldown_reload=1 forces 1 clean RawOut=NULL passthrough VSYNC after every captured frame
+    #   (b) live AIF30 busy bit (0xF3411380 & 1) skips cleanly with 0 error & 0 disarm until idle
+    #   (c) transient 0x2a06 in hook_done increments drop_cnt, sets cooldown=3, and keeps mode=2 armed!
+    sim = make_sim()
+    init_mbox(sim, mode=2, enc=0, slot_count=8, slot_stride=0x800000)
+    sim.write_u32(CP_MBOX_BASE + 0x3C, 1)  # cooldown_reload = 1
+    pc, sp = run_hook1(sim)
+    assert pc == 0x004E2CE0 and sim.read_u32(sp + 0x2E8) == 0  # Frame 0 captured (encType=0)
+    run_hook2(sim, sp, ee_ret=0, width=2368, height=1322)
+    assert sim.read_u32(CP_MBOX_BASE + 0x40) == 1 and sim.read_u32(CP_MBOX_BASE + 0x54) == 4736
+    assert sim.read_u32(CP_MBOX_BASE + 0x38) == 1  # cooldown armed!
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x38) == 0 and sim.read_u32(CP_MBOX_BASE + 0x6C) == 0  # passthrough!
+    # Now simulate AIF30 still busy (bit 0 == 1): MUST pass through cleanly with 0 error!
+    sim.write_u32(0xF3411380, 0x00000001)
+    pc, _ = run_hook1(sim)
+    assert pc == 0x004E2C7E and sim.read_u32(CP_MBOX_BASE + 0x6C) == 0 and sim.read_u32(CP_MBOX_BASE + 0x08) == 2
+    # AIF30 finishes (bit 0 == 0) -> Frame 1 captures cleanly into Slot 1!
+    sim.write_u32(0xF3411380, 0x00000000)
+    pc, sp = run_hook1(sim)
+    assert pc == 0x004E2CE0 and sim.read_u32(sp + 0x298) == 0x30800000
+    # Simulate transient 0x2a06 on Frame 1 -> self-heals (drop_cnt=1, cooldown=3, mode STILL 2, err STILL 0)!
+    run_hook2(sim, sp, ee_ret=0x2a06, width=2368, height=1322)
+    assert sim.read_u32(CP_MBOX_BASE + 0x08) == 2 and sim.read_u32(CP_MBOX_BASE + 0x6C) == 0
+    assert sim.read_u32(CP_MBOX_BASE + 0x44) == 1 and sim.read_u32(CP_MBOX_BASE + 0x38) == 3
+    print(f"  [CP ORACLE] 13/13 ARMv7-R concrete tests PASSED (CRC-32=0x{exp_crc:08x}, 0x900 scanner, 0x02ac auto-scale, AIF30 busy + cooldown + 0x2a06 self-heal)!")
 
 
 def audit_cp_peer_collisions(final_words: list[tuple[int, bytes, bytes]]):
@@ -556,12 +684,12 @@ SECTIONS {{
         syms = parse_elf32_syms(elf_p.read_bytes(), {"rawv_cp_hook_vsync", "rawv_cp_hook_done"})
         cave_bin = bin_p.read_bytes()
 
-    assert len(cave_bin) <= (CP_RX_LIMIT - CP_RX_BASE), f"CP RX cave overflow: {len(cave_bin)} B > 480 B"
+    assert len(cave_bin) <= (CP_RX_LIMIT - CP_RX_BASE), f"CP RX cave overflow: {len(cave_bin)} B > {CP_RX_LIMIT - CP_RX_BASE} B"
     cave_padded = cave_bin + b"\x00" * ((-len(cave_bin)) % 4)
-    # Capstone Thumb-2 verification (exclude trailing 20-byte literal pool)
+    # Capstone Thumb-2 verification (exclude trailing 28-byte literal pool: 7 words)
     md_t = C.Cs(C.CS_ARCH_ARM, C.CS_MODE_THUMB | C.CS_MODE_LITTLE_ENDIAN)
-    insns = list(md_t.disasm(cave_padded[:-20], CP_RX_BASE))
-    assert sum(i.size for i in insns) == len(cave_padded) - 20, "Undecoded Thumb-2 bytes in CP cave"
+    insns = list(md_t.disasm(cave_padded[:-28], CP_RX_BASE))
+    assert sum(i.size for i in insns) == len(cave_padded) - 28, "Undecoded Thumb-2 bytes in CP cave"
     print(f"  [CP ASM] {len(cave_padded)} B <= {CP_RX_LIMIT - CP_RX_BASE} B ({len(insns)} Thumb-2 insns; "
           f"vsync=0x{syms['rawv_cp_hook_vsync']:08x}, done=0x{syms['rawv_cp_hook_done']:08x})")
 

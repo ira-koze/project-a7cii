@@ -29,9 +29,20 @@ typedef long long          i64;
 #define SLATE_ROW_NEXT_TAKE    3u
 #define SLATE_ROW_NEXT_SCENE   4u
 #define SLATE_ROW_NEXT_ROLL    5u
-#define SLATE_ROW_DUMP_JSON    6u
+#define SLATE_ROW_DUMP_JSON    6u /* Backwards-compatible alias for Row 6 */
+#define SLATE_ROW_FLAG_CLIP    6u /* Wave 54: 1-tap Clip Flag Cycle (KEEP/OK/NG) + JSON dump */
 #define SLATE_ROW_SD_BENCH     7u
 #define SLATE_NROWS            8u
+
+/* Wave 54: Sony A1 II v3.00 Instant Clip Flagging (KEEP / OK / NG) constants */
+#define SLATE_FLAG_NONE        0u
+#define SLATE_FLAG_KEEP        1u
+#define SLATE_FLAG_OK          2u
+#define SLATE_FLAG_NG          3u
+#define SLATE_CLIP_NAME_MAX    40u
+#define SLATE_CSV_ROW_MAX      128u
+#define SLATE_CSV_HEADER       "clip_name,rating,smpte_tc,scene,take,utc_epoch\n"
+#define SLATE_CSV_HEADER_LEN   47u
 
 #define SLATE_MAX_ROLL        99u
 #define SLATE_MAX_SCENE       999u
@@ -832,4 +843,304 @@ static inline u32 sl_render_card_bitmap(void *dst, u32 bw, u32 bh, u32 rowpx, u3
                                     SLATE_CARD_HOLD_FRAMES, SLATE_CARD_HOLD_FRAMES);
 }
 
+/* =========================================================================
+ * Wave 54: Sony A1 II v3.00 Instant Clip Flagging (KEEP / OK / NG) Helpers
+ * Pure freestanding integer C11: 0 libc, 0 FP/SIMD, 0 ABS64 pointer tables.
+ * ========================================================================= */
+static inline u32 sl_append_u64(char *dst, u32 pos, u32 cap, u64 v) {
+    char tmp[24];
+    u32 n = 0u;
+    if (v == 0ULL) return sl_append_ch(dst, pos, cap, '0');
+    while (v > 0ULL && n < 20u) {
+        tmp[n++] = (char)('0' + (u32)(v % 10ULL));
+        v /= 10ULL;
+    }
+    while (n > 0u) pos = sl_append_ch(dst, pos, cap, tmp[--n]);
+    return pos;
+}
+
+static inline u32 sl_append_u4(char *dst, u32 pos, u32 cap, u32 v) {
+    if (v > 9999u) v %= 10000u;
+    pos = sl_append_ch(dst, pos, cap, (char)('0' + ((v / 1000u) % 10u)));
+    pos = sl_append_ch(dst, pos, cap, (char)('0' + ((v / 100u) % 10u)));
+    pos = sl_append_ch(dst, pos, cap, (char)('0' + ((v / 10u) % 10u)));
+    pos = sl_append_ch(dst, pos, cap, (char)('0' + (v % 10u)));
+    return pos;
+}
+
+static inline char sl_ascii_upper(char c) {
+    return (c >= 'a' && c <= 'z') ? (char)(c - ('a' - 'A')) : c;
+}
+
+static inline i32 sl_strcmp_ci(const char *a, const char *b) {
+    if (!a && !b) return 0;
+    if (!a) return -1;
+    if (!b) return 1;
+    while (*a != '\0' && *b != '\0') {
+        char ca = sl_ascii_upper(*a);
+        char cb = sl_ascii_upper(*b);
+        if (ca != cb) return (ca < cb) ? -1 : 1;
+        a++;
+        b++;
+    }
+    if (*a == '\0' && *b == '\0') return 0;
+    return (*a == '\0') ? -1 : 1;
+}
+
+static inline u32 sl_flag_next_cycle(u32 cur_rating) {
+    if (cur_rating == SLATE_FLAG_KEEP) return SLATE_FLAG_OK;
+    if (cur_rating == SLATE_FLAG_OK)   return SLATE_FLAG_NG;
+    return SLATE_FLAG_KEEP;
+}
+
+static inline const char *sl_flag_rating_str(u32 rating) {
+    if (rating == SLATE_FLAG_OK) return "OK";
+    if (rating == SLATE_FLAG_NG) return "NG";
+    return "KEEP";
+}
+
+/* Standardized UXMB accent mapping: Emerald/Teal for KEEP, Cyan for OK, Warn for NG */
+static inline u32 sl_flag_toast_accent(u32 rating) {
+    if (rating == SLATE_FLAG_OK) return 2u; /* UX_ACCENT_CYAN */
+    if (rating == SLATE_FLAG_NG) return 3u; /* UX_ACCENT_WARN */
+    return 1u;                              /* UX_ACCENT_TEAL (Emerald #10C890) */
+}
+
+static inline int sl_is_valid_fname_seg(const char *s) {
+    if (!s || s[0] == '\0' || s[0] == '.') return 0;
+    u32 len = 0u;
+    int prev_dot = 0;
+    while (s[len] != '\0') {
+        char c = s[len];
+        int ok = ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.');
+        if (!ok) return 0;
+        if (c == '.' && prev_dot) return 0;
+        prev_dot = (c == '.');
+        len++;
+        if (len >= SLATE_CLIP_NAME_MAX) return 0;
+    }
+    return (len >= 1u) ? 1 : 0;
+}
+
+/* Valid Sony DCIM camera folder (e.g. 100MSDCF, 101SONY, 999MSDCF) */
+static inline int sl_is_dcim_camera_dir(const char *name) {
+    if (!sl_is_valid_fname_seg(name)) return 0;
+    u32 len = 0u;
+    while (name[len] != '\0') {
+        if (name[len] == '.') return 0;
+        len++;
+    }
+    if (len < 4u || len > 12u) return 0;
+    if (name[0] < '0' || name[0] > '9' ||
+        name[1] < '0' || name[1] > '9' ||
+        name[2] < '0' || name[2] > '9') {
+        return 0;
+    }
+    return 1;
+}
+
+/* Classify flaggable media extensions: 2 = .MP4, 1 = .JPG/.JPEG, 0 = ignore */
+static inline u32 sl_classify_media_ext(const char *name) {
+    if (!sl_is_valid_fname_seg(name)) return 0u;
+    u32 len = 0u;
+    u32 dot = 0u;
+    while (name[len] != '\0') {
+        if (name[len] == '.') dot = len;
+        len++;
+    }
+    if (dot == 0u || dot + 1u >= len) return 0u;
+    const char *ext = name + dot + 1u;
+    if (sl_strcmp_ci(ext, "MP4") == 0) return 2u;
+    if (sl_strcmp_ci(ext, "JPG") == 0 || sl_strcmp_ci(ext, "JPEG") == 0) return 1u;
+    return 0u;
+}
+
+static inline int sl_fname_matches_stem_ci(const char *fname, const char *stem) {
+    if (!fname || !stem || fname[0] == '\0' || stem[0] == '\0') return 0;
+    u32 i = 0u;
+    while (stem[i] != '\0') {
+        if (fname[i] == '\0' || fname[i] == '.') return 0;
+        if (sl_ascii_upper(fname[i]) != sl_ascii_upper(stem[i])) return 0;
+        i++;
+    }
+    return (fname[i] == '\0' || fname[i] == '.') ? 1 : 0;
+}
+
+/* Compare two media filenames/folders: returns 1 if cand is strictly newer than cur */
+static inline int sl_name_is_newer(const char *cand, const char *cur) {
+    if (!cand || cand[0] == '\0') return 0;
+    if (!cur || cur[0] == '\0') return 1;
+    return (sl_strcmp_ci(cand, cur) > 0) ? 1 : 0;
+}
+
+/* Sanitize a clip filename (preserving valid .MP4/.JPG extension); fallback TAKE_#### if empty */
+static inline void sl_sanitize_clip_filename(const char *raw, u32 fallback_num,
+                                             char out[SLATE_CLIP_NAME_MAX]) {
+    u32 start = 0u, end = 0u;
+    if (raw && raw[0] != '\0') {
+        for (u32 i = 0u; i < 128u && raw[i] != '\0'; i++) {
+            if (raw[i] == '/' || raw[i] == '\\') start = i + 1u;
+            end = i + 1u;
+        }
+    }
+    u32 p = 0u;
+    int prev_dot = 0;
+    for (u32 i = start; i < end && p + 1u < SLATE_CLIP_NAME_MAX; i++) {
+        char c = raw[i];
+        int ok = ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.');
+        if (!ok) continue;
+        if (c == '.' && (p == 0u || prev_dot)) continue;
+        out[p++] = c;
+        prev_dot = (c == '.');
+    }
+    while (p > 0u && out[p - 1u] == '.') p--;
+    out[p] = '\0';
+
+    int has_alnum = 0;
+    for (u32 i = 0u; i < p; i++) {
+        char c = out[i];
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+            has_alnum = 1;
+            break;
+        }
+    }
+    if (!has_alnum) {
+        u32 num = (fallback_num >= 1u && fallback_num <= 9999u) ? fallback_num : 1u;
+        u32 fp = 0u;
+        fp = sl_append_str(out, fp, SLATE_CLIP_NAME_MAX, "TAKE_");
+        fp = sl_append_u4(out, fp, SLATE_CLIP_NAME_MAX, num);
+        out[fp] = '\0';
+    }
+}
+
+/* Format cinema scene code: e.g. scene=1, roll=1 -> "1A"; scene=12, roll=2 -> "12B" */
+static inline u32 sl_format_scene_code(char *dst, u32 pos, u32 cap, u32 roll, u32 scene) {
+    u32 sc = (scene >= 1u && scene <= SLATE_MAX_SCENE) ? scene : 1u;
+    u32 rl = (roll >= 1u && roll <= SLATE_MAX_ROLL) ? roll : 1u;
+    pos = sl_append_u32(dst, pos, cap, sc);
+    if (rl <= 26u) {
+        pos = sl_append_ch(dst, pos, cap, (char)('A' + (rl - 1u)));
+    } else {
+        pos = sl_append_ch(dst, pos, cap, 'R');
+        pos = sl_append_u2(dst, pos, cap, rl);
+    }
+    return pos;
+}
+
+static inline u32 sl_format_flag_csv_path(char out[SLATE_PATH_MAX], const char *base_dir) {
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, SLATE_PATH_MAX, base_dir);
+    p = sl_append_str(out, p, SLATE_PATH_MAX, "/CLIP_FLAGS.CSV");
+    return p;
+}
+
+static inline u32 sl_format_flag_tmp_path(char out[SLATE_PATH_MAX], const char *base_dir) {
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, SLATE_PATH_MAX, base_dir);
+    p = sl_append_str(out, p, SLATE_PATH_MAX, "/CLIP_FLAGS.TMP");
+    return p;
+}
+
+/* Format one CLIP_FLAGS.CSV row: clip_name,rating,smpte_tc,scene,take,utc_epoch\n */
+static inline u32 sl_format_flag_csv_row(char out[SLATE_CSV_ROW_MAX],
+                                         const char *clip_name,
+                                         u32 rating,
+                                         const struct slate_snapshot *s,
+                                         u64 utc_epoch) {
+    char clean_name[SLATE_CLIP_NAME_MAX];
+    u32 fb_take = (s && s->take >= 1u) ? s->take : 1u;
+    sl_sanitize_clip_filename(clip_name, fb_take, clean_name);
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, SLATE_CSV_ROW_MAX, clean_name);
+    p = sl_append_ch(out, p, SLATE_CSV_ROW_MAX, ',');
+    p = sl_append_str(out, p, SLATE_CSV_ROW_MAX, sl_flag_rating_str(rating));
+    p = sl_append_ch(out, p, SLATE_CSV_ROW_MAX, ',');
+    if (s) {
+        p = sl_format_tc(out, p, SLATE_CSV_ROW_MAX, s);
+    } else {
+        p = sl_append_str(out, p, SLATE_CSV_ROW_MAX, "00:00:00:00");
+    }
+    p = sl_append_ch(out, p, SLATE_CSV_ROW_MAX, ',');
+    p = sl_format_scene_code(out, p, SLATE_CSV_ROW_MAX, s ? s->roll : 1u, s ? s->scene : 1u);
+    p = sl_append_ch(out, p, SLATE_CSV_ROW_MAX, ',');
+    p = sl_append_u32(out, p, SLATE_CSV_ROW_MAX, fb_take);
+    p = sl_append_ch(out, p, SLATE_CSV_ROW_MAX, ',');
+    p = sl_append_u64(out, p, SLATE_CSV_ROW_MAX, utc_epoch);
+    p = sl_append_ch(out, p, SLATE_CSV_ROW_MAX, '\n');
+    return p;
+}
+
+/* Format crisp UXMB toast: "CLIP FLAG · C0042.MP4 -> KEEP" (<= 47 B, rating suffix never truncated!) */
+static inline u32 sl_format_flag_toast(char out[48], const char *clip_name, u32 rating, u32 *out_accent) {
+    const char *rstr = sl_flag_rating_str(rating);
+    if (out_accent) *out_accent = sl_flag_toast_accent(rating);
+    char clean_name[SLATE_CLIP_NAME_MAX];
+    sl_sanitize_clip_filename(clip_name, 1u, clean_name);
+
+    u32 rlen = sl_strlen(rstr);
+    /* Prefix "CLIP FLAG \xC2\xB7 " = 13 bytes; suffix " -> " + rstr = 4 + rlen bytes; cap = 47 bytes */
+    u32 max_name = (47u > 17u + rlen) ? (47u - 17u - rlen) : 8u;
+    u32 p = 0u;
+    out[0] = '\0';
+    p = sl_append_str(out, p, 48u, "CLIP FLAG \xC2\xB7 ");
+    for (u32 i = 0u; clean_name[i] != '\0' && i < max_name && p + 1u < 48u; i++) {
+        out[p++] = clean_name[i];
+    }
+    out[p] = '\0';
+    p = sl_append_str(out, p, 48u, " -> ");
+    p = sl_append_str(out, p, 48u, rstr);
+    return p;
+}
+
+/* Build complete updated CLIP_FLAGS.CSV image in dst (ensuring header, LF, and bounded capacity) */
+static inline u32 sl_build_updated_flag_csv(char *dst, u32 dst_cap,
+                                            const char *existing, u32 existing_len,
+                                            const char *new_row, u32 new_row_len) {
+    if (!dst || dst_cap <= SLATE_CSV_HEADER_LEN + new_row_len + 2u || !new_row || new_row_len == 0u) {
+        return 0u;
+    }
+    static const char k_hdr[] = SLATE_CSV_HEADER;
+    u32 p = 0u;
+    for (u32 i = 0u; i < SLATE_CSV_HEADER_LEN; i++) dst[p++] = k_hdr[i];
+
+    u32 body_start = 0u;
+    u32 body_len = 0u;
+    if (existing && existing_len > 0u) {
+        int has_hdr = (existing_len >= 10u &&
+                       existing[0] == 'c' && existing[1] == 'l' && existing[2] == 'i' &&
+                       existing[3] == 'p' && existing[4] == '_' && existing[5] == 'n' &&
+                       existing[6] == 'a' && existing[7] == 'm' && existing[8] == 'e' &&
+                       existing[9] == ',');
+        if (has_hdr) {
+            while (body_start < existing_len && existing[body_start] != '\n') body_start++;
+            if (body_start < existing_len && existing[body_start] == '\n') body_start++;
+        }
+        u32 avail_body = dst_cap - 1u - p - new_row_len - 1u;
+        while (existing_len > body_start && (existing_len - body_start) > avail_body) {
+            while (body_start < existing_len && existing[body_start] != '\n') body_start++;
+            if (body_start < existing_len && existing[body_start] == '\n') body_start++;
+        }
+        for (u32 i = body_start; i < existing_len && p + new_row_len + 2u < dst_cap; i++) {
+            char c = existing[i];
+            if (c == '\r' || c == '\0') continue;
+            dst[p++] = c;
+            body_len++;
+        }
+        if (body_len > 0u && dst[p - 1u] != '\n' && p + new_row_len + 1u < dst_cap) {
+            dst[p++] = '\n';
+        }
+    }
+    for (u32 i = 0u; i < new_row_len && p + 1u < dst_cap; i++) {
+        dst[p++] = new_row[i];
+    }
+    dst[p] = '\0';
+    return p;
+}
+
 #endif /* DIGITAL_SLATE_CORE_H */
+

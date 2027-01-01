@@ -33,6 +33,7 @@ import _paths  # noqa: E402
 _paths.ensure_sys_paths()
 _OUT_ROOT = _STAGE_PROBE if _STAGE_PROBE.name == "out" else _paths.work_dir("build_xpan_stills_v1")
 
+import argparse
 import hashlib
 import json
 import os
@@ -202,6 +203,10 @@ LIBOBJ_GPERM      = 0x01074C8
 LIBOBJ_FULL_DIRTY = 0x012E478
 LIBOBJ_PREP_SWAP  = 0x01133E4
 LIBOBJ_DRAW_FB    = 0x0174DBC
+LIBOBJ_INFRA_GETINST  = 0x00CD77C
+LIBOBJ_INFRA_FINDIDX  = 0x00CE77C
+LIBOBJ_INFRA_GETCACHE = 0x00CE7D0
+LIBOBJ_INFRA_INST_PTR = 0x02EB6F8
 
 STATES = [
     (0, 1531, 0x599DCA0, "Off",        0x00000000),
@@ -613,7 +618,10 @@ def make_pool_header_text():
     g_gperm      = struct.unpack("<4I", libobj.at(LIBOBJ_GPERM, 16))
     g_full_dirty = struct.unpack("<6I", libobj.at(LIBOBJ_FULL_DIRTY, 24))
     g_prep_swap  = struct.unpack("<6I", libobj.at(LIBOBJ_PREP_SWAP, 24))
-    g_draw_fb    = struct.unpack("<8I", libobj.at(LIBOBJ_DRAW_FB, 32))
+    g_draw_fb      = struct.unpack("<8I", libobj.at(LIBOBJ_DRAW_FB, 32))
+    g_infra_inst   = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETINST, 32))
+    g_infra_find   = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_FINDIDX, 32))
+    g_infra_cache  = struct.unpack("<8I", libobj.at(LIBOBJ_INFRA_GETCACHE, 32))
     g_scrmgr     = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_GETID, 32))
     g_scrmgr_top = struct.unpack("<8I", appfw.at(APPFW_SCRMGR_TOPID, 32))
     g_dsb        = struct.unpack("<7I", appfw.at(APPFW_DRAW_STATE_B_FN, 28))
@@ -782,6 +790,10 @@ def make_pool_header_text():
         f"#define LIBOBJ_FULL_DIRTY       0x{LIBOBJ_FULL_DIRTY:x}UL",
         f"#define LIBOBJ_PREP_SWAP        0x{LIBOBJ_PREP_SWAP:x}UL",
         f"#define LIBOBJ_DRAW_FB          0x{LIBOBJ_DRAW_FB:x}UL",
+        f"#define LIBOBJ_INFRA_GETINST    0x{LIBOBJ_INFRA_GETINST:x}UL",
+        f"#define LIBOBJ_INFRA_FINDIDX    0x{LIBOBJ_INFRA_FINDIDX:x}UL",
+        f"#define LIBOBJ_INFRA_GETCACHE   0x{LIBOBJ_INFRA_GETCACHE:x}UL",
+        f"#define LIBOBJ_INFRA_INST_PTR   0x{LIBOBJ_INFRA_INST_PTR:x}UL",
         f"#define LIBSC_DMM_ALLOC         0x{sc_alloc:x}UL",
         f"#define LIBSC_DMM_FREE          0x{sc_free:x}UL",
         f"#define LIBSC_DMA_XFER          0x{sc_xfer:x}UL",
@@ -809,6 +821,9 @@ def make_pool_header_text():
         f"static const u32 G_FULL_DIRTY[6]   = {{ {fmt_u32(g_full_dirty)} }};",
         f"static const u32 G_PREP_SWAP[6]    = {{ {fmt_u32(g_prep_swap)} }};",
         f"static const u32 G_DRAW_FB[8]      = {{ {fmt_u32(g_draw_fb)} }};",
+        f"static const u32 G_INFRA_GETINST[8] = {{ {fmt_u32(g_infra_inst)} }};",
+        f"static const u32 G_INFRA_FINDIDX[8] = {{ {fmt_u32(g_infra_find)} }};",
+        f"static const u32 G_INFRA_GETCACHE[8]= {{ {fmt_u32(g_infra_cache)} }};",
         f"static const u32 G_SCRMGR[8]       = {{ {fmt_u32(g_scrmgr)} }};",
         f"static const u32 G_SCRMGR_TOP[8]   = {{ {fmt_u32(g_scrmgr_top)} }};",
         f"static const u32 G_DRAW_STATE_B[7] = {{ {fmt_u32(g_dsb)} }};",
@@ -911,6 +926,14 @@ def run_host_unit_tests():
             qout = run(["wsl", "-d", "Ubuntu", "--", _wsl(qemu_bin), _wsl(a64), _wsl(CPAPP_P), _wsl(APPFW_P)])
             print("  [QEMU AARCH64]", qout.strip())
             assert "ALL " in qout and "HOST ASSERTIONS PASSED" in qout
+            gcc_bin = td / "test_xpan_stills_v1_gcc"
+            run(["wsl", "-d", "Ubuntu", "--", "gcc", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-Wno-unused-function", "-Wno-attributes", "-DHOST_TEST",
+                 _wsl(td / "test_xpan_stills_v1.c"), _wsl(td / "frame_guides_block.c"),
+                 "-o", _wsl(gcc_bin)])
+            gout = run(["wsl", "-d", "Ubuntu", "--", _wsl(gcc_bin), _wsl(CPAPP_P), _wsl(APPFW_P)])
+            print("  [WSL2 GCC]", gout.strip())
+            assert "ALL " in gout and "HOST ASSERTIONS PASSED" in gout
 
 
 print("=== Step 1: Pure-C Host Unit Test & Wave 23A UX Verification ===")
@@ -929,12 +952,13 @@ cc_so = [
 ]
 cc_so_pb = [
     str(PY), "-B", "-m", "ziglang", "cc", "-target", "aarch64-linux-gnu",
-    "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-outline-atomics",
-    "-fno-vectorize", "-fno-slp-vectorize", "-shared", "-fPIC", "-Oz", "-g0", "-s", "-nostdlib",
+    "-mcpu=cortex_a53-fp_armv8-neon", "-mgeneral-regs-only", "-mno-implicit-float", "-mno-outline-atomics",
+    "-fno-vectorize", "-fno-slp-vectorize", "-fno-ident", "-fno-jump-tables",
+    "-shared", "-fPIC", "-Oz", "-g0", "-s", "-nostdlib",
     "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-fmerge-all-constants",
     "-ffunction-sections", "-fdata-sections",
     "-fno-asynchronous-unwind-tables", "-fno-unwind-tables", "-Wall", "-Wextra", "-Werror",
-    "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,norelro",
+    "-Wl,--no-undefined", "-Wl,--gc-sections", "-Wl,--build-id=none", "-Wl,-z,norelro",
     "-Wl,-z,max-page-size=4096", "-Wl,-soname,libJit.so",
 ]
 
@@ -1431,16 +1455,74 @@ def build_and_deploy_xpan_stills():
     }
     (TEST_DESIGNS / f"{PB_DESIGN}.json").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf8", newline="\n")
 
+    # Internal packed-site L37 header (keeps expected_pb_xpan_stills_c2_v1.h 100% standard
+    # and pb_block 100% uncompressed verbatim inside libJit_c2_level37_xpan_stills_c2_v1.so!)
+    assert all(fo == va - RW_DELTA for va, _, _, _, fo in pb_ds), "pb_ds foff != va - RW_DELTA"
+    assert all(fo == va - RW_DELTA and entry_offs[role] <= 0xFFFF for va, fo, _, role in pb_ptrs), "pb_ptr pack bounds"
+    assert all(0 <= ov <= 0xFFFF and 0 <= nv <= 0xFFFF for _, _, ov, nv in pb_trees), "pb_trees pack bounds"
+
+    def _pack_sites(items):
+        buf = bytearray()
+        for va, k, ob, nb in items:
+            assert 1 <= len(ob) <= 16
+            buf += struct.pack("<IBB", va, len(ob), k) + ob
+            if k == 1:
+                assert len(nb) == len(ob)
+                buf += nb
+        return bytes(buf)
+
+    s0_pk = _pack_sites(pb_s0)
+    ds_pk = _pack_sites([(va, k, ob, nb) for va, k, ob, nb, _ in pb_ds])
+    pk_lines = [
+        f"/* Internal packed-site L37 header for {PB_DESIGN} (pb_block stays 100% uncompressed!). */",
+        f'#define PB_DESIGN "{PB_DESIGN}"',
+        '#define PB_LIB "appFw.so"',
+        f"#define PB_MAX {pb_max}",
+        f"#define PB_RW_DELTA 0x{RW_DELTA:x}ULL",
+        f"#define PB_N_S0 {len(pb_s0)}",
+        f"#define PB_N_DS {len(pb_ds)}",
+        f"#define PB_N_PTR {len(pb_ptrs)}",
+        f"#define PB_N_TREE {len(pb_trees)}",
+        f"#define PB_BLOCK_BYTES {len(block_blob)}UL",
+        f"static const u8 pb_s0_pk[{len(s0_pk)}] = {{",
+    ]
+    for i in range(0, len(s0_pk), 16):
+        pk_lines.append("    " + hx(s0_pk[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_lines.append(f"static const u8 pb_ds_pk[{len(ds_pk)}] = {{")
+    for i in range(0, len(ds_pk), 16):
+        pk_lines.append("    " + hx(ds_pk[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_lines.append("static const struct pb_ptr pb_ptr[PB_N_PTR] = {")
+    for va, foff, old_t, role in pb_ptrs:
+        pk_lines.append(f"    {{ 0x{va:07x}, 0x{old_t:07x}, 0x{entry_offs[role]:04x} }},")
+    pk_lines.append("};")
+    pk_lines.append("static const volatile struct pb_treev pb_trees[PB_N_TREE] = {")
+    for tva, key, old_v, new_v in pb_trees:
+        pk_lines.append(f"    {{ 0x{tva:07x}, {key}, {old_v}, {new_v} }},")
+    pk_lines.append("};")
+    pk_lines.append("static const u8 pb_block[PB_BLOCK_BYTES] = {")
+    for i in range(0, len(block_blob), 16):
+        pk_lines.append("    " + hx(block_blob[i : i + 16]) + ",")
+    pk_lines.append("};")
+    pk_h = OUT_DIR / f"expected_pb_{PB_DESIGN}_pk.h"
+    pk_h.write_text("\n".join(pk_lines) + "\n", encoding="ascii", newline="\n")
+
+    loader_c = _src_file("xpan_stills_loader.c")
     md = capstone.Cs(capstone.CS_ARCH_ARM64, capstone.CS_MODE_LITTLE_ENDIAN)
     shas = {}
     for lv in (36, 37, 38):
         out_so = HELPER_C2 / f"libJit_c2_level{lv}_{PB_DESIGN}.so"
-        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else []
-        run(cc_so_pb + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.as_posix()}"'] + extra +
-            ["readcheck.c", "-o", str(out_so)], cwd=KIT_HELPER)
+        extra = [f"-DPB_DATA_WORDS={DATA_WORDS}"] if lv == 36 else ([f'-DPB_PK_H="{pk_h.resolve().as_posix()}"'] if lv == 37 else [])
+        run(cc_so_pb + [f"-DLEVEL={lv}", f'-DPB_H="{pb_h.resolve().as_posix()}"'] + extra +
+            [str(loader_c), "-o", str(out_so)])
         data = out_so.read_bytes()
         audit_zero_nvram_bytes(data, out_so.name)
         assert len(data) <= 65520, f"{out_so.name} > 65520 B ({len(data)} B)!"
+        headroom = 65520 - len(data)
+        if lv == 37:
+            assert block_blob in data, f"{out_so.name}: embedded pb_block bytes mismatch!"
+            assert headroom >= 1500, f"L37 headroom too tight: {headroom} B < 1,500 B!"
 
         so_elf = Elf64(out_so)
         assert so_elf.soname() == "libJit.so", f"Wrong DT_SONAME on {out_so.name}: {so_elf.soname()!r}"
@@ -1457,7 +1539,7 @@ def build_and_deploy_xpan_stills():
                         assert "#0x44" not in win and "#68" not in win, f"pwrite64 in Level 36 {out_so.name}: {win}"
 
         sha = hashlib.sha256(data).hexdigest()
-        print(f"  BUILT STAGED {out_so.name}: {len(data):,} B (<= 65,520 B), DT_SONAME=libJit.so, 0 FP/SIMD, SHA256={sha}")
+        print(f"  BUILT STAGED {out_so.name}: {len(data):,} B (free {headroom:,} B), DT_SONAME=libJit.so, 0 FP/SIMD, SHA256={sha}")
         shas[(lv, PB_DESIGN)] = (sha, len(data))
     return shas
 
@@ -1555,6 +1637,65 @@ for (lv, des), (sha, _) in sorted(pb_shas.items()):
     assert len(done) == 36
     print(f"  c2_level_run --selftest Level {lv} ({des}): {len(done)}/36 PASS!")
 
-print("\n=== STAGED SHA-256 PINS (xpan_stills_c2_v1 Wave 31) ===")
-for (lv, des), (sha, sz) in pb_shas.items():
-    print(f'    ({lv}, "{des}"): "{sha}",  # {sz:,} B')
+# =========================================================================
+# 8. Layer-1 QEMU Smoke & Dual-Kit Deployment (--deploy default True)
+# =========================================================================
+_ap = argparse.ArgumentParser(add_help=False)
+_ap.add_argument("--deploy", dest="deploy", action="store_true", default=True)
+_ap.add_argument("--no-deploy", dest="deploy", action="store_false")
+_args, _ = _ap.parse_known_args()
+
+if not _paths.skip_qemu():
+    bench_dir = MOD_ROOT / "qemu-bench"
+    if (bench_dir / "layer1_qemu_harness.py").is_file():
+        if str(bench_dir) not in sys.path:
+            sys.path.insert(0, str(bench_dir))
+        import layer1_qemu_harness as L1  # type: ignore
+        rep = L1.run_layer1_smoke(
+            apply_steps=[
+                {"level": 16, "design": CP_DESIGN, "so_path": HELPER_C2 / f"libJit_c2_level16_{CP_DESIGN}.so"},
+                {"level": 37, "design": PB_DESIGN, "so_path": HELPER_C2 / f"libJit_c2_level37_{PB_DESIGN}.so"},
+            ],
+            check36_steps=[
+                {"level": 36, "design": PB_DESIGN, "so_path": HELPER_C2 / f"libJit_c2_level36_{PB_DESIGN}.so"},
+            ],
+            putback_steps=[
+                {"level": 38, "design": PB_DESIGN, "so_path": HELPER_C2 / f"libJit_c2_level38_{PB_DESIGN}.so"},
+                {"level": 17, "design": CP_DESIGN, "so_path": HELPER_C2 / f"libJit_c2_level17_{CP_DESIGN}.so"},
+            ],
+            extra_header_dirs=(OUT_PP, OUT_DIR / "helper"),
+            test_reapply=True,
+            run_menu_walker=True,
+        )
+        assert rep.get("all_ok") is True and rep.get("menu_walker", {}).get("ok") is True, (
+            f"Layer-1 QEMU smoke failed: {json.dumps(rep, indent=2)[:2000]}"
+        )
+        print("  [LAYER-1 QEMU]    L37 Apply -> L36 Verify -> Menu Walker -> L38 Put-Back -> L36 Stock -> L37 Re-Apply: PASS!")
+
+if _args.deploy:
+    _kits = [MOD_ROOT / nm for nm in ("a7cii-open-gate-test", "a7cii-open-gate-kit-v1") if (MOD_ROOT / nm).is_dir()]
+    def _mirror(src: Path, rels: list[str], tag: str):
+        sha = hashlib.sha256(src.read_bytes()).hexdigest()
+        cnt = 0
+        for k in _kits:
+            for r in rels:
+                dst = k / r / src.name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                out = _paths.safe_copy2(src, dst)
+                assert hashlib.sha256(out.read_bytes()).hexdigest() == sha, f"Parity mismatch: {out}"
+                cnt += 1
+        print(f"  [DEPLOY {tag}] {src.name} -> {cnt} target(s) across {len(_kits)} kit(s), SHA256={sha}")
+    _mirror(OUT_PP / f"expected_pb_{PB_DESIGN}.h",
+            ["windows/tools/camera_tests/CT6_memory_read_check/helper_pp",
+             "windows/tools/camera_tests/CT6_memory_read_check/helper"], "HEADER")
+    _mirror(TEST_DESIGNS / f"{PB_DESIGN}.json",
+            ["windows/tools/modding/designs",
+             "modding/designs",
+             "windows/tools/camera_tests/CT6_memory_read_check/designs"], "DESIGN JSON")
+    for lv in (36, 37, 38):
+        _mirror(HELPER_C2 / f"libJit_c2_level{lv}_{PB_DESIGN}.so",
+                ["windows/tools/camera_tests/CT6_memory_read_check/helper_c2"], f"L{lv} SO")
+
+print("\n=== SHA-256 PINS (xpan_stills_c2_v1 Wave 54 Packed L37 + Surround View) ===")
+for (lv, des), (sha, sz) in sorted(pb_shas.items()):
+    print(f'    ({lv}, "{des}"): "{sha}",  # {sz:,} B (free {65520 - sz:,} B)')

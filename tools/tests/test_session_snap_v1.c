@@ -58,6 +58,7 @@ static char g_last_toast[64] = "";
 static u32  g_last_toast_accent = 0u;
 static u32  g_toast_count = 0u;
 static u32  g_auto_label_syncs = 0u;
+static u32  g_worker_spawn_attempts = 0u;
 
 /* Mock table for all 20 menu peers */
 struct mock_peer {
@@ -287,7 +288,7 @@ volatile struct ux_toast_bus *ux_host_get_bus(ux_u64 appfw_base) {
 u32  snap_host_sysmode(void)     { return g_mock_sysmode; }
 u32  snap_host_rec_status(void)  { return g_mock_rec_stat; }
 void snap_host_sleep_ms(u32 ms)  { (void)ms; }
-int  snap_host_spawn_worker(void){ return 0; /* test drives worker steps deterministically */ }
+int  snap_host_spawn_worker(void){ g_worker_spawn_attempts++; return 0; /* test drives worker steps deterministically */ }
 u32  snap_host_label_make(void)  {
     g_snap_host_data.id_auto_on  = 0x01000101u;
     g_snap_host_data.id_auto_off = 0x01000102u;
@@ -515,11 +516,42 @@ static void reset_session_snap_ram(void) {
     g_last_toast[0] = '\0';
     g_toast_count = 0u;
     g_auto_label_syncs = 0u;
+    g_worker_spawn_attempts = 0u;
 }
 
 /* =========================================================================
  * Test Suites
  * ========================================================================= */
+static void test_lazy_worker_no_eager_spawn(void) {
+    reset_session_snap_ram();
+    init_all_peers_cold_boot();
+    g_mock_sysmode    = 2u;
+    g_mock_rec_stat   = 0u;
+    g_mock_sd_mounted = 1;
+
+    /* Boot kick & repeated menu polling MUST NEVER spawn a background thread! */
+    snap_boot_kick();
+    CHECK(g_snap_host_data.inited == 1u);
+    CHECK(g_snap_host_data.auto_save_on == 1u);
+    CHECK(g_snap_host_data.worker_state == SNAP_WORKER_STOPPED);
+    CHECK(g_snap_host_data.worker_spawns == 0u);
+    CHECK(g_worker_spawn_attempts == 0u);
+
+    for (int i = 0; i < 4; i++) {
+        CHECK(snap_avail() == 0u);
+        CHECK(snap_cond() == 1u);
+        CHECK(snap_get() == 0u);
+    }
+    snap_set(SNAP_ROW_SAVE_NOW);
+    CHECK(snap_get() == SNAP_ROW_SAVE_NOW);
+    CHECK(g_worker_spawn_attempts == 0u);
+    CHECK(g_snap_host_data.worker_state == SNAP_WORKER_STOPPED);
+
+    /* Explicit user commit lazily triggers worker spawn on demand! */
+    CHECK(snap_commit(SNAP_ALIASES[SNAP_ROW_SAVE_NOW]) == 1u);
+    CHECK(g_worker_spawn_attempts == 1u);
+}
+
 static void test_crc32_and_abi(void) {
     /* Standard IEEE 802.3 CRC-32 check value: "123456789" -> 0xCBF43926 */
     static const char vec[] = "123456789";
@@ -1006,6 +1038,7 @@ int main(int argc, char **argv) {
     }
     make_dir_portable(g_sd_root);
 
+    test_lazy_worker_no_eager_spawn();
     test_crc32_and_abi();
     test_battery_swap_full_cycle();
     test_zero_wear_autosave();

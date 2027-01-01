@@ -585,5 +585,114 @@ class CinemaPostBridgeTests(unittest.TestCase):
         self.assertTrue(rows[0]["Comments"].startswith("'"))
 
 
+    def test_wave54_clip_flags_csv_and_selects_only_all_exporters(self) -> None:
+        import xml.etree.ElementTree as ET
+
+        flags_csv = (
+            "clip_name,rating,smpte_tc,scene,take,utc_epoch\n"
+            "C0001.MP4,NG,01:02:03:04,04,02,1798765400\n"
+            "C0001.MP4,KEEP,01:02:03:04,04,02,1798765410\n"
+            "C0002.MP4,OK,00:01:00;02,04,03,1798765420\n"
+            "C0003.MP4,NG,01:05:00:00,04,04,1798765430\n"
+            "TAKE_0099,KEEP,01:06:00:00,05,01,1798765440\n"
+        )
+        parsed = pb.parse_clip_flags_csv_text(flags_csv)
+        # Chronologically later row wins on re-flag (C0001: NG -> KEEP)
+        self.assertEqual(parsed["C0001"]["rating"], "KEEP")
+        self.assertEqual(parsed["C0002"]["rating"], "OK")
+        self.assertEqual(parsed["C0003"]["rating"], "NG")
+        self.assertEqual(parsed["TAKE_0099"]["rating"], "KEEP")
+
+        with tempfile.TemporaryDirectory() as td_s:
+            sd = Path(td_s)
+            slate_dir = sd / "PRIVATE" / "CINEMALAB"
+            clip_dir = sd / "PRIVATE" / "M4ROOT" / "CLIP"
+            slate_dir.mkdir(parents=True)
+            clip_dir.mkdir(parents=True)
+
+            (slate_dir / "CLIP_FLAGS.CSV").write_text(flags_csv, encoding="utf-8", newline="\n")
+            (slate_dir / "C0001_SLATE.JSON").write_text(json.dumps(SAMPLE_SLATE_C0001), encoding="utf-8")
+            (clip_dir / "C0001M01.XML").write_text(SAMPLE_M01_XML_OG_GYRO, encoding="utf-8")
+            (clip_dir / "C0002M01.XML").write_text(SAMPLE_M01_XML_NO_GYRO_ACTIVE, encoding="utf-8")
+            (slate_dir / "C0003_SLATE.JSON").write_text(
+                json.dumps(dict(SAMPLE_SLATE_C0001, clip="C0003", scene=4, take=4, tc="01:05:00:00")),
+                encoding="utf-8",
+            )
+            (slate_dir / "C0004_SLATE.JSON").write_text(
+                json.dumps(dict(SAMPLE_SLATE_C0001, clip="C0004", scene=4, take=5, tc="01:06:00:00")),
+                encoding="utf-8",
+            )
+
+            all_clips, warnings = pb.scan_sd_card(sd, selects_only=False)
+            self.assertEqual(warnings, [])
+            self.assertEqual([c.clip_stem for c in all_clips], ["C0001", "C0002", "C0003", "C0004"])
+            self.assertEqual([c.rating for c in all_clips], ["KEEP", "OK", "NG", ""])
+            # Scene/take filled from CLIP_FLAGS.CSV for XML-only C0002
+            self.assertEqual((all_clips[1].scene, all_clips[1].take), ("04", "03"))
+
+            # selects_only=True at scan level keeps KEEP + OK and skips NG + unflagged
+            sel_clips, _ = pb.scan_sd_card(sd, selects_only=True)
+            self.assertEqual([c.clip_stem for c in sel_clips], ["C0001", "C0002"])
+            self.assertEqual([c.rating for c in sel_clips], ["KEEP", "OK"])
+
+            # Selects-only filtering across Resolve CSV, Avid ALE, CMX 3600 EDL, Apple FCPXML, and Gyroflow
+            csv_sel = pb.export_resolve_csv(all_clips, selects_only=True)
+            csv_rows = list(csv.DictReader(io.StringIO(csv_sel)))
+            self.assertEqual([r["Clip Name"] for r in csv_rows], ["C0001", "C0002"])
+            self.assertEqual([r["Rating"] for r in csv_rows], ["KEEP", "OK"])
+            self.assertNotIn("C0003", csv_sel)
+
+            ale_sel = pb.export_avid_ale(all_clips, selects_only=True)
+            self.assertIn("Rating", ale_sel)
+            self.assertIn("C0001.MP4", ale_sel)
+            self.assertIn("C0002.MP4", ale_sel)
+            self.assertNotIn("C0003.MP4", ale_sel)
+            self.assertNotIn("C0004.MP4", ale_sel)
+
+            edl_sel = pb.export_cmx3600_edl(all_clips, selects_only=True)
+            self.assertIn("FROM CLIP NAME: C0001.MP4", edl_sel)
+            self.assertIn("RATING KEEP", edl_sel)
+            self.assertIn("FROM CLIP NAME: C0002.MP4", edl_sel)
+            self.assertIn("RATING OK", edl_sel)
+            self.assertNotIn("C0003.MP4", edl_sel)
+            self.assertNotIn("C0004.MP4", edl_sel)
+
+            fcp_sel = pb.export_fcpxml(all_clips, selects_only=True)
+            root = ET.fromstring(fcp_sel)
+            spine_names = [el.attrib["name"] for el in root.findall("./library/event/project/sequence/spine/asset-clip")]
+            self.assertEqual(spine_names, ["C0001", "C0002"])
+            md_ratings = [el.attrib["value"] for el in root.findall(".//md[@key='com.projecta7cii.rating']")]
+            self.assertEqual(md_ratings, ["KEEP", "OK"])
+
+            gf_sel = pb.build_gyroflow_report(all_clips, selects_only=True)
+            self.assertEqual(gf_sel["summary"]["total_clips"], 2)
+            self.assertTrue(gf_sel["summary"]["selects_only"])
+
+            # CLI --selects-only end-to-end
+            out_sel = sd / "exports_selects"
+            rc = pb.main(["--sd-root", str(sd), "--out-dir", str(out_sel), "--title", "SEL", "--selects-only"])
+            self.assertEqual(rc, 0)
+            self.assertNotIn("C0003", (out_sel / "SEL_resolve.csv").read_text(encoding="utf-8"))
+            self.assertIn("C0001", (out_sel / "SEL.fcpxml").read_text(encoding="utf-8"))
+
+        # Uploaded browser dropzone + Studio Hub post_bridge_api selects_only
+        try:
+            import post_bridge_api as pba  # noqa: E402
+        except ImportError:
+            return
+        st_demo_all, demo_all = pba.demo_payload(selects_only=False)
+        self.assertEqual(st_demo_all, 200)
+        self.assertEqual(demo_all["summary"]["total_clips"], 3)
+        self.assertEqual(demo_all["summary"]["selects_count"], 2)
+        self.assertEqual(demo_all["summary"]["ng_count"], 1)
+        st_demo_sel, demo_sel = pba.demo_payload(fmt="csv", selects_only=True)
+        self.assertEqual(st_demo_sel, 200)
+        self.assertEqual(demo_sel["clip_count"], 2)
+        self.assertTrue(demo_sel["selects_only"])
+        self.assertNotIn("C0003", demo_sel["content"])
+        st_bad, _ = pba.export_payload({"files": [], "format": "csv", "selects_only": "yes"})
+        self.assertEqual(st_bad, 400)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

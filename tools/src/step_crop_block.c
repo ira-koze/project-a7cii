@@ -1223,13 +1223,15 @@ static int scrp_worker_step(volatile struct scrp_data *d) {
         return 1;
     }
 
-    /* Non-intrusive 1-press C2/Delete 600 ms continuous hold in Stills LiveView ONLY:
-     * cycles 1.4x -> 2.0x -> 1.4x with 0 conflict vs menu_icons_ux double-tap, Playback, Menu, or xpan! */
+    /* Non-intrusive C2/Delete live gestures in Stills LiveView ONLY:
+     *   - 600 ms continuous hold -> cycles 1.4x <-> 2.0x
+     *   - Quick double-tap       -> toggles GFX100RF Surround View OVF scrim ON/OFF */
     u32 key_eligible = (sm == 2u && scrp_is_liveview_sid(sid) &&
                         probe_peer_xpan_active() == 0u &&
                         scrp_natv_card_open() == 0u) ? 1u : 0u;
     u32 c2_down = key_eligible ? scrp_read_c2_held(d) : 0u;
-    if (scrp_key_cycle_step((scrp_key_cycle_fsm_t *)&d->key_fsm, key_eligible, c2_down, scrp_mono_ms())) {
+    u32 kact = scrp_key_cycle_step((scrp_key_cycle_fsm_t *)&d->key_fsm, key_eligible, c2_down, scrp_mono_ms());
+    if (kact == SCRP_KEY_ACT_CYCLE_MODE) {
         u32 next_mode = scrp_cycle_next_mode(mode);
         mode = next_mode;
         __atomic_store_n(&d->mode, next_mode, __ATOMIC_SEQ_CST);
@@ -1240,6 +1242,15 @@ static int scrp_worker_step(volatile struct scrp_data *d) {
         char cmsg[48];
         (void)scrp_format_mode_toast(cmsg, next_mode, fl);
         scrp_emit_toast(UX_PRIO_ACTION, (next_mode == (u32)SCRP_MODE_20X) ? UX_ACCENT_CYAN : UX_ACCENT_GOLD, cmsg);
+        request_appfw_redraw();
+    } else if (kact == SCRP_KEY_ACT_TOGGLE_SURROUND) {
+        u32 new_off = (__atomic_load_n(&d->surround_off, __ATOMIC_ACQUIRE) == 0u) ? 1u : 0u;
+        __atomic_store_n(&d->surround_off, new_off, __ATOMIC_SEQ_CST);
+        d->surround_toggles++;
+        if (d->clear_ticks < 2u) d->clear_ticks = 2u;
+        char smsg[48];
+        (void)scrp_format_surround_toast(smsg, (new_off == 0u) ? 1u : 0u);
+        scrp_emit_toast(UX_PRIO_ACTION, (new_off == 0u) ? UX_ACCENT_TEAL : UX_ACCENT_SLATE, smsg);
         request_appfw_redraw();
     }
 
@@ -1451,13 +1462,16 @@ u32 step_crop_render_offbitmap(void *dst_virt, u32 bmp_w, u32 bmp_h, u32 rowpx, 
     if (!scrp_should_render_live(sm, sid, mode, 0u)) return 0u;
     if (!dst_virt) return 1u;
 
-    u32 panel = scrp_liveview_panel_kind(sid);
-    u32 fl = d->focal_mm;
-    u32 drawn = scrp_draw_frameline_offbitmap(dst_virt, bmp_w, bmp_h, rowpx, fmt, panel, mode, fl, 1);
+    u32 panel    = scrp_liveview_panel_kind(sid);
+    u32 fl       = d->focal_mm;
+    u32 surr_off = __atomic_load_n(&d->surround_off, __ATOMIC_ACQUIRE);
+    u32 drawn = scrp_draw_frameline_offbitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt, panel, mode, fl, 1,
+                                                 (surr_off == 0u) ? 1 : 0);
     if (drawn) {
-        d->was_drawn        = 1u;
-        d->last_drawn_mode  = mode;
-        d->last_drawn_focal = fl;
+        d->was_drawn           = 1u;
+        d->last_drawn_mode     = mode;
+        d->last_drawn_focal    = fl;
+        d->last_drawn_surround = surr_off;
         d->frames_blitted++;
     }
     return drawn;
@@ -1543,7 +1557,9 @@ u32 step_crop_hook_is_dirty(void) {
     u32 active = (!__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) &&
                   scrp_should_render_live(sm, sid, mode, xpan_on));
 
-    if (d->was_drawn && (!active || mode != d->last_drawn_mode || d->focal_mm != d->last_drawn_focal)) {
+    u32 cur_surr = __atomic_load_n(&d->surround_off, __ATOMIC_ACQUIRE);
+    if (d->was_drawn && (!active || mode != d->last_drawn_mode || d->focal_mm != d->last_drawn_focal ||
+                         cur_surr != d->last_drawn_surround)) {
         if (d->clear_ticks < 2u) d->clear_ticks = 2u;
     }
     if (d->clear_ticks > 0u) {
@@ -1551,7 +1567,7 @@ u32 step_crop_hook_is_dirty(void) {
         return 1u;
     }
     if (active) {
-        if (!d->was_drawn || mode != d->last_drawn_mode) {
+        if (!d->was_drawn || mode != d->last_drawn_mode || cur_surr != d->last_drawn_surround) {
             gfxeng_prepare_full_clean(d, prev);
             return 1u;
         }

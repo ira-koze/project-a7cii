@@ -55,6 +55,12 @@
       .pbridge-badge.ready { background:rgba(52,211,153,0.14); color:#34d399; }
       .pbridge-badge.check { background:rgba(217,138,60,0.16); color:#e6a460; }
       .pbridge-badge.missing { background:rgba(248,113,113,0.15); color:#f87171; }
+      .pbridge-badge.keep { background:rgba(52,211,153,0.18); color:#34d399; }
+      .pbridge-badge.ok { background:rgba(34,211,238,0.16); color:#22d3ee; }
+      .pbridge-badge.ng { background:rgba(248,113,113,0.18); color:#f87171; }
+      .pbridge-badge.unrated { background:rgba(148,163,184,0.12); color:#94a3b8; }
+      .pbridge-row-skipped { opacity:0.42; }
+      .pbridge-selects-bar { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; }
       .pbridge-exports { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding-top:10px;
         border-top:1px solid var(--border,rgba(255,255,255,0.07)); }
       .pbridge-status { margin-left:auto; font-size:12px; color:var(--ink-muted,#98a0b0); }
@@ -110,9 +116,9 @@
           </div>
 
           <div id="pb-dropzone" class="dropzone" role="group" aria-label="Drop Sony M01.XML and Digital Slate JSON files">
-            <input type="file" id="pb-file-input" multiple accept=".xml,.XML,.json,.JSON" hidden />
+            <input type="file" id="pb-file-input" multiple accept=".xml,.XML,.json,.JSON,.csv,.CSV" hidden />
             <p class="dropzone-title"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h14a2 2 0 0 0 2-2v-4M3 14v4a2 2 0 0 0 2 2M12 15V3m-5 5 5-5 5 5"/></svg>Drop slate and clip metadata here</p>
-            <p class="dropzone-sub">Use <code>*_SLATE.JSON</code> and Sony <code>*M01.XML</code> sidecars.</p>
+            <p class="dropzone-sub">Use <code>*_SLATE.JSON</code>, Sony <code>*M01.XML</code> sidecars, and <code>CLIP_FLAGS.CSV</code>.</p>
             <div class="dropzone-actions">
               <button type="button" id="pb-browse-btn" class="btn-secondary btn-sm">Browse files</button>
               <button type="button" id="pb-demo-btn" class="btn-ghost btn-sm">Try demo files</button>
@@ -158,11 +164,19 @@
               <div class="pbridge-metric"><span class="pbridge-metric-val" id="pb-m-temp">—</span><span class="pbridge-metric-lbl">Peak Sensor °C</span></div>
             </div>
 
+            <div class="pbridge-selects-bar">
+              <label class="mini-check">
+                <input type="checkbox" id="pb-selects-only" />
+                <span>Selects Only (KEEP + OK · skip NG)</span>
+              </label>
+              <span class="mono-quiet" id="pb-flags-summary">Ratings: —</span>
+            </div>
+
             <div class="pbridge-table-wrap" tabindex="0" role="region" aria-label="Timeline clip details">
               <table class="pbridge-table">
                 <thead>
                   <tr>
-                    <th>Clip</th><th>Reel / Sc / Tk</th><th>Start TC</th><th>Dur</th>
+                    <th>Clip</th><th>Rating</th><th>Reel / Sc / Tk</th><th>Start TC</th><th>Dur</th>
                     <th>Raster &amp; Mode</th><th>PAR</th><th>Optics / ISO</th><th>Gyroflow</th>
                   </tr>
                 </thead>
@@ -330,12 +344,17 @@
     const resultsWrap = mount.querySelector("#pb-results");
     const tbody = mount.querySelector("#pb-tbody");
 
+    function isSelectsOnly() {
+      return Boolean(mount.querySelector("#pb-selects-only")?.checked);
+    }
+
     function buildRequestPayload(extra) {
       const payload = {
         anamorphic_par: Number(mount.querySelector("#pb-par").value) || 1.0,
         camera_id: (mount.querySelector("#pb-cam-id").value || "A").trim(),
         clap_offset_frames: Number(mount.querySelector("#pb-clap-off").value) || 0,
         title: (mount.querySelector("#pb-title").value || "A7CII_SHOOT").trim(),
+        selects_only: isSelectsOnly(),
         ...(extra || {}),
       };
       if (state.sourceKind === "files") payload.files = state.files;
@@ -370,13 +389,32 @@
       mount.querySelector("#pb-m-gyro").textContent = `${s.ready ?? 0}/${s.total_clips ?? 0}`;
       mount.querySelector("#pb-m-temp").textContent = s.peak_sensor_temp_c != null ? `${s.peak_sensor_temp_c}°C` : "—";
 
+      const selOnly = isSelectsOnly();
+      const rc = s.rating_counts || {};
+      const keepN = Number(rc.KEEP || 0);
+      const okN = Number(rc.OK || 0);
+      const ngN = Number(rc.NG || 0);
+      const totalFlagged = keepN + okN + ngN;
+      const flagsSummary = mount.querySelector("#pb-flags-summary");
+      if (flagsSummary) {
+        flagsSummary.textContent = totalFlagged
+          ? `KEEP ${keepN} · OK ${okN} · NG ${ngN}${selOnly ? ' · Exporting Selects only' : ''}`
+          : "No CLIP_FLAGS.CSV ratings";
+      }
       tbody.innerHTML = "";
       for (const c of data.clips || []) {
         const tr = document.createElement("tr");
+        const rating = String(c.rating || "").toUpperCase();
+        const rCls = rating === "KEEP" ? "keep" : (rating === "OK" ? "ok" : (rating === "NG" ? "ng" : "unrated"));
+        const rLabel = rating || "—";
+        if (selOnly && rating !== "KEEP" && rating !== "OK") {
+          tr.classList.add("pbridge-row-skipped");
+        }
         const gfCls = c.gyroflow_status === "READY" ? "ready" : (c.gyroflow_status === "MISSING_GYRO" ? "missing" : "check");
         const optics = [c.focal_mm ? `${c.focal_mm}mm` : "", c.aperture || "", c.iso ? `ISO ${c.iso}` : ""].filter(Boolean).join(" · ");
         tr.innerHTML = `
           <td><strong>${escapeHtml(c.clip_stem)}</strong></td>
+          <td><span class="pbridge-badge ${rCls}">${escapeHtml(rLabel)}</span></td>
           <td class="mono-quiet">${escapeHtml(c.reel)} · S${escapeHtml(c.scene || "--")} T${escapeHtml(c.take || "--")}</td>
           <td class="mono-quiet">${escapeHtml(c.start_tc)}</td>
           <td class="mono-quiet">${escapeHtml(c.duration_tc)}</td>
@@ -411,7 +449,7 @@
           renderScanResult(data);
           return;
         }
-        const data = await postJson("/api/post-bridge/scan", buildRequestPayload());
+        const data = await postJson("/api/post-bridge/scan", buildRequestPayload({ selects_only: false }));
         renderScanResult(data);
       } catch (err) {
         statusEl.textContent = String(err.message || err);
@@ -460,6 +498,9 @@
         if (state.sourceKind && state.sourceKind !== "demo") void runScan();
       });
     }
+    mount.querySelector("#pb-selects-only").addEventListener("change", () => {
+      if (state.lastScan) renderScanResult(state.lastScan);
+    });
 
     for (const btn of mount.querySelectorAll(".pb-exp-btn")) {
       btn.addEventListener("click", async () => {
@@ -467,11 +508,12 @@
         if (state.sourceKind === "demo") {
           // For demo mode, request server demo export using synthetic files via GET demo -> re-export
           try {
-            const demoRes = await fetch(`/api/post-bridge/demo?format=${encodeURIComponent(fmt)}`, { cache: "no-store" });
+            const selQ = isSelectsOnly() ? "&selects_only=true" : "";
+            const demoRes = await fetch(`/api/post-bridge/demo?format=${encodeURIComponent(fmt)}${selQ}`, { cache: "no-store" });
             const d = await parseJsonSafe(demoRes);
             if (demoRes.ok && d.content && d.filename) {
               triggerDownload(d.filename, d.content, d.mime);
-              statusEl.textContent = `Exported ${d.filename}`;
+              statusEl.textContent = `Exported ${d.filename}${isSelectsOnly() ? ' (Selects only)' : ''}`;
               return;
             }
           } catch {
@@ -483,9 +525,9 @@
           return;
         }
         try {
-          const data = await postJson("/api/post-bridge/export", buildRequestPayload({ format: fmt }));
+          const data = await postJson("/api/post-bridge/export", buildRequestPayload({ format: fmt, selects_only: isSelectsOnly() }));
           triggerDownload(data.filename, data.content, data.mime);
-          statusEl.textContent = `Exported ${data.filename}`;
+          statusEl.textContent = `Exported ${data.filename}${isSelectsOnly() ? ' (Selects only)' : ''}`;
         } catch (err) {
           statusEl.textContent = String(err.message || err);
           if (typeof h.onError === "function") h.onError(String(err.message || err));

@@ -65,6 +65,11 @@ static u64  g_stub_mono_ns = 10000000000ULL;
 static u64  g_stub_rt_sec  = 1735215728ULL; /* 2024-12-26 12:22:08 UTC */
 static u32  g_stub_rt_nsec = 500000000u;    /* .500 s */
 static u32  g_stub_rec_status = 0u;
+static u32  g_stub_rec_vmask  = 7u;
+static u32  g_stub_sysmode    = TCJ_SYSMODE_MOVIE;
+static u32  g_stub_active_sid = 4u; /* LCD shooting LiveView */
+static int  g_stub_rec_toggle_calls = 0;
+static int  g_stub_rec_toggle_auto_flip = 1;
 static u32  g_stub_cam_fps = 24u;
 static u32  g_stub_cam_df  = 0u;
 static u32  g_stub_cp_peak = 0u;
@@ -88,13 +93,20 @@ static u32        g_stub_aud_backend = TCJ_AUD_BTAB_RING;
 static int g_stub_auto_stop_after_ticks = 0;
 static int g_stub_ticks_seen = 0;
 
-/* Optional real POSIX UDP socket or queued packet stub */
+/* Optional real POSIX UDP socket or queued RX/TX packet stubs */
 static int  g_stub_use_real_udp = 0;
-static u8   g_stub_udp_q[4][64];
-static u32  g_stub_udp_q_len[4];
-static u32  g_stub_udp_q_ip[4];
+static u8   g_stub_udp_q[16][64];
+static u32  g_stub_udp_q_len[16];
+static u32  g_stub_udp_q_ip[16];
 static u32  g_stub_udp_q_rd = 0u;
 static u32  g_stub_udp_q_wr = 0u;
+
+static u8   g_stub_tx_q[16][64];
+static u32  g_stub_tx_q_len[16];
+static u32  g_stub_tx_q_ip[16];
+static u16  g_stub_tx_q_port[16];
+static u32  g_stub_tx_q_cnt = 0u;
+static void (*g_stub_on_tick_cb)(int tick) = NULL;
 
 static void host_reset_all(void) {
     memset(&g_tcj_host_data, 0, sizeof(g_tcj_host_data));
@@ -105,6 +117,11 @@ static void host_reset_all(void) {
     memset(g_stub_last_toast, 0, sizeof(g_stub_last_toast));
     g_stub_mono_ns      = 10000000000ULL;
     g_stub_rec_status   = 0u;
+    g_stub_rec_vmask    = 7u;
+    g_stub_sysmode      = TCJ_SYSMODE_MOVIE;
+    g_stub_active_sid   = 4u;
+    g_stub_rec_toggle_calls = 0;
+    g_stub_rec_toggle_auto_flip = 1;
     g_stub_cam_fps      = 24u;
     g_stub_cam_df       = 0u;
     g_stub_cp_peak      = 0u;
@@ -122,11 +139,14 @@ static void host_reset_all(void) {
     g_stub_use_real_udp = 0;
     g_stub_udp_q_rd     = 0u;
     g_stub_udp_q_wr     = 0u;
+    g_stub_tx_q_cnt     = 0u;
+    g_stub_on_tick_cb   = NULL;
 }
 
 void tcj_host_sleep_ms(u32 ms) {
     g_stub_mono_ns += (u64)ms * 1000000ULL;
     g_stub_ticks_seen++;
+    if (g_stub_on_tick_cb) g_stub_on_tick_cb(g_stub_ticks_seen);
     if (g_stub_auto_stop_after_ticks > 0 && g_stub_ticks_seen >= g_stub_auto_stop_after_ticks) {
         g_tcj_host_data.req_mode = TCJ_ROW_OFF;
     }
@@ -136,6 +156,12 @@ int  tcj_host_read_realtime(u64 *out_sec, u32 *out_nsec) {
     *out_sec = g_stub_rt_sec; *out_nsec = g_stub_rt_nsec; return 1;
 }
 u32  tcj_host_read_rec_status(void) { return g_stub_rec_status; }
+u32  tcj_host_read_rec_status_checked(u32 *out_verified_mask) {
+    if (out_verified_mask) *out_verified_mask = g_stub_rec_vmask;
+    if (g_stub_rec_vmask == 0u) return 1u;
+    return g_stub_rec_status;
+}
+u32  tcj_host_read_sysmode(void) { return g_stub_sysmode; }
 u32  tcj_host_read_camera_fps_and_df(u32 *out_is_df) {
     if (out_is_df) *out_is_df = g_stub_cam_df;
     return g_stub_cam_fps;
@@ -154,6 +180,17 @@ int  tcj_host_hw_jam_tc(const struct tcj_timecode *tc, u32 free_run) {
     g_stub_last_jam_tc   = *tc;
     g_stub_last_free_run = free_run;
     g_stub_live_cam_tc   = *tc;
+    return 1;
+}
+int  tcj_host_hw_toggle_movie_rec(volatile struct tcj_data *d) {
+    if (!tcj_is_shooting_sid(g_stub_active_sid) || g_stub_sysmode != TCJ_SYSMODE_MOVIE) {
+        return 0;
+    }
+    g_stub_rec_toggle_calls++;
+    if (d) d->osal_rec_calls += 2u;
+    if (g_stub_rec_toggle_auto_flip) {
+        g_stub_rec_status = tcj_is_rec_active(g_stub_rec_status) ? 0u : 2u;
+    }
     return 1;
 }
 int  tcj_host_hw_confirm_beep(void) { g_stub_beep_calls++; return 1; }
@@ -213,7 +250,60 @@ void tcj_host_udp_close(volatile struct tcj_data *d, struct tcj_worker_io *io) {
     }
 #endif
     if (io) io->udp_fd = -1;
-    if (d)  d->udp_fd_open = 0u;
+    if (d)  d->udp_fd_open = (io && io->udp_tx_fd >= 0) ? 1u : 0u;
+}
+
+int  tcj_host_udp_open_tx_bcast(volatile struct tcj_data *d, struct tcj_worker_io *io) {
+    if (io->udp_tx_fd >= 0) return 1;
+#if TCJ_HAVE_POSIX_UDP
+    if (g_stub_use_real_udp) {
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) { if (d) d->err = TCJ_ERR_UDP_SOCK; return 0; }
+        int one = 1;
+        (void)setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof(one));
+        io->udp_tx_fd = fd;
+        if (d) d->udp_fd_open = 1u;
+        return 1;
+    }
+#endif
+    io->udp_tx_fd = 43;
+    if (d) d->udp_fd_open = 1u;
+    return 1;
+}
+
+void tcj_host_udp_tx_close(volatile struct tcj_data *d, struct tcj_worker_io *io) {
+#if TCJ_HAVE_POSIX_UDP
+    if (g_stub_use_real_udp && io && io->udp_tx_fd >= 0) {
+        close(io->udp_tx_fd);
+    }
+#endif
+    if (io) io->udp_tx_fd = -1;
+    if (d)  d->udp_fd_open = (io && io->udp_fd >= 0) ? 1u : 0u;
+}
+
+int  tcj_host_udp_sendto(struct tcj_worker_io *io, const u8 *buf, u32 len, u32 dst_ip_be32, u16 port) {
+    if (!io || io->udp_tx_fd < 0 || !buf || len == 0u) return 0;
+    if (!tcj_is_lan_dest_ipv4_be32(dst_ip_be32)) return 0;
+#if TCJ_HAVE_POSIX_UDP
+    if (g_stub_use_real_udp) {
+        struct sockaddr_in dst;
+        memset(&dst, 0, sizeof(dst));
+        dst.sin_family      = AF_INET;
+        dst.sin_port        = htons(port);
+        dst.sin_addr.s_addr = dst_ip_be32;
+        ssize_t n = sendto(io->udp_tx_fd, buf, len, 0, (struct sockaddr *)&dst, sizeof(dst));
+        return (n == (ssize_t)len) ? 1 : 0;
+    }
+#endif
+    if (g_stub_tx_q_cnt < 16u) {
+        u32 c = g_stub_tx_q_cnt++;
+        u32 cp = (len < 64u) ? len : 64u;
+        memcpy(g_stub_tx_q[c], buf, cp);
+        g_stub_tx_q_len[c]  = cp;
+        g_stub_tx_q_ip[c]   = dst_ip_be32;
+        g_stub_tx_q_port[c] = port;
+    }
+    return 1;
 }
 
 int  tcj_host_udp_recv_nonblock(struct tcj_worker_io *io, u8 *buf, u32 cap, u32 *out_src_ip_be32) {
@@ -230,7 +320,7 @@ int  tcj_host_udp_recv_nonblock(struct tcj_worker_io *io, u8 *buf, u32 cap, u32 
     }
 #endif
     if (g_stub_udp_q_rd >= g_stub_udp_q_wr) return 0;
-    u32 idx = g_stub_udp_q_rd & 3u;
+    u32 idx = g_stub_udp_q_rd & 15u;
     u32 ln  = g_stub_udp_q_len[idx];
     if (ln > cap) ln = cap;
     memcpy(buf, g_stub_udp_q[idx], ln);
@@ -769,6 +859,7 @@ static void test_live_udp_9042_loopback(void) {
     struct tcj_worker_io io_probe;
     memset(&io_probe, 0, sizeof(io_probe));
     io_probe.udp_fd = -1;
+    io_probe.udp_tx_fd = -1;
     int bound_ok = tcj_host_udp_open(&g_tcj_host_data, &io_probe);
     CHECK(bound_ok == 1, "Live POSIX UDP :9042 bind succeeded");
     if (bound_ok) {
@@ -848,6 +939,258 @@ static void test_live_udp_9042_loopback(void) {
 #endif
 }
 
+static u32  g_mock_osal_buf[8];
+static int  g_mock_osal_snd_fail = 0;
+static int  g_mock_osal_alloc_cnt = 0;
+static int  g_mock_osal_snd_cnt = 0;
+static int  g_mock_osal_free_cnt = 0;
+static u32  g_mock_osal_last_qid = 0u;
+static u32  g_mock_osal_last_sz = 0u;
+static u32  g_mock_osal_last_wait = 0u;
+
+static int mock_osal_valloc(u32 qid, void **out_msg, u32 size, u32 wait) {
+    g_mock_osal_alloc_cnt++;
+    g_mock_osal_last_qid  = qid;
+    g_mock_osal_last_sz   = size;
+    g_mock_osal_last_wait = wait;
+    *out_msg = (void *)g_mock_osal_buf;
+    return 0;
+}
+static int mock_osal_snd(u32 qid, void *msg) {
+    (void)qid; (void)msg;
+    g_mock_osal_snd_cnt++;
+    return g_mock_osal_snd_fail ? -1 : 0;
+}
+static int mock_osal_free(u32 qid, void *msg) {
+    (void)qid; (void)msg;
+    g_mock_osal_free_cnt++;
+    return 0;
+}
+
+static void leader_edge_tick_cb(int tick) {
+    if (tick == 2) g_stub_rec_status = 2u; /* Standby -> REC edge */
+    if (tick == 6) g_stub_rec_status = 0u; /* REC -> Standby edge */
+}
+
+static void follower_q_push(const u8 *pkt, u32 len, u32 src_ip_be32) {
+    u32 idx = g_stub_udp_q_wr & 15u;
+    memcpy(g_stub_udp_q[idx], pkt, len);
+    g_stub_udp_q_len[idx] = len;
+    g_stub_udp_q_ip[idx]  = src_ip_be32;
+    g_stub_udp_q_wr++;
+}
+
+static void test_wave54_multicam_sync_rec(void) {
+    /* 1. Exact cross-language C <-> Python (tc_beacon_sender.py) wire & PIN tag vector! */
+    struct tcj_beacon_pkt in, out;
+    memset(&in, 0, sizeof(in));
+    in.version         = TCJ_PKT_VERSION;
+    in.flags           = TCJ_PKT_F_FREE_RUN | TCJ_PKT_F_FORCE_JAM | TCJ_PKT_F_TONE_BEEP;
+    in.cmd             = TCJ_CMD_SYNC_REC_START;
+    in.reserved        = TCJ_CMD_SYNC_REC_START;
+    in.seq             = 100u;
+    in.tc.hh           = 14u;
+    in.tc.mm           = 22u;
+    in.tc.ss           = 8u;
+    in.tc.ff           = 11u;
+    in.tc.fps_code     = TCJ_FPS_23976;
+    in.tc.drop_frame   = 0u;
+    in.tc.valid        = 1u;
+    in.subframe_us     = 20000u;
+    in.latency_comp_ms = 65u;
+    in.sender_id       = 0x5443u;
+    in.tx_epoch_s      = 1735215728u;
+
+    u8 wire[TCJ_SYNC_PKT_BYTES];
+    CHECK(tcj_sync_pkt_encode(wire, &in, 7201u) == TCJ_PKT_OK, "Wave54 sync REC encode ok");
+    CHECK(tcj_rd_be32(wire + 28u) == 0xb1b2f5ddu, "Wave54 C pin_tag == Python 0xb1b2f5dd");
+    CHECK(tcj_rd_be32(wire + 32u) == 0x05c475e4u, "Wave54 C CRC32 == Python 0x05c475e4");
+
+    /* 2. Auth-before-replay anti-poisoning + tamper + seq==0 + wrong PIN + replay rejection */
+    struct tcj_replay_state srp;
+    memset(&srp, 0, sizeof(srp));
+
+    /* Wrong PIN with huge seq=999999 MUST be rejected AND MUST NOT poison anti-replay! */
+    struct tcj_beacon_pkt spoof = in;
+    spoof.seq = 999999u;
+    u8 spoof_wire[TCJ_SYNC_PKT_BYTES];
+    CHECK(tcj_sync_pkt_encode(spoof_wire, &spoof, 9999u) == TCJ_PKT_OK, "Encode spoof PIN=9999");
+    CHECK(tcj_pkt_decode_ex(spoof_wire, TCJ_SYNC_PKT_BYTES, &out, &srp, 7201u) == TCJ_PKT_ERR_AUTH,
+          "Wrong PIN rejected with TCJ_PKT_ERR_AUTH");
+    CHECK(srp.has_last == 0u, "Wrong PIN did NOT poison replay state");
+
+    /* Tampered cmd with recomputed CRC MUST fail PIN auth */
+    u8 tamper[TCJ_SYNC_PKT_BYTES];
+    memcpy(tamper, wire, TCJ_SYNC_PKT_BYTES);
+    tamper[7] = TCJ_CMD_SYNC_REC_STOP;
+    tcj_wr_be32(tamper + 32u, tcj_crc32(tamper, 32u));
+    CHECK(tcj_pkt_decode_ex(tamper, TCJ_SYNC_PKT_BYTES, &out, &srp, 7201u) == TCJ_PKT_ERR_AUTH,
+          "Tampered cmd with valid CRC fails PIN tag");
+
+    /* seq==0 rejected on encode */
+    struct tcj_beacon_pkt zero_seq = in;
+    zero_seq.seq = 0u;
+    CHECK(tcj_sync_pkt_encode(tamper, &zero_seq, 7201u) == TCJ_PKT_ERR_REPLAY, "Sync REC seq==0 rejected");
+
+    /* Valid packet passes after spoof rejection, then replay / older seq rejected */
+    CHECK(tcj_pkt_decode_ex(wire, TCJ_SYNC_PKT_BYTES, &out, &srp, 7201u) == TCJ_PKT_OK,
+          "Valid Sync REC accepted after spoof");
+    CHECK(out.cmd == TCJ_CMD_SYNC_REC_START && out.pin_tag == 0xb1b2f5ddu && out.seq == 100u,
+          "Decoded Sync REC fields match");
+    CHECK(tcj_pkt_decode_ex(wire, TCJ_SYNC_PKT_BYTES, &out, &srp, 7201u) == TCJ_PKT_ERR_REPLAY,
+          "Duplicate Sync REC seq rejected");
+
+    /* Legacy 32-byte decoder rejects 36-byte Sync REC cleanly */
+    CHECK(tcj_pkt_decode(wire, TCJ_SYNC_PKT_BYTES, &out, NULL) == TCJ_PKT_ERR_LEN,
+          "Legacy 32 B decode rejects 36 B packet cleanly");
+
+    /* 3. Row 6 Follower E2E: non-LAN rejected, bad PIN rejected, START jams+starts REC,
+     *    duplicate START while REC is idempotent, STOP stops REC, extra STOP while Standby is idempotent! */
+    host_reset_all();
+    u8 p_start1[TCJ_SYNC_PKT_BYTES], p_start2[TCJ_SYNC_PKT_BYTES];
+    u8 p_stop1[TCJ_SYNC_PKT_BYTES],  p_stop2[TCJ_SYNC_PKT_BYTES];
+    in.cmd = TCJ_CMD_SYNC_REC_START; in.seq = 10u;
+    CHECK(tcj_sync_pkt_encode(p_start1, &in, 7201u) == TCJ_PKT_OK, "Encode START seq=10");
+    in.cmd = TCJ_CMD_SYNC_REC_START; in.seq = 11u;
+    CHECK(tcj_sync_pkt_encode(p_start2, &in, 7201u) == TCJ_PKT_OK, "Encode START seq=11");
+    in.cmd = TCJ_CMD_SYNC_REC_STOP;  in.seq = 12u;
+    CHECK(tcj_sync_pkt_encode(p_stop1,  &in, 7201u) == TCJ_PKT_OK, "Encode STOP seq=12");
+    in.cmd = TCJ_CMD_SYNC_REC_STOP;  in.seq = 13u;
+    CHECK(tcj_sync_pkt_encode(p_stop2,  &in, 7201u) == TCJ_PKT_OK, "Encode STOP seq=13");
+
+    /* Push 7 packets: public IP -> wrong PIN -> START(10) -> dup START(10) -> START(11 while REC) -> STOP(12) -> STOP(13 while Standby) */
+    follower_q_push(p_start1,   TCJ_SYNC_PKT_BYTES, 0x08080808u); /* 8.8.8.8 -> REJECT */
+    follower_q_push(spoof_wire, TCJ_SYNC_PKT_BYTES, 0x0501A8C0u); /* 192.168.1.5 wrong PIN -> REJECT */
+    follower_q_push(p_start1,   TCJ_SYNC_PKT_BYTES, 0x0501A8C0u); /* 192.168.1.5 START -> JAM + REC ON */
+    follower_q_push(p_start1,   TCJ_SYNC_PKT_BYTES, 0x0501A8C0u); /* Replay seq=10 -> REJECT */
+    follower_q_push(p_start2,   TCJ_SYNC_PKT_BYTES, 0x0501A8C0u); /* Already REC -> IDEMPOTENT NO-OP */
+    follower_q_push(p_stop1,    TCJ_SYNC_PKT_BYTES, 0x0501A8C0u); /* Recording -> REC OFF */
+    follower_q_push(p_stop2,    TCJ_SYNC_PKT_BYTES, 0x0501A8C0u); /* Already Standby -> IDEMPOTENT NO-OP */
+
+    g_stub_auto_stop_after_ticks = 4;
+    CHECK(tcj_set(TCJ_ROW_SYNC_FOLLOWER) == 1u && tcj_get() == TCJ_ROW_SYNC_FOLLOWER, "Stage Row 6 Follower");
+    CHECK(tcj_commit(TCJ_ALIASES[TCJ_ROW_SYNC_FOLLOWER]) == 1u, "Commit Row 6 Follower");
+    (void)tcj_worker_main(NULL);
+
+    CHECK(g_stub_jam_calls == 1, "Follower jammed SMPTE TC exactly once on START");
+    CHECK(g_stub_last_jam_tc.hh == 14u && g_stub_last_jam_tc.mm == 22u &&
+          g_stub_last_jam_tc.ss == 8u && g_stub_last_jam_tc.ff == 13u,
+          "Follower applied +2f latency comp (14:22:08:13)");
+    CHECK(g_stub_rec_toggle_calls == 2, "Follower triggered exactly 1 START + 1 STOP (idempotent!)");
+    CHECK(g_tcj_host_data.sync_rx_starts == 1u && g_tcj_host_data.sync_rx_stops == 1u,
+          "Follower counters: 1 start, 1 stop");
+    CHECK(g_tcj_host_data.sync_auth_rej == 3u && g_tcj_host_data.udp_rx_rej == 3u,
+          "Follower rejected 1 non-LAN + 1 wrong PIN + 1 replay");
+    CHECK(g_stub_rec_status == 0u && g_tcj_host_data.udp_fd_open == 0u && g_tcj_host_data.mmap_live == 0u,
+          "Follower clean teardown");
+
+    /* 4. Row 6 Follower refuses Movie REC toggle when camera is in Stills mode (menu/mode safety!) */
+    host_reset_all();
+    g_stub_sysmode = TCJ_SYSMODE_STILLS;
+    follower_q_push(p_start1, TCJ_SYNC_PKT_BYTES, 0x0100007Fu);
+    g_stub_auto_stop_after_ticks = 3;
+    (void)tcj_commit(TCJ_ALIASES[TCJ_ROW_SYNC_FOLLOWER]);
+    (void)tcj_worker_main(NULL);
+    CHECK(g_stub_rec_toggle_calls == 0 && g_tcj_host_data.sync_rx_starts == 0u,
+          "Follower refuses Movie REC trigger when not in Movie mode");
+
+    /* 5. Row 7 Leader E2E: Standby -> REC broadcasts 3x authenticated START, REC -> Standby broadcasts 3x STOP! */
+    host_reset_all();
+    g_stub_live_cam_tc.hh = 11u; g_stub_live_cam_tc.mm = 22u; g_stub_live_cam_tc.ss = 33u; g_stub_live_cam_tc.ff = 4u;
+    g_stub_live_cam_tc.fps_code = TCJ_FPS_23976; g_stub_live_cam_tc.valid = 1u;
+    g_stub_on_tick_cb = leader_edge_tick_cb;
+    g_stub_auto_stop_after_ticks = 12;
+    CHECK(tcj_set(TCJ_ROW_SYNC_LEADER) == 1u && tcj_get() == TCJ_ROW_SYNC_LEADER, "Stage Row 7 Leader");
+    CHECK(tcj_commit(TCJ_ALIASES[TCJ_ROW_SYNC_LEADER]) == 1u, "Commit Row 7 Leader");
+    (void)tcj_worker_main(NULL);
+
+    CHECK(g_tcj_host_data.sync_tx_starts == 1u && g_tcj_host_data.sync_tx_stops == 1u,
+          "Leader broadcast 1 START burst + 1 STOP burst");
+    CHECK(g_tcj_host_data.leader_seq == 2u && g_stub_tx_q_cnt == 6u,
+          "Leader emitted 6 packets (3x START seq=1 + 3x STOP seq=2)");
+    CHECK(g_stub_tx_q_ip[0] == 0xFFFFFFFFu && g_stub_tx_q_port[0] == TCJ_UDP_PORT,
+          "Leader broadcast target 255.255.255.255:9042");
+
+    /* Decode Leader's actual emitted TX packets with Follower's strict authenticated decoder! */
+    struct tcj_replay_state l2f_rp;
+    memset(&l2f_rp, 0, sizeof(l2f_rp));
+    CHECK(tcj_pkt_decode_ex(g_stub_tx_q[0], g_stub_tx_q_len[0], &out, &l2f_rp, 7201u) == TCJ_PKT_OK &&
+          out.cmd == TCJ_CMD_SYNC_REC_START && out.seq == 1u &&
+          out.tc.hh == 11u && out.tc.mm == 22u && out.tc.ss == 33u && out.tc.ff == 4u,
+          "Leader START pkt decodes & authenticates cleanly on Follower");
+    CHECK(tcj_pkt_decode_ex(g_stub_tx_q[1], g_stub_tx_q_len[1], &out, &l2f_rp, 7201u) == TCJ_PKT_ERR_REPLAY,
+          "Leader 2nd redundant burst packet de-duplicated by Follower replay gate");
+    CHECK(tcj_pkt_decode_ex(g_stub_tx_q[3], g_stub_tx_q_len[3], &out, &l2f_rp, 7201u) == TCJ_PKT_OK &&
+          out.cmd == TCJ_CMD_SYNC_REC_STOP && out.seq == 2u,
+          "Leader STOP pkt decodes & authenticates cleanly on Follower");
+    CHECK(g_tcj_host_data.udp_fd_open == 0u && g_tcj_host_data.mmap_live == 0u,
+          "Leader clean teardown");
+
+    /* 6. Real OSAL key pulse helper (4-arg ABI + free-on-send-error), ScreenManager SID & NATV PIN cycle */
+    g_mock_osal_alloc_cnt = 0; g_mock_osal_snd_cnt = 0; g_mock_osal_free_cnt = 0;
+    g_mock_osal_snd_fail  = 0;
+    CHECK(tcj_osal_send_key_pulse(mock_osal_valloc, mock_osal_snd, mock_osal_free,
+                                  TCJ_KEY_TACT_STARTSTOP, 1u) == 1 &&
+          g_mock_osal_last_qid == TCJ_OSAL_KEY_MBX &&
+          g_mock_osal_last_sz == TCJ_OSAL_KEY_MSG_SIZE &&
+          g_mock_osal_last_wait == TCJ_OSAL_KEY_WAIT &&
+          g_mock_osal_buf[0] == TCJ_KEY_TACT_STARTSTOP && g_mock_osal_buf[2] == 1u &&
+          g_mock_osal_free_cnt == 0,
+          "OSAL key pulse 4-arg ABI press verified");
+    g_mock_osal_snd_fail = 1;
+    CHECK(tcj_osal_send_key_pulse(mock_osal_valloc, mock_osal_snd, mock_osal_free,
+                                  TCJ_KEY_TACT_STARTSTOP, 0u) == 0 &&
+          g_mock_osal_free_cnt == 1,
+          "OSAL key pulse frees msg cleanly on send failure");
+    {
+        u64 view9[9] = { 1ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL };
+        u64 ctrl3[3] = { 1ULL, 0ULL, 0ULL };
+        u32 sid3[3]  = { 4u, 0u, 0u };
+        CHECK(tcj_resolve_scrmgr_top_sid(view9, ctrl3, sid3) == 4u &&
+              tcj_is_shooting_sid(4u) == 1 && tcj_is_shooting_sid(0x4B7u) == 0,
+              "ScreenManager top SID shooting guard verified");
+    }
+    host_reset_all();
+    g_tcj_host_data.active_mode = TCJ_ROW_SYNC_FOLLOWER;
+    g_tcj_host_data.sync_pin = 7201u;
+    g_tcj_host_data.sync_pin_idx = 0u;
+    g_host_natv_bus.magic = NATV_MAGIC;
+    g_host_natv_bus.card.src_id = NATV_SRC_TC_JAM;
+    g_host_natv_bus.card.seq = 1u;
+    g_host_natv_bus.action_src = NATV_SRC_TC_JAM;
+    g_host_natv_bus.action_key = NATV_KEY_RIGHT;
+    g_host_natv_bus.action_seq = 1u;
+    tcj_poll_natv_keys(&g_tcj_host_data);
+    CHECK(g_tcj_host_data.sync_pin == 7202u && g_tcj_host_data.sync_pin_idx == 1u,
+          "NATV [RIGHT] cycles Sync REC studio PIN 7201 -> 7202");
+
+#if TCJ_HAVE_POSIX_UDP
+    /* 7. Real POSIX UDP :9042 loopback test for 36-byte authenticated Leader -> Follower! */
+    host_reset_all();
+    g_stub_use_real_udp = 1;
+    struct tcj_worker_io rx_io, tx_io;
+    memset(&rx_io, 0, sizeof(rx_io)); rx_io.udp_fd = -1; rx_io.udp_tx_fd = -1;
+    memset(&tx_io, 0, sizeof(tx_io)); tx_io.udp_fd = -1; tx_io.udp_tx_fd = -1;
+    CHECK(tcj_host_udp_open(&g_tcj_host_data, &rx_io) == 1, "Live POSIX Sync REC RX bind :9042");
+    CHECK(tcj_host_udp_open_tx_bcast(&g_tcj_host_data, &tx_io) == 1, "Live POSIX Sync REC TX open");
+    CHECK(tcj_host_udp_sendto(&tx_io, p_start1, TCJ_SYNC_PKT_BYTES, htonl(INADDR_LOOPBACK), TCJ_UDP_PORT) == 1,
+          "Live POSIX sendto 36 B SYNC_REC_START to 127.0.0.1:9042");
+    usleep(1000);
+    u8 rxbuf[64];
+    u32 sip = 0u;
+    int rn = tcj_host_udp_recv_nonblock(&rx_io, rxbuf, sizeof(rxbuf), &sip);
+    struct tcj_replay_state live_rp;
+    memset(&live_rp, 0, sizeof(live_rp));
+    CHECK(rn == TCJ_SYNC_PKT_BYTES && tcj_is_lan_ipv4_be32(sip) == 1u &&
+          tcj_pkt_decode_ex(rxbuf, (u32)rn, &out, &live_rp, 7201u) == TCJ_PKT_OK &&
+          out.cmd == TCJ_CMD_SYNC_REC_START && out.seq == 10u,
+          "Live POSIX UDP :9042 36 B SYNC_REC_START loopback verified");
+    tcj_host_udp_tx_close(&g_tcj_host_data, &tx_io);
+    tcj_host_udp_close(&g_tcj_host_data, &rx_io);
+    CHECK(g_tcj_host_data.udp_fd_open == 0u, "Live POSIX Sync REC RX/TX closed cleanly");
+#endif
+}
+
 int main(void) {
     test_ltc_all_6_fps();
     test_ltc_impairments_and_false_triggers();
@@ -855,6 +1198,7 @@ int main(void) {
     test_tod_and_drift_math();
     test_block_e2e_ltc_recguard_tod_mon_putback();
     test_live_udp_9042_loopback();
+    test_wave54_multicam_sync_rec();
 
 #if defined(__aarch64__)
     printf("TARGET=AArch64 tc_jamsync_v1 tests: %d passed, %d failed\n", g_pass, g_fail);

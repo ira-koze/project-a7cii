@@ -143,7 +143,7 @@
           <button type="button" class="scene-replay" id="replay-highlights" hidden>
             <svg class="icon" aria-hidden="true"><use href="#replay-scene"></use></svg> Replay<span> demos</span>
           </button>
-          <a class="text-link" href="#capabilities">All 77 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
+          <a class="text-link" href="#capabilities">All 79 features <svg aria-hidden="true" class="icon icon--arrow"><use href="#arrow"></use></svg></a>
         </div>
       </div>
       <div class="highlights">
@@ -223,7 +223,7 @@
       <div class="cap-controls">
         <div class="filter-line">
           <div class="segmented" id="cap-cat-group" role="group" aria-label="Filter by category">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (77)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-cat="all">All (79)</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="video">Video</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="ergonomics">Focus &amp; controls</button>
             <button type="button" class="pill-btn" aria-pressed="false" data-cap-cat="monitoring">Monitoring &amp; audio</button>
@@ -248,16 +248,16 @@
             </label>
           </div>
           <div class="segmented" role="group" aria-label="Filter by testing status" id="cap-ver-group">
-            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (77)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (47)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (20)</button>
-            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="lab_rd"><span class="ver-dot ver-dot--lab"></span>Experimental (10)</button>
+            <button type="button" class="pill-btn" aria-pressed="true" data-cap-ver="all">All statuses (79)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="camera_tested"><span class="ver-dot ver-dot--camera"></span>Camera tested (52)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="emulator_verified"><span class="ver-dot ver-dot--emu"></span>Software tested (22)</button>
+            <button type="button" class="pill-btn" aria-pressed="false" data-cap-ver="lab_rd"><span class="ver-dot ver-dot--lab"></span>Experimental (5)</button>
           </div>
           <a href="#faq-testing" class="test-link"><svg aria-hidden="true" class="icon icon--info"><use href="#info"></use></svg> Testing levels</a>
         </div>
       </div>
       <div class="result-line">
-        <span class="tabular" id="cap-count" role="status" aria-live="polite">77 of 77 capabilities</span>
+        <span class="tabular" id="cap-count" role="status" aria-live="polite">79 of 79 capabilities</span>
         <button type="button" class="text-link" id="cap-reset-btn" hidden>Reset filters <svg aria-hidden="true" class="icon icon--close"><use href="#close"></use></svg></button>
       </div>
       <div class="cap-empty" id="cap-empty" hidden>
@@ -265,10 +265,10 @@
         <p>Try a shorter search or reset the filters to see everything.</p>
       </div>
       <div class="cap-grid" id="cap-grid">
-        <article class="cap-card" data-cat="video" data-ver="lab_rd">
+        <article class="cap-card" data-cat="video" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Video</span>
-            <span class="test-level"><span class="ver-dot ver-dot--lab"></span>Experimental</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-unified-allfps-open-gate" data-alias="Unified All-FPS Open Gate (24p / 30p / 60p / 120p) + Lab Wake-Heal">Open Gate across frame rates</h3>
           <p class="cap-card__desc">Switch between 3:2 video at 24–60p in 4K or 100–120p in HD without restarting the camera.</p>
@@ -345,10 +345,10 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="video" data-ver="lab_rd">
+        <article class="cap-card" data-cat="video" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Video</span>
-            <span class="test-level"><span class="ver-dot ver-dot--lab"></span>Experimental</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-silicon-lab-120p-hfr-pal50" data-alias="Silicon Lab Modes: 95.5%-FF 1080p 3:2 @ 120p v2, HFR, PAL 50p 12-Bit &amp; 120p Scope">High-speed Open Gate</h3>
           <p class="cap-card__desc">Try 3:2 slow motion at 100p or 120p in HD, or shoot widescreen at 50p in PAL.</p>
@@ -378,10 +378,10 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="video" data-ver="lab_rd">
+        <article class="cap-card" data-cat="video" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Video</span>
-            <span class="test-level"><span class="ver-dot ver-dot--lab"></span>Experimental</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-ff-4k-30p-og-and-12b-scope" data-alias="Full-Frame 4K 3:2 Open Gate &amp; 12-Bit Scope at 29.97p">4K Open Gate at 30p</h3>
           <p class="cap-card__desc">Record 29.97p at 3:2 using the full sensor width, or try 12-bit readout in 2.40:1.</p>
@@ -421,7 +421,7 @@
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
               <p><strong>Wave 40 Dedicated <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>"Cinema Lab: Frontier"</code>):</strong> Expands <code>cinema_lab_c2_v1</code> + <code>cinema_lab_label_c2_v1</code> cleanly to <code>TAB0_NGROUPS_VA 1→5</code> (G01 Video, G02 Tools, G03 Pro Lab, G04 Frontier — all strictly <code>&lt;= 18</code> under Sony's 20-item <code>ListView</code> cap). Because every Frontier leaf has stock <code>en9 == 0</code>, Sony's <code>0x01B5AF14 cbz</code> group builder automatically hides G04 with 0 blank rows when Frontier opt-ins are OFF, and surfaces all installed Frontier opt-ins when ON (0/962 live-leaf leaks).</p>
-              <p><strong>Wave 51 Pro Lab G03 13/18 Expansion (Software tested):</strong> <code>cinema_lab_c2_v1</code> + <code>cinema_lab_label_c2_v1</code> mirror all 5 opt-in Wave 46–50 labs (<em>Rolling Shutter Lab</em>, <em>USB-C SSD Recording</em>, <em>Split LUT Compare</em>, <em>Video Pre-Record</em>, <em>Step Crop Teleconv.</em>) directly into <code>Tab 0 G03</code> (<code>13/18 &lt;= 18</code> hard cap, 66 total tools) with matching native 70×60 Sony UXC icons in <code>menu_icons_ux_c2_v1</code> (<code>48/48</code> catalog).</p>
+              <p><strong>Wave 51–54 Pro Lab G03 15/18 Expansion (Software tested):</strong> <code>cinema_lab_c2_v1</code> + <code>cinema_lab_label_c2_v1</code> mirror all 7 opt-in Wave 46–54 labs (<em>Rolling Shutter Lab</em>, <em>USB-C SSD Recording</em>, <em>Split LUT Compare</em>, <em>Video Pre-Record</em>, <em>Step Crop Teleconv.</em>, <em>X-Half Diptych</em>, and <em>Capture Provenance</em>) directly into <code>Tab 0 G03</code> (<code>15/18 &lt;= 18</code> hard cap, 68 total tools) with matching native 70×60 Sony UXC icons in <code>menu_icons_ux_c2_v1</code> (<code>50/50</code> catalog).</p>
               <p><strong>Wave 48 FX5 Amber/Gold Big 6 Theme (Software tested):</strong> <code>big6_pro_c2_v1</code> adds an optional high-contrast FX5 Amber/Gold cinema palette with live RGBA color-table patching (L18+L19+L20) alongside <code>vertical_ntsc_c2_v1</code>, <code>big6_home_c2_v2</code>, <code>main_control_c2_v2</code>, <code>sleeper_pack_c2_v1</code>, <code>cinema_pro_pack_c2_v1</code>, <code>frontier_cinema_c2_v1</code>, <code>fx3_pack_c2_v3</code>, and <code>battery_ui_c2_v1</code>.</p>
             </div>
           </details>
@@ -916,13 +916,13 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="video" data-ver="lab_rd">
+        <article class="cap-card" data-cat="video" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Video</span>
-            <span class="test-level"><span class="ver-dot ver-dot--lab"></span>Experimental</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-sq-240p-200p-vroi-slowmo" data-alias="True 239.76p 10× / 200p 8× V-ROI S&amp;Q Slow-Mo (Zero Overclock)">Slow motion up to 240p</h3>
-          <p class="cap-card__desc">Capture 10× slow motion at 239.76p in NTSC or 8× at 200p in PAL using a cropped sensor area.</p>
+          <p class="cap-card__desc">Capture 10× slow motion at 239.76p in NTSC or 8× at 200p in PAL via a live menu toggle. Turn it on in Cinema Lab and use Sony’s 120p/100p Movie or S&amp;Q slot with Proxy Recording off.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
@@ -1041,13 +1041,13 @@
           </details>
         </article>
 
-        <article class="cap-card" data-cat="video" data-ver="lab_rd">
+        <article class="cap-card" data-cat="video" data-ver="camera_tested">
           <div class="cap-card__top">
             <span class="cap-card__cat">Video</span>
-            <span class="test-level"><span class="ver-dot ver-dot--lab"></span>Experimental</span>
+            <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
           <h3 class="cap-card__title" id="feature-continuous-24p-internal-raw-video-lab" data-alias="Opt-In Continuous 24p Internal Bayer RAW Video (.MLV → CinemaDNG 1.4)">Internal RAW video</h3>
-          <p class="cap-card__desc">Test 24p Bayer RAW capture and convert the resulting MLV files to CinemaDNG.</p>
+          <p class="cap-card__desc">Record continuous 12-bit packed or 2.5× lossless Bayer RAW video (.MLV) directly to SD and convert to CinemaDNG. Selecting a RAW mode starts recording immediately — pick Off to save cleanly without pressing Movie REC.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
@@ -1169,7 +1169,7 @@
             <span class="cap-card__cat">Stills &amp; utilities</span>
             <span class="test-level"><span class="ver-dot ver-dot--camera"></span>Camera tested</span>
           </div>
-          <h3 class="cap-card__title" id="feature-full-frame-apple-live-photo" data-alias="Full-Frame Apple Live Photo (--apple-live-photo)">Apple Live Photos</h3>
+          <h3 class="cap-card__title" id="feature-full-frame-apple-live-photo" data-alias="Full-Frame Live Photo (--live-photo)">Live Photos</h3>
           <p class="cap-card__desc">Pair a full-resolution photo with a short video for playback in Apple Photos.</p>
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
@@ -1467,7 +1467,37 @@
           <details class="hood">
             <summary class="hood__summary">Technical notes</summary>
             <div class="hood__body">
-              <p><strong>Wave 50–51 Opt-In Module (<code>--step-crop</code>, <code>step_crop_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Reclaims stubbed donor leaf <code>0x00B1 / 0x059F91D0</code> in <em>Cinema Lab: Pro Lab (G03 #13)</em> &amp; <em>Shooting → Image Quality/Rec</em> (3 native rows, <code>0</code> RB-tree writes). Wave 51 removes permanent outside pills in favor of clean Leica Q3 / RX1R III darkened matte + 1 px optical framelines with an inside top-right focal tag and adds <code>C2/Delete</code> 600 ms hold live <code>1.4× ↔ 2.0×</code> toggling in armed Stills Live View, while exporting lossless 16-px MCU-aligned Baseline JPEGs (<code>4992×3328</code> / <code>3504×2336</code>) with patched EXIF 35mm-eq to <code>DCIM/104CROP/</code> via <code>libInfraFsys.so</code> (<code>1,495/1,495</code> host GCC <code>-Werror</code> + <code>1,495/1,495</code> QEMU AArch64 PASS).</p>
+              <p><strong>Wave 50–54 Opt-In Module (<code>--step-crop</code>, <code>step_crop_c2_v1</code>, Camera tested + Wave 54 Surround View OVF, <code>0</code> NAND/NVRAM):</strong> Reclaims stubbed donor leaf <code>0x00B1 / 0x059F91D0</code> in <em>Cinema Lab: Pro Lab (G03 #13)</em> &amp; <em>Shooting → Image Quality/Rec</em> (3 native rows, <code>0</code> RB-tree writes). Wave 54 adds GFX100RF-style 50% translucent Surround View OVF outer scrim toggleable via quick <code>C2/Delete</code> double-tap (600 ms hold still cycles <code>1.4× ↔ 2.0×</code>), while exporting lossless 16-px MCU-aligned Baseline JPEGs (<code>4992×3328</code> / <code>3504×2336</code>) with patched EXIF 35mm-eq to <code>DCIM/104CROP/</code> via <code>libInfraFsys.so</code> (<code>1,776/1,776</code> host + <code>1,772/1,772</code> GCC/QEMU AArch64 PASS).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="stills" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Stills &amp; RAW</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-xhalf-diptych-analog-film-roll" data-alias="X-Half 2-in-1 Diptych Analog Film Roll 24 36 exposures half frame xhalf">X-Half 2-in-1 Diptych &amp; Analog Film Roll</h3>
+          <p class="cap-card__desc">Pairs two consecutive photos into a 1920x1280 side-by-side diptych with white or matte-black borders, or shoots an analog 24- or 36-exposure film roll with an SD roll manifest.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 54 Opt-In Module (<code>--xhalf</code>, <code>xhalf_diptych_c2_v1</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Mounts in <em>Cinema Lab: Pro Lab (G03 #14)</em> on clean Gold donor leaf <code>0x02A7 / 0x05AD0A30</code> (7 iconless rows, <code>0</code> B RX cave, <code>0</code> FP/SIMD, lazy <code>SCHED_OTHER</code> worker with <code>0</code> threads &amp; <code>0</code> mmap when Off). Watches SD <code>DCIM/</code> via 0-NAND <code>libInfraFsys.so</code>, decodes Baseline/DRI/EXIF/MPF JPEGs into crisp <code>1920×1280</code> side-by-side 3:4 diptychs (white or matte-black 24 px borders + center hairline) written atomically to <code>DCIM/105DIPT/DIPT_####.JPG</code> alongside 24/36-exposure <code>ROLL_###.TXT</code> manifests (<code>508/508</code> host + <code>504/504</code> GCC/QEMU AArch64 PASS).</p>
+            </div>
+          </details>
+        </article>
+
+        <article class="cap-card" data-cat="stills" data-ver="emulator_verified">
+          <div class="cap-card__top">
+            <span class="cap-card__cat">Stills &amp; RAW</span>
+            <span class="test-level"><span class="ver-dot ver-dot--emu"></span>Software tested</span>
+          </div>
+          <h3 class="cap-card__title" id="feature-ed25519-capture-provenance" data-alias="Ed25519 Cryptographic Capture Provenance Signing Sidecar Verification provenance">Ed25519 Capture Provenance Signing</h3>
+          <p class="cap-card__desc">Generates an on-camera Ed25519 key pair on your SD card and writes tamper-evident cryptographic sidecar signatures for stills and video, verifiable offline in Studio Hub or Python.</p>
+          <details class="hood">
+            <summary class="hood__summary">Technical notes</summary>
+            <div class="hood__body">
+              <p><strong>Wave 54 Opt-In Module (<code>--provenance</code>, <code>provenance_sign_c2_v1</code> + <code>tools/verify_provenance.py</code>, Software tested, <code>0</code> NAND/NVRAM):</strong> Independent clean-room RFC 8032 Ed25519 + FIPS 180-4 streaming SHA-256/512 signing engine (zero paid Sony licenses touched). Mounts in <em>Cinema Lab: Pro Lab (G03 #15)</em> &amp; Tab 3 G00 (<code>0x01B4 / 0x05A276A8</code>, 6 rows, <code>0</code> RB-tree writes, <code>0</code> B RX cave, lazy worker, seed wiped on L38 put-back), stores per-card keys in <code>PRIVATE/CINEMALAB/PROV.KEY</code> &amp; <code>PROV_PUB.KEY</code>, and writes atomic <code>&lt;media&gt;.prov.json</code> sidecars verifiable offline via <code>tools/verify_provenance.py</code> and Studio Hub (<code>110/110</code> GCC/QEMU AArch64 + <code>6/6</code> Python RFC 8032 cross-verify PASS).</p>
             </div>
           </details>
         </article>
@@ -2448,7 +2478,7 @@
                 </label>
                 <label class="toggle-card">
                   <span class="toggle-card__text">
-                    <span class="toggle-card__title">Apple Live Photos</span>
+                    <span class="toggle-card__title">Live Photos</span>
                     <span class="toggle-card__sub">Pair a still with a short clip.</span>
                   </span>
                   <input type="checkbox" id="opt-apple-live-photo">
@@ -2928,10 +2958,10 @@ python3 -B apps/studio_hub/launcher.py</code></pre>
               </div>
               <h3 class="cpu-inspector__title" id="cpu-title">AP — Cortex-A53 Linux Application Processor</h3>
               <p class="cpu-inspector__summary" id="cpu-summary">
-                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–51 anonymous RWX mmap Level 37 PIC modules (422 SHA-256 pinned .so modules, 73 GCC -Werror C + Mach-O test suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.
+                Hosts the Sony menu UI, media muxer, display compositor, and all Wave 1–54 anonymous RWX mmap Level 37 PIC modules (428 SHA-256 pinned .so modules, 75 GCC -Werror C + Mach-O test suites). Every module stays under the 65,520 B libJit cap with zero ARMv8.1 LSE atomics, zero unrelocated Section 1B PIC pointers, and zero ADRP instructions in PIC caves.
               </p>
               <ul class="cpu-inspector__bullets" id="cpu-bullets">
-                <li><strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01 Video 17 + G02 Tools 18 + G03 Pro Lab 13/18 mirroring all 5 Wave 46–50 labs with 48/48 native 70×60 UXC icons) plus Wave 40 <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>Cinema Lab: Frontier</code>) surfacing all 14 Frontier opt-ins on verified <code>scr=(0x02E1, 0x04B7)</code> dead-parent leaves — auto-hiding with <code>0</code> blank rows when uninstalled and <code>0/962</code> live-leaf leaks.</li>
+                <li><strong>4-Group Cinema Lab + 14/14 Gold Radio-List Frontier Menus (G04):</strong> Overflow-proof 3 core groups (G01 Video 17 + G02 Tools 18 + G03 Pro Lab 15/18 mirroring all 7 Wave 46–54 labs with 50/50 native 70×60 UXC icons) plus Wave 40 <code>Tab 0 G04</code> (<code>0x051E0460</code>, <code>gid=67</code>, <code>Cinema Lab: Frontier</code>) surfacing all 14 Frontier opt-ins on verified <code>scr=(0x02E1, 0x04B7)</code> dead-parent leaves — auto-hiding with <code>0</code> blank rows when uninstalled and <code>0/962</code> live-leaf leaks.</li>
                 <li><strong>Wave 40 Real-Silicon Fixes (/dev/mmcaa, Open-Gate Live FX, PROP_FLUSH Swipe &amp; Shutter SFX):</strong> 14-path <code>/dev/mmcaa</code> MBR SDHC/SDXC probe + guarded Ver. 2.01 PLT fallbacks across all 12 SD modules; Open-Gate <code>0..480</code> <code>AdamSequencer</code> primary + half-res NEON Live Film FX; Movie Clean Double-Swipe <code>PROP_FLUSH</code> (<code>0x024CB494</code>) clearing all 5 DISP &amp; 2 touch-icon PRMs; real e-shutter trigger (<code>0x07E5BB38</code>) + Row 6 <code>Dial Switch SFX</code>; restored Cinema Scopes icon (<code>0x020023A3</code>); and instant menu <code>Snap Focus / Lock</code>.</li>
                 <li><strong>Proven Wake-Heal, Pixel Shift M-Mode &amp; Best-Effort Put-Back:</strong> Coherent 911 ms Wake-Heal, Pixel Shift PASM <code>M == 4</code> + <code>FlashStatus</code> + interval sub-row arming (<code>Row 993/994 +0x80</code>), DOOM-grade Camera Arcade suite + unified Speaker SFX, first-class macOS Apple Silicon builds, and best-effort <code>--putback</code> with <code>last_applied_suite.json</code> mismatch warnings.</li>
               </ul>

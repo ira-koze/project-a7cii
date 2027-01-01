@@ -66,17 +66,17 @@ static uint32_t sq24_is_pal(const struct sq24_drv_state *st, const uint32_t *ori
     return *VA_PTR(const volatile uint8_t, dp ? (dp + 0x0cu) : (imx + 0x667u)) & 1u;
 }
 
-/* Returns 0 when Force-OFF, 2 (SQ24_TAG_NTSC) on NTSC, 3 (SQ24_TAG_PAL) on PAL. */
+/* Returns 0 when OFF (Stock 120p/100p), 2 (SQ24_TAG_NTSC) on NTSC, 3 (SQ24_TAG_PAL) on PAL. */
 __attribute__((noinline))
 uint32_t sq24_live_mode(void) {
     const struct sq24_drv_state *st = sq24_st();
-    if (*VA_PTR(const volatile uint32_t, st->reg_va) == st->reg_off_magic) return 0u;
+    if (*VA_PTR(const volatile uint32_t, st->reg_va) != st->reg_on_magic) return 0u;
     return sq24_is_pal(st, (const uint32_t *)0) ? SQ24_TAG_PAL : SQ24_TAG_NTSC;
 }
 
 __attribute__((noinline))
 static uint32_t sq24_want_tag(const struct sq24_drv_state *st, const uint32_t *orig_dp) {
-    if (*VA_PTR(const volatile uint32_t, st->reg_va) == st->reg_off_magic) return SQ24_TAG_STOCK;
+    if (*VA_PTR(const volatile uint32_t, st->reg_va) != st->reg_on_magic) return SQ24_TAG_STOCK;
     return sq24_is_pal(st, orig_dp) ? SQ24_TAG_PAL : SQ24_TAG_NTSC;
 }
 

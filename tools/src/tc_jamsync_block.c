@@ -72,9 +72,11 @@ struct tcj_label_slot {
 #include "tc_jamsync_pool.h"
 #else
 #ifndef TCJ_NLABELS
-#define TCJ_NLABELS   7u
+#define TCJ_NLABELS   9u
 #define TCJ_LEAF_SID  0x06DBu
-static const u32 TCJ_ALIASES[TCJ_NROWS] = { 5213u, 5214u, 5215u, 5216u, 5217u, 5218u };
+static const u32 TCJ_ALIASES[TCJ_NROWS] = {
+    5213u, 5214u, 5215u, 5216u, 5217u, 5218u, 5219u, 5220u
+};
 #endif
 #endif
 
@@ -105,6 +107,7 @@ static const u32 TCJ_ALIASES[TCJ_NROWS] = { 5213u, 5214u, 5215u, 5216u, 5217u, 5
 #define TCJ_NR_CLOCK_GETTIME  113L
 #define TCJ_NR_SOCKET         198L
 #define TCJ_NR_BIND           200L
+#define TCJ_NR_SENDTO         206L
 #define TCJ_NR_RECVFROM       207L
 #define TCJ_NR_SETSOCKOPT     208L
 #define TCJ_NR_MUNMAP         215L
@@ -118,6 +121,7 @@ static const u32 TCJ_ALIASES[TCJ_NROWS] = { 5213u, 5214u, 5215u, 5216u, 5217u, 5
 #define TCJ_SOCK_CLOEXEC      02000000
 #define TCJ_SOL_SOCKET        1
 #define TCJ_SO_REUSEADDR      2
+#define TCJ_SO_BROADCAST      6
 
 /* Error status codes */
 #define TCJ_ERR_OK            0u
@@ -126,6 +130,7 @@ static const u32 TCJ_ALIASES[TCJ_NROWS] = { 5213u, 5214u, 5215u, 5216u, 5217u, 5
 #define TCJ_ERR_UDP_SOCK      3u
 #define TCJ_ERR_TC_IPC        4u
 #define TCJ_ERR_REC_ACTIVE    5u
+#define TCJ_ERR_OSAL_REC      6u
 
 struct tcj_sockaddr_in {
     u16 sin_family;
@@ -208,13 +213,25 @@ struct tcj_data {
     struct tcj_timecode jammed_tc;  /* +0xb0..+0xb7 */
     struct tcj_timecode mon_tc;     /* +0xb8..+0xbf */
     struct tcj_drift_ref drift_ref; /* +0xc0..+0xd7 */
-    u64 rec_labels[2u * TCJ_NLABELS]; /* +0xd8..+0x147 (112 B) */
-    char last_toast[48];   /* +0x148..+0x177 */
+    u64 rec_labels[2u * TCJ_NLABELS]; /* +0xd8..+0x167 (144 B for 9 labels) */
+    char last_toast[48];   /* +0x168..+0x197 */
 
-    u8  pad_to_hud[TCJ_HUD_DATA_OFF - 0x178u];
+    u8  pad_to_hud[TCJ_HUD_DATA_OFF - (0xd8u + (2u * TCJ_NLABELS * 8u) + 48u)];
 
     /* +0x0200..+0x023F: Lock-free 64-byte peer HUD telemetry */
     struct tcj_hud_telemetry hud;
+
+    /* +0x0240+: Wave 54 Multi-Cam LAN Sync REC state & counters */
+    u32 sync_pin;          /* Active session PIN (default TCJ_DEFAULT_SYNC_PIN = 7201) */
+    u32 sync_pin_idx;      /* 0..3 preset index (7201..7204) cycled via NATV [L]/[R] */
+    u32 sync_bcast_ip_be32;/* Leader UDP TX dest IPv4 BE32 (0 => 255.255.255.255) */
+    u32 leader_seq;        /* Monotonic Leader TX sequence counter */
+    u32 sync_rx_starts;    /* Follower valid authenticated SYNC_REC_START executed */
+    u32 sync_rx_stops;     /* Follower valid authenticated SYNC_REC_STOP executed */
+    u32 sync_tx_starts;    /* Leader SYNC_REC_START bursts broadcast */
+    u32 sync_tx_stops;     /* Leader SYNC_REC_STOP bursts broadcast */
+    u32 sync_auth_rej;     /* Follower rejected auth / PIN / non-LAN Sync REC count */
+    u32 osal_rec_calls;    /* Total OSAL Key Mailbox 0x005503E0 Movie REC pulses */
 };
 _Static_assert(__builtin_offsetof(struct tcj_data, shutdown)     == 0x1cu, "dw[7] shutdown");
 _Static_assert(__builtin_offsetof(struct tcj_data, worker_state) == 0x20u, "dw[8] worker_state");
@@ -228,6 +245,7 @@ struct tcj_scratch {
     struct tcj_ltc_dec      dec_l;
     struct tcj_ltc_dec      dec_r;
     struct tcj_replay_state replay;
+    struct tcj_replay_state sync_replay; /* Isolated anti-replay gate for authenticated Sync REC */
     i16                     pcm_lr[TCJ_PCM_CHUNK_FRAMES * 2u]; /* 6,144 B stereo s16 */
     u8                      udp_buf[64];
 };
@@ -236,6 +254,7 @@ struct tcj_scratch {
 /* Ephemeral worker I/O handles (strictly on worker stack; 0 mutable globals!) */
 struct tcj_worker_io {
     int  udp_fd;
+    int  udp_tx_fd;
     i64  devmem_fd;
     u64  mbox_map_base;
     const volatile struct btab_mailbox *mbox;
@@ -373,7 +392,8 @@ static void *tcj_safe_dlsym(const char *sym) {
     return APPFW_FN(dlsym_t, APPFW_DLSYM)((void *)0, sym);
 }
 
-static u32 tcj_read_rec_status(void) {
+static u32 tcj_read_rec_status_checked(u32 *out_verified_mask) {
+    if (out_verified_mask) *out_verified_mask = 0u;
     if (H.base < 0x10000ULL) return 1u; /* fail-closed when appFw base unavailable */
     u32 master = 0u, procam = 0u, slot1 = 0u, verified_mask = 0u;
     if (tcj_prologue_ok(H.base, APPFW_REC_MASTER_FN, G_REC_MASTER, 5u)) {
@@ -388,7 +408,32 @@ static u32 tcj_read_rec_status(void) {
         slot1 = *(const volatile u32 *)(H.base + APPFW_REC_SLOT1_OFF);
         verified_mask |= 4u;
     }
+    if (out_verified_mask) *out_verified_mask = verified_mask;
     return tcj_fuse_rec_status3_checked(verified_mask, master, procam, slot1);
+}
+
+static u32 tcj_read_rec_status(void) {
+    return tcj_read_rec_status_checked((u32 *)0);
+}
+
+static u32 tcj_read_sysmode(void) {
+    if (H.base < 0x10000ULL) return 0u;
+    if (!tcj_prologue_ok(H.base, APPFW_GETTER_SYSMODE, G_SYSMODE, 5u)) return 0u;
+    return *(const volatile u32 *)(H.base + APPFW_SYSMODE_OFF);
+}
+
+static u32 tcj_read_active_sid(void) {
+    if (H.base < 0x10000ULL) return 0x4B7u;
+    if (!tcj_prologue_ok(H.base, APPFW_SCRMGR_GETID, G_SCRMGR_GET, 8u) ||
+        !tcj_prologue_ok(H.base, APPFW_SCRMGR_TOPID, G_SCRMGR_TOP, 8u)) {
+        return 0x4B7u;
+    }
+    u64 sm = *(const volatile u64 *)(H.base + APPFW_SCRMGR_PTR);
+    if (sm < 0x10000ULL) return 0x4B7u;
+    return tcj_resolve_scrmgr_top_sid(
+        (const volatile u64 *)(sm + 0x2E8ULL),
+        (const volatile u64 *)(sm + 0x330ULL),
+        (const volatile u32 *)(sm + 0x348ULL));
 }
 
 static u32 tcj_read_camera_fps_and_df(u32 *out_is_df) {
@@ -511,6 +556,39 @@ static int tcj_hw_jam_tc(const struct tcj_timecode *tc, u32 free_run) {
     out_err = 1u;
     APPFW_FN(tcj_ipc_preset_fn_t, APPFW_TC_SET_PRESET)(&pin, &out_err);
     return (out_err == 0u) ? 1 : 0;
+}
+
+/* Verified Ver. 2.01 Movie REC Toggle via OSAL Key Mailbox 0x005503E0 (UIBIZ_KEY_TACT_STARTSTOP=0x1C)
+ * Exact 4-arg osal_valloc_msg_wait(qid, &msg, 0x20, 1) + osal_free_msg on send error!
+ * Strictly Menu-Safe & Movie-Mode guarded (never fires in Menu/Playback/Stills)! */
+__attribute__((noinline))
+static int tcj_hw_toggle_movie_rec(volatile struct tcj_data *d) {
+    u32 sid = tcj_read_active_sid();
+    u32 sm  = tcj_read_sysmode();
+    if (!tcj_is_shooting_sid(sid) || sm != TCJ_SYSMODE_MOVIE) return 0;
+    if (!tcj_camera_runtime_ready()) return 0;
+    if (*(const volatile u64 *)(H.base + APPFW_OSAL_VALLOC_GOT) < 0x10000ULL ||
+        *(const volatile u64 *)(H.base + APPFW_OSAL_SND_GOT)    < 0x10000ULL ||
+        *(const volatile u64 *)(H.base + APPFW_OSAL_FREE_GOT)   < 0x10000ULL ||
+        !tcj_prologue_ok(H.base, APPFW_OSAL_VALLOC, G_OSAL_VALLOC, 4u) ||
+        !tcj_prologue_ok(H.base, APPFW_OSAL_SND,    G_OSAL_SND,    4u) ||
+        !tcj_prologue_ok(H.base, APPFW_OSAL_FREE,   G_OSAL_FREE,   4u)) {
+        if (d) d->err = TCJ_ERR_OSAL_REC;
+        return 0;
+    }
+    tcj_osal_valloc_t fn_alloc = APPFW_FN(tcj_osal_valloc_t, APPFW_OSAL_VALLOC);
+    tcj_osal_snd_t    fn_snd   = APPFW_FN(tcj_osal_snd_t,    APPFW_OSAL_SND);
+    tcj_osal_free_t   fn_free  = APPFW_FN(tcj_osal_free_t,   APPFW_OSAL_FREE);
+    for (u32 phase = 0u; phase < 2u; phase++) {
+        if (!tcj_osal_send_key_pulse(fn_alloc, fn_snd, fn_free,
+                                     TCJ_KEY_TACT_STARTSTOP, (phase == 0u) ? 1u : 0u)) {
+            if (d) d->err = TCJ_ERR_OSAL_REC;
+            return 0;
+        }
+        if (d) d->osal_rec_calls++;
+        if (phase == 0u) tcj_sleep_ms(40u);
+    }
+    return 1;
 }
 
 __attribute__((noinline))
@@ -724,7 +802,47 @@ static void tcj_udp_close(volatile struct tcj_data *d, struct tcj_worker_io *io)
         (void)tcj_sc6(TCJ_NR_CLOSE, (i64)io->udp_fd, 0L, 0L, 0L, 0L, 0L);
         io->udp_fd = -1;
     }
-    if (d) d->udp_fd_open = 0u;
+    if (d) d->udp_fd_open = (io && io->udp_tx_fd >= 0) ? 1u : 0u;
+}
+
+__attribute__((noinline))
+static int tcj_udp_open_tx_bcast(volatile struct tcj_data *d, struct tcj_worker_io *io) {
+    if (io->udp_tx_fd >= 0) return 1;
+    i64 fd = tcj_sc6(TCJ_NR_SOCKET, TCJ_AF_INET,
+                     TCJ_SOCK_DGRAM | TCJ_SOCK_NONBLOCK | TCJ_SOCK_CLOEXEC,
+                     0L, 0L, 0L, 0L);
+    if (fd < 0) {
+        if (d) d->err = TCJ_ERR_UDP_SOCK;
+        return 0;
+    }
+    int one = 1;
+    (void)tcj_sc6(TCJ_NR_SETSOCKOPT, fd, TCJ_SOL_SOCKET, TCJ_SO_BROADCAST,
+                  (i64)(u64)&one, (i64)sizeof(one), 0L);
+    io->udp_tx_fd = (int)fd;
+    if (d) d->udp_fd_open = 1u;
+    return 1;
+}
+
+static void tcj_udp_tx_close(volatile struct tcj_data *d, struct tcj_worker_io *io) {
+    if (io && io->udp_tx_fd >= 0) {
+        (void)tcj_sc6(TCJ_NR_CLOSE, (i64)io->udp_tx_fd, 0L, 0L, 0L, 0L, 0L);
+        io->udp_tx_fd = -1;
+    }
+    if (d) d->udp_fd_open = (io && io->udp_fd >= 0) ? 1u : 0u;
+}
+
+static int tcj_udp_sendto(struct tcj_worker_io *io, const u8 *buf, u32 len,
+                          u32 dst_ip_be32, u16 port) {
+    if (!io || io->udp_tx_fd < 0 || !buf || len == 0u) return 0;
+    if (!tcj_is_lan_dest_ipv4_be32(dst_ip_be32)) return 0;
+    struct tcj_sockaddr_in dst;
+    for (u32 i = 0u; i < sizeof(dst); i++) ((u8 *)&dst)[i] = 0u;
+    dst.sin_family = (u16)TCJ_AF_INET;
+    dst.sin_port   = tcj_htons(port);
+    dst.sin_addr   = dst_ip_be32;
+    i64 n = tcj_sc6(TCJ_NR_SENDTO, (i64)io->udp_tx_fd, (i64)(u64)buf, (i64)len,
+                    0L, (i64)(u64)&dst, (i64)sizeof(dst));
+    return (n == (i64)len) ? 1 : 0;
 }
 
 static int tcj_udp_recv_nonblock(struct tcj_worker_io *io, u8 *buf, u32 cap, u32 *out_src_ip_be32) {
@@ -834,10 +952,13 @@ extern void tcj_host_sleep_ms(u32 ms);
 extern u64  tcj_host_mono_ns(void);
 extern int  tcj_host_read_realtime(u64 *out_sec, u32 *out_nsec);
 extern u32  tcj_host_read_rec_status(void);
+extern u32  tcj_host_read_rec_status_checked(u32 *out_verified_mask);
+extern u32  tcj_host_read_sysmode(void);
 extern u32  tcj_host_read_camera_fps_and_df(u32 *out_is_df);
 extern void tcj_host_read_camera_live_tc(u8 fps_code, struct tcj_timecode *out_tc);
 extern u32  tcj_host_read_cp_audio_peak_pct(void);
 extern int  tcj_host_hw_jam_tc(const struct tcj_timecode *tc, u32 free_run);
+extern int  tcj_host_hw_toggle_movie_rec(volatile struct tcj_data *d);
 extern int  tcj_host_hw_confirm_beep(void);
 extern int  tcj_host_sync_peer_slate(const struct tcj_timecode *tc);
 extern struct tcj_scratch *tcj_host_alloc_scratch(void);
@@ -847,6 +968,9 @@ extern u32  tcj_host_aud_read_ro(struct tcj_worker_io *io, i16 *out_lr, u32 max_
 extern void tcj_host_aud_close_ro(struct tcj_worker_io *io);
 extern int  tcj_host_udp_open(volatile struct tcj_data *d, struct tcj_worker_io *io);
 extern void tcj_host_udp_close(volatile struct tcj_data *d, struct tcj_worker_io *io);
+extern int  tcj_host_udp_open_tx_bcast(volatile struct tcj_data *d, struct tcj_worker_io *io);
+extern void tcj_host_udp_tx_close(volatile struct tcj_data *d, struct tcj_worker_io *io);
+extern int  tcj_host_udp_sendto(struct tcj_worker_io *io, const u8 *buf, u32 len, u32 dst_ip_be32, u16 port);
 extern int  tcj_host_udp_recv_nonblock(struct tcj_worker_io *io, u8 *buf, u32 cap, u32 *out_src_ip_be32);
 extern int  tcj_host_spawn_worker(void);
 extern u32  tcj_host_label_make(void);
@@ -857,10 +981,13 @@ static u64  tcj_mono_ns(void)    { return tcj_host_mono_ns(); }
 static u32  tcj_now_ms(void)     { return (u32)(tcj_host_mono_ns() / 1000000ULL); }
 static int  tcj_read_realtime(u64 *s, u32 *ns) { return tcj_host_read_realtime(s, ns); }
 static u32  tcj_read_rec_status(void) { return tcj_host_read_rec_status(); }
+static u32  tcj_read_rec_status_checked(u32 *vm) { return tcj_host_read_rec_status_checked(vm); }
+static u32  tcj_read_sysmode(void) { return tcj_host_read_sysmode(); }
 static u32  tcj_read_camera_fps_and_df(u32 *df) { return tcj_host_read_camera_fps_and_df(df); }
 static void tcj_read_camera_live_tc(u8 fc, struct tcj_timecode *t) { tcj_host_read_camera_live_tc(fc, t); }
 static u32  tcj_read_cp_audio_peak_pct(void) { return tcj_host_read_cp_audio_peak_pct(); }
 static int  tcj_hw_jam_tc(const struct tcj_timecode *tc, u32 fr) { return tcj_host_hw_jam_tc(tc, fr); }
+static int  tcj_hw_toggle_movie_rec(volatile struct tcj_data *d) { return tcj_host_hw_toggle_movie_rec(d); }
 static int  tcj_hw_confirm_beep(void) { return tcj_host_hw_confirm_beep(); }
 static int  tcj_sync_peer_digital_slate(const struct tcj_timecode *tc) { return tcj_host_sync_peer_slate(tc); }
 static struct tcj_scratch *tcj_alloc_scratch(volatile struct tcj_data *d) {
@@ -879,6 +1006,11 @@ static u32  tcj_aud_read_ro(struct tcj_worker_io *io, i16 *b, u32 n) { return tc
 static void tcj_aud_close_ro(struct tcj_worker_io *io) { tcj_host_aud_close_ro(io); }
 static int  tcj_udp_open(volatile struct tcj_data *d, struct tcj_worker_io *io) { return tcj_host_udp_open(d, io); }
 static void tcj_udp_close(volatile struct tcj_data *d, struct tcj_worker_io *io) { tcj_host_udp_close(d, io); }
+static int  tcj_udp_open_tx_bcast(volatile struct tcj_data *d, struct tcj_worker_io *io) { return tcj_host_udp_open_tx_bcast(d, io); }
+static void tcj_udp_tx_close(volatile struct tcj_data *d, struct tcj_worker_io *io) { tcj_host_udp_tx_close(d, io); }
+static int  tcj_udp_sendto(struct tcj_worker_io *io, const u8 *b, u32 ln, u32 ip, u16 pt) {
+    return tcj_host_udp_sendto(io, b, ln, ip, pt);
+}
 static int  tcj_udp_recv_nonblock(struct tcj_worker_io *io, u8 *b, u32 c, u32 *ip) {
     return tcj_host_udp_recv_nonblock(io, b, c, ip);
 }
@@ -985,6 +1117,16 @@ static void tcj_publish_pill(volatile struct tcj_data *d, u32 mode, const struct
     if (d->state == TCJ_STATE_REC_GUARD) {
         p = tcj_app_str(pbuf, p, sizeof(pbuf), "TC REC GUARD");
         accent = NATV_ACCENT_WARN;
+    } else if (mode == TCJ_ROW_SYNC_FOLLOWER) {
+        u32 pin = (d->sync_pin != 0u) ? d->sync_pin : TCJ_DEFAULT_SYNC_PIN;
+        p = tcj_app_str(pbuf, p, sizeof(pbuf), "SYNC REC F * ");
+        p = tcj_app_u32(pbuf, p, sizeof(pbuf), pin);
+        accent = (d->sync_rx_starts > 0u) ? NATV_ACCENT_TEAL : NATV_ACCENT_CYAN;
+    } else if (mode == TCJ_ROW_SYNC_LEADER) {
+        u32 pin = (d->sync_pin != 0u) ? d->sync_pin : TCJ_DEFAULT_SYNC_PIN;
+        p = tcj_app_str(pbuf, p, sizeof(pbuf), "SYNC REC L * ");
+        p = tcj_app_u32(pbuf, p, sizeof(pbuf), pin);
+        accent = (d->sync_tx_starts > 0u) ? NATV_ACCENT_TEAL : NATV_ACCENT_GOLD;
     } else if (mode == TCJ_ROW_UDP_SYNC) {
         if (d->jam_src == TCJ_SRC_UDP && d->jam_count > 0u) {
             p = tcj_app_str(pbuf, p, sizeof(pbuf), "TC UDP * SYNCED");
@@ -1129,6 +1271,63 @@ static void tcj_publish_monitor_card(volatile struct tcj_data *d,
     tcj_request_redraw(d);
 }
 
+/* Publish Wave 54 Multi-Cam LAN Sync REC Follower / Leader interactive NATV card */
+__attribute__((noinline))
+static void tcj_publish_sync_rec_card(volatile struct tcj_data *d, u32 mode) {
+    volatile struct natv_bus *nb = tcj_natv_bus();
+    if (!nb || !d) return;
+    u32 pin = (d->sync_pin != 0u) ? d->sync_pin : TCJ_DEFAULT_SYNC_PIN;
+    struct natv_card c;
+    natv_zero_card(&c);
+    c.src_id = NATV_SRC_TC_JAM;
+    c.kind   = NATV_KIND_CARD_CENTER;
+    c.accent = (mode == TCJ_ROW_SYNC_LEADER) ? NATV_ACCENT_GOLD : NATV_ACCENT_CYAN;
+    c.flags  = NATV_F_DISMISS_MENU | NATV_F_AUTO_HIDE_REC | NATV_F_CAPTURE_LR;
+    c.ttl_ms = 0u;
+
+    if (mode == TCJ_ROW_SYNC_LEADER) {
+        natv_copy_str(c.title, sizeof(c.title), "MULTI-CAM SYNC LEADER");
+    } else {
+        natv_copy_str(c.title, sizeof(c.title), "MULTI-CAM SYNC FOLLOWER");
+    }
+    {
+        u32 p = 0u;
+        p = tcj_app_str(c.line1, p, sizeof(c.line1), "PIN ");
+        p = tcj_app_u32(c.line1, p, sizeof(c.line1), pin);
+        p = tcj_app_str(c.line1, p, sizeof(c.line1), " * UDP :9042 * LAN AUTH");
+        c.line1[p] = '\0';
+    }
+    {
+        u32 p = 0u;
+        if (mode == TCJ_ROW_SYNC_LEADER) {
+            p = tcj_app_str(c.line2, p, sizeof(c.line2), "TX START ");
+            p = tcj_app_u32(c.line2, p, sizeof(c.line2), d->sync_tx_starts);
+            p = tcj_app_str(c.line2, p, sizeof(c.line2), " * STOP ");
+            p = tcj_app_u32(c.line2, p, sizeof(c.line2), d->sync_tx_stops);
+            p = tcj_app_str(c.line2, p, sizeof(c.line2), " * SEQ ");
+            p = tcj_app_u32(c.line2, p, sizeof(c.line2), d->leader_seq);
+        } else {
+            p = tcj_app_str(c.line2, p, sizeof(c.line2), "RX START ");
+            p = tcj_app_u32(c.line2, p, sizeof(c.line2), d->sync_rx_starts);
+            p = tcj_app_str(c.line2, p, sizeof(c.line2), " * STOP ");
+            p = tcj_app_u32(c.line2, p, sizeof(c.line2), d->sync_rx_stops);
+            p = tcj_app_str(c.line2, p, sizeof(c.line2), " * REJ ");
+            p = tcj_app_u32(c.line2, p, sizeof(c.line2), d->sync_auth_rej);
+        }
+        c.line2[p] = '\0';
+    }
+    if (mode == TCJ_ROW_SYNC_LEADER) {
+        natv_copy_str(c.line3, sizeof(c.line3), "PRESS REC TO SYNC ALL LAN CAMS");
+    } else if (tcj_read_sysmode() != TCJ_SYSMODE_MOVIE) {
+        natv_copy_str(c.line3, sizeof(c.line3), "SWITCH DIAL TO MOVIE MODE");
+    } else {
+        natv_copy_str(c.line3, sizeof(c.line3), "ARMED * READY FOR LEADER REC");
+    }
+    natv_copy_str(c.hints, sizeof(c.hints), "[L/R] PIN  [MENU] MINIMIZE");
+    (void)natv_publish_card(nb, &c);
+    tcj_request_redraw(d);
+}
+
 /* Execute a fail-closed volatile TC Jam + peer digital_slate sync + confirm beep + NATV card */
 __attribute__((noinline))
 static int tcj_perform_jam(volatile struct tcj_data *d,
@@ -1210,6 +1409,14 @@ static void tcj_poll_natv_keys(volatile struct tcj_data *d) {
     if (key == NATV_KEY_MENU) {
         __atomic_store_n(&d->natv_minimized, 1u, __ATOMIC_RELEASE);
         (void)natv_clear_card(nb, NATV_SRC_TC_JAM);
+    } else if ((key == NATV_KEY_LEFT || key == NATV_KEY_RIGHT) &&
+               (d->active_mode == TCJ_ROW_SYNC_FOLLOWER || d->active_mode == TCJ_ROW_SYNC_LEADER)) {
+        u32 idx = (d->sync_pin_idx + ((key == NATV_KEY_RIGHT) ? 1u : 3u)) & 3u;
+        d->sync_pin_idx = idx;
+        d->sync_pin     = tcj_sync_pin_preset(idx);
+        d->jam_card_until_ms = 0u;
+        tcj_publish_sync_rec_card(d, d->active_mode);
+        tcj_publish_pill(d, d->active_mode, (const struct tcj_timecode *)0);
     }
 }
 
@@ -1236,6 +1443,7 @@ void *tcj_worker_main(void *arg) {
 
     struct tcj_worker_io io;
     io.udp_fd           = -1;
+    io.udp_tx_fd        = -1;
     io.devmem_fd        = -1;
     io.mbox_map_base    = 0ULL;
     io.mbox             = (const volatile struct btab_mailbox *)0;
@@ -1248,14 +1456,24 @@ void *tcj_worker_main(void *arg) {
 
     tcj_ltc_dec_init(&sc->dec_l);
     tcj_ltc_dec_init(&sc->dec_r);
-    sc->replay.has_last       = 0u;
-    sc->replay.last_seq       = 0u;
-    sc->replay.last_sender_id = 0u;
+    sc->replay.has_last            = 0u;
+    sc->replay.last_seq            = 0u;
+    sc->replay.last_sender_id      = 0u;
+    sc->sync_replay.has_last       = 0u;
+    sc->sync_replay.last_seq       = 0u;
+    sc->sync_replay.last_sender_id = 0u;
 
-    u32 prev_mode     = TCJ_ROW_OFF;
-    u32 ltc_jammed_in = 0u;
-    u32 tod_done_seq  = 0u;
-    u32 last_ui_ms    = 0u;
+    if (d->sync_pin < TCJ_SYNC_PIN_MIN || d->sync_pin > TCJ_SYNC_PIN_MAX) {
+        d->sync_pin     = TCJ_DEFAULT_SYNC_PIN;
+        d->sync_pin_idx = 0u;
+    }
+
+    u32 prev_mode         = TCJ_ROW_OFF;
+    u32 ltc_jammed_in     = 0u;
+    u32 tod_done_seq      = 0u;
+    u32 last_ui_ms        = 0u;
+    u32 leader_prev_rec   = 0u;
+    u32 leader_rec_inited = 0u;
 
     for (;;) {
         if (__atomic_load_n(&d->shutdown, __ATOMIC_ACQUIRE) != 0u) break;
@@ -1277,18 +1495,42 @@ void *tcj_worker_main(void *arg) {
             d->ltc_consec = 0u;
             d->mon_tc.valid = 0u;
 
-            u32 need_udp = (mode == TCJ_ROW_UDP_SYNC || mode == TCJ_ROW_AUTO_DRIFT) ? 1u : 0u;
-            u32 need_aud = (mode == TCJ_ROW_LTC_JAM || mode == TCJ_ROW_AUTO_DRIFT || mode == TCJ_ROW_LTC_MON) ? 1u : 0u;
-            if (!need_udp) tcj_udp_close(d, &io);
-            else           (void)tcj_udp_open(d, &io);
-            if (!need_aud) tcj_aud_close_ro(&io);
-            else           tcj_aud_open_ro(&io);
+            if (d->sync_pin < TCJ_SYNC_PIN_MIN || d->sync_pin > TCJ_SYNC_PIN_MAX) {
+                d->sync_pin     = TCJ_DEFAULT_SYNC_PIN;
+                d->sync_pin_idx = 0u;
+            }
+            sc->sync_replay.has_last       = 0u;
+            sc->sync_replay.last_seq       = 0u;
+            sc->sync_replay.last_sender_id = 0u;
+            leader_rec_inited              = 0u;
+
+            u32 need_udp_rx = (mode == TCJ_ROW_UDP_SYNC || mode == TCJ_ROW_AUTO_DRIFT ||
+                               mode == TCJ_ROW_SYNC_FOLLOWER) ? 1u : 0u;
+            u32 need_udp_tx = (mode == TCJ_ROW_SYNC_LEADER) ? 1u : 0u;
+            u32 need_aud    = (mode == TCJ_ROW_LTC_JAM || mode == TCJ_ROW_AUTO_DRIFT ||
+                               mode == TCJ_ROW_LTC_MON) ? 1u : 0u;
+            if (!need_udp_rx) tcj_udp_close(d, &io);
+            else              (void)tcj_udp_open(d, &io);
+            if (!need_udp_tx) tcj_udp_tx_close(d, &io);
+            else              (void)tcj_udp_open_tx_bcast(d, &io);
+            if (!need_aud)    tcj_aud_close_ro(&io);
+            else              tcj_aud_open_ro(&io);
             d->aud_backend = io.aud_backend;
 
-            if (mode == TCJ_ROW_LTC_JAM)         d->state = TCJ_STATE_ARMED_LTC;
-            else if (mode == TCJ_ROW_UDP_SYNC)   d->state = TCJ_STATE_ARMED_UDP;
-            else if (mode == TCJ_ROW_AUTO_DRIFT) d->state = TCJ_STATE_ARMED_AUTO;
-            else if (mode == TCJ_ROW_LTC_MON)    d->state = TCJ_STATE_MONITOR;
+            if (mode == TCJ_ROW_LTC_JAM)            d->state = TCJ_STATE_ARMED_LTC;
+            else if (mode == TCJ_ROW_UDP_SYNC)      d->state = TCJ_STATE_ARMED_UDP;
+            else if (mode == TCJ_ROW_AUTO_DRIFT)    d->state = TCJ_STATE_ARMED_AUTO;
+            else if (mode == TCJ_ROW_LTC_MON)       d->state = TCJ_STATE_MONITOR;
+            else if (mode == TCJ_ROW_SYNC_FOLLOWER) d->state = TCJ_STATE_SYNC_FOLLOWER;
+            else if (mode == TCJ_ROW_SYNC_LEADER) {
+                d->state = TCJ_STATE_SYNC_LEADER;
+                u32 vmask = 0u;
+                u32 rst   = tcj_read_rec_status_checked(&vmask);
+                if (vmask != 0u) {
+                    leader_prev_rec   = tcj_is_rec_active(rst);
+                    leader_rec_inited = 1u;
+                }
+            }
             prev_mode = mode;
             last_ui_ms = 0u;
         }
@@ -1388,6 +1630,171 @@ void *tcj_worker_main(void *arg) {
             }
         }
 
+        /* Row 6: Multi-Cam LAN Sync REC Follower (UDP :9042, authenticated 36 B TCJ1 + legacy 32 B TC) */
+        if (mode == TCJ_ROW_SYNC_FOLLOWER) {
+            if (io.udp_fd < 0) (void)tcj_udp_open(d, &io);
+            u32 cur_pin = (d->sync_pin >= TCJ_SYNC_PIN_MIN && d->sync_pin <= TCJ_SYNC_PIN_MAX)
+                        ? d->sync_pin : TCJ_DEFAULT_SYNC_PIN;
+            for (u32 burst = 0u; burst < 8u && io.udp_fd >= 0; burst++) {
+                u32 src_ip = 0u;
+                int n = tcj_udp_recv_nonblock(&io, sc->udp_buf, (u32)sizeof(sc->udp_buf), &src_ip);
+                if (n <= 0) break;
+                if (!tcj_is_lan_ipv4_be32(src_ip)) {
+                    d->udp_rx_rej++;
+                    d->sync_auth_rej++;
+                    d->last_pkt_err = TCJ_PKT_ERR_NON_LAN;
+                    continue;
+                }
+                struct tcj_beacon_pkt pkt;
+                if ((u32)n == TCJ_PKT_BYTES) {
+                    /* Backwards-compatible legacy 32-byte TC beacon */
+                    u32 perr = tcj_pkt_decode(sc->udp_buf, (u32)n, &pkt, &sc->replay);
+                    if (perr != TCJ_PKT_OK) {
+                        d->udp_rx_rej++;
+                        d->last_pkt_err = perr;
+                        continue;
+                    }
+                    d->udp_rx_ok++;
+                    d->last_pkt_err = TCJ_PKT_OK;
+                    struct tcj_timecode target = pkt.tc;
+                    (void)tcj_pkt_apply_latency_comp(&target, pkt.subframe_us, pkt.latency_comp_ms);
+                    u32 fr = ((pkt.flags & TCJ_PKT_F_FREE_RUN) != 0u) ? 1u : 0u;
+                    u32 bp = ((pkt.flags & TCJ_PKT_F_TONE_BEEP) != 0u) ? 1u : 0u;
+                    (void)tcj_perform_jam(d, &target, TCJ_SRC_UDP, fr, bp, mode);
+                    d->state = TCJ_STATE_SYNC_FOLLOWER;
+                    continue;
+                }
+                if ((u32)n != TCJ_SYNC_PKT_BYTES) {
+                    d->udp_rx_rej++;
+                    d->last_pkt_err = TCJ_PKT_ERR_LEN;
+                    continue;
+                }
+                u32 perr = tcj_pkt_decode_ex(sc->udp_buf, (u32)n, &pkt, &sc->sync_replay, cur_pin);
+                if (perr != TCJ_PKT_OK) {
+                    d->udp_rx_rej++;
+                    if (perr == TCJ_PKT_ERR_AUTH || perr == TCJ_PKT_ERR_REPLAY || perr == TCJ_PKT_ERR_CMD) {
+                        d->sync_auth_rej++;
+                    }
+                    d->last_pkt_err = perr;
+                    continue;
+                }
+                d->udp_rx_ok++;
+                d->last_pkt_err = TCJ_PKT_OK;
+
+                u32 vmask = 0u;
+                u32 rst   = tcj_read_rec_status_checked(&vmask);
+                if (vmask == 0u) {
+                    d->rec_guard_blocks++;
+                    continue;
+                }
+                u32 rec_now = tcj_is_rec_active(rst);
+                if (pkt.cmd == TCJ_CMD_SYNC_REC_START) {
+                    if (rec_now == 0u) {
+                        struct tcj_timecode target = pkt.tc;
+                        (void)tcj_pkt_apply_latency_comp(&target, pkt.subframe_us, pkt.latency_comp_ms);
+                        u32 fr = ((pkt.flags & TCJ_PKT_F_FREE_RUN) != 0u) ? 1u : 0u;
+                        u32 bp = ((pkt.flags & TCJ_PKT_F_TONE_BEEP) != 0u) ? 1u : 0u;
+                        (void)tcj_perform_jam(d, &target, TCJ_SRC_UDP, fr, bp, mode);
+                        d->state = TCJ_STATE_SYNC_FOLLOWER;
+                        if (tcj_hw_toggle_movie_rec(d)) {
+                            d->sync_rx_starts++;
+                            tcj_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, "SYNC REC * START");
+                        } else {
+                            tcj_post_toast(d, UX_PRIO_WARN, UX_ACCENT_WARN, "SYNC REC * MOVIE MODE REQ");
+                        }
+                        tcj_publish_pill(d, mode, &target);
+                    }
+                } else if (pkt.cmd == TCJ_CMD_SYNC_REC_STOP) {
+                    if (rec_now != 0u) {
+                        if (tcj_hw_toggle_movie_rec(d)) {
+                            d->sync_rx_stops++;
+                            tcj_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_GOLD, "SYNC REC * STOP");
+                        }
+                        tcj_publish_pill(d, mode, (const struct tcj_timecode *)0);
+                    }
+                }
+            }
+        }
+
+        /* Row 7: Multi-Cam LAN Sync REC Leader (watches live REC edges, broadcasts 36 B TCJ1!) */
+        if (mode == TCJ_ROW_SYNC_LEADER) {
+            if (io.udp_tx_fd < 0) (void)tcj_udp_open_tx_bcast(d, &io);
+            u32 vmask = 0u;
+            u32 rst   = tcj_read_rec_status_checked(&vmask);
+            if (vmask != 0u) {
+                u32 rec_now = tcj_is_rec_active(rst);
+                if (leader_rec_inited == 0u) {
+                    leader_prev_rec   = rec_now;
+                    leader_rec_inited = 1u;
+                } else if (rec_now != leader_prev_rec) {
+                    leader_prev_rec = rec_now;
+                    u8  cmd      = rec_now ? TCJ_CMD_SYNC_REC_START : TCJ_CMD_SYNC_REC_STOP;
+                    u32 cur_pin  = (d->sync_pin >= TCJ_SYNC_PIN_MIN && d->sync_pin <= TCJ_SYNC_PIN_MAX)
+                                 ? d->sync_pin : TCJ_DEFAULT_SYNC_PIN;
+                    u32 next_seq = d->leader_seq + 1u;
+                    if (next_seq == 0u) next_seq = 1u;
+                    d->leader_seq = next_seq;
+
+                    u32 is_df = 0u;
+                    u32 cfps  = tcj_read_camera_fps_and_df(&is_df);
+                    d->cam_fps = cfps;
+                    u8 fcode  = tcj_camera_fps_to_code(cfps, is_df);
+
+                    struct tcj_beacon_pkt lpkt;
+                    lpkt.version         = TCJ_PKT_VERSION;
+                    lpkt.flags           = (u8)(TCJ_PKT_F_FREE_RUN | TCJ_PKT_F_FORCE_JAM | TCJ_PKT_F_TONE_BEEP |
+                                                (tcj_fps_is_df(fcode) ? TCJ_PKT_F_DROP_FRAME : 0u));
+                    lpkt.fps_code        = fcode;
+                    lpkt.reserved        = cmd;
+                    lpkt.cmd             = cmd;
+                    lpkt.pad_cmd[0]      = 0u; lpkt.pad_cmd[1] = 0u; lpkt.pad_cmd[2] = 0u;
+                    lpkt.pin_tag         = 0u;
+                    lpkt.seq             = next_seq;
+                    lpkt.subframe_us     = 0u;
+                    lpkt.latency_comp_ms = 0u;
+                    lpkt.sender_id       = TCJ_SYNC_LEADER_SID;
+
+                    u64 rt_s = 0ULL; u32 rt_ns = 0u;
+                    int has_rt = tcj_read_realtime(&rt_s, &rt_ns);
+                    lpkt.tx_epoch_s = has_rt ? (u32)rt_s : 0u;
+                    tcj_read_camera_live_tc(fcode, &lpkt.tc);
+                    if (lpkt.tc.valid == 0u) {
+                        if (has_rt) {
+                            tcj_tod_from_utc_ns(rt_s, rt_ns, 0, fcode, &lpkt.tc);
+                        } else {
+                            lpkt.tc.hh = 0u; lpkt.tc.mm = 0u; lpkt.tc.ss = 0u; lpkt.tc.ff = 0u;
+                            lpkt.tc.fps_code   = fcode;
+                            lpkt.tc.drop_frame = tcj_fps_is_df(fcode);
+                            lpkt.tc.valid      = 1u;
+                            lpkt.tc.pad        = 0u;
+                        }
+                    }
+
+                    u8 wire[TCJ_SYNC_PKT_BYTES];
+                    if (tcj_sync_pkt_encode(wire, &lpkt, cur_pin) == TCJ_PKT_OK && io.udp_tx_fd >= 0) {
+                        u32 dst_ip = (d->sync_bcast_ip_be32 != 0u) ? d->sync_bcast_ip_be32 : 0xFFFFFFFFu;
+                        u32 sent_ok = 0u;
+                        for (u32 rep = 0u; rep < 3u; rep++) {
+                            if (tcj_udp_sendto(&io, wire, TCJ_SYNC_PKT_BYTES, dst_ip, (u16)TCJ_UDP_PORT)) {
+                                sent_ok++;
+                            }
+                            if (rep + 1u < 3u) tcj_sleep_ms(15u);
+                        }
+                        if (sent_ok > 0u) {
+                            if (cmd == TCJ_CMD_SYNC_REC_START) {
+                                d->sync_tx_starts++;
+                                tcj_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_TEAL, "SYNC TX * REC START");
+                            } else {
+                                d->sync_tx_stops++;
+                                tcj_post_toast(d, UX_PRIO_ACTION, UX_ACCENT_GOLD, "SYNC TX * REC STOP");
+                            }
+                            tcj_publish_pill(d, mode, &lpkt.tc);
+                        }
+                    }
+                }
+            }
+        }
+
         /* Drift monitor & live NATV pill/card refresh (~4 Hz) */
         tcj_poll_natv_keys(d);
         u32 now_ms = tcj_now_ms();
@@ -1423,16 +1830,19 @@ void *tcj_worker_main(void *arg) {
             }
 
             if (__atomic_load_n(&d->natv_minimized, __ATOMIC_ACQUIRE) == 0u &&
-                d->jam_card_until_ms == 0u &&
-                (mode == TCJ_ROW_LTC_MON ||
-                 (mode == TCJ_ROW_LTC_JAM && ltc_jammed_in == 0u) ||
-                 (mode == TCJ_ROW_AUTO_DRIFT && ltc_jammed_in == 0u))) {
-                struct tcj_timecode mon_cp;
-                tcj_copy_tc_from_vol(&mon_cp, &d->mon_tc);
-                const struct tcj_timecode *mtc = (mon_cp.valid != 0u) ? &mon_cp : (const struct tcj_timecode *)0;
-                tcj_publish_monitor_card(d, mode, mtc, peak_l_pct, peak_r_pct,
-                                         d->ltc_consec, (d->ltc_consec >= TCJ_LTC_LOCK_FRAMES) ? 1u : 0u,
-                                         io.aud_backend);
+                d->jam_card_until_ms == 0u) {
+                if (mode == TCJ_ROW_SYNC_FOLLOWER || mode == TCJ_ROW_SYNC_LEADER) {
+                    tcj_publish_sync_rec_card(d, mode);
+                } else if (mode == TCJ_ROW_LTC_MON ||
+                           (mode == TCJ_ROW_LTC_JAM && ltc_jammed_in == 0u) ||
+                           (mode == TCJ_ROW_AUTO_DRIFT && ltc_jammed_in == 0u)) {
+                    struct tcj_timecode mon_cp;
+                    tcj_copy_tc_from_vol(&mon_cp, &d->mon_tc);
+                    const struct tcj_timecode *mtc = (mon_cp.valid != 0u) ? &mon_cp : (const struct tcj_timecode *)0;
+                    tcj_publish_monitor_card(d, mode, mtc, peak_l_pct, peak_r_pct,
+                                             d->ltc_consec, (d->ltc_consec >= TCJ_LTC_LOCK_FRAMES) ? 1u : 0u,
+                                             io.aud_backend);
+                }
             }
             tcj_publish_pill(d, mode, &disp_tc);
             tcj_publish_hud(d, mode);
@@ -1441,8 +1851,9 @@ void *tcj_worker_main(void *arg) {
         tcj_sleep_ms(16u);
     }
 
-    /* Clean teardown: close UDP socket & RO audio map, clear NATV, unmap scratch! */
+    /* Clean teardown: close UDP RX/TX sockets & RO audio map, clear NATV, unmap scratch! */
     tcj_udp_close(d, &io);
+    tcj_udp_tx_close(d, &io);
     tcj_aud_close_ro(&io);
     d->aud_backend       = TCJ_AUD_NONE;
     d->active_mode       = TCJ_ROW_OFF;

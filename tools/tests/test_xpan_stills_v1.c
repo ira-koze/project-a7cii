@@ -3468,6 +3468,95 @@ int main(int argc, char **argv) {
         CHECK(strstr(pbuf, "65C!") != NULL, "Issue #11: valid 65C reading shows 65C!");
     }
 
+    /* Wave 54: GFX100RF Surround View 50% Translucent OVF Outer Matte for XPAN 65:24 / 2.40:1 / 1:1 */
+    {
+        u8 w54_gfxeng[0x400]; memset(w54_gfxeng, 0, sizeof(w54_gfxeng));
+        g_sysmode = 2u; g_active_sid = 0u; g_host_data.swipe_clean_mute = 0u;
+        g_host_data.hud_mode = XPAN_HUD_TOASTS_ONLY;
+        g_fb_fmt = 1u; g_fb_w = 640u; g_fb_h = 480u; g_fb_rowpx = 640u;
+        CHECK(xpan_get_surround_view() == 0u, "W54 Surround View defaults to OFF (Solid Blackout)");
+
+        /* Toggle Surround View ON -> sets bit 30, emits UXMB toast, arms 2-FB repaint */
+        CHECK(xpan_toggle_surround_view() == 1u && xpan_get_surround_view() == 1u,
+              "W54 xpan_toggle_surround_view enables Surround View");
+        CHECK(g_host_data.dirty_boost == 2u && g_host_data.clear_ticks == 2u,
+              "W54 Surround View toggle arms dirty_boost & clear_ticks");
+
+        /* (a) XPAN 65:24 letterbox in Surround View on 640x480 RGBA4444 */
+        CHECK(xpan_commit(1532u) == 1u && g_host_data.crop_ratio == XPAN_CROP_65_24,
+              "W54 select 65:24 XPAN");
+        u32 bh65 = 0u, bw65 = 0u;
+        xpan_calc_crop_bars(640u, 480u, 3u, 2u, XPAN_CROP_65_24, &bh65, &bw65);
+        CHECK(bh65 > 0u && bw65 == 0u, "W54 65:24 XPAN uses top/bottom letterbox bars");
+        memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+        g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+        CHECK(xpan_hook_draw_fb(w54_gfxeng) == 1u, "W54 LiveView draws 65:24 Surround View");
+        CHECK(g_fb16[0][16u * 640u + 50u] == 0xFFFFu, "W54 opaque Sony HUD preserved verbatim under Surround View!");
+        CHECK(g_fb16[0][20u * 640u + 100u] == XPAN_RGBA4444_SURROUND, "W54 65:24 top outer scrim is 0x0007");
+        CHECK(g_fb16[0][(480u - 20u) * 640u + 100u] == 0xFFFFu, "W54 bottom Sony HUD preserved verbatim under Surround View!");
+        CHECK(g_fb16[0][(480u - 20u) * 640u + 120u] == XPAN_RGBA4444_SURROUND, "W54 65:24 bottom outer scrim is 0x0007");
+        CHECK(g_fb16[0][(bh65 - 1u) * 640u + 100u] == XPAN_RGBA4444_OVF_GUIDE, "W54 65:24 top OVF bright hairline");
+        CHECK(g_fb16[0][(480u - bh65) * 640u + 100u] == XPAN_RGBA4444_OVF_GUIDE, "W54 65:24 bottom OVF bright hairline");
+        CHECK(g_fb16[0][240u * 640u + 320u] == 0x0000u, "W54 65:24 interior 100% transparent");
+        /* Strict idempotency on second pass */
+        xpan_paint_bars_on_offbitmap_ex(g_fb16[0], 640u, 480u, 640u, 1u, bh65, 1u);
+        CHECK(g_fb16[0][20u * 640u + 100u] == XPAN_RGBA4444_SURROUND &&
+              g_fb16[0][(bh65 - 1u) * 640u + 100u] == XPAN_RGBA4444_OVF_GUIDE,
+              "W54 Surround View letterbox RGBA4444 is strictly idempotent");
+
+        /* (b) 2.40:1 letterbox in Surround View on 1024x768 ABGR8888 EVF */
+        u32 bh240 = 0u, bw240 = 0u;
+        xpan_calc_crop_bars(1024u, 768u, 4u, 3u, XPAN_CROP_240_1, &bh240, &bw240);
+        CHECK(bh240 > 0u && bw240 == 0u, "W54 2.40:1 EVF letterbox bar_h > 0");
+        memset(g_fb32[0], 0, 1024u * 768u * sizeof(u32));
+        g_fb32[0][10u * 1024u + 10u] = 0xFFCCDDEEu; /* Opaque EVF HUD */
+        g_fb32[0][10u * 1024u + 12u] = 0x80FFFFFFu; /* Semi-transparent AA HUD edge */
+        xpan_paint_bars_on_offbitmap_ex(g_fb32[0], 1024u, 768u, 1024u, 2u, bh240, 1u);
+        CHECK(g_fb32[0][10u * 1024u + 10u] == 0xFFCCDDEEu, "W54 2.40:1 EVF opaque HUD preserved");
+        CHECK(((g_fb32[0][10u * 1024u + 12u] >> 24u) & 0xFFu) > 0x80u, "W54 2.40:1 EVF AA HUD blended under scrim");
+        CHECK(g_fb32[0][20u * 1024u + 200u] == XPAN_ABGR8888_SURROUND, "W54 2.40:1 EVF outer scrim is 0x78000000");
+        CHECK(g_fb32[0][(bh240 - 1u) * 1024u + 200u] == XPAN_ABGR8888_OVF_GUIDE, "W54 2.40:1 EVF OVF hairline");
+        CHECK(g_fb32[0][384u * 1024u + 512u] == 0x00000000u, "W54 2.40:1 EVF interior 100% transparent");
+        xpan_paint_bars_on_offbitmap_ex(g_fb32[0], 1024u, 768u, 1024u, 2u, bh240, 1u);
+        CHECK(g_fb32[0][20u * 1024u + 200u] == XPAN_ABGR8888_SURROUND &&
+              g_fb32[0][(bh240 - 1u) * 1024u + 200u] == XPAN_ABGR8888_OVF_GUIDE,
+              "W54 Surround View ABGR8888 strictly idempotent");
+
+        /* (c) 1:1 pillarbox in Surround View on RGBA4444 */
+        u32 bh11 = 0u, bw11 = 0u;
+        xpan_calc_crop_bars(640u, 480u, 3u, 2u, XPAN_CROP_1_1, &bh11, &bw11);
+        CHECK(bh11 == 0u && bw11 == 107u, "W54 1:1 LCD pillarbox bar_w == 107");
+        memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+        g_fb16[0][240u * 640u + 10u] = 0xF00Fu;
+        xpan_paint_pillarbox_on_offbitmap_ex(g_fb16[0], 640u, 480u, 640u, 1u, bw11, 1u);
+        CHECK(g_fb16[0][240u * 640u + 10u] == 0xF00Fu, "W54 1:1 pillarbox preserves opaque HUD");
+        CHECK(g_fb16[0][240u * 640u + 20u] == XPAN_RGBA4444_SURROUND &&
+              g_fb16[0][240u * 640u + 620u] == XPAN_RGBA4444_SURROUND,
+              "W54 1:1 pillarbox left/right outer scrim is 0x0007");
+        CHECK(g_fb16[0][240u * 640u + (bw11 - 1u)] == XPAN_RGBA4444_OVF_GUIDE &&
+              g_fb16[0][240u * 640u + (640u - bw11)] == XPAN_RGBA4444_OVF_GUIDE,
+              "W54 1:1 pillarbox OVF vertical hairlines");
+        CHECK(g_fb16[0][240u * 640u + 320u] == 0x0000u, "W54 1:1 interior 100% transparent");
+
+        /* (d) Toggle Surround View back OFF -> restores Solid Blackout! */
+        CHECK(xpan_toggle_surround_view() == 0u && xpan_get_surround_view() == 0u,
+              "W54 xpan_toggle_surround_view restores Solid Blackout");
+        memset(g_fb16[0], 0, 640u * 480u * sizeof(u16));
+        g_host_data.toast_active = 0u; g_host_data.toast_pending = 0u;
+        CHECK(xpan_hook_draw_fb(w54_gfxeng) == 1u, "W54 LiveView draws 65:24 Solid Blackout");
+        CHECK(g_fb16[0][20u * 640u + 100u] == XPAN_RGBA4444_BLACK, "W54 Solid Blackout restored cleanly");
+
+        /* (e) Live C2/Delete 600 ms hold FSM unit verification */
+        u32 ch = 0u, cf = 0u; u64 cp_ms = 0ULL;
+        CHECK(xpan_surround_c2_step(1u, 1u, 1000ULL, &ch, &cf, &cp_ms) == 0u, "W54 C2 press start");
+        CHECK(xpan_surround_c2_step(1u, 1u, 1300ULL, &ch, &cf, &cp_ms) == 0u, "W54 C2 300ms does not fire");
+        CHECK(xpan_surround_c2_step(1u, 0u, 1350ULL, &ch, &cf, &cp_ms) == 0u, "W54 C2 quick release resets");
+        CHECK(xpan_surround_c2_step(1u, 1u, 2000ULL, &ch, &cf, &cp_ms) == 0u, "W54 C2 hold start");
+        CHECK(xpan_surround_c2_step(1u, 1u, 2600ULL, &ch, &cf, &cp_ms) == 1u, "W54 C2 600ms hold fires ONCE");
+        CHECK(xpan_surround_c2_step(1u, 1u, 2900ULL, &ch, &cf, &cp_ms) == 0u, "W54 C2 held further does not re-fire");
+        CHECK(xpan_surround_c2_step(0u, 1u, 3600ULL, &ch, &cf, &cp_ms) == 0u, "W54 C2 suppressed when ineligible");
+    }
+
     printf("ALL %u HOST ASSERTIONS PASSED (test_xpan_stills_v1)\n", g_asserts_passed);
     free(stock_cp);
     free(g_appfw_img);

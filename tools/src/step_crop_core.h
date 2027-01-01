@@ -77,14 +77,26 @@ typedef int64_t            sc_i64;
 #define SCRP_SAFE_Y_MIN           42u  /* 0 px on Sony top status bar y < 42 */
 #define SCRP_SAFE_Y_MAX           431u /* 0 px on Sony bottom exposure bar y >= 432! */
 
-/* Zero-Conflict Read-Only Physical C2/Delete Long-Hold Live Cycle Constants
- *   - 600 ms continuous hold in Stills LiveView ONLY -> 0 overlap with menu_icons_ux 350 ms double-tap,
- *     0 overlap with Playback Delete (sm==4), 0 overlap with xpan_stills / stills_fx! */
-#define SCRP_PHY_KEY_DELETE       0x000001F8u /* Physical C2 / Delete button on a7C II */
-#define SCRP_PHY_KEY_CUSTOM2      0x000070E7u /* Logical Custom 2 alias */
-#define SCRP_KEY_HOLD_MS          600u
-#define SCRP_KEY_COOLDOWN_MS      350u
-#define SCRP_TOAST_MS             2500u       /* Crisp 2.5 s UXMB toast on switch/save */
+/* Zero-Conflict Read-Only Physical C2/Delete Live Gesture Constants (Stills LiveView ONLY)
+ *   - 600 ms continuous hold -> cycles 1.4x <-> 2.0x
+ *   - Quick double-tap (<=350 ms taps, <=400 ms gap) -> toggles GFX100RF Surround View OVF scrim ON/OFF
+ *   - Strictly suppressed in Playback (sm==4), Menu, REC, xpan_stills active, or NATV modal card! */
+#define SCRP_PHY_KEY_DELETE          0x000001F8u /* Physical C2 / Delete button on a7C II */
+#define SCRP_PHY_KEY_CUSTOM2         0x000070E7u /* Logical Custom 2 alias */
+#define SCRP_KEY_HOLD_MS             600u
+#define SCRP_KEY_DTAP_MAX_HOLD_MS    350u
+#define SCRP_KEY_DTAP_GAP_MS         400u
+#define SCRP_KEY_COOLDOWN_MS         350u
+#define SCRP_TOAST_MS                2500u       /* Crisp 2.5 s UXMB toast on switch/save */
+
+/* Key FSM action codes returned by scrp_key_cycle_step() */
+#define SCRP_KEY_ACT_NONE            0u
+#define SCRP_KEY_ACT_CYCLE_MODE      1u /* 600 ms hold -> cycle 1.4x <-> 2.0x */
+#define SCRP_KEY_ACT_TOGGLE_SURROUND 2u /* quick double-tap -> toggle Surround View OVF scrim */
+
+/* Fujifilm GFX100RF Surround View ~50% translucent dark outer scrim pixels */
+#define SCRP_SURROUND_RGBA4444       0x0007u      /* alpha=0x7/15 (~47%) dark scrim */
+#define SCRP_SURROUND_ABGR8888       0x78000000u  /* alpha=0x78/255 (~47%) dark scrim */
 
 /* Linux AArch64 openat O_DIRECTORY constant (NEVER x86_64 0x10000 = O_DIRECT!) */
 #define SCRP_AARCH64_O_DIRECTORY  0x4000u
@@ -164,11 +176,14 @@ typedef struct {
     sc_u64 last_jpg_sz;
 } scrp_size_barrier_t;
 
-/* Non-intrusive 1-press C2/Delete long-hold live cycle FSM (1.4x <-> 2.0x in Stills LiveView) */
+/* Non-intrusive C2/Delete gesture FSM: 600 ms hold (1.4x <-> 2.0x) + quick double-tap (Surround View) */
 typedef struct {
     sc_u32 held;
     sc_u32 fired;
+    sc_u32 tap_armed;
+    sc_u32 in_tap2;
     sc_u64 press_ms;
+    sc_u64 tap1_rel_ms;
     sc_u64 last_fire_ms;
 } scrp_key_cycle_fsm_t;
 
@@ -227,6 +242,9 @@ struct scrp_data {
     sc_u32 fsys_drive_ch;
     sc_u32 natv_present;
     sc_u32 key_cycles;        /* telemetry: live physical C2-hold 1.4x <-> 2.0x cycles */
+    sc_u32 surround_off;      /* 0 = GFX100RF Surround View OVF scrim ON (default), 1 = OFF (frameline only) */
+    sc_u32 last_drawn_surround;
+    sc_u32 surround_toggles;  /* telemetry: live C2 double-tap Surround View ON/OFF toggles */
     sc_u32 sd_poll_div;       /* throttles SD Fsys scan to every 3rd 50 ms tick (~150 ms) */
     scrp_key_cycle_fsm_t key_fsm;
 
@@ -475,9 +493,12 @@ static inline sc_u32 scrp_cycle_next_mode(sc_u32 mode) {
 
 static inline void scrp_key_cycle_reset(scrp_key_cycle_fsm_t *f) {
     if (!f) return;
-    f->held  = 0u;
-    f->fired = 0u;
-    f->press_ms = 0ULL;
+    f->held        = 0u;
+    f->fired       = 0u;
+    f->tap_armed   = 0u;
+    f->in_tap2     = 0u;
+    f->press_ms    = 0ULL;
+    f->tap1_rel_ms = 0ULL;
 }
 
 /* Read-only InfraInput binary-search key probe (0 writes, 0 exclusive grab) */
@@ -497,32 +518,70 @@ static inline int scrp_infra_key_held_ro(sc_u64 cfg_tbl, sc_u32 n_keys, sc_u64 c
     return 0;
 }
 
-/* Step 600 ms continuous-hold live cycle FSM:
- *   - 0 overlap with menu_icons_ux 350 ms double-tap (requires 2 edges, never holds 600 ms)
- *   - One-shot per hold (must release before cycling again)
+/* Step C2/Delete live gesture FSM (Stills LiveView ONLY):
+ *   - Returns SCRP_KEY_ACT_CYCLE_MODE (1) on >= 600 ms continuous hold (one-shot per hold)
+ *   - Returns SCRP_KEY_ACT_TOGGLE_SURROUND (2) on quick double-tap (<=350 ms press, <=400 ms gap)
  *   - Strictly resets whenever eligible == 0 (Playback, Menu, REC, xpan_stills, NATV modal card) */
 static inline sc_u32 scrp_key_cycle_step(scrp_key_cycle_fsm_t *f, sc_u32 eligible,
                                          sc_u32 key_down, sc_u64 now_ms) {
-    if (!f) return 0u;
-    if (!eligible || !key_down) {
-        f->held  = 0u;
-        f->fired = 0u;
-        return 0u;
+    if (!f) return SCRP_KEY_ACT_NONE;
+    if (!eligible) {
+        scrp_key_cycle_reset(f);
+        return SCRP_KEY_ACT_NONE;
     }
-    if (!f->held) {
-        f->held     = 1u;
-        f->fired    = 0u;
-        f->press_ms = now_ms;
-        return 0u;
+    if (key_down) {
+        if (!f->held) {
+            f->held     = 1u;
+            f->fired    = 0u;
+            f->press_ms = now_ms;
+            if (f->tap_armed && now_ms >= f->tap1_rel_ms &&
+                (now_ms - f->tap1_rel_ms) <= (sc_u64)SCRP_KEY_DTAP_GAP_MS) {
+                f->in_tap2 = 1u;
+            } else {
+                f->in_tap2 = 0u;
+            }
+            f->tap_armed = 0u;
+            return SCRP_KEY_ACT_NONE;
+        }
+        if (f->fired) return SCRP_KEY_ACT_NONE;
+        if (now_ms >= f->press_ms + (sc_u64)SCRP_KEY_HOLD_MS &&
+            (f->last_fire_ms == 0ULL || now_ms >= f->last_fire_ms + (sc_u64)SCRP_KEY_COOLDOWN_MS)) {
+            f->fired        = 1u;
+            f->in_tap2      = 0u;
+            f->tap_armed    = 0u;
+            f->last_fire_ms = now_ms;
+            return SCRP_KEY_ACT_CYCLE_MODE;
+        }
+        return SCRP_KEY_ACT_NONE;
     }
-    if (f->fired) return 0u;
-    if (now_ms >= f->press_ms + (sc_u64)SCRP_KEY_HOLD_MS &&
-        (f->last_fire_ms == 0ULL || now_ms >= f->last_fire_ms + (sc_u64)SCRP_KEY_COOLDOWN_MS)) {
-        f->fired        = 1u;
-        f->last_fire_ms = now_ms;
-        return 1u;
+    /* key_down == 0 */
+    if (f->held) {
+        sc_u64 hold_dur  = (now_ms >= f->press_ms) ? (now_ms - f->press_ms) : 0ULL;
+        sc_u32 was_fired = f->fired;
+        sc_u32 was_tap2  = f->in_tap2;
+        f->held    = 0u;
+        f->fired   = 0u;
+        f->in_tap2 = 0u;
+        if (!was_fired && hold_dur <= (sc_u64)SCRP_KEY_DTAP_MAX_HOLD_MS) {
+            if (was_tap2) {
+                f->tap_armed = 0u;
+                if (f->last_fire_ms == 0ULL || now_ms >= f->last_fire_ms + (sc_u64)SCRP_KEY_COOLDOWN_MS) {
+                    f->last_fire_ms = now_ms;
+                    return SCRP_KEY_ACT_TOGGLE_SURROUND;
+                }
+            } else {
+                f->tap_armed   = 1u;
+                f->tap1_rel_ms = now_ms;
+            }
+        } else {
+            f->tap_armed = 0u;
+        }
+        return SCRP_KEY_ACT_NONE;
     }
-    return 0u;
+    if (f->tap_armed && now_ms > f->tap1_rel_ms + (sc_u64)SCRP_KEY_DTAP_GAP_MS) {
+        f->tap_armed = 0u;
+    }
+    return SCRP_KEY_ACT_NONE;
 }
 
 /* Format NATV corner pill text (<= 19 chars): e.g. "1.4X * 49MM" / "2.0X * 70MM" / "1.4X CROP" */
@@ -561,6 +620,14 @@ static inline sc_u32 scrp_format_mode_toast(char dst[48], sc_u32 mode, sc_u32 fo
         p = sc_append_str(dst, p, 48u, "MM EQ)");
     }
     return p;
+}
+
+/* Format UXMB GFX100RF Surround View toast (<= 47 chars, UTF-8 middot '\xC2\xB7') */
+static inline sc_u32 scrp_format_surround_toast(char dst[48], sc_u32 surround_on) {
+    dst[0] = '\0';
+    return sc_append_str(dst, 0u, 48u,
+                         surround_on ? "STEP CROP \xC2\xB7 SURROUND VIEW ON"
+                                     : "STEP CROP \xC2\xB7 SURROUND VIEW OFF");
 }
 
 /* Format UXMB save toast (<= 47 chars): e.g. "1.4X SAVED * 104CROP/CROP_0001" */
@@ -870,51 +937,63 @@ static inline void scrp_glyph_5x7(char ch, sc_u8 rows[7]) {
     }
 }
 
-/* Draw sleek Leica-Q3 / RX1R-III full-bleed 3:2 semi-transparent dark outer surround UNDER Sony HUD
- * (`0..bmp_h-1`: every opaque Sony top/bottom HUD pixel da==15/255 stays 100% crisp ON TOP!)
- * + 1 px crisp white/gold center crop frameline strictly inside [safe_y0..safe_y1]. */
-static inline sc_u32 scrp_draw_frameline_offbitmap(void *dst_virt, sc_u32 bmp_w, sc_u32 bmp_h,
-                                                   sc_u32 rowpx, sc_u32 fmt,
-                                                   sc_u32 panel_kind, sc_u32 mode,
-                                                   sc_u32 focal_mm, int draw_corner_tag) {
+/* Draw Fujifilm GFX100RF "Surround View" OVF Mask + Leica-Q3/RX1R-III crop frameline:
+ *   - Strictly clamped to [fr.safe_y0..fr.safe_y1] ([42..431] LCD, [68..689] EVF) so Sony top/bottom HUD is untouched!
+ *   - When surround_view != 0: paints ~50% translucent dark outer scrim (0x0007 RGBA4444 / 0x78000000 ABGR8888)
+ *     outside [fr.rx0..fr.rx1] x [fr.ry0..fr.ry1] UNDER any HUD pixel (idempotent on re-draw), while keeping the
+ *     interior crop rectangle 100% transparent!
+ *   - When surround_view == 0: draws crisp 1 px white/gold frameline box + dark halo only (0 outer scrim). */
+static inline sc_u32 scrp_draw_frameline_offbitmap_ex(void *dst_virt, sc_u32 bmp_w, sc_u32 bmp_h,
+                                                      sc_u32 rowpx, sc_u32 fmt,
+                                                      sc_u32 panel_kind, sc_u32 mode,
+                                                      sc_u32 focal_mm, int draw_corner_tag,
+                                                      int surround_view) {
     if (!dst_virt || (fmt != 1u && fmt != 2u) || rowpx < bmp_w) return 0u;
     scrp_frame_rect_t fr;
     if (!scrp_calc_frameline_rect(bmp_w, bmp_h, panel_kind, mode, &fr)) return 0u;
 
-    const sc_u16 c_matte = 0x0007u; /* ~47% dark outer surround */
-    const sc_u16 c_frame = 0xFFFEu; /* Crisp 1 px bright white precision crop box */
-    const sc_u16 c_gold  = 0xFA2Fu; /* Gold corner L-brackets (#F5A623) */
-    const sc_u16 c_edge  = 0x111Du; /* Subtle 1 px dark outer contrast halo */
+    const sc_u16 c_matte = SCRP_SURROUND_RGBA4444; /* ~50% translucent dark outer scrim */
+    const sc_u32 m32     = SCRP_SURROUND_ABGR8888; /* ~50% translucent dark outer scrim (ABGR8888) */
+    const sc_u16 c_frame = 0xFFFEu;                /* Crisp 1 px bright white precision crop box */
+    const sc_u16 c_gold  = 0xFA2Fu;                /* Gold corner L-brackets (#F5A623) */
+    const sc_u16 c_edge  = 0x111Du;                /* Subtle 1 px dark outer contrast halo */
 
-    for (sc_u32 y = 0u; y < bmp_h; y++) {
-        int in_y = (y >= fr.ry0 && y <= fr.ry1);
-        if (fmt == 1u) {
-            sc_u16 *row = (sc_u16 *)dst_virt + y * rowpx;
-            if (!in_y) {
-                for (sc_u32 x = 0u; x < bmp_w; x++) {
-                    row[x] = (row[x] == 0u) ? c_matte : scrp_under_rgba4444(row[x], c_matte);
+    if (surround_view != 0) {
+        for (sc_u32 y = fr.safe_y0; y <= fr.safe_y1; y++) {
+            int in_y = (y >= fr.ry0 && y <= fr.ry1);
+            if (fmt == 1u) {
+                sc_u16 *row = (sc_u16 *)dst_virt + y * rowpx;
+                if (!in_y) {
+                    for (sc_u32 x = 0u; x < bmp_w; x++) {
+                        sc_u16 px = row[x];
+                        row[x] = (px == 0u || px == c_matte) ? c_matte : scrp_under_rgba4444(px, c_matte);
+                    }
+                } else {
+                    for (sc_u32 x = 0u; x < fr.rx0; x++) {
+                        sc_u16 px = row[x];
+                        row[x] = (px == 0u || px == c_matte) ? c_matte : scrp_under_rgba4444(px, c_matte);
+                    }
+                    for (sc_u32 x = fr.rx1 + 1u; x < bmp_w; x++) {
+                        sc_u16 px = row[x];
+                        row[x] = (px == 0u || px == c_matte) ? c_matte : scrp_under_rgba4444(px, c_matte);
+                    }
                 }
             } else {
-                for (sc_u32 x = 0u; x < fr.rx0; x++) {
-                    row[x] = (row[x] == 0u) ? c_matte : scrp_under_rgba4444(row[x], c_matte);
-                }
-                for (sc_u32 x = fr.rx1 + 1u; x < bmp_w; x++) {
-                    row[x] = (row[x] == 0u) ? c_matte : scrp_under_rgba4444(row[x], c_matte);
-                }
-            }
-        } else {
-            sc_u32 *row = (sc_u32 *)dst_virt + y * rowpx;
-            sc_u32 m32 = 0x77000000u;
-            if (!in_y) {
-                for (sc_u32 x = 0u; x < bmp_w; x++) {
-                    row[x] = (row[x] == 0u) ? m32 : scrp_under_abgr8888(row[x], c_matte);
-                }
-            } else {
-                for (sc_u32 x = 0u; x < fr.rx0; x++) {
-                    row[x] = (row[x] == 0u) ? m32 : scrp_under_abgr8888(row[x], c_matte);
-                }
-                for (sc_u32 x = fr.rx1 + 1u; x < bmp_w; x++) {
-                    row[x] = (row[x] == 0u) ? m32 : scrp_under_abgr8888(row[x], c_matte);
+                sc_u32 *row = (sc_u32 *)dst_virt + y * rowpx;
+                if (!in_y) {
+                    for (sc_u32 x = 0u; x < bmp_w; x++) {
+                        sc_u32 px = row[x];
+                        row[x] = (px == 0u || px == m32) ? m32 : scrp_under_abgr8888(px, c_matte);
+                    }
+                } else {
+                    for (sc_u32 x = 0u; x < fr.rx0; x++) {
+                        sc_u32 px = row[x];
+                        row[x] = (px == 0u || px == m32) ? m32 : scrp_under_abgr8888(px, c_matte);
+                    }
+                    for (sc_u32 x = fr.rx1 + 1u; x < bmp_w; x++) {
+                        sc_u32 px = row[x];
+                        row[x] = (px == 0u || px == m32) ? m32 : scrp_under_abgr8888(px, c_matte);
+                    }
                 }
             }
         }
@@ -991,6 +1070,15 @@ static inline sc_u32 scrp_draw_frameline_offbitmap(void *dst_virt, sc_u32 bmp_w,
         }
     }
     return 1u;
+}
+
+/* Backward-compatible wrapper (default-friendly GFX100RF Surround View ON) */
+static inline sc_u32 scrp_draw_frameline_offbitmap(void *dst_virt, sc_u32 bmp_w, sc_u32 bmp_h,
+                                                   sc_u32 rowpx, sc_u32 fmt,
+                                                   sc_u32 panel_kind, sc_u32 mode,
+                                                   sc_u32 focal_mm, int draw_corner_tag) {
+    return scrp_draw_frameline_offbitmap_ex(dst_virt, bmp_w, bmp_h, rowpx, fmt,
+                                            panel_kind, mode, focal_mm, draw_corner_tag, 1);
 }
 
 /* =========================================================================

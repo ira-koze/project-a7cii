@@ -27,11 +27,14 @@ typedef __INT64_TYPE__  rv_i64;
 #define RAWV_VERSION           1u
 #define RAWV_CP_MBOX_VA        0x00116900u  /* 128 B Strongly-Ordered CP RW scratch */
 #define RAWV_CP_MBOX_BYTES     128u
-#define RAWV_CP_RX_BASE        0x00C2F5C0u  /* Disjoint CP .text tail (<= 480 B) */
-#define RAWV_CP_RX_LIMIT       0x00C2F7A0u
+#define RAWV_CP_RX_BASE        0x00C2F5C0u  /* Disjoint CP .text tail (<= 768 B) */
+#define RAWV_CP_RX_LIMIT       0x00C2F8C0u
 #define RAWV_CP_DRAM_PHYS_HI   0x00000008u  /* PRC_ADDR_TBL[1]: 0x08_xxxxxxxx CP LPDDR4 */
-#define RAWV_DMM_KEY_0047      0x00000047u  /* 333 MiB Primary Stills RAW pool (idle in Movie) */
-#define RAWV_RING_SLOTS        8u           /* Lock-free 8-slot ring inside idle DmmCfg 0x0047 */
+#define RAWV_DMM_KEY_0047      0x00000047u  /* 333 MiB Primary Stills RAW pool (unsplit) */
+#define RAWV_DMM_KEY_0039      0x00000039u  /* 102 MiB Stills RAW child pool (live Movie Ver. 2.01) */
+#define RAWV_DMM_KEY_000F      0x0000000Fu  /*  80 MiB idle Bank-1 fallback pool */
+#define RAWV_DMM_KEY_02AC      0x000002ACu  /*  27 MiB silicon-proven idle Bank-1 pool (0x08_36900000) */
+#define RAWV_RING_SLOTS        8u           /* Max lock-free ring slots (auto-scales 8->4->2->1 to fit pool!) */
 
 /* 5-state CP tap control modes + UI Row 5 (Probe Report Toast) */
 #define RAWV_MODE_OFF          0u  /* 100% stock transparent passthrough (0 overhead) */
@@ -58,6 +61,7 @@ typedef __INT64_TYPE__  rv_i64;
 #define RAWV_ERR_PCIDMA_FAIL   5u
 #define RAWV_ERR_SD_WRITE_FAIL 6u
 #define RAWV_ERR_NOT_MOVIE     7u
+#define RAWV_ERR_SENSOR_BIG    8u           /* Active sensor frame exceeds continuous mode slot stride (switch to HD 60p/120p) */
 
 /* Verified Ver. 2.01 IMX710 continuous sensor mode IDs (0x00de99d4) */
 #define RAWV_SENS_0X5020       0x5020u /* 2334x1558 3:2 Open Gate, 16.68 ms */
@@ -81,7 +85,8 @@ struct rawv_cp_mbox {
     rv_u32 probe_done;      /* +0x2C: 1 after mode=1 captures 1 frame */
     rv_u32 active_slot;     /* +0x30: 0xFFFFFFFF when idle */
     rv_u32 target_sensor;   /* +0x34: advisory IMX710 mode ID */
-    rv_u32 reserved_cmd[2]; /* +0x38..+0x3F */
+    rv_u32 cooldown;        /* +0x38: CP passthrough VSYNC countdown (lets AIF30 stop cleanly!) */
+    rv_u32 cooldown_reload; /* +0x3C: reload value (1 = interleave 1 stop-VSYNC between frames -> 0 0x2a06!) */
 
     /* Cache line 1 (0x40..0x7F): CP->AP telemetry & ring producer head */
     rv_u32 wr_seq;          /* +0x40: monotonic published frame counter */
@@ -98,8 +103,8 @@ struct rawv_cp_mbox {
     rv_u32 err;             /* +0x6C: RAWV_ERR_* */
     rv_u32 ts_ticks;        /* +0x70: CP monotonic timer snapshot */
     rv_u32 vsync_hits;      /* +0x74: armed SetParamL0 invocations */
-    rv_u32 dmm_obj_va;      /* +0x78: resolved DmmCfg 0x0047 unit obj VA */
-    rv_u32 reserved_tel;    /* +0x7C */
+    rv_u32 dmm_obj_va;      /* +0x78: resolved idle DmmCfg unit obj VA */
+    rv_u32 dmm_key;         /* +0x7C: matched DMM pool key (0x47, 0x39, or 0x0f) */
 };
 
 _Static_assert(sizeof(struct rawv_cp_mbox) == RAWV_CP_MBOX_BYTES, "rawv_cp_mbox must be 128 B");
@@ -143,24 +148,33 @@ static inline rv_u32 rawv_frame_bytes(rv_u32 width, rv_u32 height, rv_u32 enc_ty
     return rawv_line_stride(width, enc_type) * height;
 }
 
+static inline rv_u32 rawv_slot_count_for_mode(rv_u32 mode) {
+    if (mode == RAWV_MODE_PROBE_1F)     return 1u;
+    if (mode == RAWV_MODE_35K_LJ92_24P) return 4u; /* 4 x 16 MiB = 64 MiB (auto-scales to 1 x 16 MiB on 27 MiB 0x02ac!) */
+    return RAWV_RING_SLOTS;                        /* 8 x  8 MiB = 64 MiB (auto-scales to 2 x  8 MiB on 27 MiB 0x02ac!) */
+}
+
 static inline rv_u32 rawv_slot_stride_for_mode(rv_u32 mode) {
-    if (mode == RAWV_MODE_35K_LJ92_24P) return 16u * 1024u * 1024u;
-    return 8u * 1024u * 1024u;
+    if (mode == RAWV_MODE_PROBE_1F)     return 64u * 1024u * 1024u; /* 1 x 64 MiB (auto-clamps on 12..63 MiB pools for <=3.5K!) */
+    if (mode == RAWV_MODE_35K_LJ92_24P) return 16u * 1024u * 1024u; /* 16 MiB >= 13.82 MB (3504x1972 16b native AIF30!) */
+    return 8u * 1024u * 1024u;                                      /*  8 MiB >=  7.42 MB (2368x1568 16b native AIF30!) */
 }
 
 static inline void rawv_mode_defaults(rv_u32 mode, rv_u32 *out_w, rv_u32 *out_h,
                                       rv_u32 *out_enc, rv_u32 *out_sens, rv_u32 *out_lj92) {
+    /* Silicon-proven Ver. 2.01 AIF30 RawOut outputs native 16-bit linear RGGB (encType=0, 0..65535)!
+     * AP NEON shifts >>4 to 12-bit packed (4.48 MiB) or 12-bit LJ92 lossless (2.33 MiB = 58.6 MB/s @ 24p). */
     if (mode == RAWV_MODE_PROBE_1F) {
-        *out_w = 2334u; *out_h = 1314u; *out_enc = RAWV_ENC_16B_UNCOMP;
+        *out_w = 2368u; *out_h = 1322u; *out_enc = RAWV_ENC_16B_UNCOMP;
         *out_sens = RAWV_SENS_0X0B20; *out_lj92 = 0u;
     } else if (mode == RAWV_MODE_23K_OG_24P) {
-        *out_w = 2334u; *out_h = 1558u; *out_enc = RAWV_ENC_12B_PACKED;
+        *out_w = 2368u; *out_h = 1558u; *out_enc = RAWV_ENC_16B_UNCOMP;
         *out_sens = RAWV_SENS_0X5020; *out_lj92 = 0u;
     } else if (mode == RAWV_MODE_23K_169_24P) {
-        *out_w = 2334u; *out_h = 1314u; *out_enc = RAWV_ENC_12B_PACKED;
+        *out_w = 2368u; *out_h = 1322u; *out_enc = RAWV_ENC_16B_UNCOMP;
         *out_sens = RAWV_SENS_0X0B20; *out_lj92 = 0u;
     } else if (mode == RAWV_MODE_35K_LJ92_24P) {
-        *out_w = 3504u; *out_h = 1972u; *out_enc = RAWV_ENC_12B_PACKED;
+        *out_w = 3504u; *out_h = 1972u; *out_enc = RAWV_ENC_16B_UNCOMP;
         *out_sens = RAWV_SENS_0X5002; *out_lj92 = 1u;
     } else {
         *out_w = 0u; *out_h = 0u; *out_enc = RAWV_ENC_16B_UNCOMP;
@@ -270,6 +284,16 @@ static inline rv_u32 rawv_app_u32(char *dst, rv_u32 pos, rv_u32 cap, rv_u32 v) {
     rv_u32 n = 0u;
     if (v == 0u) return rawv_app_ch(dst, pos, cap, '0');
     while (v > 0u && n < 10u) { tmp[n++] = (char)('0' + (v % 10u)); v /= 10u; }
+    while (n > 0u) pos = rawv_app_ch(dst, pos, cap, tmp[--n]);
+    return pos;
+}
+
+static inline rv_u32 rawv_app_hex(char *dst, rv_u32 pos, rv_u32 cap, rv_u32 v) {
+    static const char H[] = "0123456789ABCDEF";
+    char tmp[8];
+    rv_u32 n = 0u;
+    if (v == 0u) return rawv_app_ch(dst, pos, cap, '0');
+    while (v > 0u && n < 8u) { tmp[n++] = H[v & 15u]; v >>= 4; }
     while (n > 0u) pos = rawv_app_ch(dst, pos, cap, tmp[--n]);
     return pos;
 }

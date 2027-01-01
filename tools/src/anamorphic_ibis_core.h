@@ -19,7 +19,7 @@
  *         0x00ab7b02: 70 47         bx    lr
  *   - Therefore, genuine Yaw != Pitch anamorphic IBIS requires intercepting 0x00ab7afa with
  *     a minimal 52-byte (< 64 B) fail-closed Thumb-2 hook in verified executable SOLID .text
- *     slack (0x00C2FF40, inside 0x00C2F3E0..0x00C2FFFF) reading a 64-byte pure-data volatile
+ *     slack (0x00C2FD00, 64 B aligned inside 92 B hole 0x00C2FCF4..0x00C2FD50) reading a 64-byte pure-data volatile
  *     per-axis mailbox (0x001158C0) via ephemeral 4096 B AP->CP DMA!
  */
 #ifndef WAVE39_ANAMORPHIC_IBIS_CORE_H
@@ -52,10 +52,11 @@ typedef unsigned long long ai_u64;
 
 /* Verified Ver. 2.01 CP RAM Addresses (0 Collisions Across All Active L16 + DMA Peers!)
  *   - 0x001158C0..0x001158FF: 64 B pure-data RW mailbox (NEVER executed; SOLID BOOT XN=1).
- *   - 0x00C2FF40..0x00C2FF7F: 64 B verified executable SOLID .text slack (0x00C2F3E0..0x00C2FFFF,
- *     isolated cache line disjoint from 0x00C2FF00..0x00C2FF3F flush stub, 0 collisions across ALL 4 Frontier profiles!). */
+ *   - 0x00C2FD00..0x00C2FD3F: 64 B verified executable SOLID .text slack (64 B aligned inside
+ *     92 B zero hole 0x00C2FCF4..0x00C2FD50; disjoint from Flagship W15, ff60p_2f_8lane,
+ *     af_spot_custom_cp, highfps_scope_cp, rs_gyro_rtmd_cp, evffill, xpan_cp & cp_wake_heal!). */
 #define ANIBIS_CP_MAILBOX_VA    0x001158C0u /* 64 B all-zero stock RW data cache line */
-#define ANIBIS_CP_HOOK_CAVE_VA  0x00C2FF40u /* 64 B all-zero executable .text cave (52 B stub) */
+#define ANIBIS_CP_HOOK_CAVE_VA  0x00C2FD00u /* 64 B all-zero executable .text cave (56 B stub) */
 #define ANIBIS_CP_SITE_LINE_VA  0x00AB7AC0u /* 64 B cache line containing 0x00ab7afa (+0x3A) */
 #define ANIBIS_CP_SITE_VA       0x00AB7AFAu /* get_gyro_sensitivity entry */
 #define ANIBIS_CP_SITE_LINE_OFF 0x3Au       /* 0x00ab7afa - 0x00ab7ac0 == 58 (4 B fits in line!) */
@@ -127,12 +128,12 @@ static const ai_u8 ANIBIS_STOCK_SITE_10B[10] = {
     0x41u, 0xF6u, 0x35u, 0x30u, 0x10u, 0x80u, 0x01u, 0x20u, 0x70u, 0x47u
 };
 
-/* Verified 4-byte Thumb-2 Branch at 0x00ab7afa -> b.w #0x00c2ff40 (Capstone-verified!) */
+/* Verified 4-byte Thumb-2 Branch at 0x00ab7afa -> b.w #0x00c2fd00 (Capstone-verified!) */
 static const ai_u8 ANIBIS_PATCH_BW_4B[4] = {
-    0x78u, 0xF1u, 0x21u, 0xBAu
+    0x78u, 0xF1u, 0x01u, 0xB9u
 };
 
-/* Verified 56-byte (< 64 B) Zero-Clobber Fail-Closed Thumb-2 Per-Axis Hook @ 0x00c2ff40..0x00c2ff77:
+/* Verified 56-byte (< 64 B) Zero-Clobber Fail-Closed Thumb-2 Per-Axis Hook @ 0x00c2fd00..0x00c2fd37:
  *   Inputs: r0 = axis (0=Pitch, 1=Yaw), r1 = temp, r2 = uint16_t *out
  *   Reads pure-data mailbox @ 0x001158C0: +0x00 magic ('ABIS'), +0x04 gain_ax0, +0x06 gain_ax1.
  *   Preserves {r1, r3, r4} on stack and NEVER touches r12/ip, making register preservation
@@ -308,7 +309,7 @@ static inline int anib_cp_write_allowed(ai_u32 addr, ai_u32 len, ai_u32 verified
     /* Window 0: 64 B volatile IBIS mailbox (0x001158C0..0x001158FF) */
     if (addr >= ANIBIS_CP_MAILBOX_VA && end <= (ai_u64)ANIBIS_CP_MAILBOX_VA + 64ULL) return 1;
 
-    /* Window 1: 64 B executable SOLID .text Thumb-2 per-axis hook cave (0x00C2FF40..0x00C2FF7F) */
+    /* Window 1: 64 B executable SOLID .text Thumb-2 per-axis hook cave (0x00C2FD00..0x00C2FD3F) */
     if (addr >= ANIBIS_CP_HOOK_CAVE_VA && end <= (ai_u64)ANIBIS_CP_HOOK_CAVE_VA + 64ULL) return 1;
 
     /* Window 2: 64 B cache line containing 0x00ab7afa..0x00ab7afd (0x00ab7ac0..0x00ab7aff) */

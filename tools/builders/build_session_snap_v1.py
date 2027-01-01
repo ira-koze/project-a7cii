@@ -49,6 +49,7 @@ for _cand in _path_cands:
 import _paths  # noqa: E402
 _paths.ensure_sys_paths()
 
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -680,6 +681,25 @@ def compile_and_test(td: Path, pool_h: Path):
                if ins.mnemonic in ("svc", "bl", "blr")]
     assert not bad_get, f"snap_get() must be 100% lock-free, saw {bad_get}"
 
+    # Verify snap_avail() and snap_boot_kick() have ZERO svc syscalls and ZERO eager worker spawn!
+    a0, asz = syms["snap_avail"], sym_sizes["snap_avail"]
+    bad_avail_svc = [f"{ins.mnemonic} {ins.op_str}" for ins in md.disasm(code_bytes[a0 : a0 + asz], a0)
+                     if ins.mnemonic == "svc"]
+    assert not bad_avail_svc, f"snap_avail() must have 0 svc syscalls, saw {bad_avail_svc}"
+    k0, ksz = syms["snap_boot_kick"], sym_sizes["snap_boot_kick"]
+    bad_kick = [f"{ins.mnemonic} {ins.op_str}" for ins in md.disasm(code_bytes[k0 : k0 + ksz], k0)
+                if ins.mnemonic in ("svc", "bl", "blr")]
+    assert not bad_kick, f"snap_boot_kick() must be strictly lazy (0 svc/bl/blr), saw {bad_kick}"
+    blk_src = (td / "session_snap_block.c").read_text(encoding="utf-8")
+    m_av = re.search(r"u32\s+snap_avail\(void\)\s*\{(.*?)\}", blk_src, re.S)
+    assert m_av and "snap_find_sd_root" not in m_av.group(1) and "ensure_worker_started" not in m_av.group(1), (
+        f"snap_avail() must not call snap_find_sd_root or ensure_worker_started: {m_av.group(1) if m_av else None}"
+    )
+    m_bk = re.search(r"void\s+snap_boot_kick\(void\)\s*\{(.*?)\}", blk_src, re.S)
+    assert m_bk and "snap_find_sd_root" not in m_bk.group(1) and "ensure_worker_started" not in m_bk.group(1), (
+        f"snap_boot_kick() must not call snap_find_sd_root or ensure_worker_started: {m_bk.group(1) if m_bk else None}"
+    )
+
     text_slice = code_bytes[0x40 : syms["__rodata_start"]]
     n_ins = 0
     for ins in md.disasm(text_slice, 0x40):
@@ -953,7 +973,32 @@ def run_layer1_coexistence_smoke():
     return rep
 
 
+def deploy_dual_kits(pb_h: Path, pins: dict, design_json: Path):
+    kits = [MOD_ROOT / k for k in ("a7cii-open-gate-test", "a7cii-open-gate-kit-v1") if (MOD_ROOT / k).is_dir()]
+    assert len(kits) == 2, f"Expected both sibling kits, found {kits}"
+    for kit in kits:
+        ct6 = kit / "windows" / "tools" / "camera_tests" / "CT6_memory_read_check"
+        des = kit / "windows" / "tools" / "modding" / "designs"
+        for sub in ("helper_pp", "helper"):
+            dst = ct6 / sub / pb_h.name
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            _paths.safe_copy2(pb_h, dst)
+        for lv, (sha, _) in sorted(pins.items()):
+            src_so = OUT_C2 / f"libJit_c2_level{lv}_{DESIGN}.so"
+            dst_so = ct6 / "helper_c2" / src_so.name
+            dst_so.parent.mkdir(parents=True, exist_ok=True)
+            _paths.safe_copy2(src_so, dst_so)
+            assert hashlib.sha256(dst_so.read_bytes()).hexdigest() == sha, f"SHA mismatch on {dst_so}"
+        dst_des = des / design_json.name
+        dst_des.parent.mkdir(parents=True, exist_ok=True)
+        _paths.safe_copy2(design_json, dst_des)
+    print(f"  [DUAL-KIT DEPLOY] Mirrored {DESIGN} header, L36/37/38 .so, and design JSON identically to {len(kits)} kits!")
+
+
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--deploy", action="store_true", help="Mirror built artifacts identically to both sibling kits.")
+    args = ap.parse_args()
     for d in (OUT_DIR, OUT_PP, OUT_C2, OUT_HELPER, OUT_DESIGNS):
         d.mkdir(parents=True, exist_ok=True)
 
@@ -1097,6 +1142,11 @@ def main():
     design_json.write_text(json.dumps(design_meta, indent=2) + "\n", encoding="utf-8")
     audit_clean_and_zero_nvram(design_json.read_text(encoding="utf-8"), design_json.name)
 
+    if args.deploy:
+        deploy_dual_kits(pb_h, pins, design_json)
+    print("\n=== SHA-256 PINS (session_snap_c2_v1) ===")
+    for lv, (sha, sz) in sorted(pins.items()):
+        print(f'    ({lv}, "{DESIGN}"): "{sha}",  # {sz:,} B (free {SO_SIZE_CAP - sz:,} B)')
     print(f"\n=== ALL WAVE 31 `{DESIGN}` BUILD & LAYER-1 CHECKS PASSED! Output staged in {OUT_DIR} ===")
 
 

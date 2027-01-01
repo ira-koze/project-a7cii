@@ -293,10 +293,10 @@ def validate_suite_config(raw: Mapping[str, Any]) -> dict[str, Any]:
         raise ProfileError("imola_master and tune_grain are mutually exclusive.")
     if out["unlock_lang"] and out["force_english"]:
         raise ProfileError("unlock_lang and force_english are mutually exclusive.")
-    if out.get("anamorphic_ibis") and out.get("af_spot"):
-        raise ProfileError("anamorphic_ibis cannot be combined with af_spot (shared CP RX cave 0x00C2FF40).")
-    if out.get("anamorphic_ibis") and out.get("ff60_engine") == "highfps_scope":
-        raise ProfileError("anamorphic_ibis cannot be combined with highfps_scope (shared CP RX cave 0x00C2FF40).")
+    if out.get("anamorphic_ibis") and out.get("ff60_engine") in ("allfps", "og58k_50p", "og1080_hfr"):
+        raise ProfileError(
+            f"anamorphic_ibis cannot be combined with {out.get('ff60_engine')} (shared CP RX cave 0x00C2FD00..0x00C2FD3F)."
+        )
     return out
 
 

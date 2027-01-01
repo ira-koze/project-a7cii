@@ -1249,7 +1249,7 @@ static int snap_boot_restore_step(volatile struct snap_data *d) {
 }
 
 /*
- * Detached background worker (spawned at L37 load via snap_boot_kick & idempotently on menu open):
+ * Detached background worker (strictly lazy: spawned ONLY on user Session Snapshot commit):
  *   1. Sleeps ~1.2 s (24 x 50 ms, interruptible by shutdown or manual menu cmd) so sibling L37 peers load.
  *   2. Executes Boot Auto-Restore ONCE when sysmode == 2 && rec_stat == 0.
  *   3. Loops at 50 ms cadence: services manual menu commands immediately + runs Zero-Wear Auto-Save every 3 s.
@@ -1333,16 +1333,13 @@ done:
     return (void *)0;
 }
 
-/* Called once by Level 37 loader right after wiring leaf pointers (safe no-op if pthread unavailable!) */
+/* Called once by Level 37 loader right after wiring leaf pointers.
+ * Strictly lazy: initializes defaults only; ZERO idle background thread and ZERO SD
+ * syscalls run until the user explicitly commits a Session Snapshot row! */
 __attribute__((used))
 void snap_boot_kick(void) {
     volatile struct snap_data *d = DATA();
     ensure_defaults(d);
-    /* Wave 52F: Zero idle background polling when POSIX /mnt/sd is unmounted on Ver. 2.01! */
-#ifndef HOST_TEST
-    if (!snap_find_sd_root()) return;
-#endif
-    (void)ensure_worker_started(d);
 }
 
 /* =========================================================================
@@ -1356,11 +1353,6 @@ __attribute__((used, noinline))
 #endif
 u32 snap_avail(void) {
     ensure_labels();
-#ifndef HOST_TEST
-    if (snap_find_sd_root()) (void)ensure_worker_started(DATA());
-#else
-    (void)ensure_worker_started(DATA());
-#endif
     return 0u; /* 0 = ENABLED / AVAILABLE in Stills & Movie */
 }
 

@@ -45,7 +45,7 @@ struct natv_bus g_host_natv_bus;
 /* ---- Simulated Ver. 2.01 CP RAM Cache Lines ---- */
 static struct {
     u8  line_mb[64];     /* 0x001158C0 */
-    u8  line_cave[64];   /* 0x00C2FF40 */
+    u8  line_cave[64];   /* 0x00C2FD00 */
     u8  line_site[64];   /* 0x00AB7AC0 (+0x3A..+0x3F = first 6 B of 0x00ab7afa) */
     u8  site_tail[4];    /* 0x00AB7B00..0x00AB7B03 (next 4 B of 0x00ab7afa) */
     u8  line_cold[64];   /* 0x00C2FF00 */
@@ -233,7 +233,7 @@ static int an_spawn_worker(volatile struct anib_data *d) {
     return 1;
 }
 
-/* Simulate CP executing 0x00ab7afa (either stock or hooked @ 0x00115900!) */
+/* Simulate CP executing 0x00ab7afa (either stock or hooked @ 0x00C2FD00!) */
 static u16 sim_cp_get_gyro_sens(u32 axis) {
     if (memcmp(g_sim.line_site + ANIBIS_CP_SITE_LINE_OFF, ANIBIS_STOCK_SITE_10B, 4u) == 0) {
         return (u16)ANIBIS_STOCK_GAIN; /* stock ignores axis */
@@ -289,11 +289,12 @@ static void test_scaling_math_and_hysteresis(void) {
 
 static void test_strict_address_fence(void) {
     CHECK(anib_cp_write_allowed(ANIBIS_CP_MAILBOX_VA, 64u, 0u) == 1, "allow mailbox 0x001158C0");
-    CHECK(ANIBIS_CP_HOOK_CAVE_VA == 0x00C2FF40u, "hook cave relocated to executable SOLID .text 0x00C2FF40");
-    CHECK(anib_cp_write_allowed(ANIBIS_CP_HOOK_CAVE_VA, 64u, 0u) == 1, "allow exec cave 0x00C2FF40");
+    CHECK(ANIBIS_CP_HOOK_CAVE_VA == 0x00C2FD00u, "hook cave relocated to executable SOLID .text 0x00C2FD00");
+    CHECK(anib_cp_write_allowed(ANIBIS_CP_HOOK_CAVE_VA, 64u, 0u) == 1, "allow exec cave 0x00C2FD00");
     CHECK(anib_cp_write_allowed(0x00115900u, 64u, 0u) == 0, "REJECT old XN=1 data-only 0x00115900!");
-    CHECK(anib_cp_write_allowed(0x00C2FD00u, 64u, 0u) == 0, "reject non-cave 0x00C2FD00");
-    CHECK(anib_cp_write_allowed(0x00C2FF80u, 64u, 0u) == 0, "reject adjacent 0x00C2FF80");
+    CHECK(anib_cp_write_allowed(0x00C2FF40u, 64u, 0u) == 0, "REJECT old colliding 0x00C2FF40 (af_spot/highfps_scope)!");
+    CHECK(anib_cp_write_allowed(0x00C2FCC0u, 64u, 0u) == 0, "reject adjacent Flagship W15 line 0x00C2FCC0");
+    CHECK(anib_cp_write_allowed(0x00C2FD40u, 64u, 0u) == 0, "reject adjacent Flagship W15 line 0x00C2FD40");
     CHECK(anib_cp_write_allowed(ANIBIS_CP_SITE_LINE_VA, 64u, 0u) == 1, "allow site line 0x00AB7AC0");
     CHECK(anib_cp_write_allowed(ANIBIS_CP_COLD_CAVE_VA, 64u, 0u) == 1, "allow cold cave 0x00C2FF00");
     CHECK(anib_cp_write_allowed(0x01500114u, 4u, 0x01500114u) == 1, "allow verified UIPC slot");
@@ -348,7 +349,7 @@ static void test_cp_lifecycle_rec_guard_rollback_and_restore(void) {
     CHECK(g_sim.icache_receipt == 4u /* 1 pre+1 rb + 1 pre+1 post */ && g_sim.uipc_fn == ANIBIS_CP_UIPC_STOCK_FN,
           "CP I-cache flushed pre-branch + post-branch via receipt-verified flush & UIPC fn restored to stock");
     CHECK(g_sim.site_writes_after_pre_flush >= 1u,
-          "0x00ab7afa b.w written STRICTLY AFTER pre-branch L1I flush of 0x00C2FF40 (0 stale-cave window!)");
+          "0x00ab7afa b.w written STRICTLY AFTER pre-branch L1I flush of 0x00C2FD00 (0 stale-cave window!)");
     CHECK(g_sim.ccache_during_swap == 0u && g_sim.raw_pokes >= 4u && g_sim.raw_peeks >= 6u && g_sim.cache_invs >= 4u,
           "ZERO ccache(0) mid-swap; raw-poke + peek + invalidate used exclusively!");
     { u8 z64[64]; memset(z64, 0, sizeof(z64));

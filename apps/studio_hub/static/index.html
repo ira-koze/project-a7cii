@@ -26,7 +26,7 @@
             </svg>
           </span>
           <span class="brand-name">Studio Hub</span>
-          <span class="brand-ver">v46.0</span>
+          <span class="brand-ver">v47.0</span>
         </div>
 
         <button type="button" id="find-tool" class="find-tool" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k">
@@ -697,7 +697,7 @@
                 <label class="check-row" for="opt-apple-live-photo">
                   <input type="checkbox" id="opt-apple-live-photo" />
                   <span>
-                    <strong class="check-label">Native Apple Live Photos<span class="tech-only-inline"> (--apple-live-photo)</span></strong>
+                    <strong class="check-label">Live Photos<span class="tech-only-inline"> (--live-photo)</span></strong>
                     <span class="check-sub">3 s MJPEG QuickTime .MOV + paired UUID JPEG on SD · 0 NAND</span>
                   </span>
                 </label>
@@ -811,6 +811,20 @@
                   <span>
                     <strong class="check-label">Digital Teleconverter 1.4× / 2.0×<span class="tech-only-inline"> (--step-crop)</span></strong>
                     <span class="check-sub">Lossless 1.4× (16.8MP) &amp; 2.0× (8.3MP) MCU JPEG crop with Leica/RX1R optical framelines &amp; C2/Delete hold live toggle<span class="tech-only-inline"> · G03 #13</span></span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-xhalf">
+                  <input type="checkbox" id="opt-xhalf" />
+                  <span>
+                    <strong class="check-label">X-Half 2-in-1 Diptych &amp; Film Roll<span class="tech-only-inline"> (--xhalf)</span></strong>
+                    <span class="check-sub">12/24/36-exposure analog roll counter &amp; side-by-side half-frame JPEG pairing on SD (0 NAND/NVRAM)<span class="tech-only-inline"> · G03 #14</span></span>
+                  </span>
+                </label>
+                <label class="check-row" for="opt-provenance">
+                  <input type="checkbox" id="opt-provenance" />
+                  <span>
+                    <strong class="check-label">Local Ed25519 Capture Provenance<span class="tech-only-inline"> (--provenance)</span></strong>
+                    <span class="check-sub">Signs captures locally with SHA-256 + Ed25519 <code>.prov.json</code> authenticity sidecars on SD (0 NAND/NVRAM)<span class="tech-only-inline"> · G03 #15</span></span>
                   </span>
                 </label>
                 <label class="check-row" for="opt-pro-bitrate">
@@ -938,6 +952,89 @@
           <div id="lut-lab-root">
             <div id="lut-lab-mount"></div>
           </div>
+
+          <!-- Wave 54: 1-Click Magic LUT Reference Photo -> Live EVF RAM Push -->
+          <section class="surface-card padded-card magic-lut-card" id="magic-lut-card" aria-label="Magic LUT to Live EVF">
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Magic LUT → Live EVF</h3>
+                <p class="card-sub">Drop a reference photo to clone its color grade into a 33³ <code>.cube</code> + 48,128 B IPSX table and push to EVF Slot 1–16.</p>
+              </div>
+              <span id="magic-lut-status-chip" class="status-tag neutral">Ready · 0 NAND</span>
+            </div>
+
+            <div id="magic-lut-dropzone" class="dropzone" role="group" aria-label="Drop a reference photo for Magic LUT">
+              <input type="file" id="magic-lut-file-input" accept="image/png,image/jpeg,image/webp,image/bmp,.png,.jpg,.jpeg,.webp,.bmp,.ppm" hidden />
+              <div class="magic-lut-drop-inner">
+                <img id="magic-lut-thumb" class="magic-lut-thumb hidden" alt="Reference photo preview" />
+                <div>
+                  <p class="dropzone-title" id="magic-lut-file-label">Drop a reference photo (PNG, JPG, WebP, BMP, PPM)</p>
+                  <p class="dropzone-sub">Extracts spectral palette &amp; compiles volatile RAM EVF MLUT locally.</p>
+                </div>
+              </div>
+              <div class="dropzone-actions">
+                <button type="button" id="magic-lut-browse-btn" class="btn-secondary btn-sm">Choose photo</button>
+              </div>
+            </div>
+
+            <div class="w54-grid-4">
+              <div class="field-group">
+                <label class="field-label" for="magic-lut-name">LUT Name</label>
+                <input type="text" id="magic-lut-name" class="text-input" maxlength="32" value="Magic_LUT" autocomplete="off" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="magic-lut-slot">EVF RAM Slot (1–16)</label>
+                <select id="magic-lut-slot" class="text-input">
+                  <option value="1" selected>Slot 01</option>
+                  <option value="2">Slot 02</option>
+                  <option value="3">Slot 03</option>
+                  <option value="4">Slot 04</option>
+                  <option value="5">Slot 05</option>
+                  <option value="6">Slot 06</option>
+                  <option value="7">Slot 07</option>
+                  <option value="8">Slot 08</option>
+                  <option value="9">Slot 09</option>
+                  <option value="10">Slot 10</option>
+                  <option value="11">Slot 11</option>
+                  <option value="12">Slot 12</option>
+                  <option value="13">Slot 13</option>
+                  <option value="14">Slot 14</option>
+                  <option value="15">Slot 15</option>
+                  <option value="16">Slot 16</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="magic-lut-space">Camera Log Space</label>
+                <select id="magic-lut-space" class="text-input">
+                  <option value="slog3_sgamut3cine" selected>S-Log3 / S-Gamut3.Cine</option>
+                  <option value="rec709">Rec.709 / Standard</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="magic-lut-strength">Grade Strength (<span id="magic-lut-strength-val" class="tabular">80%</span>)</label>
+                <input type="range" id="magic-lut-strength" min="0.2" max="1.0" step="0.05" value="0.80" />
+              </div>
+            </div>
+
+            <div class="card-actions">
+              <button type="button" id="magic-lut-push-btn" class="btn-primary btn-sm" disabled>Generate &amp; Push to EVF</button>
+              <button type="button" id="magic-lut-preview-btn" class="btn-secondary btn-sm" disabled>Generate Preview</button>
+              <button type="button" id="magic-lut-dl-cube-btn" class="btn-ghost btn-sm" disabled>Download .cube</button>
+              <button type="button" id="magic-lut-dl-ipsx-btn" class="btn-ghost btn-sm" disabled>Download 48 KB IPSX</button>
+              <span id="magic-lut-hint" class="row-desc" role="status">Drop a reference image to enable 1-click EVF push.</span>
+            </div>
+
+            <div id="magic-lut-results" class="mlut-preview hidden" aria-live="polite">
+              <div class="mlut-preview-top">
+                <div>
+                  <p id="magic-lut-res-title" class="mlut-title">—</p>
+                  <p id="magic-lut-res-meta" class="mlut-sub">—</p>
+                </div>
+                <span id="magic-lut-res-pill" class="status-tag passed">48,128 B IPSX</span>
+              </div>
+              <div id="magic-lut-swatches" class="swatch-strip" aria-label="Magic LUT color palette"></div>
+            </div>
+          </section>
 
           <!-- Collapsed Drawer: Beat-Fuji & Melanin SOOC Recipe Studio (12 Built-In Presets -> .cube + 48 KB IPSX .bin) -->
           <details class="monitor-drawer monitor-drawer-outer" id="drawer-sooc-recipes">
@@ -1112,6 +1209,8 @@
             <button type="button" aria-controls="w32-prod-vfx-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M7 16v-4m5 4V6m5 10V9"/></svg>Reports & VFX</button>
             <button type="button" aria-controls="cdng-studio-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 16l5-5 5 5 3-3 5 5M16 8h.1"/></svg>CinemaDNG</button>
             <button type="button" aria-controls="drawer-qr-sync"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z"/></svg>QR sync</button>
+            <button type="button" aria-controls="multicam-sync-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/></svg>Multi-Cam REC</button>
+            <button type="button" aria-controls="provenance-verify-card"><svg aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 5v6c0 5.5 3.4 9.8 8 11 4.6-1.2 8-5.5 8-11V5Z"/><path d="m9 12 2 2 4-4"/></svg>Authenticity</button>
           </div>
 
           <!-- Wave 34 Clean Photos/ & Videos/ SD Organizer (Strictly Read-only source) -->
@@ -1157,6 +1256,101 @@
               </div>
               <div id="org-category-pills" class="sooc-chip-row"></div>
               <div id="org-actions-list" class="org-actions-list"></div>
+            </div>
+          </section>
+
+          <!-- Wave 54: Multi-Cam LAN Sync REC Controls (RFC1918 LAN Only) -->
+          <section class="surface-card padded-card" id="multicam-sync-card" aria-label="Multi-Cam LAN Sync REC" hidden>
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Multi-Cam LAN Sync REC</h3>
+                <p class="card-sub">Broadcast authenticated 36-byte UDP <code>:9042</code> Start/Stop REC triggers across RFC1918 LAN cameras.</p>
+              </div>
+              <span id="mc-status-chip" class="status-tag neutral">LAN Only · UDP :9042</span>
+            </div>
+
+            <div class="w54-grid-4">
+              <div class="field-group">
+                <label class="field-label" for="mc-target-ip">Target LAN IP(s) / Broadcast</label>
+                <input type="text" id="mc-target-ip" class="text-input tabular" value="192.168.1.255" placeholder="192.168.1.50, 192.168.1.51" autocomplete="off" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="mc-pin">Sync PIN (1–8 digits)</label>
+                <input type="password" id="mc-pin" class="text-input tabular" inputmode="numeric" maxlength="8" value="7201" autocomplete="off" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="mc-seq">Packet Seq #</label>
+                <input type="number" id="mc-seq" class="text-input tabular" min="1" max="4294967295" value="1" />
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="mc-fps">Timecode FPS</label>
+                <select id="mc-fps" class="text-input">
+                  <option value="23.976" selected>23.976 fps</option>
+                  <option value="24">24 fps</option>
+                  <option value="25">25 fps (PAL)</option>
+                  <option value="29.97">29.97 NDF</option>
+                  <option value="29.97df">29.97 DF</option>
+                  <option value="30">30 fps</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="card-actions">
+              <button type="button" id="mc-start-btn" class="btn-primary btn-sm">Start Sync REC</button>
+              <button type="button" id="mc-stop-btn" class="btn-secondary btn-sm">Stop Sync REC</button>
+              <span id="mc-readout" class="row-desc" role="status">Ready · Public IPs blocked by RFC1918 LAN fence.</span>
+            </div>
+          </section>
+
+          <!-- Wave 54: Local Ed25519 Capture Provenance Authenticity Verifier -->
+          <section class="surface-card padded-card" id="provenance-verify-card" aria-label="Capture Provenance Authenticity Check" hidden>
+            <div class="card-head">
+              <div>
+                <h3 class="card-title">Capture Provenance Authenticity Check</h3>
+                <p class="card-sub">Verify SHA-256 file integrity and local Ed25519 camera signature against a <code>.prov.json</code> sidecar.</p>
+              </div>
+              <span id="prov-verdict-chip" class="status-tag neutral">Ed25519 · Local</span>
+            </div>
+
+            <div class="w54-grid-2">
+              <div class="field-group">
+                <label class="field-label" for="prov-media-path">Media File (.JPG / .ARW / .MP4)</label>
+                <div class="w54-file-pick">
+                  <input type="file" id="prov-media-file" hidden />
+                  <input type="text" id="prov-media-path" class="text-input" placeholder="Paste local file path or choose file…" autocomplete="off" />
+                  <button type="button" id="prov-media-browse" class="btn-secondary btn-sm">Choose</button>
+                </div>
+                <span id="prov-media-label" class="mono-quiet">No uploaded file selected</span>
+              </div>
+              <div class="field-group">
+                <label class="field-label" for="prov-sidecar-path">Provenance Sidecar (.prov.json)</label>
+                <div class="w54-file-pick">
+                  <input type="file" id="prov-sidecar-file" accept=".json,.JSON" hidden />
+                  <input type="text" id="prov-sidecar-path" class="text-input" placeholder="Optional for local path (auto-detects <media>.prov.json)" autocomplete="off" />
+                  <button type="button" id="prov-sidecar-browse" class="btn-secondary btn-sm">Choose</button>
+                </div>
+                <span id="prov-sidecar-label" class="mono-quiet">No uploaded sidecar selected</span>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="prov-pubkey-hex">Expected Camera Ed25519 Public Key <span class="field-note">Optional 64-hex pin</span></label>
+              <input type="text" id="prov-pubkey-hex" class="text-input tabular" maxlength="64" placeholder="Leave blank to verify against sidecar claim pubkey" autocomplete="off" />
+            </div>
+
+            <div class="card-actions">
+              <button type="button" id="prov-verify-btn" class="btn-primary btn-sm">Verify Authenticity</button>
+              <button type="button" id="prov-clear-btn" class="btn-ghost btn-sm">Clear</button>
+              <span id="prov-hint" class="row-desc" role="status">100% offline cryptographic check · zero cloud uploads.</span>
+            </div>
+
+            <div id="prov-result-box" class="prov-result-box hidden" aria-live="polite">
+              <div id="prov-verdict-banner" class="prov-verdict-banner">
+                <strong id="prov-verdict-title">—</strong>
+                <span id="prov-verdict-reason" class="row-desc"></span>
+              </div>
+              <div id="prov-checks-row" class="sooc-chip-row"></div>
+              <p id="prov-claim-meta" class="mono-quiet"></p>
             </div>
           </section>
 
@@ -1442,7 +1636,7 @@
             </div>
 
             <div id="terminal-log" class="terminal" aria-live="polite">
-              <div class="log-line muted">Project a7C II Studio Hub v46.0 ready.</div>
+              <div class="log-line muted">Project a7C II Studio Hub v47.0 ready.</div>
                 <div class="log-line muted">Quick Install runs in temporary memory. Pilot-AP is a separate, persistent option.</div>
             </div>
           </div>

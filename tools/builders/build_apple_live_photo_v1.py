@@ -84,7 +84,7 @@ FORBIDDEN_HIJACK_DIDX = {
 }
 
 LABELS_TXT = [
-    "Apple Live Photo",      # Leaf title (+0x00 / +0x0C)
+    "Live Photo",            # Leaf title (+0x00 / +0x0C)
     "Off",                   # Row 0 (143)
     "On (1.5s + 1.5s)",      # Row 1 (144)
     "On (1.0s + 1.0s)",      # Row 2 (145)

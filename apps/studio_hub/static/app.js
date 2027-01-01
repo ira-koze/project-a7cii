@@ -1,4 +1,4 @@
-/* Project a7C II — Cinema Lab Studio Hub v46.0 Client
+/* Project a7C II — Cinema Lab Studio Hub v47.0 Client
  * Pure vanilla ES2020 · zero external dependencies · 100% compatible with server.py REST & SSE APIs
  */
 (function () {
@@ -167,6 +167,8 @@
       split_lut: false,
       cache_rec: false,
       step_crop: false,
+      xhalf: false,
+      provenance: false,
       unlock_lang: false,
       force_english: false,
       unfilter_lens: false,
@@ -425,6 +427,10 @@
       rs_gyro: Boolean(state.config.rs_gyro),
       usb_ssd: Boolean(state.config.usb_ssd),
       split_lut: Boolean(state.config.split_lut),
+      cache_rec: Boolean(state.config.cache_rec),
+      step_crop: Boolean(state.config.step_crop),
+      xhalf: Boolean(state.config.xhalf),
+      provenance: Boolean(state.config.provenance),
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: Boolean(state.config.unfilter_lens),
@@ -695,6 +701,10 @@
         rs_gyro: false,
         usb_ssd: false,
         split_lut: false,
+        cache_rec: false,
+        step_crop: false,
+        xhalf: false,
+        provenance: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -742,6 +752,10 @@
         rs_gyro: false,
         usb_ssd: false,
         split_lut: false,
+        cache_rec: false,
+        step_crop: false,
+        xhalf: false,
+        provenance: false,
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: false,
@@ -799,6 +813,8 @@
         split_lut: Boolean(c.split_lut),
         cache_rec: Boolean(c.cache_rec),
         step_crop: Boolean(c.step_crop),
+        xhalf: Boolean(c.xhalf),
+        provenance: Boolean(c.provenance),
         unlock_lang: Boolean(state.config.unlock_lang),
         force_english: Boolean(state.config.force_english),
         unfilter_lens: Boolean(c.unfilter_lens),
@@ -954,6 +970,8 @@
       state.config.split_lut = false;
       state.config.cache_rec = false;
       state.config.step_crop = false;
+      state.config.xhalf = false;
+      state.config.provenance = false;
       state.config.unlock_lang = false;
       state.config.force_english = false;
       state.config.unfilter_lens = false;
@@ -1072,6 +1090,8 @@
       split_lut: false,
       cache_rec: false,
       step_crop: false,
+      xhalf: false,
+      provenance: false,
       unlock_lang: Boolean(state.config.unlock_lang),
       force_english: Boolean(state.config.force_english),
       unfilter_lens: false,
@@ -1517,6 +1537,10 @@
     $("opt-cache-rec").checked = Boolean(state.config.cache_rec);
     $("opt-step-crop").disabled = state.config.mode === "shutter-only";
     $("opt-step-crop").checked = Boolean(state.config.step_crop);
+    $("opt-xhalf").disabled = state.config.mode === "shutter-only";
+    $("opt-xhalf").checked = Boolean(state.config.xhalf);
+    $("opt-provenance").disabled = state.config.mode === "shutter-only";
+    $("opt-provenance").checked = Boolean(state.config.provenance);
 
     $("opt-force-english").disabled = state.config.mode === "shutter-only";
     $("opt-force-english").checked = Boolean(state.config.force_english);
@@ -2211,6 +2235,20 @@
         badge: "Digital Teleconverter",
         tone: "info",
         text: "Choose 1.4x (16.8MP) or 2.0x (8.3MP) in MENU -> Shooting -> Image Quality/Rec -> Step Crop Shooting; exports to DCIM/104CROP/",
+      });
+    }
+    if (!isShutterOnly && cfg.xhalf) {
+      hints.push({
+        badge: "X-Half Diptych",
+        tone: "info",
+        text: "Start a 12/24/36-exposure roll in Cinema Lab -> Pro Lab -> X-Half Diptych; pairs side-by-side JPEGs on SD (0 NAND/NVRAM)",
+      });
+    }
+    if (!isShutterOnly && cfg.provenance) {
+      hints.push({
+        badge: "Ed25519 Provenance",
+        tone: "info",
+        text: "Generates .prov.json SHA-256 + Ed25519 sidecars on SD; verify captures in Post Bridge -> Authenticity",
       });
     }
     return hints;
@@ -3447,6 +3485,8 @@
       ["opt-split-lut", "split_lut"],
       ["opt-cache-rec", "cache_rec"],
       ["opt-step-crop", "step_crop"],
+      ["opt-xhalf", "xhalf"],
+      ["opt-provenance", "provenance"],
     ]) {
       $(elId).addEventListener("change", (ev) => {
         state.config[cfgKey] = ev.target.checked;
@@ -4691,6 +4731,394 @@
       }
     });
 
+
+    // Wave 54 · Magic LUT -> Live EVF, Multi-Cam LAN Sync REC & Ed25519 Provenance Verifier
+    const magicState = { imageB64: null, fileName: "", lastResult: null, busy: false };
+
+    const readFileAsDataUrl = (file) =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Could not read file."));
+        reader.readAsDataURL(file);
+      });
+
+    const encodeReferenceImageToB64 = async (file) => {
+      const low = String(file.name || "").toLowerCase();
+      const dataUrl = await readFileAsDataUrl(file);
+      if (low.endsWith(".ppm") || low.endsWith(".bmp")) {
+        return { b64: dataUrl, thumbUrl: low.endsWith(".bmp") ? dataUrl : null };
+      }
+      // Convert any browser-supported photo (JPG/WebP/PNG) to bounded PNG via offscreen canvas
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error("Unsupported image format."));
+        el.src = dataUrl;
+      });
+      const maxEdge = 640;
+      const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+      const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+      const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(img, 0, 0, w, h);
+      const pngDataUrl = canvas.toDataURL("image/png");
+      return { b64: pngDataUrl, thumbUrl: pngDataUrl };
+    };
+
+    const loadMagicPhotoFile = async (file) => {
+      if (!file) return;
+      try {
+        const encoded = await encodeReferenceImageToB64(file);
+        magicState.imageB64 = encoded.b64;
+        magicState.fileName = file.name || "reference.png";
+        $("magic-lut-file-label").textContent = `${magicState.fileName} ready`;
+        const thumb = $("magic-lut-thumb");
+        if (encoded.thumbUrl) {
+          thumb.src = encoded.thumbUrl;
+          thumb.classList.remove("hidden");
+        } else {
+          thumb.classList.add("hidden");
+        }
+        const stem = magicState.fileName.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_ -]+/g, "_").slice(0, 32) || "Magic_LUT";
+        if (!$("magic-lut-name").value.trim() || $("magic-lut-name").value.trim() === "Magic_LUT") {
+          $("magic-lut-name").value = stem;
+        }
+        $("magic-lut-push-btn").disabled = false;
+        $("magic-lut-preview-btn").disabled = false;
+        $("magic-lut-status-chip").textContent = "Photo loaded";
+        $("magic-lut-status-chip").className = "status-tag neutral";
+        $("magic-lut-hint").textContent = "Click Generate & Push to EVF to compile and load into volatile RAM.";
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    };
+
+    const renderMagicLutResult = (d) => {
+      magicState.lastResult = d;
+      $("magic-lut-results").classList.remove("hidden");
+      $("magic-lut-res-title").textContent = `${d.lut_name || d.suggested_name || "Magic_LUT"} · Slot ${String(d.slot || 1).padStart(2, "0")}`;
+      const shaShort = d.ipsx_sha256 ? `${String(d.ipsx_sha256).slice(0, 12)}…` : "—";
+      $("magic-lut-res-meta").textContent = `${d.size || 33}³ .cube + ${Number(d.ipsx_bytes || 48128).toLocaleString()} B 20³ IPSX · SHA ${shaShort}`;
+      $("magic-lut-res-pill").textContent = d.ipsx_verified ? "48,128 B IPSX Verified" : "33³ .cube Ready";
+      const swWrap = $("magic-lut-swatches");
+      const swatches = d.inspection?.swatches || (d.palette?.swatches || []);
+      swWrap.innerHTML = (Array.isArray(swatches) ? swatches : [])
+        .slice(0, 12)
+        .map((hex) => `<span class="swatch-cell" style="background:${escapeHtml(String(hex))}" title="${escapeHtml(String(hex))}"></span>`)
+        .join("");
+      $("magic-lut-dl-cube-btn").disabled = !d.cube_text;
+      $("magic-lut-dl-ipsx-btn").disabled = !d.ipsx_b64;
+    };
+
+    const runMagicLut = async (pushLive, usbSend, options = {}) => {
+      if (magicState.busy) return false;
+      if (!magicState.imageB64) {
+        showToast("Drop a reference photo first.");
+        return false;
+      }
+      if (pushLive && (state.activeJobId || guide.startPending || guide.checkingFile || guide.choosingFile)) {
+        showToast("Another operation is currently running.");
+        return false;
+      }
+      const slot = Number($("magic-lut-slot").value || 1);
+      const lutName = ($("magic-lut-name").value || "Magic_LUT").trim() || "Magic_LUT";
+      const inputSpace = $("magic-lut-space").value || "slog3_sgamut3cine";
+      const strength = Number($("magic-lut-strength").value || 0.8);
+      const elevateMacosUsb = pushLive && usbSend
+        ? (options.elevateMacosUsb !== undefined ? Boolean(options.elevateMacosUsb) : Boolean(state.macosUsbNeedsAdmin))
+        : false;
+      const macosElevationMode = pushLive && usbSend
+        ? (options.macosElevationMode || $("confirm-macos-elev-mode")?.value || "auto")
+        : "auto";
+
+      magicState.busy = true;
+      $("magic-lut-push-btn").disabled = true;
+      $("magic-lut-preview-btn").disabled = true;
+      $("magic-lut-status-chip").textContent = pushLive ? "Compiling & Pushing…" : "Cloning Palette…";
+      $("magic-lut-status-chip").className = "status-tag running";
+
+      let res;
+      try {
+        res = await apiPost(
+          "/api/luts/magic-push",
+          {
+            image_b64: magicState.imageB64,
+            lut_name: lutName,
+            slot,
+            input_space: inputSpace,
+            strength,
+            skin_protect: 0.9,
+            push_live: Boolean(pushLive),
+            usb_send: Boolean(usbSend),
+            go: true,
+            disp_lut: true,
+            elevate_macos_usb: elevateMacosUsb,
+            macos_elevation_mode: macosElevationMode,
+          },
+          true
+        );
+      } finally {
+        magicState.busy = false;
+        $("magic-lut-push-btn").disabled = !magicState.imageB64;
+        $("magic-lut-preview-btn").disabled = !magicState.imageB64;
+      }
+
+      if (!res.ok || !res.data?.valid) {
+        $("magic-lut-status-chip").textContent = "Failed";
+        $("magic-lut-status-chip").className = "status-tag failed";
+        $("magic-lut-hint").textContent = res.data?.error || "Magic LUT generation failed.";
+        showToast(res.data?.error || "Magic LUT generation failed.");
+        return false;
+      }
+      renderMagicLutResult(res.data);
+      if (pushLive && res.data.job_id) {
+        attachJobStream(res.data, false);
+        $("magic-lut-status-chip").textContent = usbSend ? `Pushing Slot ${String(slot).padStart(2, "0")}` : `Dry-Run Slot ${String(slot).padStart(2, "0")}`;
+        $("magic-lut-status-chip").className = "status-tag passed";
+        $("magic-lut-hint").textContent = usbSend
+          ? `Live EVF push started for Slot ${String(slot).padStart(2, "0")} (0 NAND writes).`
+          : `Dry-run MLUT push queued for Slot ${String(slot).padStart(2, "0")} (camera offline · 0 USB).`;
+        showToast(usbSend ? `Pushing Magic LUT to EVF Slot ${slot}…` : `Magic LUT dry-run started for Slot ${slot}.`);
+      } else {
+        $("magic-lut-status-chip").textContent = "LUT Ready";
+        $("magic-lut-status-chip").className = "status-tag passed";
+        $("magic-lut-hint").textContent = `Compiled ${res.data.filename} + 48,128 B IPSX (0 NAND).`;
+      }
+      return true;
+    };
+
+    const magicDz = $("magic-lut-dropzone");
+    const magicFin = $("magic-lut-file-input");
+    $("magic-lut-browse-btn").addEventListener("click", (e) => { e.stopPropagation(); magicFin.click(); });
+    magicDz.addEventListener("click", () => magicFin.click());
+    magicFin.addEventListener("change", () => void loadMagicPhotoFile(magicFin.files?.[0]));
+    magicDz.addEventListener("dragover", (e) => { e.preventDefault(); magicDz.classList.add("drag-over"); });
+    magicDz.addEventListener("dragleave", () => magicDz.classList.remove("drag-over"));
+    magicDz.addEventListener("drop", (e) => {
+      e.preventDefault();
+      magicDz.classList.remove("drag-over");
+      void loadMagicPhotoFile(e.dataTransfer?.files?.[0]);
+    });
+    $("magic-lut-strength").addEventListener("input", () => {
+      $("magic-lut-strength-val").textContent = `${Math.round(Number($("magic-lut-strength").value || 0.8) * 100)}%`;
+    });
+    $("magic-lut-preview-btn").addEventListener("click", () => void runMagicLut(false, false));
+    $("magic-lut-push-btn").addEventListener("click", () => {
+      const slot = Number($("magic-lut-slot").value || 1);
+      const slotLabel = String(slot).padStart(2, "0");
+      const nm = ($("magic-lut-name").value || "Magic_LUT").trim() || "Magic_LUT";
+      const isLive = Boolean(state.status?.connection?.ready_for_usb);
+      if (!isLive) {
+        void runMagicLut(true, false);
+        return;
+      }
+      openConfirmModal({
+        eyebrow: "Volatile Magic LUT EVF Push",
+        title: `Push '${nm}' to EVF Slot ${slotLabel}`,
+        summary: `Clones the reference photo into a 48,128 B 20³ IPSX LUT and loads it into volatile camera RAM slot ${slot} (0 NAND writes).`,
+        cliText: `python -B tools/push_mlut_cube.py --slot ${slot} --name=${nm} --go --usb-send --firmware-shown 2.01`,
+        hints: [
+          {
+            severity: "info",
+            title: "Stills mode · USB Connection Mode = Mass Storage",
+            detail: "Writes 0 bytes to /usr/data/lut — clears cleanly on battery pull.",
+          },
+        ],
+        isLiveUsb: true,
+        goLabel: "I Accept Risk — Push to EVF",
+        onConfirm: async () => {
+          const elevateMacosUsb = Boolean($("confirm-macos-admin")?.checked);
+          const macosElevationMode = $("confirm-macos-elev-mode")?.value || "auto";
+          transitionModalToProgress(`Pushing '${nm}' to EVF Slot ${slotLabel}`);
+          const ok = await runMagicLut(true, true, { elevateMacosUsb, macosElevationMode });
+          if (!ok) closeConfirmModal();
+        },
+        onSimulate: async () => {
+          transitionModalToProgress(`Dry-Run '${nm}'`);
+          const ok = await runMagicLut(true, false);
+          if (!ok) closeConfirmModal();
+        },
+      });
+    });
+    $("magic-lut-dl-cube-btn").addEventListener("click", () => {
+      const d = magicState.lastResult;
+      if (!d?.cube_text) return;
+      downloadBlob(d.cube_text, d.filename || "Magic_LUT.cube", "text/plain;charset=utf-8");
+      showToast(`Downloaded ${d.filename || "Magic_LUT.cube"}.`);
+    });
+    $("magic-lut-dl-ipsx-btn").addEventListener("click", () => {
+      const d = magicState.lastResult;
+      if (!d?.ipsx_b64) return;
+      const binStr = atob(d.ipsx_b64);
+      const arr = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) arr[i] = binStr.charCodeAt(i);
+      downloadBlob(arr, d.ipsx_filename || "Magic_LUT_ipsx.bin", "application/octet-stream");
+      showToast(`Downloaded ${d.ipsx_filename || "Magic_LUT_ipsx.bin"} (${Number(d.ipsx_bytes || 48128).toLocaleString()} B).`);
+    });
+
+    // Multi-Cam LAN Sync REC Start/Stop controls
+    let mcBusy = false;
+    const sendMultiCamSyncRec = async (action) => {
+      if (mcBusy) return;
+      const target = ($("mc-target-ip").value || "").trim();
+      const pin = ($("mc-pin").value || "").trim();
+      const seq = parseInt($("mc-seq").value || "1", 10);
+      const fps = $("mc-fps").value || "23.976";
+      const chip = $("mc-status-chip");
+      const readout = $("mc-readout");
+      if (!target) {
+        readout.textContent = "Enter at least one RFC1918 LAN IPv4 address.";
+        return;
+      }
+      mcBusy = true;
+      $("mc-start-btn").disabled = true;
+      $("mc-stop-btn").disabled = true;
+      chip.textContent = action === "start" ? "Starting REC…" : "Stopping REC…";
+      chip.className = "status-tag running";
+      let res;
+      try {
+        res = await apiPost("/api/multicam/sync-rec", { target, action, pin, seq, fps }, true);
+      } finally {
+        mcBusy = false;
+        $("mc-start-btn").disabled = false;
+        $("mc-stop-btn").disabled = false;
+      }
+      if (!res.ok || !res.data?.valid) {
+        chip.textContent = "Blocked";
+        chip.className = "status-tag failed";
+        readout.textContent = res.data?.error || "Sync REC trigger rejected.";
+        showToast(res.data?.error || "Sync REC trigger rejected.");
+        return;
+      }
+      const d = res.data;
+      chip.textContent = action === "start" ? "REC Triggered" : "STOP Triggered";
+      chip.className = "status-tag passed";
+      const tgts = Array.isArray(d.targets) ? d.targets.join(", ") : target;
+      readout.textContent = `${String(action).toUpperCase()} sent · seq #${d.seq ?? seq} · TC ${d.tc || "—"} (${d.fps || fps}) · ${d.packets_sent ?? 1} pkt → ${tgts}`;
+      $("mc-seq").value = String((Number.isFinite(seq) && seq >= 1 ? seq : 1) + 1);
+      showToast(`Multi-Cam Sync REC ${action.toUpperCase()} sent.`);
+    };
+    $("mc-start-btn").addEventListener("click", () => void sendMultiCamSyncRec("start"));
+    $("mc-stop-btn").addEventListener("click", () => void sendMultiCamSyncRec("stop"));
+
+    // Local Ed25519 Capture Provenance Verifier
+    const provState = { mediaB64: null, mediaName: "", sidecarText: null, sidecarName: "", busy: false };
+    $("prov-media-browse").addEventListener("click", () => $("prov-media-file").click());
+    $("prov-sidecar-browse").addEventListener("click", () => $("prov-sidecar-file").click());
+    $("prov-media-file").addEventListener("change", async () => {
+      const f = $("prov-media-file").files?.[0];
+      if (!f) return;
+      try {
+        provState.mediaB64 = await readFileAsDataUrl(f);
+        provState.mediaName = f.name;
+        $("prov-media-label").textContent = `Uploaded: ${f.name} (${f.size.toLocaleString()} B)`;
+        $("prov-media-path").value = "";
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    });
+    $("prov-sidecar-file").addEventListener("change", async () => {
+      const f = $("prov-sidecar-file").files?.[0];
+      if (!f) return;
+      try {
+        provState.sidecarText = await f.text();
+        provState.sidecarName = f.name;
+        $("prov-sidecar-label").textContent = `Uploaded: ${f.name} (${f.size.toLocaleString()} B)`;
+        $("prov-sidecar-path").value = "";
+      } catch (err) {
+        showToast(String(err.message || err));
+      }
+    });
+    $("prov-clear-btn").addEventListener("click", () => {
+      provState.mediaB64 = null;
+      provState.mediaName = "";
+      provState.sidecarText = null;
+      provState.sidecarName = "";
+      $("prov-media-file").value = "";
+      $("prov-sidecar-file").value = "";
+      $("prov-media-path").value = "";
+      $("prov-sidecar-path").value = "";
+      $("prov-pubkey-hex").value = "";
+      $("prov-media-label").textContent = "No uploaded file selected";
+      $("prov-sidecar-label").textContent = "No uploaded sidecar selected";
+      $("prov-result-box").classList.add("hidden");
+      $("prov-verdict-chip").textContent = "Ed25519 · Local";
+      $("prov-verdict-chip").className = "status-tag neutral";
+      $("prov-hint").textContent = "100% offline cryptographic check · zero cloud uploads.";
+    });
+    $("prov-verify-btn").addEventListener("click", async () => {
+      if (provState.busy) return;
+      const mediaPath = ($("prov-media-path").value || "").trim().replace(/^(["'])(.*)\1$/, "$2");
+      const sidecarPath = ($("prov-sidecar-path").value || "").trim().replace(/^(["'])(.*)\1$/, "$2");
+      const pubkeyHex = ($("prov-pubkey-hex").value || "").trim();
+      const payload = {};
+      if (mediaPath) {
+        payload.media_path = mediaPath;
+        if (sidecarPath) payload.sidecar_path = sidecarPath;
+      } else if (provState.mediaB64 && provState.sidecarText) {
+        payload.media_b64 = provState.mediaB64;
+        payload.media_name = provState.mediaName;
+        payload.sidecar_text = provState.sidecarText;
+        payload.sidecar_name = provState.sidecarName;
+      } else {
+        $("prov-hint").textContent = "Select both a media file and .prov.json sidecar (or enter a local media path).";
+        return;
+      }
+      if (pubkeyHex) payload.pubkey_hex = pubkeyHex;
+
+      provState.busy = true;
+      $("prov-verify-btn").disabled = true;
+      $("prov-verdict-chip").textContent = "Verifying…";
+      $("prov-verdict-chip").className = "status-tag running";
+      let res;
+      try {
+        res = await apiPost("/api/provenance/verify", payload, true);
+      } finally {
+        provState.busy = false;
+        $("prov-verify-btn").disabled = false;
+      }
+      if (!res.ok || !res.data?.valid) {
+        $("prov-verdict-chip").textContent = res.status === 503 ? "Unavailable" : "Error";
+        $("prov-verdict-chip").className = "status-tag failed";
+        $("prov-hint").textContent = res.data?.error || "Provenance check failed.";
+        $("prov-result-box").classList.add("hidden");
+        return;
+      }
+      const d = res.data;
+      const ok = Boolean(d.verified);
+      $("prov-verdict-chip").textContent = ok ? "VERIFIED AUTHENTIC" : (d.status || "TAMPERED");
+      $("prov-verdict-chip").className = "status-tag " + (ok ? "passed" : "failed");
+      $("prov-hint").textContent = ok ? "Cryptographic signature & SHA-256 digest match." : "Verification failed — file or signature mismatch.";
+      const box = $("prov-result-box");
+      box.classList.remove("hidden");
+      const banner = $("prov-verdict-banner");
+      banner.className = "prov-verdict-banner " + (ok ? "authentic" : "tampered");
+      $("prov-verdict-title").textContent = ok ? "VERIFIED AUTHENTIC" : (d.status || "TAMPERED");
+      $("prov-verdict-reason").textContent = d.reason || (ok ? "All cryptographic checks passed." : "Integrity or signature check failed.");
+      const checks = [
+        ["SHA-256", d.sha256_match],
+        ["File Size", d.size_match],
+        ["Ed25519 Sig", d.sig_valid],
+        ["Public Key", d.pubkey_match],
+      ];
+      $("prov-checks-row").innerHTML = checks
+        .map(([lbl, pass]) => `<span class="status-tag ${pass ? "passed" : "failed"}">${escapeHtml(lbl)}: ${pass ? "PASS" : "FAIL"}</span>`)
+        .join("");
+      const cl = d.claim || {};
+      const parts = [
+        cl.camera ? `Camera: ${cl.camera}` : "",
+        cl.fw ? `FW: ${cl.fw}` : "",
+        d.actual_size != null ? `Size: ${Number(d.actual_size).toLocaleString()} B` : "",
+        d.actual_sha256 ? `SHA-256: ${String(d.actual_sha256).slice(0, 16)}…` : "",
+        d.pubkey ? `PubKey: ${String(d.pubkey).slice(0, 16)}…` : "",
+      ].filter(Boolean);
+      $("prov-claim-meta").textContent = parts.join(" · ") || d.media_name || "";
+    });
+
     // Global Keyboard Shortcuts: 1-5 switch main tabs; Esc closes open modal/drawers
     document.addEventListener("keydown", (e) => {
       if ($("tool-finder").open) return;
@@ -4756,7 +5184,7 @@
   /* ── CLEAN EXTENSION HOOKS FOR WAVE 31 PANELS ───────────────────────── */
 
   window.StudioHubHooks = {
-    version: "46.0",
+    version: "47.0",
     sessionToken: SESSION_TOKEN,
     roots: {
       lutLab: "lut-lab-root",

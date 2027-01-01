@@ -942,7 +942,7 @@ def main():
         "build": "a7c2_201",
         "camera": "ILCE-7CM2 (a7C II, Ver. 2.01)",
         "wave": "50C",
-        "title": "Wave 51D: RX1R III / Leica Q3 Digital Teleconverter (Clean Optical In-Frame Tag + C2 Hold Live Cycle)",
+        "title": "Wave 54: RX1R III / Leica Q3 Digital Teleconverter + GFX100RF Surround View OVF Mask (C2 Double-Tap + Hold)",
         "generated_by": "tools/builders/build_step_crop_v1.py",
         "library": "appFw.so",
         "magic": hex(MAGIC),

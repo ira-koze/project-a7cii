@@ -1765,6 +1765,205 @@ int main(void) {
         wr32(adam + WF_PRC_ADAM_COUNT_OFF, 0u);
     }
 
+    /* 8j. WAVE 54: SONY A7 V / VENICE S-LOG3 HIGHLIGHT CLIPPING BLINK + 18% SKIN IRE GUARD */
+    {
+        /* 1. Verify sub-mode toggle contract on EL Zone (4734) without touching any of the 13 aliases */
+        CHK(SCOPE_NMODES == 13u && WF_MODE_MAX == 12u, "Wave 54: 13 mode aliases & WF_MODE_MAX==12 preserved!");
+        CHK(scope_commit(3166u) == 1u && scope_get_slog3_clip_submode() == 0u,
+            "Wave 54: Off clears slog3_clip_submode=0");
+        CHK(scope_commit(4734u) == 1u && g_host_state.mode == WF_MODE_EL_ZONE &&
+            scope_get() == WF_MODE_EL_ZONE && scope_get_slog3_clip_submode() == 0u,
+            "Wave 54: first commit(4734) enters standard EL Zone (submode=0)");
+        g_mock_ettr_toast_msg[0] = '\0';
+        CHK(scope_commit(4734u) == 1u && g_host_state.mode == WF_MODE_EL_ZONE &&
+            scope_get() == WF_MODE_EL_ZONE && scope_get_slog3_clip_submode() == 1u &&
+            strstr(g_mock_ettr_toast_msg, "SLOG3 CLIP") != NULL,
+            "Wave 54: re-click commit(4734) toggles S-Log3 Clip + Skin ON with UXMB toast!");
+        g_mock_ettr_toast_msg[0] = '\0';
+        CHK(scope_commit(4734u) == 1u && scope_get_slog3_clip_submode() == 0u &&
+            strstr(g_mock_ettr_toast_msg, "EL ZONE") != NULL,
+            "Wave 54: third commit(4734) toggles back to EL Zone (submode=0) with toast!");
+        CHK(scope_commit(4734u) == 1u && scope_get_slog3_clip_submode() == 1u,
+            "Wave 54: re-enable submode=1 before switching away");
+        CHK(scope_commit(3167u) == 1u && g_host_state.mode == WF_MODE_WAVEFORM &&
+            scope_get_slog3_clip_submode() == 0u,
+            "Wave 54: switching to Waveform cleanly resets slog3_clip_submode=0!");
+
+        /* 2. Direct pure-integer renderer verification: Full (0..255) & Video (16..235), RGBA4444 & ABGR8888 */
+        static u8  s54_uyvy[32u * 64u * 2u];
+        static u16 s54_out16[32u * 64u];
+        static u32 s54_out32[32u * 64u];
+        /* Build 4 horizontal 8-row bands (64px wide, stride 128 B):
+         *   rows  0..7 : Neutral midtone Y=180 (must be 100% transparent!)
+         *   rows  8..15: 18% Middle Grey Y=105 (41% IRE -> emerald micro-ticks @ (x&3)==0&&(y&3)==0!)
+         *   rows 16..23: Skin-tone band  Y=145 (57% IRE -> warm amber micro-ticks @ (x&3)==2&&(y&3)==2!)
+         *   rows 24..31: Highlight clip  Y=236 (full >= 236 -> 4-frame blinking red/magenta zebra!) */
+        for (u32 y = 0u; y < 32u; y++) {
+            u8 luma = (y < 8u) ? 180u : (y < 16u) ? 105u : (y < 24u) ? 145u : 236u;
+            u8 *row = s54_uyvy + y * 128u;
+            for (u32 x = 0u; x < 64u; x++) {
+                row[x * 2u + 0u] = 128u;
+                row[x * 2u + 1u] = luma;
+            }
+        }
+        u32 peak_ire = 0u, clip_px = 0u;
+        /* Frame 0 (blink ON: (0>>2)&1 == 0) */
+        scope_render_slog3_clip_skin_rgba4444(s54_uyvy, 64u, 32u, 128u, 64u, 32u, WF_RANGE_FULL, 0u, s54_out16, &peak_ire, &clip_px);
+        u32 neut_nz = 0u, grey_em = 0u, grey_tr = 0u, skin_am = 0u, skin_tr = 0u, clip_r = 0u, clip_m = 0u;
+        for (u32 y = 0u; y < 8u; y++)
+            for (u32 x = 0u; x < 64u; x++) if (s54_out16[y * 64u + x] != 0x0000u) neut_nz++;
+        for (u32 y = 8u; y < 16u; y++)
+            for (u32 x = 0u; x < 64u; x++) {
+                u16 p = s54_out16[y * 64u + x];
+                if (p == SLOG3_COL16_EMERALD) grey_em++;
+                else if (p == 0x0000u) grey_tr++;
+            }
+        for (u32 y = 16u; y < 24u; y++)
+            for (u32 x = 0u; x < 64u; x++) {
+                u16 p = s54_out16[y * 64u + x];
+                if (p == SLOG3_COL16_AMBER) skin_am++;
+                else if (p == 0x0000u) skin_tr++;
+            }
+        for (u32 y = 24u; y < 32u; y++)
+            for (u32 x = 0u; x < 64u; x++) {
+                u16 p = s54_out16[y * 64u + x];
+                if (p == SLOG3_COL16_RED) clip_r++;
+                else if (p == SLOG3_COL16_MAG) clip_m++;
+            }
+        CHK(neut_nz == 0u, "Wave 54 Full RGBA4444: neutral Y=180 band is 100% transparent!");
+        CHK(grey_em == 32u && grey_tr == 480u,
+            "Wave 54 Full RGBA4444: 18% Middle Grey draws sparse emerald micro-ticks (32/512 = 6.25%, 93.75% clear)!");
+        CHK(skin_am == 32u && skin_tr == 480u,
+            "Wave 54 Full RGBA4444: Skin-tone band draws sparse warm amber micro-ticks (32/512 = 6.25%, 93.75% clear)!");
+        CHK(clip_px == 512u && clip_r == 256u && clip_m == 256u && peak_ire == 93u,
+            "Wave 54 Full RGBA4444: Y=236 highlight draws 50/50 red/magenta diagonal zebra on frame 0!");
+
+        /* Frame 3 (still blink ON) -> Frame 4..7 (blink OFF -> 0x0000) -> Frame 8 (blink ON again!) */
+        scope_render_slog3_clip_skin_rgba4444(s54_uyvy, 64u, 32u, 128u, 64u, 32u, WF_RANGE_FULL, 3u, s54_out16, &peak_ire, &clip_px);
+        CHK(s54_out16[24u * 64u + 0u] == SLOG3_COL16_RED && clip_px == 512u,
+            "Wave 54: frame 3 still blinks ON");
+        scope_render_slog3_clip_skin_rgba4444(s54_uyvy, 64u, 32u, 128u, 64u, 32u, WF_RANGE_FULL, 4u, s54_out16, &peak_ire, &clip_px);
+        u32 off_nz = 0u;
+        for (u32 y = 24u; y < 32u; y++)
+            for (u32 x = 0u; x < 64u; x++) if (s54_out16[y * 64u + x] != 0x0000u) off_nz++;
+        CHK(off_nz == 0u && clip_px == 512u && s54_out16[8u * 64u + 0u] == SLOG3_COL16_EMERALD,
+            "Wave 54: frames 4..7 blink highlights cleanly OFF (0x0000) while clip_px & grey/skin ticks stay steady!");
+        scope_render_slog3_clip_skin_rgba4444(s54_uyvy, 64u, 32u, 128u, 64u, 32u, WF_RANGE_FULL, 8u, s54_out16, &peak_ire, &clip_px);
+        CHK(s54_out16[24u * 64u + 0u] == SLOG3_COL16_RED, "Wave 54: frame 8 blinks highlights cleanly ON again!");
+
+        /* Boundary test: Full Y=235 stays transparent, Video Y=220 stays transparent, Video Y=221 clips (94% IRE)! */
+        for (u32 y = 0u; y < 32u; y++) {
+            u8 *row = s54_uyvy + y * 128u;
+            u8 luma = (y < 16u) ? 235u : 220u;
+            for (u32 x = 0u; x < 64u; x++) row[x * 2u + 1u] = luma;
+        }
+        scope_render_slog3_clip_skin_rgba4444(s54_uyvy, 64u, 32u, 128u, 64u, 32u, WF_RANGE_FULL, 0u, s54_out16, &peak_ire, &clip_px);
+        CHK(clip_px == 0u && s54_out16[0] == 0x0000u, "Wave 54 Full boundary: Y=235 does NOT trigger clip!");
+
+        for (u32 y = 0u; y < 32u; y++) {
+            u8 *row = s54_uyvy + y * 128u;
+            u8 luma = (y < 8u) ? 220u : (y < 16u) ? 101u : (y < 24u) ? 130u : 221u;
+            for (u32 x = 0u; x < 64u; x++) row[x * 2u + 1u] = luma;
+        }
+        scope_render_slog3_clip_skin_abgr8888(s54_uyvy, 64u, 32u, 128u, 64u, 32u, WF_RANGE_VIDEO, 0u, s54_out32, &peak_ire, &clip_px);
+        CHK(s54_out32[0] == 0x00000000u &&
+            s54_out32[8u * 64u + 0u] == SLOG3_COL32_EMERALD &&
+            s54_out32[18u * 64u + 2u] == SLOG3_COL32_AMBER &&
+            s54_out32[24u * 64u + 0u] == SLOG3_COL32_RED &&
+            s54_out32[24u * 64u + 2u] == SLOG3_COL32_MAG &&
+            clip_px == 512u && peak_ire == 94u,
+            "Wave 54 Video ABGR8888: Y=220 clear, Y=101 emerald, Y=130 amber, Y=221 clips at exact 94% IRE!");
+
+        /* 3. End-to-end worker + Tier A suppression + top-right safe-zone badge + HUD preservation on 640x480 RGBA4444! */
+        worker_dmm_release(&wio, 0u);
+        g_sysmode = 3u; g_sid = 0u; g_rec_status = 0u; g_disp_out = 1u;
+        g_log_shoot = 3u; g_embed_lut = MLSP_EMBED_LUT_OFF; g_gen_mode = 1u;
+        g_mock_mlut_peer_en = 1u; g_mock_mlut_active = 0u; g_disp_lut = MLSP_DISP_LUT_OFF;
+        g_offbmp_fmt = 1u; g_mock_og_reg = 0x4F470001u; /* 3:2 Open Gate full-bleed */
+        g_override_offbmp_virt = NULL;
+        g_mock_was_full_clear = 1u;
+        wr32(g_vph_win + CP_VPH_CH0_OFF + 0x30u, 1u);
+        memset(g_prc_adam_win, 0, sizeof(g_prc_adam_win));
+        u8 *adam = g_prc_adam_win + CP_PRC_ADAM_OFF;
+        wr32(adam + WF_PRC_ADAM_WIDX_OFF, 1u);
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 900u);
+        u8 *slot = adam + WF_PRC_ADAM_RING_OFF;
+        wr64(slot + 0x10u, MOCK_PRC_L1_PHYS);
+        wr16(slot + 0x18u, 320u); wr16(slot + 0x1au, 180u); wr16(slot + 0x1cu, 320u); wr16(slot + 0x1eu, 180u);
+
+        /* Top half neutral Y=64 (transparent), lower-middle clipping Y=248 (~97% IRE), bottom neutral Y=64 */
+        for (u32 y = 0u; y < 180u; y++) {
+            u8 *row = g_prc_l1_frame + y * 640u;
+            u8 luma = (y >= 60u && y < 100u) ? 248u : 64u;
+            for (u32 x = 0u; x < 320u; x++) {
+                row[x * 2u + 0u] = 128u;
+                row[x * 2u + 1u] = luma;
+            }
+        }
+
+        /* First enter EL Zone -> Tier A activates; then re-click 4734 -> Tier A releases & S-Log3 Clip + Skin renders! */
+        CHK(scope_commit(4734u) == 1u && scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 1u,
+            "Wave 54: standard EL Zone still engages Tier A HW IPSX MLUT");
+        CHK(scope_commit(4734u) == 1u && scope_get_slog3_clip_submode() == 1u,
+            "Wave 54: re-click 4734 activates S-Log3 Clip + Skin");
+        CHK(scope_worker_step(&wio) == 1 && g_host_state.tier_a_active == 0u &&
+            g_mock_mlut_active == 0u && g_host_state.front_submode == 1u &&
+            g_host_state.slog3_peak_ire == 97u && g_host_state.slog3_clip_px > 0u,
+            "Wave 54: S-Log3 Clip + Skin releases Tier A & renders frame 0 (peak_ire=97%)!");
+
+        /* Seed fresh 640x480 RGBA4444 OffBitmap with opaque Sony HUD pixels inside top bar (y=10) & badge corner (550, 48) */
+        for (u32 i = 0u; i < BMP_W * BMP_H; i++) g_offbmp16_guard.px[i] = SENTINEL_VID16;
+        g_offbmp16_guard.px[10u * BMP_W + 320u] = SENTINEL_HUD16;
+        g_offbmp16_guard.px[48u * BMP_W + 550u] = SENTINEL_HUD16;
+
+        CHK(scope_hook_is_dirty() == 1u, "Wave 54: ops[+0x20] flags new S-Log3 Clip + Skin frame dirty");
+        scope_hook_preswap();
+        CHK(g_host_state.last_drawn_submode == 1u && g_host_state.scope_was_drawn == 1u,
+            "Wave 54: preswap blitted S-Log3 Clip + Skin frame cleanly");
+        /* Top-right badge at x=548..631, y=46..58 (strictly below top HUD y=0..43!) */
+        CHK(g_offbmp16_guard.px[46u * BMP_W + 548u] != 0x0000u &&
+            g_offbmp16_guard.px[50u * BMP_W + 554u] != 0x0000u,
+            "Wave 54: top-right SLOG3 CLIP badge rendered inside safe zone (x=548..631, y=46..58)!");
+        /* Opaque Sony HUD widgets preserved 100% verbatim */
+        CHK(g_offbmp16_guard.px[10u * BMP_W + 320u] == SENTINEL_HUD16 &&
+            g_offbmp16_guard.px[48u * BMP_W + 550u] == SENTINEL_HUD16,
+            "Wave 54: opaque Sony HUD pixels preserved verbatim on top of badge & overlay!");
+        /* Neutral top-left video stays 100% transparent AND EL Zone bottom legend (y=414..433) is omitted! */
+        CHK(g_offbmp16_guard.px[80u * BMP_W + 40u] == 0x0000u &&
+            g_offbmp16_guard.px[420u * BMP_W + 320u] == 0x0000u,
+            "Wave 54: clean transparent viewfinder & EL Zone bottom legend omitted!");
+        /* Clipped mid-band (y~200) has red/magenta zebra */
+        u32 zebra_seen = 0u;
+        for (u32 x = 20u; x < 100u; x++) {
+            u16 p = g_offbmp16_guard.px[200u * BMP_W + x];
+            if (p == SLOG3_COL16_RED || p == SLOG3_COL16_MAG) zebra_seen++;
+        }
+        CHK(zebra_seen == 80u, "Wave 54: OffBitmap clipped band shows crisp red/magenta zebra!");
+
+        /* Static Adam ring (same count=900): 4 more steps advance slog3_frame_cnt to blink OFF cleanly! */
+        u32 fc_before = g_host_state.slog3_frame_cnt;
+        for (u32 step = 0u; step < 4u; step++) {
+            CHK(scope_worker_step(&wio) == 1, "Wave 54: static-scene blink step succeeds");
+        }
+        CHK(g_host_state.slog3_frame_cnt == fc_before + 4u,
+            "Wave 54: static Adam ring bypasses dup-skip so 4-frame highlight blink never freezes!");
+        for (u32 i = 0u; i < BMP_W * BMP_H; i++) g_offbmp16_guard.px[i] = SENTINEL_VID16;
+        scope_hook_preswap();
+        u32 zebra_off = 0u;
+        for (u32 x = 20u; x < 100u; x++) {
+            if (g_offbmp16_guard.px[200u * BMP_W + x] != 0x0000u) zebra_off++;
+        }
+        CHK(zebra_off == 0u, "Wave 54: after 4 frames OffBitmap highlight band blinks cleanly OFF!");
+
+        /* Clean teardown */
+        worker_dmm_release(&wio, 0u);
+        g_log_shoot = 0u; g_mock_mlut_peer_en = 0u; g_mock_og_reg = 0x4F470000u;
+        wr32(adam + WF_PRC_ADAM_COUNT_OFF, 0u);
+        CHK(scope_commit(3166u) == 1u && scope_get_slog3_clip_submode() == 0u &&
+            g_dmm_opens == g_dmm_closes && offbmp16_canaries_intact(),
+            "Wave 54: Off transition leaves 0 DMM leaks & intact RGBA4444 canaries!");
+    }
+
     /* 9. LINUX_DRAM bank fallback + 10-bit wordlen=1 chunked fallback */
     setup_real_ct6_silicon_frame();
     wr32(g_vph_win + CP_VPH_CH0_OFF + 0x30u, 0u);

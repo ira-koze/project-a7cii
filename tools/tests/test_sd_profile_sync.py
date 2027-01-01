@@ -477,10 +477,12 @@ class TestSdProfileSync(unittest.TestCase):
         )
         for fl in ("--anamorphic-ibis", "--freed-vp", "--instax-print", "--no-rec-mag", "--no-swipe-clean-ui", "--no-shutter-sound"):
             self.assertIn(fl, p44["cli_args_preview"])
-        with self.assertRaises(S.ProfileError):
-            S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "af_spot": True, "wake_heal": False})
-        with self.assertRaises(S.ProfileError):
-            S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "ff60_engine": "highfps_scope", "wake_heal": False})
+        # Wave 54 (0x00C2FD00..0x00C2FD3F): anamorphic_ibis now coexists with af_spot & highfps_scope, rejects allfps/og58k_50p/og1080_hfr
+        S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "af_spot": True, "wake_heal": False})
+        S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "ff60_engine": "highfps_scope", "wake_heal": False})
+        for bad_eng in ("allfps", "og58k_50p", "og1080_hfr"):
+            with self.assertRaises(S.ProfileError):
+                S.validate_suite_config({"mode": "menus-only", "anamorphic_ibis": True, "ff60_engine": bad_eng, "wake_heal": False})
 
 
     def test_nelson_sh6_distinct_session_latch_states(self) -> None:

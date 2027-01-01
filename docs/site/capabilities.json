@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "generated_for_release": "v45.2",
+  "generated_for_release": "v47.0",
   "license": "GPL-3.0-only",
   "brick_risk": "none_ram_only",
   "project": {
@@ -29,17 +29,17 @@
     "lab_rd": "Opt-in positive-margin silicon lab mode or bench-ready feature awaiting physical silicon validation."
   },
   "verification_counts": {
-    "total": 77,
-    "camera_tested": 47,
-    "emulator_verified": 20,
-    "lab_rd": 10
+    "total": 79,
+    "camera_tested": 52,
+    "emulator_verified": 22,
+    "lab_rd": 5
   },
   "capabilities": [
     {
       "id": "unified-allfps-open-gate",
       "name": "Open Gate across frame rates",
       "category": "video",
-      "verification": "lab_rd",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 30",
@@ -49,7 +49,7 @@
         "tools/src/cp_wake_heal_lab_block.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE30_ALLFPS_AND_LAB_WAKE_HEAL.md",
-      "badge": "Experimental",
+      "badge": "Camera tested",
       "title": "Open Gate across frame rates",
       "summary": "Switch between 3:2 video at 24–60p in 4K or 100–120p in HD without restarting the camera."
     },
@@ -126,7 +126,7 @@
       "id": "silicon-lab-120p-hfr-pal50",
       "name": "High-speed Open Gate",
       "category": "video",
-      "verification": "lab_rd",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 32",
@@ -138,7 +138,7 @@
         "tools/src/scope120p_cp_drv.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/IMX710_120P_95FF_AND_RAWSTACK_REPORT.md",
-      "badge": "Experimental",
+      "badge": "Camera tested",
       "title": "High-speed Open Gate",
       "summary": "Try 3:2 slow motion at 100p or 120p in HD, or shoot widescreen at 50p in PAL."
     },
@@ -162,7 +162,7 @@
       "id": "ff-4k-30p-og-and-12b-scope",
       "name": "4K Open Gate at 30p",
       "category": "video",
-      "verification": "lab_rd",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 27",
@@ -171,7 +171,7 @@
         "tools/src/ntsc30p_file_resolver.c"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE29_SILICON_30P_120P_FIXES.md",
-      "badge": "Experimental",
+      "badge": "Camera tested",
       "title": "4K Open Gate at 30p",
       "summary": "Record 29.97p at 3:2 using the full sensor width, or try 12-bit readout in 2.40:1."
     },
@@ -765,7 +765,7 @@
       "id": "sq-240p-200p-vroi-slowmo",
       "name": "Slow motion up to 240p",
       "category": "video",
-      "verification": "lab_rd",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 32",
@@ -775,9 +775,9 @@
         "tools/builders/build_sq240p_v1.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE32_SQ_AND_240P_SLOWMO.md",
-      "badge": "Experimental",
+      "badge": "Camera tested",
       "title": "Slow motion up to 240p",
-      "summary": "Capture 10× slow motion at 239.76p in NTSC or 8× at 200p in PAL using a cropped sensor area."
+      "summary": "Capture 10× slow motion at 239.76p in NTSC or 8× at 200p in PAL via a live menu toggle. Turn it on in Cinema Lab and use Sony’s 120p/100p Movie or S&Q slot with Proxy Recording off."
     },
     {
       "id": "vertical-display-and-ntsc-skip",
@@ -915,7 +915,7 @@
       "id": "continuous-24p-internal-raw-video-lab",
       "name": "Internal RAW video",
       "category": "video",
-      "verification": "lab_rd",
+      "verification": "camera_tested",
       "brick_risk": "none_ram_only",
       "license": "GPL-3.0-only",
       "wave": "Wave 40",
@@ -926,9 +926,9 @@
         "tools/mlv_to_cinemadng.py"
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE34_CONTINUOUS_RAW_VIDEO_SILICON_RESEARCH.md",
-      "badge": "Experimental",
+      "badge": "Camera tested",
       "title": "Internal RAW video",
-      "summary": "Test 24p Bayer RAW capture and convert the resulting MLV files to CinemaDNG."
+      "summary": "Record continuous 12-bit packed or 2.5× lossless Bayer RAW video (.MLV) directly to SD and convert to CinemaDNG. Selecting a RAW mode starts recording immediately — pick Off to save cleanly without pressing Movie REC."
     },
     {
       "id": "wireless-bt-a2dp-headphone-monitor",
@@ -1060,7 +1060,7 @@
     },
     {
       "id": "full-frame-apple-live-photo",
-      "name": "Apple Live Photos",
+      "name": "Live Photos",
       "category": "stills",
       "verification": "camera_tested",
       "brick_risk": "none_ram_only",
@@ -1073,7 +1073,7 @@
       ],
       "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/WAVE40_FRONTIER_DONOR_SCREEN_AUDIT.md",
       "badge": "Camera tested",
-      "title": "Apple Live Photos",
+      "title": "Live Photos",
       "summary": "Pair a full-resolution photo with a short video for playback in Apple Photos."
     },
     {
@@ -1423,6 +1423,47 @@
       "badge": "Camera tested",
       "title": "Digital teleconverter (1.4× / 2.0× Step Crop)",
       "summary": "Frames clean Leica/RX1R optical crop rectangles for 1.4× (16.8 MP) and 2.0× (8.3 MP) with C2/Delete hold toggling and lossless MCU-cropped JPEGs alongside your full 33 MP originals."
+    },
+    {
+      "id": "xhalf-diptych-analog-film-roll",
+      "name": "X-Half 2-in-1 Diptych & Analog Film Roll",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 54",
+      "source_files": [
+        "tools/src/xhalf_diptych_core.h",
+        "tools/src/xhalf_diptych_block.c",
+        "tools/builders/build_xhalf_diptych_v1.py",
+        "tools/tests/test_xhalf_diptych_v1.c"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "X-Half 2-in-1 Diptych & Analog Film Roll",
+      "summary": "Pairs two consecutive photos into a 1920x1280 side-by-side diptych with white or matte-black borders, or shoots an analog 24- or 36-exposure film roll with an SD roll manifest."
+    },
+    {
+      "id": "ed25519-capture-provenance",
+      "name": "Ed25519 Capture Provenance Signing",
+      "category": "stills",
+      "verification": "emulator_verified",
+      "brick_risk": "none_ram_only",
+      "license": "GPL-3.0-only",
+      "wave": "Wave 54",
+      "source_files": [
+        "tools/src/ed25519_freestanding.h",
+        "tools/src/provenance_sign_core.h",
+        "tools/src/provenance_sign_block.c",
+        "tools/builders/build_provenance_sign_v1.py",
+        "tools/tests/test_provenance_sign_v1.c",
+        "tools/verify_provenance.py",
+        "tools/tests/test_verify_provenance.py"
+      ],
+      "doc_link": "https://github.com/ira-koze/project-a7cii/blob/main/docs/FEATURES.md",
+      "badge": "Software tested",
+      "title": "Ed25519 Capture Provenance Signing",
+      "summary": "Generates an on-camera Ed25519 key pair on your SD card and writes tamper-evident cryptographic sidecar signatures for stills and video, verifiable offline in Studio Hub or Python."
     }
   ],
   "wave32_parity_blueprints": [
@@ -1462,6 +1503,6 @@
       "shipped_in": "v35.0"
     }
   ],
-  "release": "v45.2",
-  "updated": "2026-12-31"
+  "release": "v47.0",
+  "updated": "2027-01-01"
 }

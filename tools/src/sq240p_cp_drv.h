@@ -23,7 +23,8 @@
 
 #include <stdint.h>
 
-#define SQ24_ADDR_REG           0x00117000u
+#define SQ24_ADDR_REG           0x00117000u /* Constant 'SQ24' driver identity sentinel (Wake-Heal probe safe!) */
+#define SQ24_ADDR_ENABLE        0x00117004u /* Live mutable toggle: 0/0x46460000=OFF (Stock 120p), 'SQ24'=ON (240p/200p) */
 #define SQ24_REG_ON_MAGIC       0x53513234u /* 'SQ24' armed for Dual-Geometry 239.76p NTSC / 200.00p PAL */
 #define SQ24_REG_OFF_MAGIC      0x46460000u /* Force 100% stock 0x0ae0 100p/120p 16:9 fallback */
 #define SQ24_ADDR_EVF_OG_REG    0x00115780u /* evffill_c2_v1 LiveView aspect reg (0=stock 16:9) */
@@ -88,8 +89,8 @@ struct sq24_drv_state {
     volatile uint8_t  slvsec_pending_restart; /* +0x05 */
     volatile uint8_t  camcore_pending_sync;   /* +0x06 */
     volatile uint8_t  nocache_ticks;          /* +0x07: 4 VD ticks of 0x01210F4A=1 on mode/geom flip */
-    volatile uint32_t reg_va;                 /* +0x08: 0x00117000 */
-    volatile uint32_t reg_off_magic;          /* +0x0c: 0x46460000 */
+    volatile uint32_t reg_va;                 /* +0x08: 0x00117004 (SQ24_ADDR_ENABLE) */
+    volatile uint32_t reg_on_magic;           /* +0x0c: 0x53513234 ('SQ24' == ON; fail-closed otherwise!) */
     volatile uint32_t live_imx_va;            /* +0x10: 0x018aeb8c */
     volatile uint32_t cc_nocache_va;          /* +0x14: 0x01210f4a */
     volatile uint32_t zpd_0ae0_va;            /* +0x18: 0x00117464 */
