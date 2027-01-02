@@ -30,17 +30,6 @@ Sony shipped at least two distinct firmware builds that both display **Ver. 2.01
 Read-only live probing (`--probe-identity --go`, commit `3628457`, zero writes, zero PII) on a real `32014_05.2025092301` ILCE-7CM2 body verified all 5 core partition files and all 7 system binaries against public `32014_05.2025101101`:
 
 - **Core partitions (4/5 match):** `DeviceInfo.xml` (`517 B`), `chassis` (`CXD90057+CXD90058`), `LayoutMaster_Menu.uxc` (`3,636 B`), and `DmmCfg.bin` (`43,508 B`) all **MATCH** bit-for-bit; only `version.txt` differs (`32014_05.2025092301`, `sha256=4acc9d0ac400e17a...` vs public `32014_05.2025101101`, `sha256=78f5c0e07e722e35...`).
-- **System binaries (live read-only `GET_FILE2`):**
-
-| Binary (`partition`) | `32014_05.2025092301` | `32014_05.2025101101` (public 2.01) | Result |
-| --- | --- | --- | --- |
-| `im.elf` (`nflasha15:/usr`) | `40,920 B`, `e_shoff=0x9898` | `40,920 B`, `e_shoff=0x9898` | **MATCH** |
-| `libsencore.so` (`nflasha15:/usr`) | `385,520 B`, `e_shoff=0x5db30` | `385,520 B`, `e_shoff=0x5db30` | **MATCH** |
-| `libObj.so` (`nflasha15:/usr`) | `2,997,608 B`, `e_shoff=0x2db6a8` | `2,997,608 B`, `e_shoff=0x2db6a8` | **MATCH** |
-| `av-cam.bin` (`nflasha3:/system`) | `13,797,088 B` | `13,797,088 B` | **MATCH** |
-| `cpapp-b.bin` (`nflasha8:/cp`) | `18,090,880 B` (`sha256=171f6d7c0b95c6be...`) | `18,090,880 B` (`sha256=f5a477588698ef96...`) | **CODE MATCH** (`masked=MATCH(aeaa7e8c6859df19)` — all `18,090,821` code/table bytes identical; only the 3 compile stamps `'Sep 23 2025 05:30:46'`, `'32014_05.2025092301'`, `'Sep 23 2025 05:30:12'` differ) |
-| **`libmpr.so`** (`nflasha15:/usr`) | **`3,524,480 B`**, `e_shoff=0x35c140` (`head4k=f5c5b9c5fc7243fe`, `tail4k=83e6692fc202b837`) | **`3,528,576 B`**, `e_shoff=0x35d140` (`head4k=13b0e17de1d4d0f3`, `tail4k=d92701bdb5fb2a8f`) | **GENUINE MISMATCH** (`4,096 B` / one full 4 KB page smaller; `e_shoff` shifted by `-0x1000`, shifted ELF section headers, changed `.gnu.hash`/`.data`) |
-| **`appFw.so`** (`nflasha15:/usr`) | `99,960,744 B`, `e_shoff=0x5f540e8` (`sha256=77fa856ed5812124...`) | `99,960,744 B`, `e_shoff=0x5f540e8` (`sha256=2ea02f7ecbc5bb91...`) | **GENUINE MISMATCH** (both `head4k` `0x0000..0x0FFF` ELF header/`.gnu.hash`/`.dynsym` and `tail4k` `0x5f537a8..0x5f547a8` `.data` tail/section headers differ) |
 
 Neither `libmpr.so` nor `appFw.so` embeds compile timestamp strings — these are genuine compiled AP binary differences. Applying `2025101101` RAM addresses to a `2025092301` body would target shifted or mismatched AP code and symbol offsets, so the gate refuses with **zero writes**.
 
